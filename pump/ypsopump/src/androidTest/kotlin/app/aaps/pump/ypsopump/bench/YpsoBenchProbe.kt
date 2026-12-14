@@ -1,0 +1,90 @@
+package app.aaps.pump.ypsopump.bench
+
+import android.app.Instrumentation
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.ble.YpsoBleTransportImpl
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/**
+ * The bench probe's entry point on a phone, run with `am instrument` against a bench pump connected to no one.
+ * It passes the probe only the arguments the probe knows and writes the report to logcat, to the instrumentation
+ * output and to a file in this test package's external files directory.
+ */
+@RunWith(AndroidJUnit4::class)
+class YpsoBenchProbe {
+
+    @Test
+    fun run() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val given = InstrumentationRegistry.getArguments()
+        val names = setOf(BenchArgumentNames.STEP, BenchArgumentNames.KEY, BenchArgumentNames.ADDRESS, BenchArgumentNames.BENCH, BenchArgumentNames.START_COUNTER) +
+            BenchSteps.all.flatMap { step -> step.arguments.map { it.name } }
+        val arguments = names.mapNotNull { name -> given.getString(name)?.let { name to it } }.toMap()
+        val secrets = listOfNotNull(arguments[BenchArgumentNames.KEY], arguments[BenchArgumentNames.ADDRESS])
+        val transport = YpsoBleTransportImpl(context, TransportLog(secrets))
+        val report = runBlocking { BenchProbe(transport, AndroidPhone(context)) { Log.i(TAG, it) }.run(arguments) }.render()
+        val step = arguments[BenchArgumentNames.STEP] ?: "list"
+        val file = File(context.getExternalFilesDir(null), "ypso-bench-$step-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt")
+        file.writeText(report + "\n")
+        Log.i(TAG, "report written to ${file.absolutePath}")
+        instrumentation.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$report\nreport file: ${file.absolutePath}\n") })
+    }
+
+    private class AndroidPhone(private val context: Context) : BenchPhone {
+
+        override val androidVersion: String = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        override fun elapsedMillis(): Long = SystemClock.elapsedRealtime()
+        override fun now(): LocalDateTime = LocalDateTime.now()
+        override fun bluetoothOn(): Boolean = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager?)?.adapter?.isEnabled == true
+    }
+
+    /** The transport never logs the key or the address; this removes them anyway, should an Android message carry one. */
+    private class TransportLog(private val secrets: List<String>) : AAPSLogger {
+
+        private fun clean(text: String): String = secrets.fold(text) { acc, secret -> acc.replace(secret, "<redacted>", ignoreCase = true) }
+        private fun log(priority: Int, tag: LTag?, message: String, throwable: Throwable? = null) {
+            val line = clean("${tag?.name ?: ""} $message${throwable?.let { " ${it::class.java.simpleName}: ${it.message}" } ?: ""}")
+            Log.println(priority, TAG, line)
+        }
+
+        override fun debug(message: String) = log(Log.DEBUG, null, message)
+        override fun debug(enable: Boolean, tag: LTag, message: String) = if (enable) log(Log.DEBUG, tag, message) else Unit
+        override fun debug(tag: LTag, message: String) = log(Log.DEBUG, tag, message)
+        override fun debug(tag: LTag, accessor: () -> String) = log(Log.DEBUG, tag, accessor())
+        override fun debug(tag: LTag, format: String, vararg arguments: Any?) = log(Log.DEBUG, tag, String.format(format, *arguments))
+        override fun warn(tag: LTag, message: String) = log(Log.WARN, tag, message)
+        override fun warn(tag: LTag, format: String, vararg arguments: Any?) = log(Log.WARN, tag, String.format(format, *arguments))
+        override fun info(tag: LTag, message: String) = log(Log.INFO, tag, message)
+        override fun info(tag: LTag, format: String, vararg arguments: Any?) = log(Log.INFO, tag, String.format(format, *arguments))
+        override fun error(tag: LTag, message: String) = log(Log.ERROR, tag, message)
+        override fun error(tag: LTag, message: String, throwable: Throwable) = log(Log.ERROR, tag, message, throwable)
+        override fun error(tag: LTag, format: String, vararg arguments: Any?) = log(Log.ERROR, tag, String.format(format, *arguments))
+        override fun error(message: String) = log(Log.ERROR, null, message)
+        override fun error(message: String, throwable: Throwable) = log(Log.ERROR, null, message, throwable)
+        override fun error(format: String, vararg arguments: Any?) = log(Log.ERROR, null, String.format(format, *arguments))
+        override fun debug(className: String, methodName: String, lineNumber: Int, tag: LTag, message: String) = log(Log.DEBUG, tag, message)
+        override fun info(className: String, methodName: String, lineNumber: Int, tag: LTag, message: String) = log(Log.INFO, tag, message)
+        override fun warn(className: String, methodName: String, lineNumber: Int, tag: LTag, message: String) = log(Log.WARN, tag, message)
+        override fun error(className: String, methodName: String, lineNumber: Int, tag: LTag, message: String) = log(Log.ERROR, tag, message)
+    }
+
+    private companion object {
+
+        const val TAG = "YpsoBench"
+    }
+}

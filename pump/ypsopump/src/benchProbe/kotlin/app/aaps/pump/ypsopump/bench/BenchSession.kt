@@ -1,0 +1,154 @@
+package app.aaps.pump.ypsopump.bench
+
+import app.aaps.core.interfaces.pump.ble.BondState
+import app.aaps.core.interfaces.pump.ble.ScannedDevice
+import app.aaps.pump.ypsopump.protocol.CounterTail
+import app.aaps.pump.ypsopump.protocol.OpenedMessage
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoDecoding
+import app.aaps.pump.ypsopump.protocol.YpsoEncoding
+import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
+import app.aaps.pump.ypsopump.protocol.ble.GattConnect
+import app.aaps.pump.ypsopump.protocol.ble.GattLink
+import app.aaps.pump.ypsopump.protocol.ble.GattRead
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
+import app.aaps.pump.ypsopump.protocol.ble.MessageRead
+import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
+import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import app.aaps.pump.ypsopump.protocol.ble.readMessage
+import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
+import app.aaps.pump.ypsopump.protocol.ble.writeMessage
+
+/** One link to the pump with the key, the counters and the report. Nothing here retries a write. */
+class BenchSession(
+    transport: YpsoBleTransport,
+    private val key: ByteArray,
+    private val address: String,
+    val report: BenchReport,
+    val phone: BenchPhone,
+    writesAllowed: Boolean,
+    startCounter: Long?
+) {
+
+    val pump = GuardedTransport(transport, report, phone, writesAllowed)
+    var firmware: String? = null
+        private set
+    var reboot: Long? = null
+        private set
+    var firstReadCounter: Long? = null
+        private set
+    var lastReadCounter: Long? = null
+        private set
+    var highestWriteCounter: Long? = null
+        private set
+    private var nextCounter: Long? = startCounter
+
+    val linkReady: Boolean get() = pump.link.value is GattLink.Ready
+
+    /** Connect, access password (fact A1), bolus notification enable as legacy did before every command, firmware. */
+    suspend fun open(): Boolean {
+        report.line("connect")
+        val started = phone.elapsedMillis()
+        val connected = pump.connect(address)
+        report.line("  connect: ${describe(connected)}, ${phone.elapsedMillis() - started} ms")
+        if (connected !is GattConnect.Ready) return false
+        report.line("access password")
+        when (val password = pump.writeAccessPassword(address)) {
+            is YpsoEncoding.Ok      -> if (password.value != GattWrite.Success) return false
+            is YpsoEncoding.Refused -> throw ProbeRefusal("access password: ${password.reason}")
+        }
+        pump.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION)
+        val version = pump.read(YpsoCharacteristic.MASTER_SOFTWARE_VERSION)
+        if (version is GattRead.Value) {
+            firmware = String(version.bytes, Charsets.US_ASCII).trimEnd('\u0000')
+            report.line("  firmware (master): $firmware")
+        }
+        return true
+    }
+
+    fun bondState(): BondState = pump.adapter.bondState(address)
+
+    fun isPump(device: ScannedDevice): Boolean = device.address.equals(address, ignoreCase = true)
+
+    fun close() {
+        pump.gatt.close()
+    }
+
+    /** The decrypted body, or null with the reason reported. */
+    suspend fun read(characteristic: YpsoCharacteristic, label: String): ByteArray? {
+        report.line("$label: read $characteristic")
+        val started = phone.elapsedMillis()
+        val read = pump.readMessage(characteristic)
+        val took = phone.elapsedMillis() - started
+        val message = when (read) {
+            is MessageRead.Received -> read.message
+            else                    -> {
+                report.line("  $label: $read, $took ms")
+                return null
+            }
+        }
+        return when (val opened = YpsoEnvelope.open(key, message)) {
+            is YpsoDecoding.Ok      -> {
+                noteTail(opened.value.tail)
+                report.line("  $label: body ${opened.value.body.hex()} (${opened.value.body.size} B), reboot ${opened.value.tail.reboot}, read counter ${opened.value.tail.counter}, $took ms")
+                opened.value.body
+            }
+
+            is YpsoDecoding.Failure -> {
+                report.line("  $label: ${message.size} B that do not open: ${opened.reason}, $took ms")
+                null
+            }
+        }
+    }
+
+    /** Opens a message read some other way, as [read] does. */
+    fun open(message: ByteArray): YpsoDecoding<OpenedMessage> = YpsoEnvelope.open(key, message)
+
+    /**
+     * Seals [plaintext] with the pump's reboot counter and [counter], or the next counter of this run, and writes it once.
+     * [tamper] flips one byte of the tag (bench question 27).
+     */
+    suspend fun write(characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false): MessageWrite {
+        val reboot = reboot ?: throw ProbeRefusal("$label: no response has been decrypted, so the reboot counter is unknown (fact E12)")
+        val used = counter ?: nextCounter ?: throw ProbeRefusal("$label: no write counter: pass -e ${BenchArgumentNames.START_COUNTER}, or run counter-floor first")
+        val sealed = when (val envelope = YpsoEnvelope.seal(key, plaintext, CounterTail(reboot, used))) {
+            is YpsoEncoding.Ok      -> envelope.value
+            is YpsoEncoding.Refused -> throw ProbeRefusal("$label: ${envelope.reason}")
+        }
+        if (tamper) {
+            val tag = sealed.size - YpsoEnvelope.NONCE_SIZE - YpsoEnvelope.TAG_SIZE
+            sealed[tag] = (sealed[tag].toInt() xor 0x01).toByte()
+        }
+        highestWriteCounter = maxOf(highestWriteCounter ?: used, used)
+        nextCounter = maxOf(nextCounter ?: 0, used + 1)
+        report.line("$label: write $characteristic plaintext ${plaintext.hex()} (${plaintext.size} B), reboot $reboot, write counter $used${if (tamper) ", tag byte 0 flipped" else ""}")
+        val started = phone.elapsedMillis()
+        val written = pump.writeMessage(characteristic, sealed)
+        report.line("  $label: ${describe(written)}, ${phone.elapsedMillis() - started} ms")
+        return written
+    }
+
+    private fun noteTail(tail: CounterTail) {
+        val known = reboot
+        if (known != null && known != tail.reboot) report.line("  reboot counter changed during this run: $known -> ${tail.reboot}")
+        reboot = tail.reboot
+        if (firstReadCounter == null) firstReadCounter = tail.counter
+        lastReadCounter = tail.counter
+    }
+
+    companion object {
+
+        fun describe(connect: GattConnect): String = when (connect) {
+            is GattConnect.Ready      -> "ready"
+            is GattConnect.Incomplete -> "incomplete, missing ${connect.missing.joinToString()}"
+            else                      -> connect.toString()
+        }
+
+        fun describe(write: MessageWrite): String = when (write) {
+            MessageWrite.Accepted              -> "every frame status 0 (accepted at the transport; fact X1)"
+            is MessageWrite.FinalFrameStatus   -> "final frame status ${write.status.code} (${write.status})"
+            is MessageWrite.UnknownOutcome     -> "frame ${write.frameNumber} ${write.status?.let { "status $it" } ?: "no callback"}: unknown outcome (fact X19)"
+            is MessageWrite.Unsendable         -> "not sent: ${write.reason}"
+        }
+    }
+}
