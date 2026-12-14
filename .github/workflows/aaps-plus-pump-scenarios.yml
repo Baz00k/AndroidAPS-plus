@@ -83,6 +83,7 @@ jobs:
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
       - name: Start the emulator
         run: |
+          emulator -accel-check
           nohup emulator -avd citest -port 5554 -no-window -gpu swiftshader_indirect -no-snapshot -noaudio \
             -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
 
@@ -90,10 +91,16 @@ jobs:
         run: ./gradlew --console=plain :app:assembleFullDebug :app:assembleFullDebugAndroidTest
 
       - name: Wait for the emulator, check its screen, install the APKs
+        id: install
         timeout-minutes: 15
         run: |
-          adb -s "$DEV" wait-for-device
-          until [ "$(adb -s "$DEV" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 5; done
+          for i in $(seq 1 120); do
+            [ "$(adb -s "$DEV" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            if ! pgrep -f qemu-system > /dev/null || [ "$i" = 120 ]; then
+              echo "::error::the emulator did not boot"; cat "$RUNNER_TEMP/emulator.log"; adb devices; exit 1
+            fi
+            sleep 5
+          done
           sdk=$(adb -s "$DEV" shell getprop ro.build.version.sdk | tr -d '\r')
           size=$(adb -s "$DEV" shell wm size | tr -d '\r')
           density=$(adb -s "$DEV" shell wm density | tr -d '\r')
@@ -144,7 +151,7 @@ jobs:
           exit $rc
 
       - name: Pump screen tests
-        if: ${{ !cancelled() && env.UI_CLASSES != 'none' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && env.UI_CLASSES != 'none' }}
         run: |
           classes=""
           for c in $UI_CLASSES; do
