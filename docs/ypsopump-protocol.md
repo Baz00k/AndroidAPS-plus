@@ -148,30 +148,26 @@ The pump reports a command's result as the GATT status of the write callback for
 write. Frames before it return 0. In every observed rejection the pump state and the event history were unchanged
 (legacy: pump/ypsopump/docs/protocol.md:17, bench of 2026-09-23 on V05.00.52, Seen).
 
-"Seen on" says where a pump was seen to return the code: the final frame of a write, a write whose frame was not
-recorded, a read, a connection attempt, or not seen. The protocol module's tests read this column and fail when the
-code's named statuses differ from it.
-
-| ID | Code | Fact | Grade | Seen on | Source |
-|---|---|---|---|---|---|
-| X1 | 0 | Accepted at the transport. It does not prove the command took effect | Seen 2026-09-14, V05.00.52 | final write frame | legacy issue 12 (2026-09-14) |
-| X2 | 130 `0x82` | Temporary basal out of range: percent 510, duration 1–14 or 1455 minutes; no effect | Seen 2026-09-23, V05.00.52 | final write frame | legacy: pump/ypsopump/docs/protocol.md:21 |
-| X3 | 130 `0x82` | A standard bolus with its total also written into the combination field; the vendor app names it `APPERR_VALUE_INVALID` | Seen 2026-09-18, V05.00.52 | final write frame | legacy issue 7 (2026-09-18) |
-| X4 | 131 `0x83` | Returned as an ATT error on a setting value read; the vendor app names it `APPERR_INVALID_ID` | Seen 2026-09-16, V05.00.52 | read | legacy issue 14 (2026-09-16) |
-| X5 | 133 `0x85` | Connection attempts failed with 133 before authentication; Android's generic GATT error | Seen 2026-09-16, V05.00.52 | connect | legacy issue 14 (2026-09-16); sdk: YpsoPump_Technical_Documentation_EN:1393 |
-| X6 | 134 `0x86` | Temporary basal start while one is running; the new one does not start | Seen 2026-09-23, V05.00.52 | final write frame | legacy: pump/ypsopump/docs/protocol.md:22 |
-| X7 | 135 `0x87` | Temporary basal start while the pump is in Stop; it does not start | Seen 2026-09-23, V05.00.52 | final write frame | legacy: pump/ypsopump/docs/protocol.md:23 |
-| X8 | 136 | Key exchange blocked or busy | Reported | not seen | research: docs/04-key-exchange.md:240 |
-| X9 | 138 `0x8A` | The vendor app names it `APPERR_DECRYPT_ERROR`; the research notes call it a counter mismatch; the SDK an unrecognised format or length | Reported (Q27) | not seen | legacy issue 14 (2026-09-16); research: docs/19-key-lifecycle-pump-rotation.md:117; sdk: YpsoPump_Technical_Documentation_EN:978, 1394 |
-| X10 | 139 `0x8B` | The write counter is below the pump's floor; the write is rejected. The vendor app names it `APPERR_COUNTER_ERROR`. Legacy recovers by raising its counter (legacy: pump/ypsopump/docs/protocol.md:11) | Seen in daily use, V05.00.52 | final write frame | legacy: pump/ypsopump/docs/protocol.md:24; legacy issue 14 (2026-09-16) |
-| X11 | 139 `0x8B` | A setting selector write at counter 4281 returned 139 on its 4th and final frame; the selector stayed at 1 | Seen 2026-09-18, V05.00.52 | final write frame | legacy issue 7 (2026-09-18) |
-| X12 | 139 `0x8B` | An event selector write at counter 36 returned 139; the cursor moved 3 → 4, the auto-advance of a read, not to the requested 17 | Seen 2026-09-16, V05.00.52 | write, frame not recorded | legacy issue 14 (2026-09-16) |
-| X13 | 139 `0x8B` | Whether 139 always means the write had no effect. One bench write with 139 read back as applied; legacy later judged that read-back confounded by auto-advance (E10) and never re-tested it | Unknown (Q8) | not seen | legacy issue 12 (2026-09-14); legacy issue 14 (2026-09-16): "Audit earlier history-selector acceptance claims that followed 139" |
-| X14 | 140 `0x8C` | The key is no longer accepted. Returned as the status of a read callback; seen after prolonged use of one key | Seen, date not recorded, V05.00.52 | read | legacy main: ble/YpsoPumpLink.kt:796-806, 883-884; legacy: pump/ypsopump/docs/protocol.md:25 |
-| X15 | 140 `0x8C` | Whether the pump also returns 140 on the password write. Legacy handles it there, but no source records it on that write | Unknown | not seen | legacy main: ble/YpsoPumpLink.kt:536-540 |
-| X16 | 141 | See F10 | Reported | not seen | research: docs/02-ble-protocol.md:169 |
-| X17 | 176 | Temporary basal command temporarily unavailable | Reported | not seen | research: guides/building-a-driver-app.md:425 |
-| X19 | — | A code on a frame before the last, a missing callback or an unlisted code has no measured meaning and is an unknown outcome | Unknown | not seen | legacy: pump/ypsopump/docs/protocol.md:17 |
+| ID | Code | Fact | Grade | Source |
+|---|---|---|---|---|
+| X1 | 0 | Accepted at the transport. It does not prove the command took effect | Seen 2026-09-14, V05.00.52 | legacy issue 12 (2026-09-14) |
+| X2 | 130 `0x82` | Temporary basal out of range: percent 510, duration 1–14 or 1455 minutes; no effect | Seen 2026-09-23, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:21 |
+| X3 | 130 `0x82` | A standard bolus with its total also written into the combination field; the vendor app names it `APPERR_VALUE_INVALID` | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
+| X4 | 131 `0x83` | Returned as an ATT error on a setting value read; the vendor app names it `APPERR_INVALID_ID` | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
+| X5 | 133 `0x85` | Connection attempts failed with 133 before authentication; Android's generic GATT error | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16); sdk: YpsoPump_Technical_Documentation_EN:1393 |
+| X6 | 134 `0x86` | Temporary basal start while one is running; the new one does not start | Seen 2026-09-23, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:22 |
+| X7 | 135 `0x87` | Temporary basal start while the pump is in Stop; it does not start | Seen 2026-09-23, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:23 |
+| X8 | 136 | Key exchange blocked or busy | Reported | research: docs/04-key-exchange.md:240 |
+| X9 | 138 `0x8A` | The vendor app names it `APPERR_DECRYPT_ERROR`; the research notes call it a counter mismatch; the SDK an unrecognised format or length | Reported (Q27) | legacy issue 14 (2026-09-16); research: docs/19-key-lifecycle-pump-rotation.md:117; sdk: YpsoPump_Technical_Documentation_EN:978, 1394 |
+| X10 | 139 `0x8B` | The write counter is below the pump's floor; the write is rejected. The vendor app names it `APPERR_COUNTER_ERROR`. Legacy recovers by raising its counter (legacy: pump/ypsopump/docs/protocol.md:11) | Seen in daily use, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:24; legacy issue 14 (2026-09-16) |
+| X11 | 139 `0x8B` | A setting selector write at counter 4281 returned 139 on its 4th and final frame; the selector stayed at 1 | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
+| X12 | 139 `0x8B` | An event selector write at counter 36 returned 139; the cursor moved 3 → 4, the auto-advance of a read, not to the requested 17 | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
+| X13 | 139 `0x8B` | Whether 139 always means the write had no effect. One bench write with 139 read back as applied; legacy later judged that read-back confounded by auto-advance (E10) and never re-tested it | Unknown (Q8) | legacy issue 12 (2026-09-14); legacy issue 14 (2026-09-16): "Audit earlier history-selector acceptance claims that followed 139" |
+| X14 | 140 `0x8C` | The key is no longer accepted. Returned as the status of a read callback; seen after prolonged use of one key | Seen, date not recorded, V05.00.52 | legacy main: ble/YpsoPumpLink.kt:796-806, 883-884; legacy: pump/ypsopump/docs/protocol.md:25 |
+| X15 | 140 `0x8C` | Whether the pump also returns 140 on the password write. Legacy handles it there, but no source records it on that write | Unknown | legacy main: ble/YpsoPumpLink.kt:536-540 |
+| X16 | 141 | See F10 | Reported | research: docs/02-ble-protocol.md:169 |
+| X17 | 176 | Temporary basal command temporarily unavailable | Reported | research: guides/building-a-driver-app.md:425 |
+| X19 | — | A code on a frame before the last, a missing callback or an unlisted code has no measured meaning and is an unknown outcome | Unknown | legacy: pump/ypsopump/docs/protocol.md:17 |
 
 ## System status and bolus status
 
