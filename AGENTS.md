@@ -1,9 +1,15 @@
 # AAPS+
 
 AAPS+ is upstream [AndroidAPS](https://github.com/nightscout/AndroidAPS) plus a short stack of commits rebased onto
-each upstream release, so every edit to an upstream file conflicts on every rebase. Issue #2 records the direction and
-the reason for each decision. Read it before working on an addition, editing an upstream file, rebasing, or handling a
-bug in upstream code, and record decisions there.
+each upstream release. It adds a YpsoPump driver and a replacement overview screen.
+
+## Upstream
+
+- Put each addition in its own module. Edit an upstream file only to wire in an addition or to add a seam the
+  addition cannot work without, written so upstream could accept it. Every upstream edit conflicts on every rebase.
+- Keep upstream's `CLAUDE.md` and `.claude/` deleted through each rebase, including files upstream adds later.
+- Bring a bug found in upstream code to the maintainer with its evidence. The maintainer decides whether it is
+  reported upstream.
 
 ## Therapy safety
 
@@ -15,6 +21,7 @@ other goal.
 - Treat delivery as uncertain until the pump confirms it, and make retries unable to duplicate insulin. When inputs or
   delivery state cannot be trusted, use the established safe fallback.
 - Keep upstream's safety constraints and confirmations intact.
+- Keep the UI minimal, with therapy state, dose units and consequential actions unambiguous.
 - Send delivery commands only to simulated pumps or a verified setup connected to no patient, and leave therapy
   settings and records on real devices untouched.
 
