@@ -186,7 +186,6 @@ object BenchSteps {
             observe("switch $active -> $other: ${SessionText.write(written)}")
             val readBack = if (session.linkReady) activeProgram() else null
             observe("setting 1 reads ${readBack ?: "nothing"} after the switch")
-            if (written is MessageWrite.FinalFrameStatus && readBack == active) restore.mustWrite = false
             say("LOOK AT THE PUMP'S SCREEN NOW: which program does it show as active? Note it with the time (setting 1 reads ${readBack ?: "nothing"}; the switch asked for $other).")
             waitKeepingLink(args.number(screenSeconds), "for the operator to read the pump's screen")
             restoreAll()
@@ -415,30 +414,25 @@ object BenchSteps {
 
     private fun units(centiUnits: Long): String = "%d.%02d".format(centiUnits / 100, centiUnits % 100)
 
-    private fun StepRun.settingRestore(id: Int, slot: String, original: Long, unit: String, manual: String) =
-        StepRun.Restore(slot, "$original $unit", manual) { restore ->
-            val now = readSetting(id)
-            now?.let { restore.probable = "$it $unit (read back)" }
-            if (now == original && !restore.mustWrite) return@Restore StepRun.Undo.RESTORED
-            val written = writeSetting(id, original, "restore $slot") ?: return@Restore StepRun.Undo.FAILED
-            observe("restore of $slot to $original $unit: ${SessionText.write(written)}")
-            val after = readSetting(id)
-            after?.let { restore.probable = "$it $unit (read back)" }
-            if (after == original) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
-        }.also { it.mustWrite = false }
-
-    private fun StepRun.programRestore(active: BasalProgram) =
-        StepRun.Restore("the active program (setting 1)", "$active", "Switch the pump back to program $active on its menu.") { restore ->
-            if (!restore.mustWrite) {
-                val now = activeProgram()
-                if (now == active) return@Restore StepRun.Undo.RESTORED
+    private fun settingRestore(id: Int, slot: String, original: Long, unit: String, manual: String) =
+        StepRun.Restore(
+            slot, "$original $unit", manual, writeFirst = false,
+            read = { restore -> readSetting(id)?.also { restore.probable = "$it $unit (read back)" }?.let { it == original } },
+            write = {
+                val written = writeSetting(id, original, "restore $slot") ?: throw ProbeRefusal("the selector did not confirm setting $id")
+                observe("restore of $slot to $original $unit: ${SessionText.write(written)}")
             }
-            val written = writeSetting(YpsoSettings.ACTIVE_PROGRAM, active.wire, "restore program $active") ?: return@Restore StepRun.Undo.FAILED
-            observe("restore of program $active: ${SessionText.write(written)}")
-            val after = activeProgram()
-            after?.let { restore.probable = "$it (setting 1 reads so)" }
-            if (after == active) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
-        }
+        )
+
+    private fun programRestore(active: BasalProgram) =
+        StepRun.Restore(
+            "the active program (setting 1)", "$active", "Switch the pump back to program $active on its menu.", writeFirst = true,
+            read = { restore -> activeProgram()?.also { restore.probable = "$it (setting 1 reads so)" }?.let { it == active } },
+            write = {
+                val written = writeSetting(YpsoSettings.ACTIVE_PROGRAM, active.wire, "restore program $active") ?: throw ProbeRefusal("the selector did not confirm setting 1")
+                observe("restore of program $active: ${SessionText.write(written)}")
+            }
+        )
 
     /**
      * A clock step: reads the pump's clock and its offset from the phone, refuses near midnight on either, makes one
@@ -467,9 +461,14 @@ object BenchSteps {
         if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
         if (pumpTime !in CLOCK_WINDOW) throw ProbeRefusal("the pump's clock reads $pumpTime, within 15 minutes of midnight (fact K2); run this step later")
         if (abs(offset) > CLOCK_DIFFERENCE_SECONDS) say("PUMP CLOCK DIFFERS FROM THE PHONE by $offset s; this step ends by setting the pump to the phone's date and time")
+        say("ORIGINAL OFFSET: before this step the pump clock was ${abs(offset)} s ${if (offset < 0) "behind" else "ahead of"} the phone; setting it to the phone's clock loses that offset")
         val (intended, characteristic, plaintext) = test(now, checksum)
         checklist += "the date and time on the pump's screen match the phone's"
-        val restore = StepRun.Restore("the pump clock", "$pumpClock (phone ${now.truncatedTo(ChronoUnit.SECONDS)})", "Set the pump's date and time to the phone's on its menu.") { restore -> setClockToPhone(checksum, restore) }
+        val restore = StepRun.Restore(
+            "the pump clock", "$pumpClock (phone ${now.truncatedTo(ChronoUnit.SECONDS)})", "Set the pump's date and time to the phone's on its menu.", writeFirst = true,
+            read = { restore -> pumpClockMatchesPhone(restore) },
+            write = { writePhoneClock(checksum) }
+        )
         val written = change(restore, intended) { session.write(characteristic, plaintext, "test $intended") }
         observe("$intended write, checksum ${if (checksum) "appended" else "absent"}: ${SessionText.write(written)}")
         if (!session.linkReady) observe("the link is ${session.pump.link.value} after the test write (fact K7)")
@@ -483,17 +482,20 @@ object BenchSteps {
         if (session.linkReady) newestEvents(NEWEST_ROWS)
     }
 
-    private suspend fun StepRun.setClockToPhone(checksum: Boolean, restore: StepRun.Restore): StepRun.Undo {
-        val phoneNow = phone.now()
-        if (phoneNow.toLocalTime() !in CLOCK_WINDOW) say("the phone's clock is near midnight; the date and time are written anyway")
-        session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(phone.now().toLocalDate(), checksum), "restore date")
-        session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS), checksum), "restore time")
-        val readDate = date("pump date after the restore")
-        val readTime = time("pump time after the restore")
-        if (readDate == null || readTime == null) return StepRun.Undo.FAILED
+    private suspend fun StepRun.writePhoneClock(checksum: Boolean) {
+        if (phone.now().toLocalTime() !in CLOCK_WINDOW) say("the phone's clock is near midnight; the date and time are written anyway")
+        session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(phone.now().toLocalDate(), checksum), "set date to the phone's")
+        session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS), checksum), "set time to the phone's")
+    }
+
+    private suspend fun StepRun.pumpClockMatchesPhone(restore: StepRun.Restore): Boolean? {
+        val readDate = date("pump date") ?: return null
+        val readTime = time("pump time") ?: return null
         val pumpNow = LocalDateTime.of(readDate, readTime)
-        restore.probable = "$pumpNow (read back while the phone read ${phone.now().truncatedTo(ChronoUnit.SECONDS)})"
-        return if (abs(Duration.between(phone.now(), pumpNow).seconds) <= TIME_TOLERANCE_SECONDS) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
+        val phoneNow = phone.now().truncatedTo(ChronoUnit.SECONDS)
+        restore.probable = "$pumpNow (read back while the phone read $phoneNow)"
+        restore.restoredText = "the pump clock was set to the phone's date and time; it reads $pumpNow while the phone reads $phoneNow"
+        return abs(Duration.between(phone.now(), pumpNow).seconds) <= TIME_TOLERANCE_SECONDS
     }
 
     private val CLOCK_WINDOW = LocalTime.of(0, 15)..LocalTime.of(23, 45)

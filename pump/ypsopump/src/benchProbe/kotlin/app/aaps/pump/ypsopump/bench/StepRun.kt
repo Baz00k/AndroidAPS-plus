@@ -42,13 +42,21 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     enum class Undo { RESTORED, FAILED, LINK_LOST }
 
     /**
-     * A change to the pump and how to undo it. [probable] is what the pump most probably holds now; [mustWrite] false
-     * lets [undo] skip the write when it finds the original.
+     * A change to the pump and how to undo it. [read] says whether the pump holds what the restore wants (null when it
+     * did not read); [write] puts it there. The first restore write is unconditional when [writeFirst]; any later one
+     * follows a read that shows it is needed. [probable] is what the pump most probably holds now.
      */
-    class Restore(val subject: String, val held: String, val manual: String, val undo: suspend StepRun.(Restore) -> Undo) {
+    class Restore(
+        val subject: String,
+        val held: String,
+        val manual: String,
+        val writeFirst: Boolean,
+        val read: suspend StepRun.(Restore) -> Boolean?,
+        val write: suspend StepRun.() -> Unit
+    ) {
 
         var probable: String = held
-        var mustWrite = true
+        var restoredText: String = "$subject holds $held"
     }
 
     /**
@@ -60,8 +68,11 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         report.pending("${restore.subject} holds ${restore.held}, about to hold $intended. If no line \"RESTORED: ${restore.subject}\" follows, ${restore.manual.replaceFirstChar { it.lowercase() }}")
         val written = try {
             write()
-        } catch (e: LinkDown) {
+        } catch (e: ProbeRefusal) {
             restore.probable = restore.held
+            throw e
+        } catch (e: Throwable) {
+            restore.probable = "$intended or ${restore.held} (the change write ended with ${e::class.simpleName})"
             throw e
         }
         restore.probable = when (written) {
@@ -73,15 +84,34 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         return written
     }
 
-    /** Undoes every recorded change, reconnecting when the link is down; reports each outcome. Never cancelled. */
+    /**
+     * Undoes every recorded change; never cancelled. A lost link is reconnected and the pump read before anything is
+     * written again. No reconnect starts after [RESTORE_RECONNECT_MILLIS].
+     */
     suspend fun restoreAll() = withContext(NonCancellable) {
         while (restores.isNotEmpty()) {
             val restore = restores.removeAt(0)
+            say("RESTORING ${restore.subject}: this may take up to 5 minutes (no reconnect starts after ${RESTORE_RECONNECT_MILLIS / 60_000}); do not interrupt")
+            val deadline = phone.elapsedMillis() + RESTORE_RECONNECT_MILLIS
+            var wrote = false
             var outcome = Undo.LINK_LOST
             for (attempt in 1..RESTORE_ATTEMPTS) {
-                if (!session.linkReady && !session.reopen()) break
+                if (!session.linkReady) {
+                    say("restore of ${restore.subject}: reconnecting, attempt $attempt, at most ${(deadline - phone.elapsedMillis()).coerceAtLeast(0) / 1000} s left")
+                    if (!session.reopen(deadline)) break
+                }
                 outcome = try {
-                    restore.undo(this@StepRun, restore)
+                    if (!(restore.writeFirst && !wrote) && restore.read(this@StepRun, restore) == true) Undo.RESTORED
+                    else if (!session.linkReady) Undo.LINK_LOST
+                    else {
+                        wrote = true
+                        restore.write(this@StepRun)
+                        when {
+                            restore.read(this@StepRun, restore) == true -> Undo.RESTORED
+                            session.linkReady                           -> Undo.FAILED
+                            else                                        -> Undo.LINK_LOST
+                        }
+                    }
                 } catch (e: LinkDown) {
                     Undo.LINK_LOST
                 } catch (e: ProbeRefusal) {
@@ -89,12 +119,11 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
                     Undo.FAILED
                 } catch (e: Exception) {
                     say("  restore of ${restore.subject} stopped by ${e::class.simpleName}")
-                    Undo.LINK_LOST
+                    if (session.linkReady) Undo.FAILED else Undo.LINK_LOST
                 }
-                if (outcome == Undo.LINK_LOST && session.linkReady) outcome = Undo.FAILED
                 if (outcome != Undo.LINK_LOST) break
             }
-            if (outcome == Undo.RESTORED) report.restored("${restore.subject} holds ${restore.held}")
+            if (outcome == Undo.RESTORED) report.restored(restore.restoredText)
             else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}")
         }
     }
@@ -264,6 +293,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
 
         const val MIN_DISTANCE = 10L
         const val RESTORE_ATTEMPTS = 3
+        const val RESTORE_RECONNECT_MILLIS = 180_000L
         const val KEEPALIVE_MILLIS = 5_000L
 
         fun farTarget(index: Long, count: Long, avoid: Set<Long>): Long? =

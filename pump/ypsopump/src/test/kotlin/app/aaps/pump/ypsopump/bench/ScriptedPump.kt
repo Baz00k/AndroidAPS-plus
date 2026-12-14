@@ -79,6 +79,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     var failFirstChangeFrame = false
     var failRead: (YpsoCharacteristic, Int) -> Int? = { _, _ -> null }
     var onRead: (YpsoCharacteristic) -> Unit = {}
+    var onWrite: (YpsoCharacteristic, Int) -> Unit = { _, _ -> }
     var dropAfter: (Write) -> Boolean = { false }
     var mirror: (String) -> Unit = {}
     private val readCounts = mutableMapOf<YpsoCharacteristic, Int>()
@@ -143,6 +144,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         if (linkState.value !is GattLink.Ready) return GattWrite.NoCallback
         if (characteristic == YpsoCharacteristic.ACCESS_PASSWORD)
             return if (value.contentEquals((YpsoAccessPassword.forAddress(address) as YpsoEncoding.Ok).value)) GattWrite.Success else GattWrite.Status(3)
+        onWrite(characteristic, (value[0].toInt() and 0xF0) shr 4)
         val frames = incoming.getOrPut(characteristic) { mutableListOf() }
         frames += value.copyOf()
         val number = (value[0].toInt() and 0xF0) shr 4

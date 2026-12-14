@@ -43,9 +43,8 @@ class BenchSession(
     var highestWriteCounter: Long? = null
         private set
 
-    /** The write with [highestWriteCounter] had every frame answer 0, or a read-back showed its effect. */
-    var highestAccepted = false
-        private set
+    /** Some write with [highestWriteCounter] had every frame answer 0, or a read-back showed its effect. */
+    val highestAccepted: Boolean get() = highestWriteCounter in acceptedCounters
     var lastCounter: Long? = null
         private set
 
@@ -77,8 +76,9 @@ class BenchSession(
     }
 
     /** Reconnects after a drop, up to [REOPEN_ATTEMPTS] times, and reads status so a write has its reboot counter. */
-    suspend fun reopen(): Boolean {
+    suspend fun reopen(deadline: Long = Long.MAX_VALUE): Boolean {
         repeat(REOPEN_ATTEMPTS) { attempt ->
+            if (phone.elapsedMillis() > deadline) return false
             report.line("reopen attempt ${attempt + 1} of $REOPEN_ATTEMPTS")
             close()
             if (open() && read(YpsoCharacteristic.SYSTEM_STATUS, "system status after reopening") != null) return true
@@ -87,8 +87,11 @@ class BenchSession(
         return false
     }
 
+    private val acceptedCounters = mutableSetOf<Long>()
+
+    /** A read-back showed the effect of the write with [counter]. */
     fun confirm(counter: Long) {
-        if (counter == highestWriteCounter) highestAccepted = true
+        acceptedCounters += counter
     }
 
     fun bondState(): BondState = pump.adapter.bondState(address)
@@ -146,14 +149,13 @@ class BenchSession(
             sealed[tag] = (sealed[tag].toInt() xor 0x01).toByte()
         }
         lastCounter = used
-        val highest = used >= (highestWriteCounter ?: used)
-        if (highest) highestWriteCounter = used
+        if (used >= (highestWriteCounter ?: used)) highestWriteCounter = used
         nextCounter = maxOf(nextCounter ?: 0, used + 1)
         report.line("$label: write $characteristic plaintext ${plaintext.hex()} (${plaintext.size} B), reboot $reboot, write counter $used${if (tamper) ", tag byte 0 flipped" else ""}")
         val started = phone.elapsedMillis()
         val written = pump.writeMessage(characteristic, sealed)
         report.line("  $label: ${describe(written)}, ${phone.elapsedMillis() - started} ms")
-        if (highest) highestAccepted = written == MessageWrite.Accepted
+        if (written == MessageWrite.Accepted) acceptedCounters += used
         return written
     }
 
