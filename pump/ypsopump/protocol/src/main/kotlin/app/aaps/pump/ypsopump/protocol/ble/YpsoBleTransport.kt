@@ -8,8 +8,30 @@ sealed interface GattRead {
 
     class Value(val bytes: ByteArray) : GattRead
 
-    /** The read callback reported a non-zero status (facts X4 and X14). */
-    data class Failed(val status: Int) : GattRead
+    data class Status(val code: Int) : GattRead {
+
+        init {
+            require(code != 0) { "a read status of 0 is a value" }
+        }
+    }
+
+    /** No callback arrived: a timeout or a lost link. */
+    data object NoCallback : GattRead
+}
+
+sealed interface GattWrite {
+
+    data object Success : GattWrite
+
+    data class Status(val code: Int) : GattWrite {
+
+        init {
+            require(code != 0) { "a write status of 0 is a success" }
+        }
+    }
+
+    /** No callback arrived: a timeout or a lost link. Whether the pump received the value is unknown. */
+    data object NoCallback : GattWrite
 }
 
 /**
@@ -20,11 +42,11 @@ interface YpsoBleTransport : BleTransport {
 
     suspend fun read(characteristic: YpsoCharacteristic): GattRead
 
-    /** Returns the status of the write callback; the pump reports a command's result there (fact X1). */
-    suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): Int
+    /** The pump reports a command's result as the status of the final frame's write callback (fact X1). */
+    suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite
 
-    /** Returns the status of the descriptor write that enables notifications (fact G10). */
-    suspend fun enableNotifications(characteristic: YpsoCharacteristic): Int
+    /** Writes the descriptor that enables notifications (fact G10). */
+    suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite
 
     fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray>
 }

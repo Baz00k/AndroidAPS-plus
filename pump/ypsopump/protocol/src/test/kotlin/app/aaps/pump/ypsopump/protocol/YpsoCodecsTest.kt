@@ -67,11 +67,11 @@ class YpsoCodecsTest {
     }
 
     @Test
-    fun `gatt status codes graded seen are named and others are not understood`() {
-        assertThat(YpsoGattStatus.of(139).ok()).isEqualTo(YpsoGattStatus.COUNTER_BELOW_FLOOR)
-        assertThat(YpsoGattStatus.of(140).ok()).isEqualTo(YpsoGattStatus.KEY_NOT_ACCEPTED)
-        assertThat(YpsoGattStatus.of(0).ok()).isEqualTo(YpsoGattStatus.SUCCESS)
-        listOf(8, 133, 136, 138, 141, 176).forEach { assertThat(YpsoGattStatus.of(it)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java) }
+    fun `only statuses graded seen are named`() {
+        assertThat(YpsoWriteStatus.of(139)).isEqualTo(YpsoWriteStatus.COUNTER_BELOW_FLOOR)
+        assertThat(YpsoReadStatus.of(140)).isEqualTo(YpsoReadStatus.KEY_NOT_ACCEPTED)
+        listOf(0, 8, 131, 133, 136, 138, 140, 141, 176, -1).forEach { assertThat(YpsoWriteStatus.of(it)).isNull() }
+        listOf(0, 8, 130, 133, 139, -1).forEach { assertThat(YpsoReadStatus.of(it)).isNull() }
     }
 
     @Test

@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.pump.ble.BleScanner
 import app.aaps.core.interfaces.pump.ble.BleTransportListener
 import app.aaps.core.interfaces.pump.ble.PairingState
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
@@ -17,35 +18,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class YpsoMessagesTest {
 
-    private class ScriptedTransport(
-        private val reads: MutableMap<YpsoCharacteristic, ArrayDeque<GattRead>> = mutableMapOf(),
-        private val writeStatuses: ArrayDeque<Int> = ArrayDeque()
-    ) : YpsoBleTransport {
+    private class ScriptedTransport : YpsoBleTransport {
 
+        private val reads = mutableMapOf<YpsoCharacteristic, ArrayDeque<GattRead>>()
+        private val writes = ArrayDeque<GattWrite>()
         val readLog = mutableListOf<YpsoCharacteristic>()
-        val written = mutableListOf<ByteArray>()
+        val written = mutableListOf<Pair<YpsoCharacteristic, ByteArray>>()
 
         fun reply(characteristic: YpsoCharacteristic, vararg results: GattRead) = apply {
             reads.getOrPut(characteristic) { ArrayDeque() }.addAll(results)
         }
 
-        fun statuses(vararg codes: Int) = apply { writeStatuses.addAll(codes.toList()) }
+        fun answers(vararg results: GattWrite) = apply { writes.addAll(results) }
+
+        fun statuses(vararg codes: Int) = answers(*codes.map { if (it == 0) GattWrite.Success else GattWrite.Status(it) }.toTypedArray())
 
         override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
             readLog += characteristic
             return reads.getValue(characteristic).removeFirst()
         }
 
-        override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): Int {
-            written += value
-            return writeStatuses.removeFirst()
+        override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
+            written += characteristic to value
+            return writes.removeFirst()
         }
 
-        override suspend fun enableNotifications(characteristic: YpsoCharacteristic): Int = 0
+        override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
         override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
         override val adapter: BleAdapter get() = error("unused")
         override val scanner: BleScanner get() = error("unused")
@@ -74,13 +77,17 @@ class YpsoMessagesTest {
     }
 
     @Test
-    fun `a failed read callback ends the read with its status`() = runTest {
+    fun `read statuses graded seen are named and others are unknown`() = runTest {
         val transport = ScriptedTransport()
             .reply(YpsoCharacteristic.SYSTEM_STATUS, frames[0])
-            .reply(YpsoCharacteristic.EXTENDED_READ, frames[1], GattRead.Failed(140))
-        assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(MessageRead.GattFailed(3, 140))
-        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.Failed(131)).readMessage(YpsoCharacteristic.SETTING_VALUE))
-            .isEqualTo(MessageRead.GattFailed(1, 131))
+            .reply(YpsoCharacteristic.EXTENDED_READ, frames[1], GattRead.Status(140))
+        assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(MessageRead.ReadStatus(3, YpsoReadStatus.KEY_NOT_ACCEPTED))
+        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.Status(131)).readMessage(YpsoCharacteristic.SETTING_VALUE))
+            .isEqualTo(MessageRead.ReadStatus(1, YpsoReadStatus.INVALID_ID))
+        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.Status(133)).readMessage(YpsoCharacteristic.SETTING_VALUE))
+            .isEqualTo(MessageRead.UnknownOutcome(1, 133))
+        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.NoCallback).readMessage(YpsoCharacteristic.SETTING_VALUE))
+            .isEqualTo(MessageRead.UnknownOutcome(1, null))
     }
 
     @Test
@@ -95,20 +102,47 @@ class YpsoMessagesTest {
     fun `a write is accepted only when every frame returns 0`() = runTest {
         val transport = ScriptedTransport().statuses(0, 0, 0, 0)
         assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.Accepted)
-        assertThat(transport.written.map { it[0].toInt() }).containsExactly(0x14, 0x24, 0x34, 0x44).inOrder()
+        assertThat(transport.written.map { it.second[0].toInt() }).containsExactly(0x14, 0x24, 0x34, 0x44).inOrder()
     }
 
     @Test
-    fun `a status on the final frame is a refusal and nothing is sent again`() = runTest {
-        val transport = ScriptedTransport().statuses(0, 0, 0, 139)
-        assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.Refused(139))
+    fun `final frame statuses graded seen for a write are named and nothing is sent again`() = runTest {
+        mapOf(130 to YpsoWriteStatus.VALUE_INVALID, 134 to YpsoWriteStatus.TEMP_BASAL_RUNNING, 135 to YpsoWriteStatus.PUMP_STOPPED, 139 to YpsoWriteStatus.COUNTER_BELOW_FLOOR)
+            .forEach { (code, status) ->
+                val transport = ScriptedTransport().statuses(0, 0, 0, code)
+                assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.FinalFrameStatus(status))
+                assertThat(transport.written).hasSize(4)
+            }
+    }
+
+    @Test
+    fun `a final frame whose callback was lost is not a refusal`() = runTest {
+        val transport = ScriptedTransport().answers(GattWrite.Success, GattWrite.Success, GattWrite.Success, GattWrite.NoCallback)
+        assertThat(transport.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(4, null))
         assertThat(transport.written).hasSize(4)
     }
 
     @Test
-    fun `a status before the final frame stops the write there`() = runTest {
-        val transport = ScriptedTransport().statuses(0, 133)
-        assertThat(transport.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.FailedBeforeFinal(2, 133))
-        assertThat(transport.written).hasSize(2)
+    fun `a final frame status not graded seen for a write is not a refusal`() = runTest {
+        listOf(133, 140, 141, -1).forEach {
+            val transport = ScriptedTransport().statuses(0, 0, 0, it)
+            assertThat(transport.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(4, it))
+        }
+    }
+
+    @Test
+    fun `any status or lost callback before the final frame is an unknown outcome and stops the write`() = runTest {
+        val status = ScriptedTransport().statuses(0, 139)
+        assertThat(status.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(2, 139))
+        assertThat(status.written).hasSize(2)
+        val lost = ScriptedTransport().answers(GattWrite.NoCallback)
+        assertThat(lost.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(1, null))
+        assertThat(lost.written).hasSize(1)
+    }
+
+    @Test
+    fun `a status of 0 cannot be expressed as a failure`() {
+        assertThrows(IllegalArgumentException::class.java) { GattWrite.Status(0) }
+        assertThrows(IllegalArgumentException::class.java) { GattRead.Status(0) }
     }
 }

@@ -4,24 +4,35 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoFraming
+import app.aaps.pump.ypsopump.protocol.YpsoReadStatus
+import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 
 sealed interface MessageRead {
 
     class Received(val message: ByteArray) : MessageRead
-    data class GattFailed(val frameNumber: Int, val status: Int) : MessageRead
+
+    /** A read callback carried a status the facts grade Seen for reads. */
+    data class ReadStatus(val frameNumber: Int, val status: YpsoReadStatus) : MessageRead
+
+    /** [status] is the raw callback status, or null when no callback arrived. */
+    data class UnknownOutcome(val frameNumber: Int, val status: Int?) : MessageRead
+
     data class BadFrames(val failure: YpsoDecoding.Failure) : MessageRead
 }
 
 sealed interface MessageWrite {
 
-    /** Every frame returned 0. It does not prove the command took effect (fact X1). */
+    /** Every frame's callback returned 0. It does not prove the command took effect (fact X1). */
     data object Accepted : MessageWrite
 
-    /** The final frame returned [status]; in every observed case the pump changed nothing. */
-    data class Refused(val status: Int) : MessageWrite
+    /** The final frame's callback carried a status the facts grade Seen for a write. */
+    data class FinalFrameStatus(val status: YpsoWriteStatus) : MessageWrite
 
-    /** A frame before the last returned [status]; never seen on a pump (fact X19). */
-    data class FailedBeforeFinal(val frameNumber: Int, val status: Int) : MessageWrite
+    /**
+     * The pump may or may not have acted: no callback on some frame, a status before the final frame (fact X19),
+     * or a final-frame status not graded Seen for a write. [status] is the raw status, or null when no callback arrived.
+     */
+    data class UnknownOutcome(val frameNumber: Int, val status: Int?) : MessageWrite
 
     data class Unsendable(val reason: String) : MessageWrite
 }
@@ -36,8 +47,11 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
     var number = 1
     while (number <= total) {
         when (val read = read(YpsoFraming.readSource(characteristic, number))) {
-            is GattRead.Failed -> return MessageRead.GattFailed(number, read.status)
-            is GattRead.Value  -> frames += read.bytes
+            is GattRead.Value      -> frames += read.bytes
+            is GattRead.Status     -> return YpsoReadStatus.of(read.code)?.let { MessageRead.ReadStatus(number, it) }
+                ?: MessageRead.UnknownOutcome(number, read.code)
+
+            GattRead.NoCallback    -> return MessageRead.UnknownOutcome(number, null)
         }
         if (number == 1) total = when (val declared = YpsoFraming.totalFrames(frames.first())) {
             is YpsoDecoding.Ok      -> declared.value
@@ -51,15 +65,22 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
     }
 }
 
-/** Writes frame by frame (fact F6) and stops at the first non-zero status. It never sends a frame twice. */
+/** Writes frame by frame (fact F6) and stops at the first frame without a success. It never sends a frame twice. */
 suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, message: ByteArray): MessageWrite {
     val frames = when (val split = YpsoFraming.split(message)) {
         is YpsoEncoding.Ok      -> split.value
         is YpsoEncoding.Refused -> return MessageWrite.Unsendable(split.reason)
     }
     frames.forEachIndexed { index, frame ->
-        val status = write(characteristic, frame)
-        if (status != 0) return if (index == frames.lastIndex) MessageWrite.Refused(status) else MessageWrite.FailedBeforeFinal(index + 1, status)
+        val number = index + 1
+        when (val written = write(characteristic, frame)) {
+            GattWrite.Success    -> Unit
+            GattWrite.NoCallback -> return MessageWrite.UnknownOutcome(number, null)
+            is GattWrite.Status  -> {
+                val seen = YpsoWriteStatus.of(written.code).takeIf { number == frames.size }
+                return seen?.let { MessageWrite.FinalFrameStatus(it) } ?: MessageWrite.UnknownOutcome(number, written.code)
+            }
+        }
     }
     return MessageWrite.Accepted
 }
