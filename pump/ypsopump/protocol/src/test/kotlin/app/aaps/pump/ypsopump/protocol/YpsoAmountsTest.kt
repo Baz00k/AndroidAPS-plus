@@ -35,4 +35,26 @@ class YpsoAmountsTest {
             assertThat(YpsoAmounts.bolusCentiUnits(it)).isInstanceOf(YpsoEncoding.Refused::class.java)
         }
     }
+
+    @Test
+    fun `amounts past a half step round to the nearer step`() {
+        listOf(0.1549, 0.1501, 0.151, 0.154, 0.1549999).forEach { assertThat(YpsoAmounts.bolusCentiUnits(it).ok()).isEqualTo(20) }
+        listOf(0.1449, 0.1499, 0.11).forEach { assertThat(YpsoAmounts.bolusCentiUnits(it).ok()).isEqualTo(10) }
+    }
+
+    @Test
+    fun `an exact tie goes down, also a float error away from it`() {
+        assertThat(YpsoAmounts.bolusCentiUnits(0.15).ok()).isEqualTo(10)
+        assertThat(YpsoAmounts.bolusCentiUnits(1.25).ok()).isEqualTo(120)
+        assertThat(YpsoAmounts.bolusCentiUnits(1.25 + 1e-12).ok()).isEqualTo(120)
+        assertThat(YpsoAmounts.bolusCentiUnits(1.25 - 1e-12).ok()).isEqualTo(120)
+    }
+
+    @Test
+    fun `amounts whose step does not fit the wire are refused`() {
+        assertThat(YpsoAmounts.bolusCentiUnits(21474836.47)).isInstanceOf(YpsoEncoding.Refused::class.java)
+        assertThat(YpsoAmounts.bolusCentiUnits(21474836.5)).isInstanceOf(YpsoEncoding.Refused::class.java)
+        assertThat(YpsoAmounts.bolusCentiUnits(Double.MAX_VALUE)).isInstanceOf(YpsoEncoding.Refused::class.java)
+        assertThat(YpsoAmounts.bolusCentiUnits(21474836.4).ok()).isEqualTo(2147483640)
+    }
 }

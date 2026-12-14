@@ -1,20 +1,20 @@
 package app.aaps.pump.ypsopump.protocol
 
-import kotlin.math.roundToLong
+import kotlin.math.ceil
 
 object YpsoAmounts {
 
+    private const val TIE_TOLERANCE_STEPS = 1e-9
+
     /**
-     * Rounds to the nearest 0.01 U first, so a value a float error away from a step lands on it, then to
-     * the nearest bolus step. A value exactly between two steps goes to the lower one.
+     * Rounds once to the nearest bolus step. A float error away from a step lands on that step; a value within
+     * [TIE_TOLERANCE_STEPS] of a step from an exact tie counts as the tie, and a tie goes to the lower step.
      */
     fun bolusCentiUnits(units: Double): YpsoEncoding<Int> {
         if (!units.isFinite() || units < 0.0) return YpsoEncoding.Refused("$units U is not a deliverable amount")
-        if (units > Int.MAX_VALUE / 100.0) return YpsoEncoding.Refused("$units U is out of range")
-        val centi = (units * 100.0).roundToLong()
-        val steps = centi / YpsoLimits.BOLUS_STEP_CENTI_UNITS
-        val remainder = centi % YpsoLimits.BOLUS_STEP_CENTI_UNITS
-        val rounded = if (remainder * 2 > YpsoLimits.BOLUS_STEP_CENTI_UNITS) steps + 1 else steps
-        return YpsoEncoding.Ok((rounded * YpsoLimits.BOLUS_STEP_CENTI_UNITS).toInt())
+        val steps = ceil(units * 100.0 / YpsoLimits.BOLUS_STEP_CENTI_UNITS - 0.5 - TIE_TOLERANCE_STEPS)
+        val centiUnits = steps * YpsoLimits.BOLUS_STEP_CENTI_UNITS
+        if (centiUnits > Int.MAX_VALUE) return YpsoEncoding.Refused("$units U does not fit the wire")
+        return YpsoEncoding.Ok(centiUnits.toInt())
     }
 }
