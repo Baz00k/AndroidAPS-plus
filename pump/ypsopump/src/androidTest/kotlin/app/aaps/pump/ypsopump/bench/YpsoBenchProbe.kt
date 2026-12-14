@@ -21,8 +21,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The bench probe's entry point on a phone, run with `am instrument` against a bench pump connected to no one.
- * It passes the probe only the arguments the probe knows and writes the report to logcat, to the instrumentation
- * output and, line by line as the run goes, to a file in this test package's external files directory.
+ * It passes the probe only the arguments the probe knows and writes the report to logcat, live to the instrumentation
+ * output (frame lines omitted) and, line by line as the run goes, to a file in this test package's external files directory.
  */
 @RunWith(AndroidJUnit4::class)
 class YpsoBenchProbe {
@@ -41,10 +41,14 @@ class YpsoBenchProbe {
         val file = File(context.getExternalFilesDir(null), "ypso-bench-$step-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt")
         val onDisk = ReportFile(file)
         Log.i(TAG, "report file: ${file.absolutePath}")
-        val probe = BenchProbe(transport, AndroidPhone(context), { Log.i(TAG, it); onDisk.line(it) }, onDisk::sync)
+        val live: (String) -> Unit = { line ->
+            if (!line.startsWith("    ")) instrumentation.sendStatus(LIVE, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "$line\n") })
+        }
+        val probe = BenchProbe(transport, AndroidPhone(context), { Log.i(TAG, it); onDisk.line(it); live(it) }, onDisk::sync)
         val report = runBlocking { probe.run(arguments) }.render()
-        onDisk.finish(report)
-        instrumentation.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$report\nreport file: ${file.absolutePath}\n") })
+        val final = onDisk.finish(report)
+        val alerts = report.lines().takeWhile { !it.startsWith(BenchProbe.HEADER) }.joinToString("") { "$it\n" }
+        instrumentation.sendStatus(LIVE, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n${alerts}report as it happened: ${file.absolutePath}\nreport with failures first: ${final.absolutePath}\n") })
     }
 
     private class AndroidPhone(private val context: Context) : BenchPhone {
@@ -87,5 +91,8 @@ class YpsoBenchProbe {
     private companion object {
 
         const val TAG = "YpsoBench"
+
+        /** Any code the test runner does not use for its own results; each line reaches `am instrument -w` as it happens. */
+        const val LIVE = 2
     }
 }

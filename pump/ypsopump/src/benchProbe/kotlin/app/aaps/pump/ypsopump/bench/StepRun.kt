@@ -13,6 +13,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import app.aaps.pump.ypsopump.protocol.YpsoSafeVariable
 import app.aaps.pump.ypsopump.protocol.YpsoSettings
 import app.aaps.pump.ypsopump.protocol.YpsoStatus
+import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -76,7 +77,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
             throw e
         }
         restore.probable = when (written) {
-            is MessageWrite.FinalFrameStatus -> "${restore.held} (the change write was refused with status ${written.status.code})"
+            is MessageWrite.FinalFrameStatus ->
+                if (written.status == YpsoWriteStatus.COUNTER_BELOW_FLOOR) "${restore.held} or $intended (the change write answered 139, which once came with an applied write: fact X13)"
+                else "${restore.held} (the change write was refused with status ${written.status.code})"
             is MessageWrite.Unsendable       -> restore.held
             MessageWrite.Accepted            -> "$intended (the change write was accepted at the transport)"
             is MessageWrite.UnknownOutcome   -> "$intended or ${restore.held} (the change write's outcome is unknown)"

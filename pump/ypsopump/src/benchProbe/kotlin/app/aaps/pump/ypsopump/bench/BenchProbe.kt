@@ -19,7 +19,7 @@ class BenchProbe(
     suspend fun run(raw: Map<String, String>): BenchReport {
         val report = BenchReport(sink, sync)
         val args = BenchArguments(raw)
-        report.line("YpsoPump bench probe; phone Android ${phone.androidVersion}; phone clock ${phone.now()}")
+        report.line("$HEADER; phone Android ${phone.androidVersion}; phone clock ${phone.now()}")
         val step = BenchSteps.all.firstOrNull { it.name == args.step }
         if (step == null) {
             args.step?.let { report.line("no step is called \"$it\"") }
@@ -103,5 +103,10 @@ class BenchProbe(
         }
         report.line("every step needs -e ${BenchArgumentNames.KEY} <64 hex> -e ${BenchArgumentNames.ADDRESS} <AA:BB:CC:DD:EE:FF>")
         BenchSteps.notCovered.forEach { report.line("not covered: $it") }
+    }
+
+    companion object {
+
+        const val HEADER = "YpsoPump bench probe"
     }
 }

@@ -979,6 +979,16 @@ class BenchProbeTest {
         assertThat(afterChange.takeWhile { it != "close" }.filter { it.startsWith("R ") }).isEmpty()
     }
 
+
+    @Test
+    fun `r1 - a switch answered 139 may have taken effect, so a failed restore names both programs`() = runTest {
+        val run = probe(switchRun, onLog = { if (it.startsWith("OBSERVATION: switch")) drop(8) }) {
+            reject = { if (it.characteristic == SETTING_VALUE && it.plaintext.contentEquals(glb(10))) 139 else null }
+            noReconnect()
+        }
+        assertThat(run.text.lines().first()).startsWith("RESTORE FAILED: the active program (setting 1) most probably holds A or program B")
+    }
+
     // Item 10: what eight mutations left untested
 
     @Test
