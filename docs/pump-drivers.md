@@ -13,6 +13,12 @@
   `adb -s <serial> shell am instrument -w -r -e class app.aaps.e2e.<Pump>ScenarioTest info.nightscout.androidaps.test/app.aaps.runners.AapsTestRunner`.
     - Add `-e emulatorSpeed real` to look for timing faults; the default shortens the pump's actions.
     - `appKilledDuringABolus` is skipped unless it is run twice, with `-e killRestart 1` and then `-e killRestart 2`.
+- **CI:** upstream's CircleCI runner is not available to the fork, so `.github/workflows/aaps-plus-pump-scenarios.yml`
+  runs scenarios on one API 31 emulator with upstream's CI screen (320 x 640 at 160 dpi) on a GitHub-hosted runner.
+  It takes the chosen classes from `.circleci/scenario-worker.sh`'s work list, so each class runs in its parts and
+  then its restart pair on the same emulator, and then runs the chosen `AbstractPumpUiTest` classes. A manual run
+  takes the classes as inputs. A failed run keeps an artifact with the logcat of each failed test, every `RetryRule:`
+  line and the whole logcat.
 - **A scenario whose fault never fired passes and proves nothing.** Confirm in the log that the fault fired.
 - **When a scenario fails,** decide first whether the emulator guesses or the driver is wrong, and settle it on the
   real pump.
