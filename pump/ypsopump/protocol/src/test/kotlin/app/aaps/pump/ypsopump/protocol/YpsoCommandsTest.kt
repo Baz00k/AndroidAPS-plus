@@ -11,11 +11,12 @@ class YpsoCommandsTest {
         assertThat(YpsoCommands.standardBolus(100).ok().toHex()).isEqualTo("64000000000000000000000001b7e6")
         assertThat(YpsoCommands.standardBolus(10).ok().toHex()).isEqualTo("0a000000000000000000000001ef6e")
         assertThat(YpsoCommands.standardBolus(1000).ok().toHex()).isEqualTo("e8030000000000000000000001af42")
+        assertThat(YpsoCommands.standardBolus(3000).ok().toHex()).isEqualTo("b80b000000000000000000000195f5")
     }
 
     @Test
     fun `standard bolus refuses amounts never delivered or off the step`() {
-        listOf(0, 5, 1010, 3000, -10, 105, 11).forEach {
+        listOf(0, 5, 3010, 3001, -10, 105, 11).forEach {
             assertThat(YpsoCommands.standardBolus(it)).isInstanceOf(YpsoEncoding.Refused::class.java)
         }
     }
@@ -24,11 +25,12 @@ class YpsoCommandsTest {
     fun `extended bolus encodes total, duration, zero combination, type 2 and checksum`() {
         assertThat(YpsoCommands.extendedBolus(50, 15).ok().toHex()).isEqualTo("320000000f00000000000000022b9a")
         assertThat(YpsoCommands.extendedBolus(300, 720).ok().toHex()).isEqualTo("2c010000d00200000000000002bc23")
+        assertThat(YpsoCommands.extendedBolus(3000, 720).ok().toHex()).isEqualTo("b80b0000d002000000000000027424")
     }
 
     @Test
     fun `extended bolus refuses amounts and durations outside what the pump took`() {
-        listOf(50 to 0, 50 to 14, 50 to 20, 50 to 735, 0 to 15, 55 to 15, 1010 to 15).forEach { (amount, minutes) ->
+        listOf(50 to 0, 50 to 14, 50 to 20, 50 to 735, 0 to 15, 55 to 15, 3010 to 15).forEach { (amount, minutes) ->
             assertThat(YpsoCommands.extendedBolus(amount, minutes)).isInstanceOf(YpsoEncoding.Refused::class.java)
         }
     }

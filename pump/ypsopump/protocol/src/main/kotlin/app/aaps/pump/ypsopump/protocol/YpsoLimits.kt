@@ -7,11 +7,13 @@ object YpsoLimits {
     /** Fact B5: boluses are given in 0.1 U steps. */
     const val BOLUS_STEP_CENTI_UNITS = 10
 
-    // Chosen limit pending the maintainer and bench question 24: 6.0 U is the largest standard bolus delivered (B1); 10.0 U was accepted and cancelled after 0.91 U (B3).
-    const val STANDARD_BOLUS_MAX_CENTI_UNITS = 1000
+    // Chosen limit (B9): the vendor app's input limit, which legacy adopted; not tested on the pump, bench question 24 open.
+    // Largest delivered 6.0 U (B1); a 10.0 U bolus was accepted and cancelled after 0.91 U (B3).
+    const val STANDARD_BOLUS_MAX_CENTI_UNITS = 3000
 
-    // Chosen limit pending the maintainer and bench question 24: the facts record an extended bolus of 0.5 U only (B1).
-    const val EXTENDED_BOLUS_MAX_CENTI_UNITS = 1000
+    // Chosen limit (B9): the vendor app's input limit, which legacy adopted; not tested on the pump, bench question 24 open.
+    // The facts record an extended bolus of 0.5 U only (B1).
+    const val EXTENDED_BOLUS_MAX_CENTI_UNITS = 3000
 
     /** Fact B7: 15 minutes to 12 hours in 15-minute steps. */
     const val EXTENDED_BOLUS_MIN_MINUTES = 15
