@@ -22,7 +22,7 @@ import java.time.format.DateTimeFormatter
 /**
  * The bench probe's entry point on a phone, run with `am instrument` against a bench pump connected to no one.
  * It passes the probe only the arguments the probe knows and writes the report to logcat, to the instrumentation
- * output and to a file in this test package's external files directory.
+ * output and, line by line as the run goes, to a file in this test package's external files directory.
  */
 @RunWith(AndroidJUnit4::class)
 class YpsoBenchProbe {
@@ -35,13 +35,15 @@ class YpsoBenchProbe {
         val names = setOf(BenchArgumentNames.STEP, BenchArgumentNames.KEY, BenchArgumentNames.ADDRESS, BenchArgumentNames.BENCH, BenchArgumentNames.START_COUNTER) +
             BenchSteps.all.flatMap { step -> step.arguments.map { it.name } }
         val arguments = names.mapNotNull { name -> given.getString(name)?.let { name to it } }.toMap()
-        val secrets = listOfNotNull(arguments[BenchArgumentNames.KEY], arguments[BenchArgumentNames.ADDRESS])
-        val transport = YpsoBleTransportImpl(context, TransportLog(secrets))
-        val report = runBlocking { BenchProbe(transport, AndroidPhone(context)) { Log.i(TAG, it) }.run(arguments) }.render()
-        val step = arguments[BenchArgumentNames.STEP] ?: "list"
+        val redaction = Redaction(listOfNotNull(arguments[BenchArgumentNames.KEY], arguments[BenchArgumentNames.ADDRESS]))
+        val transport = YpsoBleTransportImpl(context, TransportLog(redaction))
+        val step = BenchSteps.all.firstOrNull { it.name == arguments[BenchArgumentNames.STEP] }?.name ?: "list"
         val file = File(context.getExternalFilesDir(null), "ypso-bench-$step-${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt")
-        file.writeText(report + "\n")
-        Log.i(TAG, "report written to ${file.absolutePath}")
+        val onDisk = ReportFile(file)
+        Log.i(TAG, "report file: ${file.absolutePath}")
+        val probe = BenchProbe(transport, AndroidPhone(context), { Log.i(TAG, it); onDisk.line(it) }, onDisk::sync)
+        val report = runBlocking { probe.run(arguments) }.render()
+        onDisk.finish(report)
         instrumentation.sendStatus(0, Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n$report\nreport file: ${file.absolutePath}\n") })
     }
 
@@ -54,11 +56,10 @@ class YpsoBenchProbe {
     }
 
     /** The transport never logs the key or the address; this removes them anyway, should an Android message carry one. */
-    private class TransportLog(private val secrets: List<String>) : AAPSLogger {
+    private class TransportLog(private val redaction: Redaction) : AAPSLogger {
 
-        private fun clean(text: String): String = secrets.fold(text) { acc, secret -> acc.replace(secret, "<redacted>", ignoreCase = true) }
         private fun log(priority: Int, tag: LTag?, message: String, throwable: Throwable? = null) {
-            val line = clean("${tag?.name ?: ""} $message${throwable?.let { " ${it::class.java.simpleName}: ${it.message}" } ?: ""}")
+            val line = redaction.clean("${tag?.name ?: ""} $message${throwable?.let { " ${it::class.java.simpleName}: ${it.message}" } ?: ""}")
             Log.println(priority, TAG, line)
         }
 

@@ -18,6 +18,7 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.protocol.ble.readMessage
 import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
+import kotlinx.coroutines.delay
 
 /** One link to the pump with the key, the counters and the report. Nothing here retries a write. */
 class BenchSession(
@@ -26,11 +27,11 @@ class BenchSession(
     private val address: String,
     val report: BenchReport,
     val phone: BenchPhone,
-    writesAllowed: Boolean,
+    writable: Set<YpsoCharacteristic>,
     startCounter: Long?
 ) {
 
-    val pump = GuardedTransport(transport, report, phone, writesAllowed)
+    val pump = GuardedTransport(transport, report, phone, writable)
     var firmware: String? = null
         private set
     var reboot: Long? = null
@@ -41,6 +42,15 @@ class BenchSession(
         private set
     var highestWriteCounter: Long? = null
         private set
+
+    /** The write with [highestWriteCounter] had every frame answer 0, or a read-back showed its effect. */
+    var highestAccepted = false
+        private set
+    var lastCounter: Long? = null
+        private set
+
+    /** Replaces the footer's next-run advice when a step knows better, as counter-floor does. */
+    var nextRunAdvice: String? = null
     private var nextCounter: Long? = startCounter
 
     val linkReady: Boolean get() = pump.link.value is GattLink.Ready
@@ -64,6 +74,21 @@ class BenchSession(
             report.line("  firmware (master): $firmware")
         }
         return true
+    }
+
+    /** Reconnects after a drop, up to [REOPEN_ATTEMPTS] times, and reads status so a write has its reboot counter. */
+    suspend fun reopen(): Boolean {
+        repeat(REOPEN_ATTEMPTS) { attempt ->
+            report.line("reopen attempt ${attempt + 1} of $REOPEN_ATTEMPTS")
+            close()
+            if (open() && read(YpsoCharacteristic.SYSTEM_STATUS, "system status after reopening") != null) return true
+            delay(REOPEN_PAUSE_MILLIS)
+        }
+        return false
+    }
+
+    fun confirm(counter: Long) {
+        if (counter == highestWriteCounter) highestAccepted = true
     }
 
     fun bondState(): BondState = pump.adapter.bondState(address)
@@ -111,6 +136,7 @@ class BenchSession(
     suspend fun write(characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false): MessageWrite {
         val reboot = reboot ?: throw ProbeRefusal("$label: no response has been decrypted, so the reboot counter is unknown (fact E12)")
         val used = counter ?: nextCounter ?: throw ProbeRefusal("$label: no write counter: pass -e ${BenchArgumentNames.START_COUNTER}, or run counter-floor first")
+        pump.link.value.let { if (it !is GattLink.Ready) throw LinkDown(label, it).also { e -> report.line("  ${e.message}") } }
         val sealed = when (val envelope = YpsoEnvelope.seal(key, plaintext, CounterTail(reboot, used))) {
             is YpsoEncoding.Ok      -> envelope.value
             is YpsoEncoding.Refused -> throw ProbeRefusal("$label: ${envelope.reason}")
@@ -119,12 +145,15 @@ class BenchSession(
             val tag = sealed.size - YpsoEnvelope.NONCE_SIZE - YpsoEnvelope.TAG_SIZE
             sealed[tag] = (sealed[tag].toInt() xor 0x01).toByte()
         }
-        highestWriteCounter = maxOf(highestWriteCounter ?: used, used)
+        lastCounter = used
+        val highest = used >= (highestWriteCounter ?: used)
+        if (highest) highestWriteCounter = used
         nextCounter = maxOf(nextCounter ?: 0, used + 1)
         report.line("$label: write $characteristic plaintext ${plaintext.hex()} (${plaintext.size} B), reboot $reboot, write counter $used${if (tamper) ", tag byte 0 flipped" else ""}")
         val started = phone.elapsedMillis()
         val written = pump.writeMessage(characteristic, sealed)
         report.line("  $label: ${describe(written)}, ${phone.elapsedMillis() - started} ms")
+        if (highest) highestAccepted = written == MessageWrite.Accepted
         return written
     }
 
@@ -137,6 +166,9 @@ class BenchSession(
     }
 
     companion object {
+
+        const val REOPEN_ATTEMPTS = 6
+        const val REOPEN_PAUSE_MILLIS = 10_000L
 
         fun describe(connect: GattConnect): String = when (connect) {
             is GattConnect.Ready      -> "ready"

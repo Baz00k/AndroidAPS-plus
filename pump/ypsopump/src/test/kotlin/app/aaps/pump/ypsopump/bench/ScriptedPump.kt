@@ -31,13 +31,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 /**
  * A pump written for these tests: real framing and encryption, counters, settings, the event selector and the clock.
  * Its rules are the facts' Seen behaviour where they exist; the rest are choices of the test that sets them.
  */
-class ScriptedPump(private val key: ByteArray, private val address: String, private val scope: CoroutineScope) : YpsoBleTransport {
+class ScriptedPump(private val key: ByteArray, private val address: String, private val scope: CoroutineScope, private val now: () -> Long = { 0L }) : YpsoBleTransport {
 
     class Write(val characteristic: YpsoCharacteristic, val plaintext: ByteArray, val counter: Long, val status: Int, val applied: Boolean)
 
@@ -55,8 +56,33 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     var settingAdvancesOnValueRead = false
     var eventCount = 3000L
     var eventIndex = 5L
-    var date: LocalDate = LocalDate.of(2026, 12, 14)
-    var time: LocalTime = LocalTime.of(12, 0, 0)
+    private var clockBase: LocalDateTime = LocalDateTime.of(2026, 12, 14, 12, 0, 0)
+    private var clockSetAt = 0L
+    var clockTicks = false
+    val clock: LocalDateTime get() = if (clockTicks) clockBase.plusNanos((now() - clockSetAt) * 1_000_000) else clockBase
+    var date: LocalDate
+        get() = clock.toLocalDate()
+        set(value) = setClock(LocalDateTime.of(value, clock.toLocalTime()))
+    var time: LocalTime
+        get() = clock.toLocalTime()
+        set(value) = setClock(LocalDateTime.of(clock.toLocalDate(), value))
+
+    fun setClock(value: LocalDateTime) {
+        clockBase = value
+        clockSetAt = now()
+    }
+
+    /** Setting 1 reports the running program; with this set, a write to it is accepted and changes nothing. */
+    var programWritesIgnored = false
+    var idleDropMillis: Long? = null
+    var failFrame: Triple<YpsoCharacteristic, Int, Int>? = null
+    var failFirstChangeFrame = false
+    var failRead: (YpsoCharacteristic, Int) -> Int? = { _, _ -> null }
+    var onRead: (YpsoCharacteristic) -> Unit = {}
+    var dropAfter: (Write) -> Boolean = { false }
+    var mirror: (String) -> Unit = {}
+    private val readCounts = mutableMapOf<YpsoCharacteristic, Int>()
+    private var lastOp = 0L
     var clockWriteNeedsChecksum = true
     var connectResult: GattConnect = GattConnect.Ready(1)
     var advertiseAfterMillis: Long? = 2_000
@@ -75,23 +101,35 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     private val incoming = mutableMapOf<YpsoCharacteristic, MutableList<ByteArray>>()
     private val extended = ArrayDeque<ByteArray>()
 
+    private fun op(text: String) {
+        val idle = idleDropMillis
+        if (idle != null && linkState.value is GattLink.Ready && now() - lastOp > idle) drop(8)
+        lastOp = now()
+        ops += text
+        mirror(text)
+    }
+
     fun drop(status: Int) {
         linkState.value = GattLink.Dropped(status)
     }
 
     override suspend fun connect(address: String): GattConnect {
-        ops += "connect"
+        op("connect")
         val result = onConnect(++connects) ?: connectResult
         if (result is GattConnect.Ready) linkState.value = GattLink.Ready(connects)
         return result
     }
 
     override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
-        ops += "R $characteristic"
+        op("R $characteristic")
         if (linkState.value !is GattLink.Ready) return GattRead.NoCallback
         if (characteristic == YpsoCharacteristic.EXTENDED_READ) return extended.removeFirstOrNull()?.let { GattRead.Value(it) } ?: GattRead.Status(1)
         if (characteristic in unreadable) return GattRead.Status(131)
         if (!characteristic.framed) return GattRead.Value(unframed(characteristic))
+        val count = (readCounts[characteristic] ?: 0) + 1
+        readCounts[characteristic] = count
+        failRead(characteristic, count)?.let { return GattRead.Status(it) }
+        onRead(characteristic)
         val body = respond(characteristic) ?: return GattRead.Status(131)
         val sealed = (YpsoEnvelope.seal(key, body, CounterTail(reboot, ++readCounter)) as YpsoEncoding.Ok).value
         val frames = (YpsoFraming.split(sealed) as YpsoEncoding.Ok).value
@@ -101,7 +139,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     }
 
     override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
-        ops += "W $characteristic"
+        op("W $characteristic")
         if (linkState.value !is GattLink.Ready) return GattWrite.NoCallback
         if (characteristic == YpsoCharacteristic.ACCESS_PASSWORD)
             return if (value.contentEquals((YpsoAccessPassword.forAddress(address) as YpsoEncoding.Ok).value)) GattWrite.Success else GattWrite.Status(3)
@@ -109,9 +147,20 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         frames += value.copyOf()
         val number = (value[0].toInt() and 0xF0) shr 4
         val total = value[0].toInt() and 0x0F
+        if (failFirstChangeFrame && number == 2 && characteristic in CHANGES) {
+            failFirstChangeFrame = false
+            incoming.remove(characteristic)
+            return GattWrite.Status(133)
+        }
+        failFrame?.takeIf { it.first == characteristic && it.second == number }?.let {
+            failFrame = null
+            incoming.remove(characteristic)
+            return GattWrite.Status(it.third)
+        }
         if (number < total) return GattWrite.Success
         incoming.remove(characteristic)
         val status = receive(characteristic, (YpsoFraming.reassemble(frames) as YpsoDecoding.Ok).value)
+        if (dropAfter(writes.last())) drop(19)
         if (dropAfterWriteTo == characteristic) {
             dropAfterWriteTo = null
             drop(19)
@@ -120,7 +169,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     }
 
     override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite {
-        ops += "N $characteristic"
+        op("N $characteristic")
         return if (linkState.value is GattLink.Ready) GattWrite.Success else GattWrite.NoCallback
     }
 
@@ -152,7 +201,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     private fun apply(characteristic: YpsoCharacteristic, body: ByteArray) {
         when (characteristic) {
             YpsoCharacteristic.SETTING_ID    -> settingSelector = glbOf(body)
-            YpsoCharacteristic.SETTING_VALUE -> settings[settingSelector.toInt()] = glbOf(body)
+            YpsoCharacteristic.SETTING_VALUE -> if (!(programWritesIgnored && settingSelector == 1L)) settings[settingSelector.toInt()] = glbOf(body)
             YpsoCharacteristic.EVENT_INDEX   -> eventIndex = glbOf(body)
             YpsoCharacteristic.SYSTEM_DATE   -> clockBytes(body, 4)?.let { date = LocalDate.of((it[0].toInt() and 0xFF) or ((it[1].toInt() and 0xFF) shl 8), it[2].toInt(), it[3].toInt()) }
             YpsoCharacteristic.SYSTEM_TIME   -> clockBytes(body, 3)?.let { time = LocalTime.of(it[0].toInt(), it[1].toInt(), it[2].toInt()) }
@@ -200,7 +249,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         override fun createBond(address: String): Boolean = false
         override fun removeBond(address: String) = Unit
         override fun bondState(address: String): BondState {
-            ops += "bond state"
+            op("bond state")
             return if (bluetoothOn) BondState.BONDED else BondState.NONE
         }
     }
@@ -209,7 +258,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     override val scanner: BleScanner = object : BleScanner {
         override val scannedDevices: SharedFlow<ScannedDevice> = advertisements
         override fun startScan() {
-            ops += "scan start"
+            op("scan start")
             advertiseAfterMillis?.let { after ->
                 scope.launch {
                     delay(after)
@@ -220,18 +269,18 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         }
 
         override fun stopScan() {
-            ops += "scan stop"
+            op("scan stop")
         }
     }
 
     override val gatt: BleGatt = object : BleGatt {
         override fun connect(address: String): Boolean = error("the probe uses the typed connect")
         override fun disconnect() {
-            ops += "disconnect"
+            op("disconnect")
         }
 
         override fun close() {
-            ops += "close"
+            op("close")
             linkState.value = GattLink.Closed
         }
 
@@ -239,6 +288,11 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         override fun findCharacteristics(): Boolean = true
         override fun enableNotifications() = error("the probe uses the typed notification enable")
         override fun writeCharacteristic(data: ByteArray) = error("the probe uses the typed write")
+    }
+
+    private companion object {
+
+        val CHANGES = setOf(YpsoCharacteristic.SETTING_VALUE, YpsoCharacteristic.SYSTEM_DATE, YpsoCharacteristic.SYSTEM_TIME)
     }
 
     override val pairingState: StateFlow<PairingState> = MutableStateFlow(PairingState())

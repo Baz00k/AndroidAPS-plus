@@ -1,9 +1,12 @@
 package app.aaps.pump.ypsopump.bench
 
-/** Lines in the order they happened, except that a failed restore always comes first. */
-class BenchReport(private val sink: (String) -> Unit = {}) {
+/**
+ * Lines in the order they happened, except that a failed restore or a changed active program always comes first.
+ * [sync] makes what the sink holds survive the process; it runs after every line that records pump state.
+ */
+class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () -> Unit = {}) {
 
-    private val restoreFailures = mutableListOf<String>()
+    private val first = mutableListOf<String>()
     private val lines = mutableListOf<String>()
 
     fun line(text: String) {
@@ -11,17 +14,35 @@ class BenchReport(private val sink: (String) -> Unit = {}) {
         sink(text)
     }
 
-    fun restoreFailed(nowHolds: String) {
-        val text = "RESTORE FAILED: $nowHolds"
-        restoreFailures += text
-        sink(text)
+    /** Written and synced before a write that changes the pump, so that a run killed after it still says what to restore. */
+    fun pending(text: String) {
+        line("PUMP CHANGE PENDING: $text")
+        sync()
     }
 
-    val restoreFailed: Boolean get() = restoreFailures.isNotEmpty()
+    fun restored(text: String) {
+        line("RESTORED: $text")
+        sync()
+    }
 
-    fun render(): String = (restoreFailures + lines).joinToString("\n")
+    fun restoreFailed(text: String) = firstLine("RESTORE FAILED: $text")
+
+    fun alert(text: String) = firstLine(text)
+
+    private fun firstLine(text: String) {
+        first += text
+        sink(text)
+        sync()
+    }
+
+    val restoreFailed: Boolean get() = first.any { it.startsWith("RESTORE FAILED") }
+
+    fun render(): String = (first + lines).joinToString("\n")
 }
 
-class ProbeRefusal(message: String) : Exception(message)
+open class ProbeRefusal(message: String) : Exception(message)
+
+/** A write was due on a link that is not ready; it was not handed to the transport. */
+class LinkDown(label: String, state: Any) : ProbeRefusal("$label not sent: link down ($state)")
 
 internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }

@@ -15,6 +15,8 @@ import app.aaps.pump.ypsopump.protocol.YpsoSettings
 import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -31,6 +33,85 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     val phone: BenchPhone get() = session.phone
 
     fun say(text: String) = report.line(text)
+
+    /** What the operator should see on the pump's screen once the step has ended. */
+    val checklist = mutableListOf<String>()
+
+    private val restores = mutableListOf<Restore>()
+
+    enum class Undo { RESTORED, FAILED, LINK_LOST }
+
+    /**
+     * A change to the pump and how to undo it. [probable] is what the pump most probably holds now; [mustWrite] false
+     * lets [undo] skip the write when it finds the original.
+     */
+    class Restore(val subject: String, val held: String, val manual: String, val undo: suspend StepRun.(Restore) -> Undo) {
+
+        var probable: String = held
+        var mustWrite = true
+    }
+
+    /**
+     * Records [restore], writes and syncs the line that says what the pump held and is about to hold, then makes the
+     * change once. The restore runs in [restoreAll], which cancellation and exceptions cannot skip.
+     */
+    suspend fun change(restore: Restore, intended: String, write: suspend () -> MessageWrite): MessageWrite {
+        restores += restore
+        report.pending("${restore.subject} holds ${restore.held}, about to hold $intended. If no line \"RESTORED: ${restore.subject}\" follows, ${restore.manual.replaceFirstChar { it.lowercase() }}")
+        val written = try {
+            write()
+        } catch (e: LinkDown) {
+            restore.probable = restore.held
+            throw e
+        }
+        restore.probable = when (written) {
+            is MessageWrite.FinalFrameStatus -> "${restore.held} (the change write was refused with status ${written.status.code})"
+            is MessageWrite.Unsendable       -> restore.held
+            MessageWrite.Accepted            -> "$intended (the change write was accepted at the transport)"
+            is MessageWrite.UnknownOutcome   -> "$intended or ${restore.held} (the change write's outcome is unknown)"
+        }
+        return written
+    }
+
+    /** Undoes every recorded change, reconnecting when the link is down; reports each outcome. Never cancelled. */
+    suspend fun restoreAll() = withContext(NonCancellable) {
+        while (restores.isNotEmpty()) {
+            val restore = restores.removeAt(0)
+            var outcome = Undo.LINK_LOST
+            for (attempt in 1..RESTORE_ATTEMPTS) {
+                if (!session.linkReady && !session.reopen()) break
+                outcome = try {
+                    restore.undo(this@StepRun, restore)
+                } catch (e: LinkDown) {
+                    Undo.LINK_LOST
+                } catch (e: ProbeRefusal) {
+                    say("  restore of ${restore.subject}: ${e.message}")
+                    Undo.FAILED
+                } catch (e: Exception) {
+                    say("  restore of ${restore.subject} stopped by ${e::class.simpleName}")
+                    Undo.LINK_LOST
+                }
+                if (outcome == Undo.LINK_LOST && session.linkReady) outcome = Undo.FAILED
+                if (outcome != Undo.LINK_LOST) break
+            }
+            if (outcome == Undo.RESTORED) report.restored("${restore.subject} holds ${restore.held}")
+            else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}")
+        }
+    }
+
+    /** Waits [seconds] while reading status every few seconds, because how long the pump keeps an idle link is unknown. */
+    suspend fun waitKeepingLink(seconds: Long, why: String) {
+        say("waiting $seconds s, reading status every ${KEEPALIVE_MILLIS / 1000} s: $why")
+        val until = phone.elapsedMillis() + seconds * 1000
+        while (phone.elapsedMillis() < until) {
+            delay(minOf(KEEPALIVE_MILLIS, until - phone.elapsedMillis()))
+            if (!session.linkReady) {
+                observe("the link went down during the wait: ${session.pump.link.value}")
+                return
+            }
+            if (phone.elapsedMillis() < until) status("keep-alive status")
+        }
+    }
 
     fun observe(text: String) = report.line("OBSERVATION: $text")
 
@@ -66,7 +147,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
             is YpsoEncoding.Refused -> throw ProbeRefusal(select.reason)
         }
         session.write(YpsoCharacteristic.SETTING_ID, plaintext, "select setting $id")
+        val counter = session.lastCounter
         val after = glb(YpsoCharacteristic.SETTING_ID, "setting selector")
+        if (after == id.toLong() && counter != null) session.confirm(counter)
         if (after != id.toLong()) say("  setting selector reads $after, not $id: the selection is not confirmed")
         return after == id.toLong()
     }
@@ -134,7 +217,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
             is YpsoEncoding.Refused -> throw ProbeRefusal(select.reason)
         }
         val write = session.write(YpsoCharacteristic.EVENT_INDEX, plaintext, "$label: select event $target", counter, tamper)
+        val used = session.lastCounter
         val after = glb(YpsoCharacteristic.EVENT_INDEX, "event index after")
+        if (after == target && used != null) session.confirm(used)
         return Witness(second, target, after, write).also { observe("$label: ${SessionText.write(write)}; ${it.classify()}") }
     }
 
@@ -155,16 +240,6 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
                 }
             )
         }
-    }
-
-    suspend fun reopen(): Boolean {
-        repeat(REOPEN_ATTEMPTS) { attempt ->
-            say("reopen attempt ${attempt + 1} of $REOPEN_ATTEMPTS")
-            session.close()
-            if (session.open() && status("system status after reopening") != null) return true
-            delay(REOPEN_PAUSE_MILLIS)
-        }
-        return false
     }
 
     /** Milliseconds from now until the pump is first seen advertising, or null within [seconds]. */
@@ -188,8 +263,8 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     companion object {
 
         const val MIN_DISTANCE = 10L
-        const val REOPEN_ATTEMPTS = 6
-        const val REOPEN_PAUSE_MILLIS = 10_000L
+        const val RESTORE_ATTEMPTS = 3
+        const val KEEPALIVE_MILLIS = 5_000L
 
         fun farTarget(index: Long, count: Long, avoid: Set<Long>): Long? =
             (1..count / 100).asSequence().map { (index + it * 100 + 37) % count }

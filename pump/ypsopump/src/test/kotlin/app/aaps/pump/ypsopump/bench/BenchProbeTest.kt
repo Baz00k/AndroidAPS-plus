@@ -25,11 +25,13 @@ import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -41,6 +43,9 @@ class BenchProbeTest {
     private val address = "EC:2A:F0:12:34:56"
     private val base = mapOf("key" to keyHex, "address" to address)
     private val bench = base + ("bench" to BENCH_STATEMENT)
+    private val rateArgs = mapOf("program" to "B", "hour" to "5", "rate" to "55")
+    private val clockArgs = mapOf("clockChecksum" to "yes", "offsetMinutes" to "30")
+    private val rateRun = bench + rateArgs + ("step" to "basal-rate") + ("startCounter" to "4001")
 
     private class Phone(private val scope: TestScope, private val start: LocalDateTime) : BenchPhone {
 
@@ -51,26 +56,35 @@ class BenchProbeTest {
         override fun bluetoothOn(): Boolean = bluetooth
     }
 
-    private class Run(val pump: ScriptedPump, val report: BenchReport, val log: List<String>) {
+    private class Run(val pump: ScriptedPump, val report: BenchReport?, val log: List<String>, val events: List<String>) {
 
-        val text: String get() = report.render()
+        val text: String get() = report?.render() ?: log.joinToString("\n")
         val sent: List<ScriptedPump.Write> get() = pump.writes
     }
 
     private fun TestScope.probe(
         args: Map<String, String>,
         clock: LocalDateTime = LocalDateTime.of(2026, 12, 14, 12, 0),
+        cancelAtMillis: Long? = null,
         setUp: ScriptedPump.(Phone) -> Unit = {}
     ): Run {
-        val pump = ScriptedPump(key, address, backgroundScope)
+        val pump = ScriptedPump(key, address, backgroundScope) { testScheduler.currentTime }
         val phone = Phone(this, clock)
+        val events = mutableListOf<String>()
+        pump.mirror = { events += it }
         pump.setUp(phone)
         val log = mutableListOf<String>()
-        lateinit var report: BenchReport
-        val job = launch { report = BenchProbe(pump, phone) { log += it }.run(args) }
+        var report: BenchReport? = null
+        val job = launch {
+            report = BenchProbe(pump, phone, { log += it; events += "LOG $it" }, { events += "SYNC" }).run(args)
+        }
+        if (cancelAtMillis != null) {
+            testScheduler.advanceTimeBy(cancelAtMillis)
+            job.cancel()
+        }
         testScheduler.advanceUntilIdle()
         check(job.isCompleted) { "the probe did not finish" }
-        return Run(pump, report, log)
+        return Run(pump, report, log, events)
     }
 
     private fun r(characteristic: YpsoCharacteristic, frames: Int = 4) = listOf("R $characteristic") + List(frames - 1) { "R $EXTENDED_READ" }
@@ -119,7 +133,7 @@ class BenchProbeTest {
     @Test
     fun `a read-only step cannot write past the guard`() = runTest {
         val pump = ScriptedPump(key, address, backgroundScope)
-        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writesAllowed = false)
+        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = emptySet())
         pump.connect(address)
         pump.ops.clear()
         for (characteristic in YpsoCharacteristic.entries - ACCESS_PASSWORD) {
@@ -132,7 +146,7 @@ class BenchProbeTest {
     @Test
     fun `no characteristic outside the six the probe needs can be written or notified even with the bench statement`() = runTest {
         val pump = ScriptedPump(key, address, backgroundScope)
-        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writesAllowed = true)
+        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = GuardedTransport.WRITABLE)
         pump.connect(address)
         pump.ops.clear()
         val writable = setOf(ACCESS_PASSWORD, SETTING_ID, SETTING_VALUE, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX)
@@ -185,7 +199,7 @@ class BenchProbeTest {
     @Test
     fun `a failed restore is the report's first line`() = runTest {
         val run = probe(rateRun) { reject = { if (it.characteristic == SETTING_VALUE && it.plaintext.contentEquals(glb(83))) 8 else null } }
-        assertThat(run.text.lines().first()).isEqualTo("RESTORE FAILED: program B hour 05 (setting 43) now holds 55 cU/h; it held 83 cU/h before")
+        assertThat(run.text.lines().first()).isEqualTo("RESTORE FAILED: program B hour 05 (setting 43) most probably holds 55 cU/h (read back); it held 83 cU/h before. Set program B hour 05 back to 0.83 U/h on the pump's menu.")
         assertThat(run.pump.settings[43]).isEqualTo(55)
     }
 
@@ -204,7 +218,8 @@ class BenchProbeTest {
     @Test
     fun `every run ends with the counters, and a writing run with its last write counter`() = runTest {
         val run = probe(rateRun)
-        assertThat(run.text.lines().last()).isEqualTo("LAST WRITE COUNTER USED: 4005; next run: -e startCounter 4006")
+        assertThat(run.text.lines()).contains("LAST WRITE COUNTER USED: 4007; next run: -e startCounter 4008")
+        assertThat(run.text.lines().last()).isEqualTo("  [ ] program B at 05:00: 0.83 U/h")
         assertThat(run.text).contains("counters seen: reboot 21, read counter first 1001")
         assertThat(probe(base + ("step" to "session")).text.lines().last()).isEqualTo("no write counter used this run")
     }
@@ -295,7 +310,9 @@ class BenchProbeTest {
             open + status +
                 select() + r(SETTING_VALUE) +
                 select() + r(SETTING_VALUE) +
-                select(already = true) + w(SETTING_VALUE) +
+                select() + r(SETTING_VALUE) +
+                select() + w(SETTING_VALUE) +
+                select(already = true) + r(SETTING_VALUE) +
                 select(already = true) + r(SETTING_VALUE) +
                 select(already = true) + w(SETTING_VALUE) +
                 select(already = true) + r(SETTING_VALUE) +
@@ -303,15 +320,15 @@ class BenchProbeTest {
                 close
         )
         assertThat(run.sent.map { it.characteristic to it.counter }).containsExactly(
-            SETTING_ID to 4001L, SETTING_ID to 4002L, SETTING_VALUE to 4003L, SETTING_VALUE to 4004L, SETTING_ID to 4005L
+            SETTING_ID to 4001L, SETTING_ID to 4002L, SETTING_ID to 4003L, SETTING_ID to 4004L, SETTING_VALUE to 4005L, SETTING_VALUE to 4006L, SETTING_ID to 4007L
         ).inOrder()
-        assertThat(run.sent[2].plaintext).isEqualTo(glb(55))
-        assertThat(run.sent[3].plaintext).isEqualTo(glb(83))
+        assertThat(run.sent[4].plaintext).isEqualTo(glb(55))
+        assertThat(run.sent[5].plaintext).isEqualTo(glb(83))
         assertThat(run.pump.settings[43]).isEqualTo(83)
         assertThat(run.text).contains("ORIGINAL: program B hour 05 (setting 43) holds 83 cU/h")
         assertThat(run.text).contains("OBSERVATION: read-back of program B hour 05 (setting 43): 55 cU/h (wrote 55, held 83)")
-        assertThat(run.text).contains("OBSERVATION: program B hour 05 (setting 43) holds 83 cU/h again")
-        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.text).contains("RESTORED: program B hour 05 (setting 43) holds 83 cU/h")
+        assertThat(run.report!!.restoreFailed).isFalse()
     }
 
     @Test
@@ -320,7 +337,7 @@ class BenchProbeTest {
         assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }.map { it.applied }).containsExactly(true, true)
         assertThat(run.pump.settings[43]).isEqualTo(83)
         assertThat(run.pump.settings[44]).isEqualTo(84)
-        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.report!!.restoreFailed).isFalse()
     }
 
     @Test
@@ -328,8 +345,8 @@ class BenchProbeTest {
         val run = probe(rateRun) { reject = { if (it.characteristic == SETTING_VALUE) 8 else null } }
         assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }).hasSize(1)
         assertThat(run.text).contains("OBSERVATION: rate write of 55 cU/h to program B hour 05 (setting 43): frame 4 status 8: unknown outcome (fact X19)")
-        assertThat(run.text).contains("the pump still holds the original; nothing to restore")
-        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.text).contains("RESTORED: program B hour 05 (setting 43) holds 83 cU/h")
+        assertThat(run.report!!.restoreFailed).isFalse()
     }
 
     @Test
@@ -340,35 +357,40 @@ class BenchProbeTest {
                 select() + r(SETTING_VALUE) +
                 select(already = true) + w(SETTING_VALUE) +
                 select(already = true) + r(SETTING_VALUE) +
+                status + status + status +
                 select(already = true) + w(SETTING_VALUE) +
                 select(already = true) + r(SETTING_VALUE) +
                 newest() + close
         )
         assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }.map { it.plaintext.toList() }).containsExactly(glb(10).toList(), glb(3).toList()).inOrder()
         assertThat(run.pump.settings[1]).isEqualTo(3)
-        assertThat(run.text).contains("LOOK AT THE PUMP'S SCREEN NOW: does it show program B?")
-        assertThat(run.text).contains("waiting 20 s")
+        assertThat(run.text).contains("LOOK AT THE PUMP'S SCREEN NOW: which program does it show as active?")
+        assertThat(run.text).contains("waiting 20 s, reading status every 5 s")
     }
 
     @Test
     fun `clock-date writes tomorrow, reads back, writes the phone's date and reads again`() = runTest {
         val run = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes"))
         assertThat(run.pump.ops).isEqualTo(
-            open + status + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_DATE) + r(SYSTEM_DATE, 3) + w(SYSTEM_DATE) + r(SYSTEM_DATE, 3) + newest() + close
+            open + status + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_DATE) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) +
+                w(SYSTEM_DATE) + w(SYSTEM_TIME, 3) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + newest() + close
         )
         assertThat(run.sent.take(2).map { it.plaintext.toList() }).containsExactly(
             ProbeEncoders.date(LocalDate.of(2026, 12, 15), true).toList(), ProbeEncoders.date(LocalDate.of(2026, 12, 14), true).toList()
         ).inOrder()
-        assertThat(run.text).contains("OBSERVATION: date reads 2026-12-15 after writing 2026-12-15 (it read 2026-12-14)")
+        assertThat(run.text).contains("OBSERVATION: after writing date 2026-12-15 the pump reads 2026-12-15 12:00 (it read 2026-12-14T12:00)")
         assertThat(run.pump.date).isEqualTo(LocalDate.of(2026, 12, 14))
-        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.report!!.restoreFailed).isFalse()
     }
 
     @Test
-    fun `clock-date without a checksum is three frames and an unchanged date needs no restore`() = runTest {
+    fun `clock-date without a checksum sends three-frame writes and still ends with the phone's date and time`() = runTest {
         val run = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "no"))
-        assertThat(run.pump.ops).isEqualTo(open + status + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_DATE, 3) + r(SYSTEM_DATE, 3) + newest() + close)
-        assertThat(run.text).contains("the pump still holds its date; nothing to restore")
+        assertThat(run.pump.ops).isEqualTo(
+            open + status + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_DATE, 3) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) +
+                w(SYSTEM_DATE, 3) + w(SYSTEM_TIME, 3) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + newest() + close
+        )
+        assertThat(run.text).contains("RESTORED: the pump clock")
     }
 
     @Test
@@ -376,23 +398,25 @@ class BenchProbeTest {
         val reconnected = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes")) { dropAfterWriteTo = SYSTEM_DATE }
         assertThat(reconnected.pump.date).isEqualTo(LocalDate.of(2026, 12, 14))
         assertThat(reconnected.text).contains("reopen attempt 1 of 6")
-        assertThat(reconnected.report.restoreFailed).isFalse()
+        assertThat(reconnected.report!!.restoreFailed).isFalse()
 
         val lost = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes")) {
             dropAfterWriteTo = SYSTEM_DATE
             connectResultAfterFirst(this)
         }
-        assertThat(lost.text.lines().first()).isEqualTo("RESTORE FAILED: pump date unknown after a write of 2026-12-15; it held 2026-12-14 before. Set the date on the pump.")
+        assertThat(lost.text.lines().first()).isEqualTo(
+            "RESTORE FAILED: the pump clock most probably holds date 2026-12-15 (the change write was accepted at the transport); it held 2026-12-14T12:00 (phone 2026-12-14T12:00) before. Set the pump's date and time to the phone's on its menu."
+        )
     }
 
     @Test
     fun `the clock steps write nothing when the pump's clock does not read`() = runTest {
         val date = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes")) { unreadable += SYSTEM_DATE }
         assertThat(date.sent).isEmpty()
-        assertThat(date.text).contains("REFUSED: the pump's date did not read, so no date was written")
+        assertThat(date.text).contains("REFUSED: the pump's date did not read, so nothing was written")
         val time = probe(bench + ("step" to "clock-time") + ("startCounter" to "4001") + ("clockChecksum" to "yes") + ("offsetMinutes" to "30")) { unreadable += SYSTEM_TIME }
         assertThat(time.sent).isEmpty()
-        assertThat(time.text).contains("REFUSED: the pump's time did not read, so no time was written")
+        assertThat(time.text).contains("REFUSED: the pump's time did not read, so nothing was written")
     }
 
     @Test
@@ -406,20 +430,23 @@ class BenchProbeTest {
     fun `clock-time writes the offset time, reads back, writes the phone's time and reads again`() = runTest {
         val run = probe(bench + ("step" to "clock-time") + ("startCounter" to "4001") + ("clockChecksum" to "yes") + ("offsetMinutes" to "-30"))
         assertThat(run.pump.ops).isEqualTo(
-            open + status + r(SYSTEM_TIME, 3) + r(SYSTEM_DATE, 3) + w(SYSTEM_TIME, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_TIME, 3) + r(SYSTEM_TIME, 3) + newest() + close
+            open + status + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + w(SYSTEM_TIME, 3) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) +
+                w(SYSTEM_DATE) + w(SYSTEM_TIME, 3) + r(SYSTEM_DATE, 3) + r(SYSTEM_TIME, 3) + newest() + close
         )
         assertThat(run.sent.first().plaintext).isEqualTo(ProbeEncoders.time(LocalTime.of(11, 30), true))
-        assertThat(run.text).contains("OBSERVATION: time reads 11:30 after writing 11:30 (it read 12:00)")
+        assertThat(run.text).contains("OBSERVATION: after writing time 11:30 the pump reads 2026-12-14 11:30 (it read 2026-12-14T12:00)")
         assertThat(run.pump.time).isEqualTo(LocalTime.of(12, 0))
-        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.report!!.restoreFailed).isFalse()
     }
 
     @Test
     fun `clock-time reports a restore the pump refused first`() = runTest {
         val run = probe(bench + ("step" to "clock-time") + ("startCounter" to "4001") + ("clockChecksum" to "yes") + ("offsetMinutes" to "45")) {
-            reject = { if (it.characteristic == SYSTEM_TIME && it.counter == 4002L) 130 else null }
+            reject = { if (it.characteristic == SYSTEM_TIME && it.counter == 4003L) 130 else null }
         }
-        assertThat(run.text.lines().first()).isEqualTo("RESTORE FAILED: pump time now 12:45 while the phone reads 12:00; it held 12:00 before. Set the time on the pump.")
+        assertThat(run.text.lines().first()).isEqualTo(
+            "RESTORE FAILED: the pump clock most probably holds 2026-12-14T12:45 (read back while the phone read 2026-12-14T12:00); it held 2026-12-14T12:00 (phone 2026-12-14T12:00) before. Set the pump's date and time to the phone's on its menu."
+        )
     }
 
     @Test
@@ -428,9 +455,9 @@ class BenchProbeTest {
         assertThat(run.pump.ops).isEqualTo(open + status + witness + witness + close)
         assertThat(run.sent.map { it.counter to it.status }).containsExactly(1L to 139, 3001L to 139).inOrder()
         assertThat(run.text).contains("OBSERVATION: floor attempt 1: final frame status 139 (COUNTER_BELOW_FLOOR); not applied: the selector stayed at 5")
-        assertThat(run.text).contains("OBSERVATION: no attempt was accepted; the floor is above 3001")
+        assertThat(run.text).contains("OBSERVATION: no attempt was accepted; the floor is at or above 3001")
         assertThat(run.text).contains("this step is designed to provoke final-frame status 139")
-        assertThat(run.text.lines().last()).isEqualTo("LAST WRITE COUNTER USED: 3001; next run: -e startCounter 3002")
+        assertThat(run.text.lines()).contains("LAST WRITE COUNTER USED: 3001; no write counter is known to be accepted: the floor is at or above 3001; next run: counter-floor -e startCounter 6001")
     }
 
     @Test
@@ -468,7 +495,7 @@ class BenchProbeTest {
         assertThat(run.sent.map { it.counter to it.status }).containsExactly(4001L to 0, 4001L to 139).inOrder()
         assertThat(run.text).contains("the next write reuses counter 4001 and is designed to return status 139")
         assertThat(run.text).contains("OBSERVATION: reused counter 4001: final frame status 139 (COUNTER_BELOW_FLOOR); applied: the selector moved")
-        assertThat(run.text.lines().last()).isEqualTo("LAST WRITE COUNTER USED: 4001; next run: -e startCounter 4002")
+        assertThat(run.text.lines()).contains("LAST WRITE COUNTER USED: 4001; next run: -e startCounter 4002")
     }
 
     @Test
@@ -544,9 +571,346 @@ class BenchProbeTest {
         assertThat(run.text).contains("OBSERVATION: damaged tag: frame 4 status 138: unknown outcome (fact X19); not applied: the selector stayed at 5")
     }
 
-    private val rateArgs = mapOf("program" to "B", "hour" to "5", "rate" to "55")
-    private val clockArgs = mapOf("clockChecksum" to "yes", "offsetMinutes" to "30")
-    private val rateRun = bench + rateArgs + ("step" to "basal-rate") + ("startCounter" to "4001")
+
+    // Review of pull request 29
+
+    private val switchRun = bench + ("step" to "program-switch") + ("startCounter" to "4001") + ("screenSeconds" to "60")
+    private val dateRun = bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes")
+    private val timeRun = bench + ("step" to "clock-time") + ("startCounter" to "4001") + ("clockChecksum" to "yes") + ("offsetMinutes" to "30")
+    private fun ScriptedPump.noReconnect() {
+        onConnect = { count -> if (count > 1) GattConnect.NoCallback(GattStep.CONNECTION) else null }
+    }
+
+    @Test
+    fun `item 1 - a change write is preceded by a synced line saying what the pump held and will hold`() = runTest {
+        val run = probe(rateRun)
+        val pending = run.events.indexOfFirst { it.startsWith("LOG PUMP CHANGE PENDING: program B hour 05 (setting 43) holds 83 cU/h, about to hold 55 cU/h") }
+        assertThat(pending).isAtLeast(0)
+        assertThat(run.events[pending]).contains("set program B hour 05 back to 0.83 U/h on the pump's menu")
+        assertThat(run.events[pending + 1]).isEqualTo("SYNC")
+        assertThat(pending).isLessThan(run.events.indexOf("W $SETTING_VALUE"))
+    }
+
+    @Test
+    fun `item 1 - basal-rate reconnects and restores after the link drops following the rate write`() = runTest {
+        val run = probe(rateRun) { dropAfterWriteTo = SETTING_VALUE }
+        assertThat(run.pump.settings[43]).isEqualTo(83)
+        assertThat(run.text).contains("RESTORED: program B hour 05 (setting 43) holds 83 cU/h")
+        assertThat(run.report!!.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `item 1 - program-switch restores when the run is cancelled during the operator's wait`() = runTest {
+        val run = probe(switchRun, cancelAtMillis = 30_000)
+        assertThat(run.pump.settings[1]).isEqualTo(3)
+        assertThat(run.text).contains("RESTORED: the active program (setting 1) holds A")
+    }
+
+    @Test
+    fun `item 1 - basal-rate restores when the transport throws after the rate write`() = runTest {
+        var thrown = false
+        val run = probe(rateRun) {
+            val pump = this
+            onRead = { if (!thrown && pump.writes.any { it.characteristic == SETTING_VALUE }) { thrown = true; throw IllegalStateException("scripted") } }
+        }
+        assertThat(run.pump.settings[43]).isEqualTo(83)
+        assertThat(run.text).contains("RESTORED: program B hour 05 (setting 43) holds 83 cU/h")
+    }
+
+    @Test
+    fun `item 1 - a failed restore after an accepted change names the probable value and what to do`() = runTest {
+        val run = probe(rateRun) { dropAfterWriteTo = SETTING_VALUE; noReconnect() }
+        val first = run.text.lines().first()
+        assertThat(first).startsWith("RESTORE FAILED: program B hour 05 (setting 43) most probably holds 55 cU/h")
+        assertThat(first).contains("it held 83 cU/h before")
+        assertThat(first).contains("Set program B hour 05 back to 0.83 U/h on the pump's menu")
+    }
+
+    @Test
+    fun `item 2 - program-switch asks for the screen and writes the original back when setting 1 does not follow`() = runTest {
+        val run = probe(switchRun) { programWritesIgnored = true }
+        assertThat(run.text).contains("LOOK AT THE PUMP'S SCREEN NOW")
+        assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }.map { it.plaintext.toList() }).containsExactly(glb(10).toList(), glb(3).toList()).inOrder()
+    }
+
+    @Test
+    fun `item 2 - program-switch still asks for the screen when the switch is refused, and then writes nothing back`() = runTest {
+        val run = probe(switchRun) { reject = { if (it.characteristic == SETTING_VALUE) 130 else null } }
+        assertThat(run.text).contains("LOOK AT THE PUMP'S SCREEN NOW")
+        assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }).hasSize(1)
+    }
+
+    @Test
+    fun `item 2 - program-switch keeps the link in use during the wait`() = runTest {
+        val run = probe(switchRun) { idleDropMillis = 20_000 }
+        assertThat(run.text).doesNotContain("reopen attempt")
+        assertThat(run.pump.settings[1]).isEqualTo(3)
+        assertThat(run.report!!.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `item 2 - program-switch reconnects and restores after a drop during the wait`() = runTest {
+        val run = probe(switchRun) {
+            val pump = this
+            backgroundScope.launch { delay(10_000); pump.drop(8) }
+        }
+        assertThat(run.pump.settings[1]).isEqualTo(3)
+        assertThat(run.text).contains("RESTORED: the active program (setting 1) holds A")
+    }
+
+    @Test
+    fun `item 3 - basal-rate writes nothing when the active program changes before the value write`() = runTest {
+        var activeReads = 0
+        val run = probe(rateRun) {
+            val pump = this
+            onRead = { if (it == SETTING_VALUE && pump.settingSelector == 1L && ++activeReads == 2) pump.settings[1] = 10 }
+        }
+        assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }).isEmpty()
+        assertThat(run.text.lines().first()).startsWith("ACTIVE PROGRAM CHANGED")
+    }
+
+    @Test
+    fun `item 3 - an active program change after the rate write is the first line`() = runTest {
+        val run = probe(rateRun) {
+            val pump = this
+            onRead = { if (it == SETTING_VALUE && pump.settingSelector == 1L && pump.writes.any { w -> w.characteristic == SETTING_VALUE }) pump.settings[1] = 10 }
+        }
+        assertThat(run.text.lines().first()).startsWith("ACTIVE PROGRAM CHANGED")
+    }
+
+    @Test
+    fun `item 4 - clock-date on a pump an hour ahead says so and ends with the phone's date and time`() = runTest {
+        val run = probe(dateRun) { clockTicks = true; setClock(LocalDateTime.of(2026, 12, 14, 13, 0)) }
+        assertThat(run.text).contains("PUMP CLOCK DIFFERS FROM THE PHONE")
+        assertThat(run.text.indexOf("PUMP CLOCK DIFFERS FROM THE PHONE")).isLessThan(run.text.indexOf("write $SYSTEM_DATE"))
+        assertThat(java.time.Duration.between(LocalDateTime.of(2026, 12, 14, 12, 0).plusNanos(testScheduler.currentTime * 1_000_000), run.pump.clock).abs().seconds).isAtMost(5)
+        assertThat(run.report!!.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `item 4 - clock-time on a pump an hour ahead ends with the phone's date and time`() = runTest {
+        val run = probe(timeRun) { clockTicks = true; setClock(LocalDateTime.of(2026, 12, 14, 13, 0)) }
+        assertThat(java.time.Duration.between(LocalDateTime.of(2026, 12, 14, 12, 0).plusNanos(testScheduler.currentTime * 1_000_000), run.pump.clock).abs().seconds).isAtMost(5)
+        assertThat(run.report!!.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `item 4 - the clock steps refuse when the pump's clock is near midnight`() = runTest {
+        for (args in listOf(dateRun, timeRun)) {
+            val run = probe(args) { setClock(LocalDateTime.of(2026, 12, 14, 23, 50)) }
+            assertThat(run.sent).isEmpty()
+            assertThat(run.text).contains("the pump's clock")
+        }
+    }
+
+    @Test
+    fun `item 5 - every writing step ends with an operator checklist`() = runTest {
+        val rate = probe(rateRun).text.lines()
+        val checklist = rate.indexOfFirst { it.startsWith("OPERATOR CHECKLIST") }
+        assertThat(checklist).isGreaterThan(rate.indexOfFirst { it.startsWith("LAST WRITE COUNTER USED") })
+        assertThat(rate.drop(checklist).joinToString("\n")).contains("program A")
+        assertThat(rate.drop(checklist).joinToString("\n")).contains("program B at 05:00: 0.83 U/h")
+        val date = probe(dateRun).text.lines()
+        assertThat(date.drop(date.indexOfFirst { it.startsWith("OPERATOR CHECKLIST") }).joinToString("\n")).contains("date and time")
+        val reuse = probe(bench + ("step" to "counter-reuse") + ("startCounter" to "4001")).text.lines()
+        assertThat(reuse.drop(reuse.indexOfFirst { it.startsWith("OPERATOR CHECKLIST") }).joinToString("\n")).contains("nothing to confirm")
+    }
+
+    @Test
+    fun `item 6 - no write is handed to a link that is down, and the footer counts only writes handed over`() = runTest {
+        var dropped = false
+        val run = probe(rateRun) {
+            val pump = this
+            noReconnect()
+            onRead = { if (it == SETTING_ID && !dropped) { dropped = true; pump.drop(8) } }
+        }
+        assertThat(run.pump.ops.filter { it.startsWith("W ") && it != "W $ACCESS_PASSWORD" }).isEmpty()
+        assertThat(run.text).contains("not sent: link down")
+        assertThat(run.text).contains("no write counter used this run")
+    }
+
+    @Test
+    fun `item 7 - counter-floor without an accepted counter advises the next counter-floor start`() = runTest {
+        val run = probe(bench + ("step" to "counter-floor") + ("floorJump" to "3000") + ("attempts" to "2")) { writeFloor = 4000 }
+        assertThat(run.text).contains("LAST WRITE COUNTER USED: 3001")
+        assertThat(run.text).contains("next run: counter-floor -e startCounter 6001")
+        assertThat(run.text).doesNotContain("-e startCounter 3002")
+    }
+
+    @Test
+    fun `item 9 - the guard refuses bond changes and the generic GATT calls`() = runTest {
+        val pump = ScriptedPump(key, address, backgroundScope)
+        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = GuardedTransport.WRITABLE)
+        val calls = listOf<() -> Unit>(
+            { guarded.adapter.removeBond(address) }, { guarded.adapter.createBond(address) }, { guarded.adapter.enable() },
+            { guarded.gatt.writeCharacteristic(byteArrayOf(1)) }, { guarded.gatt.enableNotifications() }, { guarded.gatt.connect(address) }, { guarded.gatt.discoverServices() }
+        )
+        calls.forEach { assertThat(runCatching { it() }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java) }
+        assertThat(pump.ops).isEmpty()
+    }
+
+
+    @Test
+    fun `item 9 - the guard allows only the characteristics the step declares`() = runTest {
+        val pump = ScriptedPump(key, address, backgroundScope)
+        val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = setOf(EVENT_INDEX))
+        pump.connect(address)
+        pump.ops.clear()
+        assertThat(runCatching { guarded.write(SETTING_VALUE, byteArrayOf(0x11, 0)) }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java)
+        assertThat(pump.ops).isEmpty()
+    }
+
+    @Test
+    fun `item 9 - each step declares only what it writes`() {
+        assertThat(BenchSteps.all.filter { it.writesTo.isNotEmpty() }.associate { it.name to it.writesTo }).isEqualTo(
+            mapOf(
+                "basal-rate" to setOf(SETTING_ID, SETTING_VALUE),
+                "program-switch" to setOf(SETTING_ID, SETTING_VALUE, EVENT_INDEX),
+                "clock-date" to setOf(SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX),
+                "clock-time" to setOf(SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX),
+                "counter-floor" to setOf(EVENT_INDEX),
+                "counter-jump" to setOf(EVENT_INDEX),
+                "counter-reuse" to setOf(EVENT_INDEX),
+                "reboot-before" to setOf(EVENT_INDEX),
+                "reboot-after" to setOf(EVENT_INDEX),
+                "setting-selector-advance" to setOf(SETTING_ID),
+                "tag-flip" to setOf(EVENT_INDEX)
+            )
+        )
+    }
+
+    @Test
+    fun `item 8 - redaction trims the secrets it is given`() {
+        val cleaned = Redaction(listOf(" $keyHex ", "\t${address.lowercase()}\n")).clean("key ${keyHex.uppercase()} address $address")
+        assertThat(cleaned.lowercase()).doesNotContain(keyHex)
+        assertThat(cleaned.lowercase()).doesNotContain(address.lowercase())
+    }
+
+
+    @Test
+    fun `item 1 - the report file holds every line as it happens and ends as the rendered report`(@TempDir dir: java.io.File) {
+        val file = java.io.File(dir, "report.txt")
+        val onDisk = ReportFile(file)
+        val report = BenchReport(onDisk::line, onDisk::sync)
+        report.line("first")
+        report.pending("x holds 1, about to hold 2")
+        assertThat(file.readLines()).containsExactly("first", "PUMP CHANGE PENDING: x holds 1, about to hold 2").inOrder()
+        report.restoreFailed("x most probably holds 2")
+        onDisk.finish(report.render())
+        assertThat(file.readLines()).containsExactly("RESTORE FAILED: x most probably holds 2", "first", "PUMP CHANGE PENDING: x holds 1, about to hold 2").inOrder()
+    }
+
+
+    // Item 10: what eight mutations left untested
+
+    @Test
+    fun `a selector write the pump does not apply stops the value write`() = runTest {
+        val select43 = (app.aaps.pump.ypsopump.protocol.YpsoCommands.selectSetting(43) as YpsoEncoding.Ok).value
+        val run = probe(rateRun) { reject = { if (it.characteristic == SETTING_ID && it.plaintext.contentEquals(select43)) 139 else null } }
+        assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }).isEmpty()
+    }
+
+    @Test
+    fun `an active program that is neither A nor B stops both program steps`() = runTest {
+        for (args in listOf(rateRun, switchRun)) {
+            val run = probe(args) { settings[1] = 7 }
+            assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }).isEmpty()
+            assertThat(run.text).contains("REFUSED")
+        }
+    }
+
+    @Test
+    fun `program-switch writes the original back when its read-back fails`() = runTest {
+        var failed = false
+        val run = probe(switchRun) {
+            val pump = this
+            failRead = { c, _ -> if (c == SETTING_VALUE && !failed && pump.writes.any { it.characteristic == SETTING_VALUE }) { failed = true; 131 } else null }
+        }
+        assertThat(run.sent.filter { it.characteristic == SETTING_VALUE }.map { it.plaintext.toList() }).contains(glb(3).toList())
+        assertThat(run.pump.settings[1]).isEqualTo(3)
+    }
+
+    @Test
+    fun `basal-rate restores when its read-back and the restore's first read fail`() = runTest {
+        var failed = 0
+        val run = probe(rateRun) {
+            val pump = this
+            failRead = { c, _ -> if (c == SETTING_VALUE && failed < 2 && pump.writes.any { it.characteristic == SETTING_VALUE }) { failed++; 131 } else null }
+        }
+        assertThat(run.pump.settings[43]).isEqualTo(83)
+        assertThat(run.report!!.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `a status that does not read stops the steps that check the cartridge`() = runTest {
+        for (args in listOf(rateRun, switchRun)) {
+            val run = probe(args) { unreadable += SYSTEM_STATUS }
+            assertThat(run.sent).isEmpty()
+        }
+    }
+
+    @Test
+    fun `an unread time after the time restore is the first line`() = runTest {
+        val run = probe(timeRun) {
+            val pump = this
+            failRead = { c, _ -> if (c == SYSTEM_TIME && pump.writes.count { it.characteristic == SYSTEM_TIME } >= 2) 131 else null }
+        }
+        assertThat(run.text.lines().first()).startsWith("RESTORE FAILED")
+    }
+
+    @Test
+    fun `a refused date restore is the first line`() = runTest {
+        val run = probe(dateRun) {
+            val pump = this
+            reject = { if (it.characteristic == SYSTEM_DATE && pump.writes.any { w -> w.characteristic == SYSTEM_DATE }) 130 else null }
+        }
+        assertThat(run.text.lines().first()).startsWith("RESTORE FAILED")
+    }
+
+    @Test
+    fun `clock-time refuses near midnight on the phone`() = runTest {
+        val run = probe(timeRun, clock = LocalDateTime.of(2026, 12, 14, 23, 40)) { setClock(LocalDateTime.of(2026, 12, 14, 12, 0)) }
+        assertThat(run.sent).isEmpty()
+        assertThat(run.text).contains("midnight")
+    }
+
+    // Scripted modes that do not mirror the steps' assumptions
+
+    private val writingRuns = mapOf(
+        "basal-rate" to rateArgs + ("startCounter" to "4001"),
+        "program-switch" to mapOf("startCounter" to "4001", "screenSeconds" to "60"),
+        "clock-date" to mapOf("startCounter" to "4001", "clockChecksum" to "yes"),
+        "clock-time" to mapOf("startCounter" to "4001", "clockChecksum" to "yes", "offsetMinutes" to "30"),
+        "counter-floor" to mapOf("startCounter" to "4001"),
+        "counter-jump" to mapOf("startCounter" to "4001"),
+        "counter-reuse" to mapOf("startCounter" to "4001"),
+        "reboot-before" to mapOf("startCounter" to "4001"),
+        "setting-selector-advance" to mapOf("startCounter" to "4001"),
+        "tag-flip" to mapOf("startCounter" to "4001")
+    )
+
+    private val modes: Map<String, ScriptedPump.() -> Unit> = mapOf(
+        "setting 1 does not follow" to { programWritesIgnored = true },
+        "a reused counter is applied and answers 139" to { reuseApplies = true },
+        "the link drops after 20 s idle" to { idleDropMillis = 20_000 },
+        "a ticking clock an hour ahead" to { clockTicks = true; setClock(LocalDateTime.of(2026, 12, 14, 13, 0)) },
+        "frame 2 of the first setting value, date or time write fails" to { failFirstChangeFrame = true }
+    )
+
+    @Test
+    fun `every writing step leaves the pump as it found it in every scripted mode`() = runTest {
+        for ((mode, setUp) in modes) for ((step, args) in writingRuns) {
+            val run = probe(bench + args + ("step" to step)) { setUp() }
+            val where = "$step with $mode"
+            assertWithMessage(where).that(run.text).doesNotContain("STOPPED by")
+            assertWithMessage(where).that(run.report!!.restoreFailed).isFalse()
+            assertWithMessage(where).that(run.pump.settings[1]).isEqualTo(3)
+            assertWithMessage(where).that(run.pump.settings[43]).isEqualTo(83)
+            val phoneNow = LocalDateTime.of(2026, 12, 14, 12, 0).plusNanos(testScheduler.currentTime * 1_000_000)
+            if (step.startsWith("clock")) assertWithMessage(where).that(java.time.Duration.between(phoneNow, run.pump.clock).abs().seconds).isAtMost(5)
+        }
+    }
+
 
     private fun glb(value: Long): ByteArray = ProbeEncoders.settingValue(value)
 

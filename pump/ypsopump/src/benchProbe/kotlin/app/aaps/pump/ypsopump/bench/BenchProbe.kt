@@ -4,13 +4,20 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import kotlinx.coroutines.CancellationException
 
 /**
- * Runs the one step a run names against a bench pump connected to no one. Every refusal happens before the first
- * byte is sent. The report holds no key, address, password or serial.
+ * Runs the one step a run names against a bench pump connected to no one. A missing statement, counter or argument
+ * is refused before the first byte is sent; a step may still refuse after it has read the pump. Every change a step
+ * makes is undone in a path that cancellation and exceptions cannot skip. The report holds no key, address, password
+ * or serial.
  */
-class BenchProbe(private val transport: YpsoBleTransport, private val phone: BenchPhone, private val sink: (String) -> Unit = {}) {
+class BenchProbe(
+    private val transport: YpsoBleTransport,
+    private val phone: BenchPhone,
+    private val sink: (String) -> Unit = {},
+    private val sync: () -> Unit = {}
+) {
 
     suspend fun run(raw: Map<String, String>): BenchReport {
-        val report = BenchReport(sink)
+        val report = BenchReport(sink, sync)
         val args = BenchArguments(raw)
         report.line("YpsoPump bench probe; phone Android ${phone.androidVersion}; phone clock ${phone.now()}")
         val step = BenchSteps.all.firstOrNull { it.name == args.step }
@@ -28,19 +35,26 @@ class BenchProbe(private val transport: YpsoBleTransport, private val phone: Ben
             report.line("nothing was sent; no write counter used this run")
             return report
         }
+        if (step.writes) report.line("do not interrupt this run: a step that changes the pump undoes the change before it ends")
         if (step.provokes139) report.line("this step is designed to provoke final-frame status 139 (write counter below the floor)")
+        val run = StepRun(session, args)
         try {
-            if (session.open()) step.run(StepRun(session, args))
+            if (session.open()) step.run(run)
             else report.line("the link did not become ready; nothing else was sent")
+        } catch (e: LinkDown) {
+            report.line("STOPPED: ${e.message}")
         } catch (e: ProbeRefusal) {
             report.line("REFUSED: ${e.message}")
         } catch (e: CancellationException) {
+            report.line("STOPPED: the run was cancelled")
             throw e
         } catch (e: Exception) {
             report.line("STOPPED by ${e::class.simpleName}")
         } finally {
+            run.restoreAll()
             session.close()
             footer(session, args, report)
+            if (step.writes) checklist(run, report)
         }
         return report
     }
@@ -54,15 +68,27 @@ class BenchProbe(private val transport: YpsoBleTransport, private val phone: Ben
         if (step.counter == CounterNeed.REQUIRED && startCounter == null)
             throw ProbeRefusal("step ${step.name} needs -e ${BenchArgumentNames.START_COUNTER}: the last write counter a run printed plus one, or what counter-floor established")
         step.arguments.forEach { args.check(it) }
-        return BenchSession(transport, key, address, report, phone, step.writes, startCounter.takeIf { step.counter != CounterNeed.NONE })
+        return BenchSession(transport, key, address, report, phone, step.writesTo, startCounter.takeIf { step.counter != CounterNeed.NONE })
     }
 
     private fun footer(session: BenchSession, args: BenchArguments, report: BenchReport) {
         report.line("firmware ${session.firmware ?: "not read"}; phone Android ${phone.androidVersion}")
         report.line("counters seen: reboot ${session.reboot ?: "not read"}, read counter first ${session.firstReadCounter ?: "-"} last ${session.lastReadCounter ?: "-"}")
         val last = session.highestWriteCounter
-        if (last != null) report.line("LAST WRITE COUNTER USED: $last; next run: -e ${BenchArgumentNames.START_COUNTER} ${last + 1}")
-        else report.line("no write counter used this run${args.startCounter()?.let { "; next run can still use -e ${BenchArgumentNames.START_COUNTER} $it" } ?: ""}")
+        if (last == null) {
+            report.line("no write counter used this run${args.startCounter()?.let { "; next run can still use -e ${BenchArgumentNames.START_COUNTER} $it" } ?: ""}")
+            return
+        }
+        val advice = session.nextRunAdvice
+            ?: if (session.highestAccepted) "next run: -e ${BenchArgumentNames.START_COUNTER} ${last + 1}"
+            else "that write is not known to be accepted, so the floor may be at or above it; next run: counter-floor -e ${BenchArgumentNames.START_COUNTER} ${last + 1}"
+        report.line("LAST WRITE COUNTER USED: $last; $advice")
+    }
+
+    private fun checklist(run: StepRun, report: BenchReport) {
+        report.line("OPERATOR CHECKLIST: confirm on the pump's screen, and write down what it shows:")
+        run.checklist.ifEmpty { listOf("nothing to confirm: this step moved only a history or setting selector, which the pump's screen does not show") }
+            .forEach { report.line("  [ ] $it") }
     }
 
     private fun listSteps(report: BenchReport) {

@@ -9,9 +9,12 @@ import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.YpsoSettings
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
+import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -21,14 +24,17 @@ enum class CounterNeed { NONE, REQUIRED, OPTIONAL }
 class BenchStep(
     val name: String,
     val answers: String,
-    val writes: Boolean,
+    val writesTo: Set<YpsoCharacteristic>,
     val counter: CounterNeed,
     val arguments: List<ArgumentSpec> = emptyList(),
     val sends: String,
     val restores: String,
     val provokes139: Boolean = false,
     val run: suspend StepRun.() -> Unit
-)
+) {
+
+    val writes: Boolean get() = writesTo.isNotEmpty()
+}
 
 object BenchSteps {
 
@@ -50,7 +56,7 @@ object BenchSteps {
     val all: List<BenchStep> = listOf(
         BenchStep(
             name = "session", answers = "session check: connect, password, versions, one encrypted status read (facts G2-G5, A4, E2-E4, S1)",
-            writes = false, counter = CounterNeed.NONE,
+            writesTo = emptySet(), counter = CounterNeed.NONE,
             sends = "access password; reads only", restores = "nothing changes"
         ) {
             for (characteristic in listOf(
@@ -66,7 +72,7 @@ object BenchSteps {
 
         BenchStep(
             name = "close-without-disconnect", answers = "transport observation 1: does closing the GATT client without a disconnect end the link, and when does the pump advertise again",
-            writes = false, counter = CounterNeed.NONE, arguments = listOf(watchSeconds),
+            writesTo = emptySet(), counter = CounterNeed.NONE, arguments = listOf(watchSeconds),
             sends = "access password; reads only", restores = "nothing changes"
         ) {
             status()
@@ -78,7 +84,7 @@ object BenchSteps {
 
         BenchStep(
             name = "idle-link", answers = "bench question 9 and transport observation 1: how long the pump keeps an idle link, and whether it advertises within 10 s after",
-            writes = false, counter = CounterNeed.NONE, arguments = listOf(idleSeconds, watchSeconds),
+            writesTo = emptySet(), counter = CounterNeed.NONE, arguments = listOf(idleSeconds, watchSeconds),
             sends = "access password; one status read, then nothing", restores = "nothing changes"
         ) {
             status()
@@ -97,7 +103,7 @@ object BenchSteps {
 
         BenchStep(
             name = "drop-watch", answers = "transport observations 2 and 3: a disconnect callback when Bluetooth goes off or the phone leaves range, and the bond state while Bluetooth is off",
-            writes = false, counter = CounterNeed.NONE, arguments = listOf(watchSeconds),
+            writesTo = emptySet(), counter = CounterNeed.NONE, arguments = listOf(watchSeconds),
             sends = "access password; one status read, then nothing", restores = "nothing changes; switch Bluetooth back on afterwards"
         ) {
             status()
@@ -129,138 +135,90 @@ object BenchSteps {
 
         BenchStep(
             name = "basal-rate", answers = "bench questions 1 and 2: is a rate write to the inactive program accepted, and does it read back",
-            writes = true, counter = CounterNeed.REQUIRED, arguments = listOf(program, hour, rate),
+            writesTo = setOf(YpsoCharacteristic.SETTING_ID, YpsoCharacteristic.SETTING_VALUE), counter = CounterNeed.REQUIRED, arguments = listOf(program, hour, rate),
             sends = "SETTING_ID GLB(1), GLB(14..61); SETTING_VALUE GLB(rate), then GLB(original)",
-            restores = "writes the original rate back and reads it; a mismatch is the report's first line"
+            restores = "reads the rate and writes the original back unless it already reads so, reconnecting first if needed; a failure is the first line"
         ) {
             requireNoCartridge(status())
             val target = BasalProgram.valueOf(args.choice(program))
+            val hourOfDay = args.number(hour).toInt()
             val active = activeProgram() ?: throw ProbeRefusal("the active program did not read, so no rate was written")
             if (active == target) throw ProbeRefusal("program $target is active; this step writes only to the program that is not active")
-            val id = (YpsoSettings.hourlyRateId(target, args.number(hour).toInt()) as YpsoEncoding.Ok).value
-            val slot = "program $target hour %02d (setting $id)".format(args.number(hour))
+            checklist += "the pump runs program $active (shown as the active basal program)"
+            val id = (YpsoSettings.hourlyRateId(target, hourOfDay) as YpsoEncoding.Ok).value
+            val slot = "program $target hour %02d (setting $id)".format(hourOfDay)
             val original = readSetting(id) ?: throw ProbeRefusal("$slot did not read, so no rate was written")
             say("ORIGINAL: $slot holds $original cU/h")
+            checklist += "program $target at %02d:00: %s U/h".format(hourOfDay, units(original))
             val wanted = args.number(rate)
             if (wanted == original) throw ProbeRefusal("$slot already holds $wanted cU/h; a write of the same value cannot be told from no write")
-            val written = writeSetting(id, wanted, "rate write") ?: throw ProbeRefusal("the selector did not confirm setting $id, so no rate was written")
+            val activeNow = activeProgram()
+            if (activeNow != active) {
+                report.alert("ACTIVE PROGRAM CHANGED before the rate write: it read $active, now ${activeNow ?: "nothing"}; no rate was written. Check the active program on the pump's screen.")
+                return@BenchStep
+            }
+            if (!ensureSetting(id)) throw ProbeRefusal("the selector did not confirm setting $id, so no rate was written")
+            val restore = settingRestore(id, slot, original, "cU/h", "Set program $target hour %02d back to %s U/h on the pump's menu.".format(hourOfDay, units(original)))
+            val written = change(restore, "$wanted cU/h") { session.write(YpsoCharacteristic.SETTING_VALUE, ProbeEncoders.settingValue(wanted), "rate write") }
             observe("rate write of $wanted cU/h to $slot: ${SessionText.write(written)}")
-            val readBack = readSetting(id)
+            val readBack = if (session.linkReady) readSetting(id) else null
+            readBack?.let { restore.probable = "$it cU/h (read back)" }
             observe("read-back of $slot: ${readBack?.let { "$it cU/h" } ?: "no value"} (wrote $wanted, held $original)")
-            if (readBack == original) say("the pump still holds the original; nothing to restore")
-            else restoreSetting(id, original, slot, "cU/h")
+            restoreAll()
+            if (!session.linkReady) return@BenchStep
             val after = activeProgram()
-            if (after != active) observe("the active program reads $after after the step; it read $active before")
+            if (after != active) report.alert("ACTIVE PROGRAM CHANGED during the step: it read $active before, ${after ?: "nothing"} after. Check the active program on the pump's screen.")
         },
 
         BenchStep(
             name = "program-switch", answers = "bench question 3: does writing setting 1 switch the program on the pump's screen",
-            writes = true, counter = CounterNeed.REQUIRED, arguments = listOf(screenSeconds),
+            writesTo = setOf(YpsoCharacteristic.SETTING_ID, YpsoCharacteristic.SETTING_VALUE, YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED, arguments = listOf(screenSeconds),
             sends = "SETTING_ID GLB(1); SETTING_VALUE GLB(3 or 10), then GLB(original); EVENT_INDEX GLB(0)",
-            restores = "switches back to the original program and reads it; a mismatch is the report's first line"
+            restores = "always writes the original program back, unless the switch was refused with a named status and setting 1 still reads the original; reconnects first if needed; a failure is the first line"
         ) {
             requireNoCartridge(status())
             val active = activeProgram() ?: throw ProbeRefusal("the active program did not read, so nothing was written")
             val other = if (active == BasalProgram.A) BasalProgram.B else BasalProgram.A
-            val written = writeSetting(YpsoSettings.ACTIVE_PROGRAM, other.wire, "program switch") ?: throw ProbeRefusal("the selector did not confirm setting 1, so nothing was written")
+            checklist += "the pump runs program $active (shown as the active basal program)"
+            if (!ensureSetting(YpsoSettings.ACTIVE_PROGRAM)) throw ProbeRefusal("the selector did not confirm setting 1, so nothing was written")
+            val restore = programRestore(active)
+            val written = change(restore, "program $other") { session.write(YpsoCharacteristic.SETTING_VALUE, ProbeEncoders.settingValue(other.wire), "program switch") }
             observe("switch $active -> $other: ${SessionText.write(written)}")
-            val readBack = activeProgram()
-            observe("active program reads ${readBack ?: "nothing"} after the switch")
-            if (readBack != active) {
-                say("LOOK AT THE PUMP'S SCREEN NOW: does it show program $other? Note it with the time.")
-                waitSeconds(args.number(screenSeconds), "for the operator to read the pump's screen")
-                restoreSetting(YpsoSettings.ACTIVE_PROGRAM, active.wire, "the active program (setting 1)", "(3 = A, 10 = B)")
-            } else say("the pump still runs $active; nothing to restore")
-            newestEvents(NEWEST_ROWS)
+            val readBack = if (session.linkReady) activeProgram() else null
+            observe("setting 1 reads ${readBack ?: "nothing"} after the switch")
+            if (written is MessageWrite.FinalFrameStatus && readBack == active) restore.mustWrite = false
+            say("LOOK AT THE PUMP'S SCREEN NOW: which program does it show as active? Note it with the time (setting 1 reads ${readBack ?: "nothing"}; the switch asked for $other).")
+            waitKeepingLink(args.number(screenSeconds), "for the operator to read the pump's screen")
+            restoreAll()
+            if (session.linkReady) newestEvents(NEWEST_ROWS)
         },
 
-        BenchStep(
+        clockStep(
             name = "clock-date", answers = "bench question 4: is a date write accepted, and which type 12 row does it add",
-            writes = true, counter = CounterNeed.REQUIRED, arguments = listOf(clockChecksum),
-            sends = "SYSTEM_DATE year u16 LE, month, day (+ checksum if asked), the phone's date + 1 day, then the phone's date; EVENT_INDEX GLB(0)",
-            restores = "writes the phone's date and reads it; a mismatch is the report's first line"
-        ) {
-            val checksum = args.choice(clockChecksum) == "yes"
-            status()
-            val now = phone.now()
-            if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
-            val before = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so no date was written")
-            time("pump time")
-            say("phone: $now")
+            arguments = listOf(clockChecksum),
+            sends = "SYSTEM_DATE year u16 LE, month, day (+ checksum if asked): the phone's date + 1 day; then the phone's date and time; EVENT_INDEX GLB(0)"
+        ) { now, checksum ->
             val test = now.toLocalDate().plusDays(1)
-            val written = session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(test, checksum), "test date $test")
-            observe("date write of $test, checksum ${if (checksum) "appended" else "absent"}: ${SessionText.write(written)}")
-            if (!session.linkReady) {
-                observe("the link is ${session.pump.link.value} after the date write (fact K7)")
-                if (!reopen()) {
-                    report.restoreFailed("pump date unknown after a write of $test; it held $before before. Set the date on the pump.")
-                    return@BenchStep
-                }
-            }
-            val readBack = date("pump date after the test write")
-            observe("date reads ${readBack ?: "nothing"} after writing $test (it read $before)")
-            if (readBack == before) say("the pump still holds its date; nothing to restore")
-            else {
-                val phoneDate = phone.now().toLocalDate()
-                session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(phoneDate, checksum), "restore date $phoneDate")
-                if (!session.linkReady && !reopen()) {
-                    report.restoreFailed("pump date unknown after restoring $phoneDate; it held $before before. Set the date on the pump.")
-                    return@BenchStep
-                }
-                val restored = date("pump date after the restore")
-                if (restored != phoneDate) report.restoreFailed("pump date now ${restored ?: "unknown"}; it held $before before, the phone's date is $phoneDate. Set the date on the pump.")
-            }
-            newestEvents(NEWEST_ROWS)
+            Triple("date $test", YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(test, checksum))
         },
 
-        BenchStep(
+        clockStep(
             name = "clock-time", answers = "bench question 5: is a time write accepted, and which type 13 row does it add",
-            writes = true, counter = CounterNeed.REQUIRED, arguments = listOf(clockChecksum, offsetMinutes),
-            sends = "SYSTEM_TIME hour, minute, second (+ checksum if asked), the phone's time + offsetMinutes, then the phone's time; EVENT_INDEX GLB(0)",
-            restores = "writes the phone's time and reads it; more than $TIME_TOLERANCE_SECONDS s off is the report's first line"
-        ) {
-            val checksum = args.choice(clockChecksum) == "yes"
+            arguments = listOf(clockChecksum, offsetMinutes),
+            sends = "SYSTEM_TIME hour, minute, second (+ checksum if asked): the phone's time + offsetMinutes; then the phone's date and time; EVENT_INDEX GLB(0)"
+        ) { now, checksum ->
             val offset = args.number(offsetMinutes)
             if (abs(offset) < 2) throw ProbeRefusal("-e offsetMinutes must be at least 2 either way, so the change shows on the pump's screen")
-            status()
-            val now = phone.now()
             val test = now.plusMinutes(offset)
-            if (now.toLocalTime() !in CLOCK_WINDOW || test.toLocalDate() != now.toLocalDate() || test.toLocalTime() !in CLOCK_WINDOW)
+            if (test.toLocalDate() != now.toLocalDate() || test.toLocalTime() !in CLOCK_WINDOW)
                 throw ProbeRefusal("the phone's time ${now.toLocalTime()} plus $offset minutes comes within 15 minutes of midnight (fact K2); run this step later")
-            val before = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so no time was written")
-            date("pump date")
-            say("phone: $now")
-            val testTime = test.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
-            val written = session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(testTime, checksum), "test time $testTime")
-            observe("time write of $testTime, checksum ${if (checksum) "appended" else "absent"}: ${SessionText.write(written)}")
-            if (!session.linkReady) {
-                observe("the link is ${session.pump.link.value} after the time write (fact K7)")
-                if (!reopen()) {
-                    report.restoreFailed("pump time unknown after a write of $testTime; it held $before before. Set the time on the pump.")
-                    return@BenchStep
-                }
-            }
-            val readBack = time("pump time after the test write")
-            observe("time reads ${readBack ?: "nothing"} after writing $testTime (it read $before)")
-            val phoneTime = phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS)
-            if (readBack != null && near(readBack, phoneTime)) say("the pump still holds the phone's time; nothing to restore")
-            else {
-                session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS), checksum), "restore time to the phone's")
-                if (!session.linkReady && !reopen()) {
-                    report.restoreFailed("pump time unknown after restoring the phone's time; it held $before before. Set the time on the pump.")
-                    return@BenchStep
-                }
-                val restored = time("pump time after the restore")
-                val reference = phone.now().toLocalTime()
-                if (restored == null || !near(restored, reference))
-                    report.restoreFailed("pump time now ${restored ?: "unknown"} while the phone reads ${reference.truncatedTo(ChronoUnit.SECONDS)}; it held $before before. Set the time on the pump.")
-            }
-            newestEvents(NEWEST_ROWS)
+            val time = test.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
+            Triple("time $time", YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(time, checksum))
         },
 
         BenchStep(
             name = "counter-floor", answers = "establishes the write counter floor with event selector writes, for the next run's -e startCounter",
-            writes = true, counter = CounterNeed.OPTIONAL, arguments = listOf(floorJump, attempts),
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.OPTIONAL, arguments = listOf(floorJump, attempts),
             sends = "EVENT_INDEX GLB(far index) at startCounter (default 1), then + floorJump per attempt",
             restores = "nothing to restore: the event selector is a read cursor", provokes139 = true
         ) {
@@ -278,12 +236,14 @@ object BenchSteps {
                 if (witness.after == null) return@BenchStep
                 counter += args.number(floorJump)
             }
-            observe("no attempt was accepted; the floor is above ${counter - args.number(floorJump)}")
+            val last = counter - args.number(floorJump)
+            observe("no attempt was accepted; the floor is at or above $last")
+            session.nextRunAdvice = "no write counter is known to be accepted: the floor is at or above $last; next run: counter-floor -e ${BenchArgumentNames.START_COUNTER} $counter"
         },
 
         BenchStep(
             name = "counter-jump", answers = "bench question 7: is a selector write whose counter is far above the last accepted one accepted",
-            writes = true, counter = CounterNeed.REQUIRED, arguments = listOf(jump),
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED, arguments = listOf(jump),
             sends = "EVENT_INDEX GLB(far index) at startCounter, then at startCounter + jump",
             restores = "nothing to restore: the event selector is a read cursor"
         ) {
@@ -300,7 +260,7 @@ object BenchSteps {
 
         BenchStep(
             name = "counter-reuse", answers = "bench question 8: does a selector write that reuses the last accepted counter return 139 and leave the selector",
-            writes = true, counter = CounterNeed.REQUIRED,
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
             sends = "EVENT_INDEX GLB(far index) at startCounter, then GLB(another far index) at startCounter again",
             restores = "nothing to restore: the event selector is a read cursor", provokes139 = true
         ) {
@@ -318,7 +278,7 @@ object BenchSteps {
 
         BenchStep(
             name = "reboot-before", answers = "bench question 6, first run: the reboot counter and an accepted write counter before a storage-mode reboot",
-            writes = true, counter = CounterNeed.REQUIRED,
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
             sends = "EVENT_INDEX GLB(far index) at startCounter",
             restores = "nothing to restore: the event selector is a read cursor"
         ) {
@@ -335,7 +295,7 @@ object BenchSteps {
 
         BenchStep(
             name = "reboot-after", answers = "bench question 6, second run: after a storage-mode reboot, is write counter 1 accepted, and if not, the counter after the old floor",
-            writes = true, counter = CounterNeed.NONE, arguments = listOf(rebootBefore, lastCounterBefore),
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.NONE, arguments = listOf(rebootBefore, lastCounterBefore),
             sends = "EVENT_INDEX GLB(far index) at write counter 1; if not accepted, at lastCounterBefore + 1",
             restores = "nothing to restore: the event selector is a read cursor", provokes139 = true
         ) {
@@ -356,7 +316,7 @@ object BenchSteps {
 
         BenchStep(
             name = "key-change", answers = "bench question 11: is the first read counter under a new key lower than the last under the old key",
-            writes = false, counter = CounterNeed.NONE, arguments = listOf(lastReadCounter),
+            writesTo = emptySet(), counter = CounterNeed.NONE, arguments = listOf(lastReadCounter),
             sends = "access password; one status read", restores = "nothing changes"
         ) {
             status() ?: return@BenchStep
@@ -367,7 +327,7 @@ object BenchSteps {
 
         BenchStep(
             name = "setting-selector-advance", answers = "bench question 12: after reading setting 14's value once, does the setting selector still read 14",
-            writes = true, counter = CounterNeed.REQUIRED,
+            writesTo = setOf(YpsoCharacteristic.SETTING_ID), counter = CounterNeed.REQUIRED,
             sends = "SETTING_ID GLB(14) unless it already reads 14",
             restores = "nothing to restore: the setting selector is a read cursor"
         ) {
@@ -385,7 +345,7 @@ object BenchSteps {
 
         BenchStep(
             name = "history-counts", answers = "bench questions 13 and 14: event, alarm and system history counts and indexes; run before and after an alarm or a system event",
-            writes = false, counter = CounterNeed.NONE,
+            writesTo = emptySet(), counter = CounterNeed.NONE,
             sends = "access password; reads only", restores = "nothing changes"
         ) {
             status()
@@ -398,7 +358,7 @@ object BenchSteps {
 
         BenchStep(
             name = "extended-read-interleave", answers = "bench question 25: does a read of the setting selector between frames 1 and 2 of a status read spoil the status read",
-            writes = false, counter = CounterNeed.NONE,
+            writesTo = emptySet(), counter = CounterNeed.NONE,
             sends = "access password; reads only", restores = "nothing changes"
         ) {
             status("system status, uninterrupted")
@@ -422,7 +382,7 @@ object BenchSteps {
 
         BenchStep(
             name = "tag-flip", answers = "bench question 27: the final-frame code of a selector write whose tag has one byte flipped",
-            writes = true, counter = CounterNeed.REQUIRED,
+            writesTo = setOf(YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
             sends = "EVENT_INDEX GLB(far index) with tag byte 0 flipped",
             restores = "nothing to restore: the event selector is a read cursor"
         ) {
@@ -453,21 +413,92 @@ object BenchSteps {
         }
     }
 
-    private suspend fun StepRun.restoreSetting(id: Int, original: Long, slot: String, unit: String) {
-        val restored = writeSetting(id, original, "restore $slot")
-        observe("restore of $original $unit: ${restored?.let { SessionText.write(it) } ?: "not sent: the selector did not confirm setting $id"}")
-        val now = readSetting(id)
-        if (now != original) report.restoreFailed("$slot now holds ${now?.let { "$it $unit" } ?: "an unknown value"}; it held $original $unit before")
-        else observe("$slot holds $original $unit again")
+    private fun units(centiUnits: Long): String = "%d.%02d".format(centiUnits / 100, centiUnits % 100)
+
+    private fun StepRun.settingRestore(id: Int, slot: String, original: Long, unit: String, manual: String) =
+        StepRun.Restore(slot, "$original $unit", manual) { restore ->
+            val now = readSetting(id)
+            now?.let { restore.probable = "$it $unit (read back)" }
+            if (now == original && !restore.mustWrite) return@Restore StepRun.Undo.RESTORED
+            val written = writeSetting(id, original, "restore $slot") ?: return@Restore StepRun.Undo.FAILED
+            observe("restore of $slot to $original $unit: ${SessionText.write(written)}")
+            val after = readSetting(id)
+            after?.let { restore.probable = "$it $unit (read back)" }
+            if (after == original) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
+        }.also { it.mustWrite = false }
+
+    private fun StepRun.programRestore(active: BasalProgram) =
+        StepRun.Restore("the active program (setting 1)", "$active", "Switch the pump back to program $active on its menu.") { restore ->
+            if (!restore.mustWrite) {
+                val now = activeProgram()
+                if (now == active) return@Restore StepRun.Undo.RESTORED
+            }
+            val written = writeSetting(YpsoSettings.ACTIVE_PROGRAM, active.wire, "restore program $active") ?: return@Restore StepRun.Undo.FAILED
+            observe("restore of program $active: ${SessionText.write(written)}")
+            val after = activeProgram()
+            after?.let { restore.probable = "$it (setting 1 reads so)" }
+            if (after == active) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
+        }
+
+    /**
+     * A clock step: reads the pump's clock and its offset from the phone, refuses near midnight on either, makes one
+     * test write, reads back, and always ends by writing the phone's date and time and comparing both.
+     */
+    private fun clockStep(
+        name: String,
+        answers: String,
+        arguments: List<ArgumentSpec>,
+        sends: String,
+        test: StepRun.(LocalDateTime, Boolean) -> Triple<String, YpsoCharacteristic, ByteArray>
+    ) = BenchStep(
+        name = name, answers = answers,
+        writesTo = setOf(YpsoCharacteristic.SYSTEM_DATE, YpsoCharacteristic.SYSTEM_TIME, YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
+        arguments = arguments, sends = sends,
+        restores = "writes the phone's date and time and reads both back, reconnecting first if needed; more than $TIME_TOLERANCE_SECONDS s off is the first line"
+    ) {
+        val checksum = args.choice(clockChecksum) == "yes"
+        status()
+        val pumpDate = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so nothing was written")
+        val pumpTime = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so nothing was written")
+        val now = phone.now()
+        val pumpClock = LocalDateTime.of(pumpDate, pumpTime)
+        val offset = Duration.between(now, pumpClock).seconds
+        say("pump clock $pumpClock, phone ${now.truncatedTo(ChronoUnit.SECONDS)}: the pump is ${offset} s ${if (offset < 0) "behind" else "ahead"}")
+        if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
+        if (pumpTime !in CLOCK_WINDOW) throw ProbeRefusal("the pump's clock reads $pumpTime, within 15 minutes of midnight (fact K2); run this step later")
+        if (abs(offset) > CLOCK_DIFFERENCE_SECONDS) say("PUMP CLOCK DIFFERS FROM THE PHONE by $offset s; this step ends by setting the pump to the phone's date and time")
+        val (intended, characteristic, plaintext) = test(now, checksum)
+        checklist += "the date and time on the pump's screen match the phone's"
+        val restore = StepRun.Restore("the pump clock", "$pumpClock (phone ${now.truncatedTo(ChronoUnit.SECONDS)})", "Set the pump's date and time to the phone's on its menu.") { restore -> setClockToPhone(checksum, restore) }
+        val written = change(restore, intended) { session.write(characteristic, plaintext, "test $intended") }
+        observe("$intended write, checksum ${if (checksum) "appended" else "absent"}: ${SessionText.write(written)}")
+        if (!session.linkReady) observe("the link is ${session.pump.link.value} after the test write (fact K7)")
+        else {
+            val readDate = date("pump date after the test write")
+            val readTime = time("pump time after the test write")
+            if (readDate != null && readTime != null) restore.probable = "${LocalDateTime.of(readDate, readTime)} (read back)"
+            observe("after writing $intended the pump reads ${readDate ?: "no date"} ${readTime ?: "no time"} (it read $pumpClock)")
+        }
+        restoreAll()
+        if (session.linkReady) newestEvents(NEWEST_ROWS)
     }
 
-    private fun near(a: LocalTime, b: LocalTime): Boolean {
-        val difference = abs(a.toSecondOfDay() - b.toSecondOfDay())
-        return minOf(difference, 86_400 - difference) <= TIME_TOLERANCE_SECONDS
+    private suspend fun StepRun.setClockToPhone(checksum: Boolean, restore: StepRun.Restore): StepRun.Undo {
+        val phoneNow = phone.now()
+        if (phoneNow.toLocalTime() !in CLOCK_WINDOW) say("the phone's clock is near midnight; the date and time are written anyway")
+        session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(phone.now().toLocalDate(), checksum), "restore date")
+        session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS), checksum), "restore time")
+        val readDate = date("pump date after the restore")
+        val readTime = time("pump time after the restore")
+        if (readDate == null || readTime == null) return StepRun.Undo.FAILED
+        val pumpNow = LocalDateTime.of(readDate, readTime)
+        restore.probable = "$pumpNow (read back while the phone read ${phone.now().truncatedTo(ChronoUnit.SECONDS)})"
+        return if (abs(Duration.between(phone.now(), pumpNow).seconds) <= TIME_TOLERANCE_SECONDS) StepRun.Undo.RESTORED else StepRun.Undo.FAILED
     }
 
     private val CLOCK_WINDOW = LocalTime.of(0, 15)..LocalTime.of(23, 45)
     private const val TIME_TOLERANCE_SECONDS = 5
+    private const val CLOCK_DIFFERENCE_SECONDS = 180
     private const val NEWEST_ROWS = 3
     private const val POLL_MILLIS = 500L
     private const val SETTLE_MILLIS = 10_000L
