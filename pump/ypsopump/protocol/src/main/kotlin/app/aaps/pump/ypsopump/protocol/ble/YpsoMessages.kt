@@ -43,14 +43,17 @@ sealed interface MessageWrite {
 
 /**
  * The extended-read characteristic is one cursor shared by every characteristic (fact F5): the caller
- * must not start another read until this one returns.
+ * must not start another read until this one returns. A message never spans two links: a change of [YpsoBleTransport.link]
+ * between frames ends the read as an unknown outcome.
  */
 suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): MessageRead {
     if (!characteristic.framed) return MessageRead.NotFramed(characteristic)
+    val onLink = link.value
     val frames = mutableListOf<ByteArray>()
     var total = 1
     var number = 1
     while (number <= total) {
+        if (link.value != onLink) return MessageRead.UnknownOutcome(number, null)
         when (val read = read(YpsoFraming.readSource(characteristic, number))) {
             is GattRead.Value      -> frames += read.bytes
             is GattRead.Status     -> return YpsoReadStatus.of(read.code)?.let { MessageRead.ReadStatus(number, it) }
@@ -71,15 +74,20 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
     }
 }
 
-/** Writes frame by frame (fact F6) and stops at the first frame without a success. It never sends a frame twice. */
+/**
+ * Writes frame by frame (fact F6) and stops at the first frame without a success. It never sends a frame twice. A
+ * message never spans two links: a change of [YpsoBleTransport.link] between frames ends the write as an unknown outcome.
+ */
 suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, message: ByteArray): MessageWrite {
     if (!characteristic.framed) return MessageWrite.Unsendable("$characteristic carries no framed messages")
     val frames = when (val split = YpsoFraming.split(message)) {
         is YpsoEncoding.Ok      -> split.value
         is YpsoEncoding.Refused -> return MessageWrite.Unsendable(split.reason)
     }
+    val onLink = link.value
     frames.forEachIndexed { index, frame ->
         val number = index + 1
+        if (link.value != onLink) return MessageWrite.UnknownOutcome(number, null)
         when (val written = write(characteristic, frame)) {
             GattWrite.Success    -> Unit
             GattWrite.NoCallback -> return MessageWrite.UnknownOutcome(number, null)
