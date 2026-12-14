@@ -62,21 +62,23 @@ object YpsoHistory {
     /** Only types and values graded Seen are classified; every other type is [YpsoDecoding.NotUnderstood]. */
     fun classify(row: HistoryRow): YpsoDecoding<HistoryEvent> = with(row) {
         when (type) {
-            2    -> ok(HistoryEvent.StandardBolusDone(value1))
-            3    -> ok(HistoryEvent.ExtendedBolusDone(value1, value2))
-            18   -> ok(HistoryEvent.CombinationBolusDone(value1, value2, value3))
+            2    -> bounded(amount = value1) { HistoryEvent.StandardBolusDone(value1) }
+            3    -> bounded(amount = value1, minutes = value2) { HistoryEvent.ExtendedBolusDone(value1, value2) }
+            18   -> if (value2 > value1) YpsoDecoding.NotUnderstood("combination with immediate $value2 above total $value1")
+            else bounded(amount = value1, minutes = value3) { HistoryEvent.CombinationBolusDone(value1, value2, value3) }
             19   -> ok(HistoryEvent.BolusRunning(RunningBolusKind.STANDARD))
             1    -> ok(HistoryEvent.BolusRunning(RunningBolusKind.EXTENDED))
             17   -> ok(HistoryEvent.BolusRunning(RunningBolusKind.COMBINATION))
-            9    -> ok(HistoryEvent.TempBasalStarted(value1, value2))
-            10   -> ok(HistoryEvent.TempBasalEnded(value1, value2))
+            9    -> bounded(percent = value1, minutes = value2) { HistoryEvent.TempBasalStarted(value1, value2) }
+            10   -> bounded(percent = value1, minutes = value2) { HistoryEvent.TempBasalEnded(value1, value2) }
             14   -> when (value1.toLong()) {
                 PumpMode.STOPPED.wire.toLong() -> ok(HistoryEvent.PumpStopped)
                 PumpMode.RUNNING.wire.toLong() -> ok(HistoryEvent.PumpRunning)
                 else                           -> YpsoDecoding.NotUnderstood("type 14 with value $value1")
             }
 
-            12   -> calendar("date set to $value1.$value2.${2000 + value3}") { HistoryEvent.DateSet(LocalDate.of(2000 + value3, value2, value1)) }
+            12   -> if (2000 + value3 !in YpsoLimits.PUMP_YEARS) YpsoDecoding.NotUnderstood("date set to year ${2000 + value3}")
+            else calendar("date set to $value1.$value2.${2000 + value3}") { HistoryEvent.DateSet(LocalDate.of(2000 + value3, value2, value1)) }
             13   -> calendar("time set to $value1:$value2:$value3") { HistoryEvent.TimeSet(LocalTime.of(value1, value2, value3)) }
             4    -> ok(HistoryEvent.PrimingFinished)
             16   -> ok(HistoryEvent.RewindFinished)
@@ -88,6 +90,13 @@ object YpsoHistory {
     }
 
     private fun ok(event: HistoryEvent): YpsoDecoding<HistoryEvent> = YpsoDecoding.Ok(event)
+
+    private inline fun bounded(amount: Int = 0, percent: Int = 0, minutes: Int = 0, event: () -> HistoryEvent): YpsoDecoding<HistoryEvent> = when {
+        amount > YpsoLimits.HISTORY_MAX_CENTI_UNITS -> YpsoDecoding.NotUnderstood("history amount $amount cU")
+        percent > YpsoLimits.HISTORY_MAX_PERCENT    -> YpsoDecoding.NotUnderstood("history percent $percent")
+        minutes > YpsoLimits.HISTORY_MAX_MINUTES    -> YpsoDecoding.NotUnderstood("history minutes $minutes")
+        else                                        -> YpsoDecoding.Ok(event())
+    }
 
     private inline fun calendar(description: String, event: () -> HistoryEvent): YpsoDecoding<HistoryEvent> =
         try {

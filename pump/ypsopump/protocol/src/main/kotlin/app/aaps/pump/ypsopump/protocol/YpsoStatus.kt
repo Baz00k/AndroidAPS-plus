@@ -61,16 +61,20 @@ object YpsoStatus {
     const val NOTIFICATION_SIZE = 13
     private const val NO_CARTRIDGE = 0xFFFFFFFFL
 
-    /** Facts S1, S2, S4, S5 and T2. Takes the opened body: 18 bytes and the checksum. */
+    /** Facts S1, S2, S4, S5, S7 and T2. Takes the opened body: 18 bytes and the checksum. */
     fun decodeSystemStatus(body: ByteArray): YpsoDecoding<SystemStatus> = YpsoChecksum.strip(body, SYSTEM_STATUS_SIZE).then { b ->
         val mode = PumpMode.entries.firstOrNull { it.wire == b.u8(0) }
         val reservoir = b.u32le(1)
         val battery = b.u8(5)
+        val basal = b.u32le(6)
         val percent = b.u32le(10)
         val remaining = b.u32le(14)
         when {
             mode == null                                         -> YpsoDecoding.NotUnderstood("mode ${b.u8(0)}")
+            reservoir != NO_CARTRIDGE && reservoir > YpsoLimits.RESERVOIR_MAX_CENTI_UNITS -> YpsoDecoding.NotUnderstood("reservoir $reservoir cU")
             battery !in 0..5                                     -> YpsoDecoding.NotUnderstood("battery $battery bars")
+            basal > YpsoLimits.STATUS_BASAL_MAX_CENTI_UNITS_PER_HOUR -> YpsoDecoding.NotUnderstood("basal $basal cU/h")
+            mode == PumpMode.STOPPED && basal != 0L              -> YpsoDecoding.NotUnderstood("basal $basal cU/h in Stop")
             percent !in YpsoCommands.TEMP_BASAL_PERCENT          -> YpsoDecoding.NotUnderstood("temporary basal $percent %")
             remaining > YpsoCommands.TEMP_BASAL_MINUTES.last     -> YpsoDecoding.NotUnderstood("temporary basal $remaining min remaining")
             else                                                 -> YpsoDecoding.Ok(
@@ -78,7 +82,7 @@ object YpsoStatus {
                     mode = mode,
                     reservoir = if (reservoir == NO_CARTRIDGE) Reservoir.NoCartridgeOrEmpty else Reservoir.Level(reservoir),
                     batteryBars = battery,
-                    basalCentiUnitsPerHour = b.u32le(6),
+                    basalCentiUnitsPerHour = basal,
                     tempBasalPercent = percent,
                     tempBasalMinutesRemaining = remaining
                 )
@@ -90,9 +94,16 @@ object YpsoStatus {
     fun decodeBolusStatus(body: ByteArray): YpsoDecoding<BolusStatus> = YpsoChecksum.strip(body, BOLUS_STATUS_SIZE).then { b ->
         val fast = BolusState.entries.firstOrNull { it.wire == b.u8(0) && it != BolusState.DELIVERING_COMBINATION }
         val slow = BolusState.entries.firstOrNull { it.wire == b.u8(13) }
+        val amounts = listOf(5 to 9, 18 to 22, 26 to 30).map { (injected, total) -> b.u32le(injected) to b.u32le(total) }
         when {
             fast == null -> YpsoDecoding.NotUnderstood("fast block status ${b.u8(0)}")
             slow == null -> YpsoDecoding.NotUnderstood("slow block status ${b.u8(13)}")
+            amounts.any { (injected, total) -> total > YpsoLimits.BOLUS_STATUS_MAX_CENTI_UNITS || injected > total } ->
+                YpsoDecoding.NotUnderstood("bolus amounts $amounts cU")
+
+            b.u32le(38) > YpsoLimits.BOLUS_STATUS_MAX_MINUTES || b.u32le(34) > b.u32le(38) ->
+                YpsoDecoding.NotUnderstood("bolus minutes ${b.u32le(34)} of ${b.u32le(38)}")
+
             else         -> YpsoDecoding.Ok(
                 BolusStatus(
                     FastBolus(fast, b.u32le(1), b.u32le(5), b.u32le(9)),

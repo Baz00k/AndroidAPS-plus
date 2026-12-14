@@ -9,35 +9,28 @@ enum class BolusBlock(val wire: Int) {
 /** Plaintext bodies of the encrypted writes; the caller seals them with a counter tail. */
 object YpsoCommands {
 
-    /** Facts B1, B3 and B5: 0.1 U to 10.0 U in 0.1 U steps were delivered. */
-    val STANDARD_BOLUS_CENTI_UNITS = 10..1000
-
-    /** Facts B1 and B7: an extended bolus as delivered, 15 minutes to 12 hours in 15-minute steps. */
-    val EXTENDED_BOLUS_CENTI_UNITS = 10..1000
-    val EXTENDED_BOLUS_MINUTES = 15..720
-    const val EXTENDED_BOLUS_MINUTE_STEP = 15
-
-    /** Fact T2. */
-    val TEMP_BASAL_PERCENT = 0..500
-    val TEMP_BASAL_MINUTES = 15..1440
+    val STANDARD_BOLUS_CENTI_UNITS = YpsoLimits.BOLUS_STEP_CENTI_UNITS..YpsoLimits.STANDARD_BOLUS_MAX_CENTI_UNITS
+    val EXTENDED_BOLUS_CENTI_UNITS = YpsoLimits.BOLUS_STEP_CENTI_UNITS..YpsoLimits.EXTENDED_BOLUS_MAX_CENTI_UNITS
+    val EXTENDED_BOLUS_MINUTES = YpsoLimits.EXTENDED_BOLUS_MIN_MINUTES..YpsoLimits.EXTENDED_BOLUS_MAX_MINUTES
+    val TEMP_BASAL_PERCENT = 0..YpsoLimits.TEMP_BASAL_MAX_PERCENT
+    val TEMP_BASAL_MINUTES = YpsoLimits.TEMP_BASAL_MIN_MINUTES..YpsoLimits.TEMP_BASAL_MAX_MINUTES
 
     /** Facts P2 and P3. */
     val READABLE_SETTINGS = setOf(YpsoSettings.ACTIVE_PROGRAM) + YpsoSettings.HOURLY_RATES
 
-    /** Fact H7: the event ring holds 3000 rows. */
-    val EVENT_INDEXES = 0..2999
+    val EVENT_INDEXES = 0 until YpsoLimits.EVENT_RING_SIZE
 
     fun standardBolus(centiUnits: Int): YpsoEncoding<ByteArray> = when {
         centiUnits !in STANDARD_BOLUS_CENTI_UNITS                  -> YpsoEncoding.Refused("standard bolus $centiUnits cU outside $STANDARD_BOLUS_CENTI_UNITS")
-        centiUnits % YpsoAmounts.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("standard bolus $centiUnits cU is not a whole 0.1 U step")
+        centiUnits % YpsoLimits.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("standard bolus $centiUnits cU is not a whole 0.1 U step")
         else                                                      -> YpsoEncoding.Ok(bolus(centiUnits, 0, BolusBlock.FAST))
     }
 
     fun extendedBolus(centiUnits: Int, minutes: Int): YpsoEncoding<ByteArray> = when {
         centiUnits !in EXTENDED_BOLUS_CENTI_UNITS                  -> YpsoEncoding.Refused("extended bolus $centiUnits cU outside $EXTENDED_BOLUS_CENTI_UNITS")
-        centiUnits % YpsoAmounts.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("extended bolus $centiUnits cU is not a whole 0.1 U step")
+        centiUnits % YpsoLimits.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("extended bolus $centiUnits cU is not a whole 0.1 U step")
         minutes !in EXTENDED_BOLUS_MINUTES                         -> YpsoEncoding.Refused("extended bolus over $minutes min outside $EXTENDED_BOLUS_MINUTES")
-        minutes % EXTENDED_BOLUS_MINUTE_STEP != 0                  -> YpsoEncoding.Refused("extended bolus over $minutes min is not a multiple of $EXTENDED_BOLUS_MINUTE_STEP")
+        minutes % YpsoLimits.EXTENDED_BOLUS_MINUTE_STEP != 0       -> YpsoEncoding.Refused("extended bolus over $minutes min is not a multiple of ${YpsoLimits.EXTENDED_BOLUS_MINUTE_STEP}")
         else                                                      -> YpsoEncoding.Ok(bolus(centiUnits, minutes, BolusBlock.SLOW))
     }
 

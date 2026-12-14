@@ -9,7 +9,9 @@ object YpsoClock {
 
     fun decodeDate(body: ByteArray): YpsoDecoding<LocalDate> {
         if (body.size != 4) return YpsoDecoding.Malformed("date of ${body.size} bytes")
-        return calendar { LocalDate.of(body.u16le(0), body.u8(2), body.u8(3)) }
+        val year = body.u16le(0)
+        if (year !in YpsoLimits.PUMP_YEARS) return YpsoDecoding.NotUnderstood("year $year")
+        return calendar { LocalDate.of(year, body.u8(2), body.u8(3)) }
     }
 
     fun decodeTime(body: ByteArray): YpsoDecoding<LocalTime> {
