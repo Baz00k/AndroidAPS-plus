@@ -5,6 +5,8 @@ import app.aaps.core.interfaces.pump.ble.BleGatt
 import app.aaps.core.interfaces.pump.ble.BleScanner
 import app.aaps.core.interfaces.pump.ble.BleTransportListener
 import app.aaps.core.interfaces.pump.ble.PairingState
+import app.aaps.pump.ypsopump.protocol.ble.GattConnect
+import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
@@ -128,6 +130,8 @@ class YpsoFactsOracleTest {
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite = writes.removeFirst()
         override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
         override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
+        override suspend fun connect(address: String): GattConnect = error("unused")
+        override val link: StateFlow<GattLink> = MutableStateFlow(GattLink.Ready(1))
         override val adapter: BleAdapter get() = error("unused")
         override val scanner: BleScanner get() = error("unused")
         override val gatt: BleGatt get() = error("unused")
