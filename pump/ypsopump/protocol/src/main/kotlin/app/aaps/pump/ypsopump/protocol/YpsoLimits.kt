@@ -30,7 +30,7 @@ object YpsoLimits {
 
     // Decoders. A value outside these bounds decodes as not understood.
 
-    // Legacy's sanity bound (StatusCommand.kt:43-45), which held through months of daily use; a fresh 160 U cartridge read 17129 (S6).
+    // Legacy's sanity bound (StatusCommand.kt:43-45); a full cartridge holds about 175 U, depending on fill and calibration after the rewind, and 200 U clears it.
     const val RESERVOIR_MAX_CENTI_UNITS = 20000L
 
     // Legacy's sanity bound (StatusCommand.kt:45), which held through months of daily use.
