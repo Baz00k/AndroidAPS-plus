@@ -1,6 +1,7 @@
 # Pump drivers
 
-- **Done** means passing upstream's [PUMP_DRIVER_ACCEPTANCE.md](../_docs/PUMP_DRIVER_ACCEPTANCE.md).
+- **Done** means passing upstream's [PUMP_DRIVER_ACCEPTANCE.md](../_docs/PUMP_DRIVER_ACCEPTANCE.md). The skill it
+  points to is not in this repository; this document stands in for it.
 - **Order of proof:** capture the real pump's bytes and timing, write the emulator from the capture, pass the scenario
   tests, then test on a bench pump connected to no one.
 - **Module:** a new driver is its own module under `pump/` with its emulator beside it, as `pump/diaconn` and
