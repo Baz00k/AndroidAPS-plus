@@ -1,0 +1,26 @@
+plugins {
+    alias(libs.plugins.android.library)
+    id("android-module-dependencies")
+    id("test-module-dependencies")
+    id("jacoco-module-dependencies")
+}
+
+android {
+    namespace = "app.aaps.pump.ypsopump"
+
+    // The bench probe (issue 11) is test code only: its JVM tests and its on-phone entry point share it.
+    sourceSets {
+        getByName("test").kotlin.directories.add("src/benchProbe/kotlin")
+        getByName("androidTest").kotlin.directories.add("src/benchProbe/kotlin")
+    }
+}
+
+dependencies {
+    api(project(":pump:ypsopump:protocol"))
+    implementation(project(":core:utils"))
+
+    testImplementation(project(":shared:tests"))
+    // The shared Bluetooth transport contract runs on Robolectric, a JUnit 4 runner.
+    testImplementation(libs.org.robolectric)
+    testRuntimeOnly(libs.org.junit.vintage.engine)
+}
