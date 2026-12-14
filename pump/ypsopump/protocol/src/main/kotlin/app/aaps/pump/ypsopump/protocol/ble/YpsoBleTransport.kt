@@ -38,10 +38,18 @@ sealed interface GattWrite {
 /**
  * The YpsoPump additions to [BleTransport]. Implemented by the Android transport, the only code that touches
  * `BluetoothGatt`, and by the emulator.
+ *
+ * Read, write and notification enable run one at a time. Once an operation has been handed to Android it runs to its
+ * callback or its timeout even if its caller is cancelled, and the next operation waits for it. A caller cancelled
+ * meanwhile gets the cancellation, not the outcome, which stays unknown to it; a caller that needs the outcome runs the
+ * call where it cannot be cancelled, as in `withContext(NonCancellable)`.
  */
 interface YpsoBleTransport : BleTransport {
 
-    /** Connects and discovers services, requiring an existing bond. It never retries and never reconnects later. */
+    /**
+     * Connects and discovers services, requiring an existing bond. It does nothing to a link that is connecting or
+     * ready. It never retries and never reconnects later.
+     */
     suspend fun connect(address: String): GattConnect
 
     /** Lets a caller that waits for a notification learn of a drop without starting an operation. */
@@ -55,5 +63,12 @@ interface YpsoBleTransport : BleTransport {
     /** Writes the descriptor that enables notifications (fact G10). */
     suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite
 
+    /**
+     * The notifications of [characteristic] on the link that is connecting or ready when this is called; an empty flow
+     * when there is none. The flow completes when that link ends, so it never carries a value of another link.
+     * Notifications that arrive while nobody collects are kept for the next collector, up to [NOTIFICATION_CAPACITY];
+     * one more makes the flow fail with [NotificationOverflow] once the kept ones are taken. One collector at a time:
+     * concurrent collectors would split the notifications between them.
+     */
     fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray>
 }

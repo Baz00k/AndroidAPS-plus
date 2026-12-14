@@ -32,6 +32,8 @@ class YpsoMessagesTest {
         private val writes = ArrayDeque<GattWrite>()
         val readLog = mutableListOf<YpsoCharacteristic>()
         val written = mutableListOf<Pair<YpsoCharacteristic, ByteArray>>()
+        val linkState = MutableStateFlow<GattLink>(GattLink.Ready(1))
+        var afterEach: () -> Unit = {}
 
         fun reply(characteristic: YpsoCharacteristic, vararg results: GattRead) = apply {
             reads.getOrPut(characteristic) { ArrayDeque() }.addAll(results)
@@ -43,18 +45,18 @@ class YpsoMessagesTest {
 
         override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
             readLog += characteristic
-            return reads.getValue(characteristic).removeFirst()
+            return reads.getValue(characteristic).removeFirst().also { afterEach() }
         }
 
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
             written += characteristic to value
-            return writes.removeFirst()
+            return writes.removeFirst().also { afterEach() }
         }
 
         override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
         override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
         override suspend fun connect(address: String): GattConnect = error("unused")
-        override val link: StateFlow<GattLink> = MutableStateFlow(GattLink.Closed)
+        override val link: StateFlow<GattLink> = linkState
         override val adapter: BleAdapter get() = error("unused")
         override val scanner: BleScanner get() = error("unused")
         override val gatt: BleGatt get() = error("unused")
@@ -102,6 +104,24 @@ class YpsoMessagesTest {
             .reply(YpsoCharacteristic.EXTENDED_READ, frames[2], frames[1], frames[3])
         assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(MessageRead.BadFrames::class.java)
         assertThat(transport.readLog).hasSize(2)
+    }
+
+    @Test
+    fun `a read stops with an unknown outcome when the link changes between frames`() = runTest {
+        val transport = ScriptedTransport()
+            .reply(YpsoCharacteristic.SYSTEM_STATUS, frames[0])
+            .reply(YpsoCharacteristic.EXTENDED_READ, frames[1], frames[2], frames[3])
+        transport.afterEach = { transport.linkState.value = GattLink.Dropped(8) }
+        assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(MessageRead.UnknownOutcome(2, null))
+        assertThat(transport.readLog).containsExactly(YpsoCharacteristic.SYSTEM_STATUS)
+    }
+
+    @Test
+    fun `a write stops with an unknown outcome when the link changes between frames`() = runTest {
+        val transport = ScriptedTransport().statuses(0, 0, 0, 0)
+        transport.afterEach = { transport.linkState.value = GattLink.Ready(2) }
+        assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.UnknownOutcome(2, null))
+        assertThat(transport.written).hasSize(1)
     }
 
     @Test

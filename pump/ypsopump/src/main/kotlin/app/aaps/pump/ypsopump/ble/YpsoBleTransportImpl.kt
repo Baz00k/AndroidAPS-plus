@@ -33,18 +33,30 @@ import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
+import app.aaps.pump.ypsopump.protocol.ble.NOTIFICATION_CAPACITY
+import app.aaps.pump.ypsopump.protocol.ble.NotificationOverflow
+import app.aaps.pump.ypsopump.protocol.ble.OPTIONAL_CHARACTERISTICS
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
@@ -53,9 +65,10 @@ import java.util.UUID
  * when none came; nothing is repeated, nothing reconnects, and one operation is in flight at a time.
  */
 @SuppressLint("MissingPermission")
-class YpsoBleTransportImpl(
+internal class YpsoBleTransportImpl(
     private val context: Context,
-    private val aapsLogger: AAPSLogger
+    private val aapsLogger: AAPSLogger,
+    private val callbackTimeoutMillis: Long = CALLBACK_TIMEOUT_MILLIS
 ) : YpsoBleTransport {
 
     private val bluetoothAdapter: BluetoothAdapter?
@@ -64,28 +77,30 @@ class YpsoBleTransportImpl(
     private val lock = Any()
     private val operations = Mutex()
     private val connects = Mutex()
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var links = 0
     private var current: Connection? = null
     private var pending: Pending? = null
     private val _link = MutableStateFlow<GattLink>(GattLink.Closed)
     override val link: StateFlow<GattLink> = _link.asStateFlow()
-    private val notified = YpsoCharacteristic.entries.associateWith {
-        MutableSharedFlow<ByteArray>(extraBufferCapacity = NOTIFICATION_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    }
 
     private sealed interface Phase {
         data class Answered(val status: Int) : Phase
         data class Dropped(val status: Int) : Phase
-
-        /** Closed by the caller or by a newer connect before the callback came. */
         data object Closed : Phase
     }
 
-    private class Connection(val gatt: BluetoothGatt) {
+    private class Connection(val gatt: BluetoothGatt, val number: Int) {
 
         val connected = CompletableDeferred<Phase>()
         val discovered = CompletableDeferred<Phase>()
+        var step = GattStep.CONNECTION
         var ready = false
+
+        /** Why a callback ended this link before it was ready. */
+        var ended: GattConnect? = null
         var found: Map<YpsoCharacteristic, BluetoothGattCharacteristic> = emptyMap()
+        val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
     }
 
     private enum class Kind { READ, WRITE, DESCRIPTOR }
@@ -112,39 +127,17 @@ class YpsoBleTransportImpl(
     /** Never called: the link is [link], data comes back from each typed operation. */
     override fun setListener(listener: BleTransportListener?) = Unit
 
-    override suspend fun connect(address: String): GattConnect = connects.withLock {
-        val connection = when (val opened = open(address)) {
-            is Opened.Not -> return@withLock opened.result
-            is Opened.Yes -> opened.connection
-        }
-        val result = establish(connection)
-        synchronized(lock) {
-            if (current !== connection) return@withLock result
-            if (result == GattConnect.Ready) {
-                connection.ready = true
-                _link.value = GattLink.Ready
-            } else {
-                closeLocked(GattLink.Closed)
+    override suspend fun connect(address: String): GattConnect {
+        if (!connects.tryLock()) return GattConnect.AlreadyOpen
+        try {
+            val connection = when (val opened = open(address)) {
+                is Opened.Not -> return opened.result
+                is Opened.Yes -> opened.connection
             }
+            return finish(connection)
+        } finally {
+            connects.unlock()
         }
-        if (result != GattConnect.Ready) aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump connect ended $result")
-        result
-    }
-
-    private suspend fun establish(connection: Connection): GattConnect {
-        when (val phase = withTimeoutOrNull(CALLBACK_TIMEOUT_MILLIS) { connection.connected.await() }) {
-            null, Phase.Closed -> return GattConnect.NoCallback(GattStep.CONNECTION)
-            is Phase.Dropped   -> return GattConnect.Status(GattStep.CONNECTION, phase.status)
-            is Phase.Answered  -> if (phase.status != BluetoothGatt.GATT_SUCCESS) return GattConnect.Status(GattStep.CONNECTION, phase.status)
-        }
-        if (!connection.gatt.discoverServices()) return GattConnect.Refused
-        when (val phase = withTimeoutOrNull(CALLBACK_TIMEOUT_MILLIS) { connection.discovered.await() }) {
-            null, Phase.Closed -> return GattConnect.NoCallback(GattStep.SERVICE_DISCOVERY)
-            is Phase.Dropped   -> return GattConnect.Status(GattStep.SERVICE_DISCOVERY, phase.status)
-            is Phase.Answered  -> if (phase.status != BluetoothGatt.GATT_SUCCESS) return GattConnect.Status(GattStep.SERVICE_DISCOVERY, phase.status)
-        }
-        val missing = synchronized(lock) { YpsoCharacteristic.entries.toSet() - connection.found.keys }
-        return if (missing.isEmpty()) GattConnect.Ready else GattConnect.Incomplete(missing)
     }
 
     private sealed interface Opened {
@@ -152,20 +145,76 @@ class YpsoBleTransportImpl(
         class Not(val result: GattConnect) : Opened
     }
 
-    private fun open(address: String): Opened {
-        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) return Opened.Not(GattConnect.Refused)
-        val device = device(address) ?: return Opened.Not(GattConnect.Refused)
-        if (device.bondState != BluetoothDevice.BOND_BONDED) return Opened.Not(GattConnect.NotBonded)
-        synchronized(lock) {
-            closeLocked(GattLink.Connecting)
-            val gatt = device.connectGattCompat(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) {
-                _link.value = GattLink.Closed
-                return Opened.Not(GattConnect.Refused)
+    private fun linkOpen(): Boolean = _link.value.let { it == GattLink.Connecting || it is GattLink.Ready }
+
+    private fun open(address: String): Opened = try {
+        val adapter = bluetoothAdapter
+        when {
+            synchronized(lock) { linkOpen() }                                         -> Opened.Not(GattConnect.AlreadyOpen)
+            adapter == null                                                           -> Opened.Not(GattConnect.Refused)
+            !adapter.isEnabled                                                        -> Opened.Not(GattConnect.BluetoothOff)
+            !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)                     -> Opened.Not(GattConnect.Refused)
+            !BluetoothAdapter.checkBluetoothAddress(address)                          -> Opened.Not(GattConnect.Refused)
+            adapter.getRemoteDevice(address).bondState != BluetoothDevice.BOND_BONDED -> Opened.Not(GattConnect.NotBonded)
+            else                                                                      -> synchronized(lock) {
+                if (linkOpen()) return Opened.Not(GattConnect.AlreadyOpen)
+                val gatt = adapter.getRemoteDevice(address).connectGattCompat(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                    ?: return Opened.Not(GattConnect.Refused)
+                val connection = Connection(gatt, ++links)
+                current = connection
+                _link.value = GattLink.Connecting
+                Opened.Yes(connection)
             }
-            return Opened.Yes(Connection(gatt).also { current = it })
         }
+    } catch (e: Exception) {
+        aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump connect could not start", e)
+        Opened.Not(GattConnect.Refused)
     }
+
+    private suspend fun finish(connection: Connection): GattConnect {
+        val outcome = try {
+            establish(connection)
+        } catch (e: CancellationException) {
+            synchronized(lock) { if (current === connection) closeLocked(GattLink.Closed) }
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump connect failed", e)
+            GattConnect.Refused
+        }
+        val result = synchronized(lock) {
+            when {
+                current !== connection       -> connection.ended ?: GattConnect.ClosedByCaller
+                outcome is GattConnect.Ready -> {
+                    connection.ready = true
+                    _link.value = GattLink.Ready(connection.number)
+                    outcome
+                }
+
+                else                         -> {
+                    closeLocked(GattLink.Closed)
+                    outcome
+                }
+            }
+        }
+        if (result !is GattConnect.Ready) aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump connect ended $result")
+        return result
+    }
+
+    private suspend fun establish(connection: Connection): GattConnect {
+        awaitPhase(connection.connected, GattStep.CONNECTION)?.let { return it }
+        if (!connection.gatt.discoverServices()) return GattConnect.Refused
+        awaitPhase(connection.discovered, GattStep.SERVICE_DISCOVERY)?.let { return it }
+        val missing = synchronized(lock) { YpsoCharacteristic.entries.toSet() - OPTIONAL_CHARACTERISTICS - connection.found.keys }
+        return if (missing.isEmpty()) GattConnect.Ready(connection.number) else GattConnect.Incomplete(missing)
+    }
+
+    /** Null when the step succeeded. */
+    private suspend fun awaitPhase(phase: CompletableDeferred<Phase>, step: GattStep): GattConnect? =
+        when (val answer = withTimeoutOrNull(callbackTimeoutMillis) { phase.await() }) {
+            null, Phase.Closed -> GattConnect.NoCallback(step)
+            is Phase.Dropped   -> GattConnect.Status(step, answer.status)
+            is Phase.Answered  -> if (answer.status == BluetoothGatt.GATT_SUCCESS) null else GattConnect.Status(step, answer.status)
+        }
 
     override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
         val answer = operate(Kind.READ, characteristic) { gatt, target -> gatt.readCharacteristic(target) } ?: return GattRead.NoCallback
@@ -183,7 +232,8 @@ class YpsoBleTransportImpl(
             descriptor != null && gatt.setCharacteristicNotification(target, true) && startDescriptorWrite(gatt, descriptor)
         }.toGattWrite()
 
-    override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = notified.getValue(characteristic).asSharedFlow()
+    override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> =
+        synchronized(lock) { current?.notifications?.getValue(characteristic) }?.receiveAsFlow() ?: emptyFlow()
 
     private fun Answer?.toGattWrite(): GattWrite = when {
         this == null                         -> GattWrite.NoCallback
@@ -191,7 +241,10 @@ class YpsoBleTransportImpl(
         else                                 -> GattWrite.Status(status)
     }
 
-    /** Null when no callback came: no ready link, Android refused to start, the link dropped or the time ran out. */
+    /**
+     * Null when no callback came: no ready link, Android refused or failed to start, the link dropped or the time ran
+     * out. Once Android has the operation, the wait ignores the caller's cancellation, so no callback is left owed.
+     */
     private suspend fun operate(kind: Kind, characteristic: YpsoCharacteristic, start: (BluetoothGatt, BluetoothGattCharacteristic) -> Boolean): Answer? =
         operations.withLock {
             val (operation, target) = synchronized(lock) {
@@ -199,41 +252,44 @@ class YpsoBleTransportImpl(
                 val target = connection.found[characteristic] ?: return@withLock null
                 Pending(connection.gatt, kind, target.uuid).also { pending = it } to target
             }
-            try {
-                val started = try {
-                    start(operation.gatt, target)
-                } catch (e: SecurityException) {
-                    aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump $kind of $characteristic not permitted", e)
-                    false
-                }
-                if (!started) {
-                    aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump $kind of $characteristic refused by Android")
-                    operation.answer.complete(null)
-                    return@withLock null
-                }
-                withTimeoutOrNull(CALLBACK_TIMEOUT_MILLIS) { operation.answer.await() } ?: run {
-                    if (operation.answer.complete(null)) abandon(operation.gatt)
+            val started = try {
+                start(operation.gatt, target)
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump $kind of $characteristic failed to start", e)
+                false
+            }
+            if (!started) {
+                aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump $kind of $characteristic not started")
+                synchronized(lock) { if (pending === operation) pending = null }
+                operation.answer.complete(null)
+                return@withLock null
+            }
+            withContext(NonCancellable) {
+                withTimeoutOrNull(callbackTimeoutMillis) { operation.answer.await() } ?: run {
+                    if (operation.answer.complete(null)) abandon(operation.gatt, kind, characteristic)
                     operation.answer.await()
                 }
-            } finally {
-                if (operation.answer.complete(null)) abandon(operation.gatt)
-                synchronized(lock) { if (pending === operation) pending = null }
             }
         }
 
     /** A callback that comes after its operation was given up must not answer a later one, so the link is closed. */
-    private fun abandon(gatt: BluetoothGatt) {
+    private fun abandon(gatt: BluetoothGatt, kind: Kind, characteristic: YpsoCharacteristic) {
         synchronized(lock) {
             if (current?.gatt === gatt) closeLocked(GattLink.Abandoned)
         }
-        aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump operation got no callback; link closed")
+        aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump $kind of $characteristic got no callback; link closed")
     }
 
     private fun closeLocked(next: GattLink) {
         current?.let { connection ->
-            connection.gatt.close()
+            try {
+                connection.gatt.close()
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump GATT close failed", e)
+            }
             connection.connected.complete(Phase.Closed)
             connection.discovered.complete(Phase.Closed)
+            connection.notifications.values.forEach { it.close() }
         }
         current = null
         pending?.answer?.complete(null)
@@ -276,18 +332,23 @@ class YpsoBleTransportImpl(
             synchronized(lock) {
                 val connection = current
                 if (connection?.gatt !== gatt) {
-                    gatt.close()
+                    try {
+                        gatt.close()
+                    } catch (e: Exception) {
+                        aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump stale GATT close failed", e)
+                    }
                     return
                 }
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                    connection.step = GattStep.SERVICE_DISCOVERY
                     connection.connected.complete(Phase.Answered(status))
                     return
                 }
                 if (status == BluetoothGatt.GATT_SUCCESS && newState != BluetoothProfile.STATE_DISCONNECTED) return
-                val wasReady = connection.ready
+                if (!connection.ready) connection.ended = GattConnect.Status(connection.step, status)
                 connection.connected.complete(Phase.Dropped(status))
                 connection.discovered.complete(Phase.Dropped(status))
-                closeLocked(if (wasReady) GattLink.Dropped(status) else GattLink.Closed)
+                closeLocked(if (connection.ready) GattLink.Dropped(status) else GattLink.Closed)
             }
             aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump link down, status $status, state $newState")
         }
@@ -320,17 +381,26 @@ class YpsoBleTransportImpl(
     }
 
     private fun notify(gatt: BluetoothGatt, uuid: UUID, value: ByteArray) {
-        val source = synchronized(lock) {
-            current?.takeIf { it.gatt === gatt }?.found?.entries?.firstOrNull { it.value.uuid == uuid }?.key
-        } ?: return
-        notified.getValue(source).tryEmit(value.copyOf())
+        synchronized(lock) {
+            val connection = current?.takeIf { it.gatt === gatt } ?: return
+            val source = connection.found.entries.firstOrNull { it.value.uuid == uuid }?.key ?: return
+            val channel = connection.notifications.getValue(source)
+            val sent = channel.trySend(value.copyOf())
+            if (sent.isFailure && !sent.isClosed) {
+                channel.close(NotificationOverflow(source))
+                aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump notifications of $source overflowed")
+            }
+        }
     }
 
-    private fun characteristicsOf(gatt: BluetoothGatt): Map<YpsoCharacteristic, BluetoothGattCharacteristic> {
+    private fun characteristicsOf(gatt: BluetoothGatt): Map<YpsoCharacteristic, BluetoothGattCharacteristic> = try {
         val offered = gatt.services.flatMap { it.characteristics }
-        return YpsoCharacteristic.entries.mapNotNull { wanted ->
+        YpsoCharacteristic.entries.mapNotNull { wanted ->
             offered.firstOrNull { it.uuid == UUID.fromString(wanted.uuid) }?.let { wanted to it }
         }.toMap()
+    } catch (e: Exception) {
+        aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump services unreadable", e)
+        emptyMap()
     }
 
     private fun hasPermission(permission: String): Boolean =
@@ -339,49 +409,53 @@ class YpsoBleTransportImpl(
     private fun device(address: String): BluetoothDevice? =
         if (BluetoothAdapter.checkBluetoothAddress(address)) bluetoothAdapter?.getRemoteDevice(address) else null
 
+    private fun <T> guarded(what: String, fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump $what failed", e)
+        fallback
+    }
+
     private inner class Adapter : BleAdapter {
 
         override fun enable() {
-            bluetoothAdapter?.safeEnable()
+            guarded("Bluetooth enable", Unit) { bluetoothAdapter?.safeEnable() }
         }
 
-        override fun getDeviceName(address: String): String? =
+        override fun getDeviceName(address: String): String? = guarded("name", null) {
             if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) device(address)?.name else null
+        }
 
         override fun isDeviceBonded(address: String): Boolean = bondState(address) != BondState.NONE
 
-        override fun bondState(address: String): BondState {
-            if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) return BondState.NONE
-            return when (device(address)?.bondState) {
+        override fun bondState(address: String): BondState = guarded("bond state", BondState.NONE) {
+            if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) BondState.NONE
+            else when (device(address)?.bondState) {
                 BluetoothDevice.BOND_BONDED  -> BondState.BONDED
                 BluetoothDevice.BOND_BONDING -> BondState.BONDING
                 else                         -> BondState.NONE
             }
         }
 
-        override fun createBond(address: String): Boolean =
+        override fun createBond(address: String): Boolean = guarded("bond", false) {
             hasPermission(Manifest.permission.BLUETOOTH_CONNECT) && device(address)?.createBond() == true
+        }
 
         override fun removeBond(address: String) {
-            if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) return
-            val device = device(address) ?: return
-            try {
-                device.javaClass.getMethod("removeBond").invoke(device)
-            } catch (e: Exception) {
-                aapsLogger.error(LTag.PUMPBTCOMM, "Removing the YpsoPump bond failed", e)
+            guarded("bond removal", Unit) {
+                if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) device(address)?.let { it.javaClass.getMethod("removeBond").invoke(it) }
             }
         }
     }
 
     private inner class Scanner : BleScanner {
 
-        private val found = MutableSharedFlow<ScannedDevice>(extraBufferCapacity = NOTIFICATION_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        private val found = MutableSharedFlow<ScannedDevice>(extraBufferCapacity = SCAN_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         override val scannedDevices: SharedFlow<ScannedDevice> = found
         private var scanCallback: ScanCallback? = null
 
         override fun startScan() {
             if (!hasPermission(Manifest.permission.BLUETOOTH_SCAN) || !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) return
-            val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return
             stopScan()
             val started = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -389,24 +463,43 @@ class YpsoBleTransportImpl(
                     if (name.startsWith(ADVERTISED_NAME_PREFIX)) found.tryEmit(ScannedDevice(name, result.device.address, result.scanRecord?.bytes, result.rssi))
                 }
             }
-            scanCallback = started
-            scanner.startScan(started)
+            guarded("scan start", Unit) {
+                bluetoothAdapter?.bluetoothLeScanner?.let {
+                    it.startScan(started)
+                    scanCallback = started
+                }
+            }
         }
 
         override fun stopScan() {
             val started = scanCallback ?: return
             scanCallback = null
-            if (hasPermission(Manifest.permission.BLUETOOTH_SCAN)) bluetoothAdapter?.bluetoothLeScanner?.stopScan(started)
+            if (hasPermission(Manifest.permission.BLUETOOTH_SCAN)) guarded("scan stop", Unit) { bluetoothAdapter?.bluetoothLeScanner?.stopScan(started) }
         }
     }
 
     private inner class Gatt : BleGatt {
 
-        /** Opens the link without waiting for it; [YpsoBleTransport.connect] also discovers and says how it ended. */
-        override fun connect(address: String): Boolean = open(address) is Opened.Yes
+        /** Opens the link and finishes it in the background exactly as [YpsoBleTransport.connect] does. */
+        override fun connect(address: String): Boolean {
+            if (!connects.tryLock()) return false
+            val connection = (open(address) as? Opened.Yes)?.connection
+            if (connection == null) {
+                connects.unlock()
+                return false
+            }
+            background.launch {
+                try {
+                    finish(connection)
+                } finally {
+                    connects.unlock()
+                }
+            }
+            return true
+        }
 
         override fun disconnect() {
-            synchronized(lock) { current?.gatt }?.disconnect()
+            guarded("disconnect", Unit) { synchronized(lock) { current?.gatt }?.disconnect() }
         }
 
         override fun close() {
@@ -414,16 +507,20 @@ class YpsoBleTransportImpl(
         }
 
         override fun discoverServices() {
-            synchronized(lock) { current?.gatt }?.discoverServices()
+            guarded("discovery", Unit) { synchronized(lock) { current?.gatt }?.discoverServices() }
         }
 
-        override fun findCharacteristics(): Boolean = synchronized(lock) { current?.found?.size == YpsoCharacteristic.entries.size }
+        override fun findCharacteristics(): Boolean = synchronized(lock) { current?.ready == true }
 
-        /** Does nothing: the pump has no single notifying characteristic, so use [YpsoBleTransport.enableNotifications]. */
-        override fun enableNotifications() = Unit
+        /** Does nothing but warn: the pump has no single notifying characteristic, so use [YpsoBleTransport.enableNotifications]. */
+        override fun enableNotifications() {
+            aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump generic enableNotifications ignored")
+        }
 
-        /** Does nothing: a write without its characteristic and status could deliver twice, so use [YpsoBleTransport.write]. */
-        override fun writeCharacteristic(data: ByteArray) = Unit
+        /** Does nothing but warn: a write without its characteristic and status could deliver twice, so use [YpsoBleTransport.write]. */
+        override fun writeCharacteristic(data: ByteArray) {
+            aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump generic writeCharacteristic ignored")
+        }
     }
 
     companion object {
@@ -434,6 +531,6 @@ class YpsoBleTransportImpl(
         /** Fact G25. */
         const val ADVERTISED_NAME_PREFIX = "YpsoPump_"
 
-        private const val NOTIFICATION_BUFFER = 64
+        private const val SCAN_BUFFER = 64
     }
 }
