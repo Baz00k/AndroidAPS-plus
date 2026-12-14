@@ -3,8 +3,8 @@ name: AAPS+ CI
 # Upstream's workflows only trigger on upstream's own branches and are disabled in this repository.
 
 on:
+  # No branch filter: a stacked pull request is tested against the pull request it builds on.
   pull_request:
-    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
