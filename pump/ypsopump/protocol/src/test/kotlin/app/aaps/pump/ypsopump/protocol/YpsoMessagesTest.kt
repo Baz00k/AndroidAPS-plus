@@ -141,6 +141,23 @@ class YpsoMessagesTest {
     }
 
     @Test
+    fun `a message too long for 15 frames is unsendable and nothing is written`() = runTest {
+        val transport = ScriptedTransport()
+        assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(286))).isInstanceOf(MessageWrite.Unsendable::class.java)
+        assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(0))).isInstanceOf(MessageWrite.Unsendable::class.java)
+        assertThat(transport.written).isEmpty()
+    }
+
+    @Test
+    fun `a bad first frame ends the read before any extended read`() = runTest {
+        listOf("24" + "00".repeat(19), "2401", "1001", "14", "1400").forEach { first ->
+            val transport = ScriptedTransport().reply(YpsoCharacteristic.SYSTEM_STATUS, GattRead.Value(hex(first)))
+            assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(MessageRead.BadFrames::class.java)
+            assertThat(transport.readLog).containsExactly(YpsoCharacteristic.SYSTEM_STATUS)
+        }
+    }
+
+    @Test
     fun `a status of 0 cannot be expressed as a failure`() {
         assertThrows(IllegalArgumentException::class.java) { GattWrite.Status(0) }
         assertThrows(IllegalArgumentException::class.java) { GattRead.Status(0) }

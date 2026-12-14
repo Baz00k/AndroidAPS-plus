@@ -81,6 +81,7 @@ class YpsoCapturedPacketsTest {
         assertThat(status.slow.injectedCentiUnits).isEqualTo(17)
         assertThat(status.slow.minutesElapsed).isEqualTo(5)
         assertThat(status.slow.minutesProgrammed).isEqualTo(15)
+        assertThat(status.slow.sequence).isEqualTo(47494)
     }
 
     @Test
@@ -113,6 +114,7 @@ class YpsoCapturedPacketsTest {
         assertThat(status.fast.state).isEqualTo(BolusState.DELIVERING)
         assertThat(status.fast.totalCentiUnits).isEqualTo(100)
         assertThat(status.fast.injectedCentiUnits).isEqualTo(79)
+        assertThat(status.fast.sequence).isEqualTo(47496)
         assertThat(status.slow.state).isEqualTo(BolusState.IDLE)
     }
 

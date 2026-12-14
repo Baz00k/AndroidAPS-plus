@@ -63,6 +63,9 @@ class YpsoCodecsTest {
         // Made-up address; expected value from Python's hashlib.md5 over the six octets and the salt.
         assertThat(YpsoAccessPassword.forAddress("02:00:00:00:00:01").ok().toHex()).isEqualTo("34658283fa6b9a51def7cd274e1507a3")
         assertThat(YpsoAccessPassword.forAddress("02:00:00:00:00")).isInstanceOf(YpsoEncoding.Refused::class.java)
+        assertThat(YpsoAccessPassword.forAddress("ec:2a:f0:01:02:0a").ok()).isEqualTo(YpsoAccessPassword.forAddress("EC:2A:F0:01:02:0A").ok())
+        listOf("02-00-00-00-00-01", "02:00:00:00:00:01:", " 02:00:00:00:00:01", "02:00:00:00:00:0g", "2:00:00:00:00:01", "")
+            .forEach { assertThat(YpsoAccessPassword.forAddress(it)).isInstanceOf(YpsoEncoding.Refused::class.java) }
         assertThat(YpsoAccessPassword.forAddress("020000000001")).isInstanceOf(YpsoEncoding.Refused::class.java)
     }
 
