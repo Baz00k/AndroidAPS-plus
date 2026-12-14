@@ -167,7 +167,6 @@ write. Frames before it return 0. In every observed rejection the pump state and
 | X15 | 140 `0x8C` | Whether the pump also returns 140 on the password write. Legacy handles it there, but no source records it on that write | Unknown | legacy main: ble/YpsoPumpLink.kt:536-540 |
 | X16 | 141 | See F10 | Reported | research: docs/02-ble-protocol.md:169 |
 | X17 | 176 | Temporary basal command temporarily unavailable | Reported | research: guides/building-a-driver-app.md:425 |
-| X18 | 8 | `INSUF_AUTHORIZATION`. Legacy's only record is one parenthetical, "no remote configuration write is attempted (the pump returned `8` / `INSUF_AUTHORIZATION`)": it names no setting, value, date or counter, and the same sentence says no configuration write is attempted | Reported | legacy issue 14 (2026-09-17, resolution) |
 | X19 | — | A code on a frame before the last, a missing callback or an unlisted code has no measured meaning and is an unknown outcome | Unknown | legacy: pump/ypsopump/docs/protocol.md:17 |
 
 ## System status and bolus status
@@ -245,7 +244,7 @@ Bolus start, `fcbee18b7bc5`. Plaintext of 13 bytes, checksum appended, then encr
 | B6 | The SDK clamps the total to 0.01–25.00 U | Reported | sdk main: internal/ble/YpsoBleManager.kt:706; sdk: YpsoPump_Technical_Documentation_EN:927 |
 | B7 | Extended boluses of 15 minutes to 12 hours in 15-minute steps are accepted | Seen in daily use, V05.00.52 | legacy: pump/ypsopump/docs/driver.md:38 |
 | B8 | A bolus command's acknowledgement does not report the delivered amount; the history row does (H13) | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
-| B9 | 30.0 U is the pump's bolus maximum. Stated by the maintainer; no source records a bolus above 10 U or a rejection of one | Reported | legacy issue 7 (2026-09-18) |
+| B9 | 30.0 U is the largest bolus the vendor app lets a user enter, and legacy took its limit from there. Whether the pump itself enforces a maximum was never tested: no source records a bolus above 10 U being sent or one being rejected, and the largest on record as delivered is 6.0 U (B1) | Reported | legacy issue 7 (2026-09-18); maintainer, on issue 6 of this repository (2026-12-14) |
 | B10 | The amounts and durations beyond those the pump rejects, and the code it returns | Unknown (Q23, Q24) | legacy main: comm/commands/BolusCommand.kt:106-109 (legacy's own limits) |
 
 Temporary basal, `fcbee38b7bc5`. Plaintext of 16 bytes, no checksum, then encrypted: percent (u32 LE), its complement,
@@ -297,7 +296,7 @@ minutes (u32 LE), its complement.
 | P2 | Setting 1 is the active program: 3 for A, 10 for B | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | P3 | Settings 14–37 are program A's hourly rates for 00:00 to 23:00, 38–61 program B's, in centi-units per hour; all 48 matched the pump's screen | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | P4 | Switching program by hand on the pump adds one history entry per switch | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16); legacy issue 14 (2026-09-16) |
-| P5 | Writing an hourly rate or setting 1 over BLE was never tried by legacy; legacy's one mention of code 8 on a configuration write has no details (X18) | Unknown (Q1, Q2, Q3) | legacy issue 14 (2026-09-17, resolution) |
+| P5 | Writing an hourly rate or setting 1 over BLE was never tried by legacy. Legacy issue 14 has one parenthetical about a status 8 on a configuration write, with no setting, value, date or counter; the maintainer does not recall such a write, so it is not counted as a fact here | Unknown (Q1, Q2, Q3) | legacy issue 14 (2026-09-17, resolution); maintainer, on issue 6 of this repository (2026-12-14) |
 | P6 | Write a rate: GLB(ID) to `fcbeb3147bc5`, then GLB(rate in centi-units per hour) to `fcbeb4147bc5`; switch program by writing 3 or 10 to setting 1 | Reported | sdk: YpsoPump_Technical_Documentation_EN:93-95, 1038-1089 |
 | P7 | Whether the setting selector advances by itself after a value read, as the event selector does | Unknown (Q12) | legacy issue 14 (2026-09-17, resolution): a changed-identity witness is used when the selector already holds the requested ID |
 
@@ -418,7 +417,7 @@ Legacy's position is this document's position. The last column says what a pump 
 | Meaning of 138 | No position: never seen. Legacy quotes the vendor app's enum, decrypt error (legacy issue 14, 2026-09-16) | Counter mismatch (research: docs/19-key-lifecycle-pump-rotation.md:117) against unrecognised format or length (sdk: YpsoPump_Technical_Documentation_EN:1394) | Never seen. Q27 |
 | Meaning of 139 | Write counter below the pump's floor (legacy: pump/ypsopump/docs/protocol.md:24); research agrees (research: docs/03-encryption.md:216) | Resource busy or write timeout (sdk: YpsoPump_Technical_Documentation_EN:1395) | Legacy's, in daily use. One confounded bench case remains open (X13). Q8 |
 | Temporary basal range | 0–500 % in 1 % steps, 15–1440 min in 1-min steps (legacy: pump/ypsopump/docs/protocol.md:29) | 0–200 %, multiples of 15 min (sdk: YpsoPump_Technical_Documentation_EN:1009-1011) | Legacy's, 2026-09-23 on V05.00.52 |
-| Bolus maximum | 30 U (legacy issue 7, 2026-09-18) | 25 U (sdk main: internal/ble/YpsoBleManager.kt:706) | Neither. Q24 |
+| Bolus maximum | 30 U, the vendor app's input limit, which legacy adopted (legacy issue 7, 2026-09-18) | 25 U (sdk main: internal/ble/YpsoBleManager.kt:706) | Neither: the pump's own limit was never tested. Q24 |
 | Notification status for a cancel | 4, the same as completion (legacy main: comm/YpsoBolusNotification.kt:46-50) | 3 (sdk main: internal/protocol/YpsoProtocolConstants.kt:167; research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:147) | 4 after a cancel on V05.00.52, date not recorded. Q21 |
 | Notification trailer | Bytes 10–12 not used (legacy main: comm/YpsoBolusNotification.kt:15) | Checksum in the last 2 bytes (sdk main: internal/protocol/YpsoProtocolConstants.kt:153-155) | Checksum, by computation over captured bytes (C5) |
 | History timestamp | Pump wall clock since 2000-01-01 (legacy: pump/ypsopump/docs/history.md:9) | UTC since 2000-01-01 (research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:208-214); Unix time (sdk: YpsoPump_Technical_Documentation_EN:1173) | Legacy's, 2026-09-15 on V05.00.52, and in daily use |
