@@ -76,8 +76,13 @@ jobs:
       - name: Install the emulator and create the AVD
         run: |
           SDK=$ANDROID_HOME
+          # avdmanager and the emulator look in different default places for the AVD.
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$SYSTEM_IMAGE" | grep -v '^\[' || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$SYSTEM_IMAGE" \
+            > "$RUNNER_TEMP/sdkmanager.log" || { tail -n 40 "$RUNNER_TEMP/sdkmanager.log"; exit 1; }
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n citest -k "$SYSTEM_IMAGE" --force
           echo "$SDK/emulator" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
@@ -177,10 +182,12 @@ jobs:
           log=$RUNNER_TEMP/logcat.txt
           sed -n 's/^[0-9]*) \([A-Za-z0-9_]*\)(.*/\1/p' /tmp/scenarios/out-*.txt 2>/dev/null | sort -u | while read -r t; do
             echo "=== $t ==="
-            sed -n "/TestRunner.*started: $t(/,/TestRunner.*finished: $t(/p" "$log"
+            sed -n "/TestRunner.*started: $t(/,/TestRunner.*finished: $t(/p" "$log" 2>/dev/null || true
           done > "$RUNNER_TEMP/keep/failed-tests-logcat.txt"
-          grep -E "RetryRule: " "$log" > "$RUNNER_TEMP/keep/retryrule.txt" || true
-          gzip -c "$log" > "$RUNNER_TEMP/keep/logcat-full.txt.gz"
+          if [ -f "$log" ]; then
+            grep -E "RetryRule: " "$log" > "$RUNNER_TEMP/keep/retryrule.txt" || true
+            gzip -c "$log" > "$RUNNER_TEMP/keep/logcat-full.txt.gz"
+          fi
           cp /tmp/scenarios/out-*.txt /tmp/scenarios/summary "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/keep/" 2>/dev/null || true
           wc -l "$RUNNER_TEMP"/keep/*.txt
       - name: Upload the logs
