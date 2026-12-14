@@ -11,6 +11,7 @@ import app.aaps.pump.ypsopump.protocol.ble.MessageRead
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.protocol.ble.readMessage
+import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.flow.Flow
@@ -155,6 +156,27 @@ class YpsoMessagesTest {
             assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(MessageRead.BadFrames::class.java)
             assertThat(transport.readLog).containsExactly(YpsoCharacteristic.SYSTEM_STATUS)
         }
+    }
+
+    @Test
+    fun `framed helpers refuse characteristics that carry no framed messages`() = runTest {
+        val transport = ScriptedTransport().statuses(0)
+        listOf(YpsoCharacteristic.ACCESS_PASSWORD, YpsoCharacteristic.BOLUS_NOTIFICATION, YpsoCharacteristic.MASTER_SOFTWARE_VERSION, YpsoCharacteristic.EXTENDED_READ)
+            .forEach { assertThat(transport.writeMessage(it, ByteArray(16))).isInstanceOf(MessageWrite.Unsendable::class.java) }
+        assertThat(transport.written).isEmpty()
+        listOf(YpsoCharacteristic.ACCESS_PASSWORD, YpsoCharacteristic.CONTROL_SERVICE_VERSION, YpsoCharacteristic.EXTENDED_READ)
+            .forEach { assertThat(transport.readMessage(it)).isEqualTo(MessageRead.NotFramed(it)) }
+        assertThat(transport.readLog).isEmpty()
+    }
+
+    @Test
+    fun `the access password is written raw to its own characteristic`() = runTest {
+        val transport = ScriptedTransport().statuses(0)
+        assertThat(transport.writeAccessPassword("02:00:00:00:00:01").ok()).isEqualTo(GattWrite.Success)
+        assertThat(transport.written.single().first).isEqualTo(YpsoCharacteristic.ACCESS_PASSWORD)
+        assertThat(transport.written.single().second.toHex()).isEqualTo("34658283fa6b9a51def7cd274e1507a3")
+        assertThat(transport.writeAccessPassword("not an address")).isInstanceOf(YpsoEncoding.Refused::class.java)
+        assertThat(transport.written).hasSize(1)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.protocol.ble
 
+import app.aaps.pump.ypsopump.protocol.YpsoAccessPassword
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
@@ -18,6 +19,9 @@ sealed interface MessageRead {
     data class UnknownOutcome(val frameNumber: Int, val status: Int?) : MessageRead
 
     data class BadFrames(val failure: YpsoDecoding.Failure) : MessageRead
+
+    /** Nothing was read: the characteristic carries no framed messages. */
+    data class NotFramed(val characteristic: YpsoCharacteristic) : MessageRead
 }
 
 sealed interface MessageWrite {
@@ -42,6 +46,7 @@ sealed interface MessageWrite {
  * must not start another read until this one returns.
  */
 suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): MessageRead {
+    if (!characteristic.framed) return MessageRead.NotFramed(characteristic)
     val frames = mutableListOf<ByteArray>()
     var total = 1
     var number = 1
@@ -67,6 +72,7 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
 
 /** Writes frame by frame (fact F6) and stops at the first frame without a success. It never sends a frame twice. */
 suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, message: ByteArray): MessageWrite {
+    if (!characteristic.framed) return MessageWrite.Unsendable("$characteristic carries no framed messages")
     val frames = when (val split = YpsoFraming.split(message)) {
         is YpsoEncoding.Ok      -> split.value
         is YpsoEncoding.Refused -> return MessageWrite.Unsendable(split.reason)
@@ -84,3 +90,10 @@ suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, me
     }
     return MessageWrite.Accepted
 }
+
+/** Fact A1: the password is written raw, unframed and unencrypted. */
+suspend fun YpsoBleTransport.writeAccessPassword(bluetoothAddress: String): YpsoEncoding<GattWrite> =
+    when (val password = YpsoAccessPassword.forAddress(bluetoothAddress)) {
+        is YpsoEncoding.Ok      -> YpsoEncoding.Ok(write(YpsoCharacteristic.ACCESS_PASSWORD, password.value))
+        is YpsoEncoding.Refused -> password
+    }
