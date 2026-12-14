@@ -1,0 +1,72 @@
+package app.aaps.pump.ypsopump.protocol
+
+enum class BolusBlock(val wire: Int) {
+
+    FAST(1),
+    SLOW(2)
+}
+
+/** Plaintext bodies of the encrypted writes; the caller seals them with a counter tail. */
+object YpsoCommands {
+
+    /** Facts B1, B3 and B5: 0.1 U to 10.0 U in 0.1 U steps were delivered. */
+    val STANDARD_BOLUS_CENTI_UNITS = 10..1000
+
+    /** Facts B1 and B7: an extended bolus as delivered, 15 minutes to 12 hours in 15-minute steps. */
+    val EXTENDED_BOLUS_CENTI_UNITS = 10..1000
+    val EXTENDED_BOLUS_MINUTES = 15..720
+    const val EXTENDED_BOLUS_MINUTE_STEP = 15
+
+    /** Fact T2. */
+    val TEMP_BASAL_PERCENT = 0..500
+    val TEMP_BASAL_MINUTES = 15..1440
+
+    /** Facts P2 and P3. */
+    val READABLE_SETTINGS = setOf(YpsoSettings.ACTIVE_PROGRAM) + YpsoSettings.HOURLY_RATES
+
+    /** Fact H7: the event ring holds 3000 rows. */
+    val EVENT_INDEXES = 0..2999
+
+    fun standardBolus(centiUnits: Int): YpsoEncoding<ByteArray> = when {
+        centiUnits !in STANDARD_BOLUS_CENTI_UNITS                  -> YpsoEncoding.Refused("standard bolus $centiUnits cU outside $STANDARD_BOLUS_CENTI_UNITS")
+        centiUnits % YpsoAmounts.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("standard bolus $centiUnits cU is not a whole 0.1 U step")
+        else                                                      -> YpsoEncoding.Ok(bolus(centiUnits, 0, BolusBlock.FAST))
+    }
+
+    fun extendedBolus(centiUnits: Int, minutes: Int): YpsoEncoding<ByteArray> = when {
+        centiUnits !in EXTENDED_BOLUS_CENTI_UNITS                  -> YpsoEncoding.Refused("extended bolus $centiUnits cU outside $EXTENDED_BOLUS_CENTI_UNITS")
+        centiUnits % YpsoAmounts.BOLUS_STEP_CENTI_UNITS != 0      -> YpsoEncoding.Refused("extended bolus $centiUnits cU is not a whole 0.1 U step")
+        minutes !in EXTENDED_BOLUS_MINUTES                         -> YpsoEncoding.Refused("extended bolus over $minutes min outside $EXTENDED_BOLUS_MINUTES")
+        minutes % EXTENDED_BOLUS_MINUTE_STEP != 0                  -> YpsoEncoding.Refused("extended bolus over $minutes min is not a multiple of $EXTENDED_BOLUS_MINUTE_STEP")
+        else                                                      -> YpsoEncoding.Ok(bolus(centiUnits, minutes, BolusBlock.SLOW))
+    }
+
+    /** Fact B2. */
+    fun cancelBolus(block: BolusBlock): ByteArray = YpsoChecksum.append(ByteArray(12) + block.wire.toByte())
+
+    fun startTempBasal(percent: Int, minutes: Int): YpsoEncoding<ByteArray> = when {
+        percent !in TEMP_BASAL_PERCENT -> YpsoEncoding.Refused("temporary basal $percent % outside $TEMP_BASAL_PERCENT")
+        percent == 100                 -> YpsoEncoding.Refused("100 % ends a temporary basal instead of starting one")
+        minutes !in TEMP_BASAL_MINUTES -> YpsoEncoding.Refused("temporary basal for $minutes min outside $TEMP_BASAL_MINUTES")
+        else                           -> YpsoEncoding.Ok(tempBasal(percent, minutes))
+    }
+
+    /** Fact T5: any percent for 0 minutes ends a running temporary basal and is harmless when none runs. */
+    fun stopTempBasal(): ByteArray = tempBasal(100, 0)
+
+    /** Fact P1. */
+    fun selectSetting(id: Int): YpsoEncoding<ByteArray> =
+        if (id !in READABLE_SETTINGS) YpsoEncoding.Refused("setting $id was never read from a pump")
+        else YpsoSafeVariable.encode(id.toLong())
+
+    /** Fact H3. */
+    fun selectEvent(index: Int): YpsoEncoding<ByteArray> =
+        if (index !in EVENT_INDEXES) YpsoEncoding.Refused("event index $index outside $EVENT_INDEXES")
+        else YpsoSafeVariable.encode(index.toLong())
+
+    private fun bolus(centiUnits: Int, minutes: Int, block: BolusBlock): ByteArray =
+        YpsoChecksum.append(u32le(centiUnits.toLong()) + u32le(minutes.toLong()) + u32le(0) + block.wire.toByte())
+
+    private fun tempBasal(percent: Int, minutes: Int): ByteArray =
+        u32le(percent.toLong()) + u32le(percent.toLong().inv() and U32_MAX) + u32le(minutes.toLong()) + u32le(minutes.toLong().inv() and U32_MAX)
+}
