@@ -50,16 +50,16 @@ suffix.
 
 | ID | Characteristic | Grade | Source |
 |---|---|---|---|
-| G1 | `fcbeb2147bc5`: access password, written unencrypted | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:16; legacy issue 6 (2026-09-08) |
+| G1 | `fcbeb2147bc5`: access password, written unencrypted | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:16, ble/YpsoPumpLink.kt:485-486; legacy issue 6 (2026-09-08) |
 | G2 | `fcbeb0147bc5` master and `fcbeb1147bc5` supervisor software version: 10 bytes, ASCII `Vxx.yy.zz` and one NUL; both read `V05.00.52` | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoBleManager.kt:325-326, data/YpsoFirmwareVersion.kt:21-26; legacy issue 6 (2026-09-08) |
 | G3 | `fcbee08b7bc5`: control service version, reads ASCII `1.3` and NUL | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoGattPort.kt:89, ble/YpsoBleManager.kt:129; legacy issue 6 (2026-09-08) |
 | G4 | `fcbee43b7bc5`: history service version, reads `1.4` | Seen 2026-09-15, V05.00.52 | legacy main: ble/YpsoBleManager.kt:329; legacy issue 13 (2026-09-15) |
 | G5 | `fcbee23b7bc5` base and `fcbee33b7bc5` settings service version exist and are read on each connection; their values are not recorded | Seen in daily use, V05.00.52 | legacy main: ble/YpsoBleManager.kt:321-330, 341-345 |
-| G6 | `fcbee48b7bc5`: system status, encrypted read | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoGattPort.kt:81; legacy test: CapturedStatusProtocolTest.kt:12 |
-| G7 | `fcbee28b7bc5`: bolus status, encrypted read | Seen 2026-09-18, V05.00.52 | legacy main: ble/YpsoGattPort.kt:88; legacy issue 7 (2026-09-18) |
-| G8 | `fcbee18b7bc5`: bolus start and stop, encrypted write | Seen 2026-09-18, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:25; legacy issue 7 (2026-09-18) |
+| G6 | `fcbee48b7bc5`: system status, encrypted read | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoGattPort.kt:81, ble/YpsoBleManager.kt:1369-1371; legacy test: CapturedStatusProtocolTest.kt:12, 24 |
+| G7 | `fcbee28b7bc5`: bolus status, encrypted read | Seen 2026-09-18, V05.00.52 | legacy main: ble/YpsoGattPort.kt:88, ble/YpsoBleManager.kt:1215-1221; legacy issue 7 (2026-09-18) |
+| G8 | `fcbee18b7bc5`: bolus start and stop, encrypted write | Seen 2026-09-18, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:25, comm/commands/BolusCommand.kt:10-11, crypto/PumpSession.kt:813; legacy issue 7 (2026-09-18) |
 | G9 | `fcbee38b7bc5`: temporary basal start and stop, encrypted write | Seen 2026-09-23, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:29 |
-| G10 | `fcbee58b7bc5`: bolus notification, notify, unencrypted; enabled by writing `01 00` to descriptor `00002902-0000-1000-8000-00805f9b34fb` | Seen, date not recorded, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:24, ble/YpsoPumpLink.kt:615; legacy test: YpsoBolusNotificationTest.kt:11 |
+| G10 | `fcbee58b7bc5`: bolus notification, notify, unencrypted; enabled by writing `01 00` to descriptor `00002902-0000-1000-8000-00805f9b34fb` | Seen, date not recorded, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:24, 27, ble/YpsoPumpLink.kt:615, ble/YpsoBleManager.kt:194-195; legacy test: YpsoBolusNotificationTest.kt:11 |
 | G11 | `fcbeb3147bc5` setting ID (selector) and `fcbeb4147bc5` setting value | Seen 2026-09-16, V05.00.52 | legacy main: ble/YpsoGattPort.kt:83, ble/YpsoWritePolicy.kt:23; legacy issue 14 (2026-09-16) |
 | G12 | `fcbedc3b7bc5` system date and `fcbedd3b7bc5` system time, encrypted reads | Seen 2026-09-16, V05.00.52 | legacy main: ble/YpsoGattPort.kt:84-85; legacy issue 14 (2026-09-16) |
 | G13 | Event history: `fcbecb3b7bc5` count, `fcbecc3b7bc5` index, `fcbecd3b7bc5` value | Seen 2026-09-15, V05.00.52 | legacy main: ble/YpsoGattPort.kt:86-87, ble/YpsoWritePolicy.kt:17; legacy issue 13 (2026-09-15) |
@@ -77,7 +77,7 @@ suffix.
 | G25 | Advertised name `YpsoPump_` followed by the 8-digit serial, as shown in Android's Bluetooth settings | Seen, date not recorded, firmware not stated | legacy pull request 281; legacy main: ble/YpsoPumpScanner.kt:146 |
 | G26 | Advertised name `mylife YpsoPump XXXXXX`, six characters derived from the serial | Reported | research: docs/02-ble-protocol.md:9 |
 | G27 | Advertised scan-filter service `669a0c20-0008-969e-e211-ffffffffffff` | Reported | research: docs/02-ble-protocol.md:15 |
-| G28 | Serial: 8 decimal digits starting with `10`. Bluetooth address: fixed prefix `EC:2A:F0`, then (serial − 10,000,000) as three octets, most significant first. The legacy pump's serial and address follow this rule | Seen 2026-09-17, V05.00.52 | legacy main: provisioning/YpsoSessionDocument.kt:229-238; legacy issue 14 (2026-09-17, hardware evidence); sdk: YpsoPump_Technical_Documentation_EN:392-399 |
+| G28 | Serial: 8 decimal digits starting with `10`. Bluetooth address: fixed prefix `EC:2A:F0`, then (serial − 10,000,000) as three octets, most significant first. The legacy pump's serial and address follow this rule | Seen 2026-09-17, V05.00.52 | legacy main: provisioning/YpsoSessionDocument.kt:224, 229-238; legacy issue 14 (2026-09-17, hardware evidence); sdk: YpsoPump_Technical_Documentation_EN:392-399 |
 
 ## Access password, bonding and session key
 
@@ -86,14 +86,14 @@ These are three separate checks: the Android Bluetooth bond, the access password
 
 | ID | Fact | Grade | Source |
 |---|---|---|---|
-| A1 | The access password is MD5 over the 6 address octets in display order followed by a fixed 10-byte protocol salt; its 16 bytes are written unencrypted to `fcbeb2147bc5` | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoAuthentication.kt:21-28 (salt at :7-20); sdk: YpsoPump_Technical_Documentation_EN:122-131 |
+| A1 | The access password is MD5 over the 6 address octets in display order followed by a fixed 10-byte protocol salt; its 16 bytes are written unencrypted to `fcbeb2147bc5` | Seen 2026-09-08, V05.00.52 | legacy main: ble/YpsoAuthentication.kt:21-28 (salt at :7-20), ble/YpsoPumpLink.kt:485-486; sdk: YpsoPump_Technical_Documentation_EN:122-131 |
 | A2 | The password needs no PIN or passkey | Reported | sdk: YpsoPump_Technical_Documentation_EN:156 |
-| A3 | After another app replaced the key, the pump still sent complete responses, which no longer authenticated under the old key: the connection and password checks pass with a dead key | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10, resolution) |
-| A4 | With the phone bonded, connection, password and encrypted reads and writes work. Legacy never connected without a bond (its own rule), so this says nothing about an unbonded phone | Seen in daily use, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:5; legacy issue 228 |
+| A3 | After another vendor-app instance replaced the key, the pump still sent a complete response, which neither AAPS nor an independent decryption could authenticate under the old key | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10, resolution) |
+| A4 | With the phone bonded, connection, password and encrypted reads and writes work. Legacy never connected without a bond (its own rule), so this says nothing about an unbonded phone | Seen in daily use, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:5, 17; legacy issue 228 |
 | A5 | Whether the pump accepts connection, password and encrypted reads from a phone that is not bonded | Unknown (Q18) | legacy issue 228; research: docs/01-hardware.md:48 |
 | A6 | Android dropped the bond after `HCI_ERR_KEY_MISSING`; pairing again restored Bluetooth encryption, password authentication, encrypted status and commands | Seen 2026-10-11, firmware not stated | legacy issue 228; legacy issue 229 |
 | A7 | Pairing raises Android's confirmation and passkey prompt; Samsung's settings list hid the unpaired pump until the developer option to show unsupported LE devices was on | Seen 2026-10-11, firmware not stated | legacy issue 229; legacy pull request 281 |
-| A8 | The session key is 32 bytes, the result of an X25519 exchange with the pump's factory public key passed through HChaCha20; the vendor app and its backend perform the exchange | Reported | research: docs/03-encryption.md:79-88; sdk: YpsoPump_Technical_Documentation_EN:181-186 |
+| A8 | The session key is 32 bytes, the result of an X25519 exchange with the pump's factory public key passed through HChaCha20; the vendor app and its backend perform the exchange | Reported | research: docs/03-encryption.md:79-88, 95-96; sdk: YpsoPump_Technical_Documentation_EN:181-186, 320-345 |
 | A9 | A key exchange by another app on the same pump invalidates the previous key | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10, resolution) |
 | A10 | Only one device should use a key for encrypted traffic at a time | Reported | legacy: pump/ypsopump/docs/provisioning.md:12; research: docs/19-key-lifecycle-pump-rotation.md:165 |
 | A11 | The SDK waits 300 ms after the password before encrypted reads and 500 ms before writes | Reported | sdk main: YpsoPumpManagerImpl.kt:414, 783 |
@@ -108,7 +108,7 @@ These are three separate checks: the Android Bluetooth bond, the access password
 | F4 | Reads are plain GATT reads of the characteristic; no request write and no notification are involved | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:58; legacy main: ble/YpsoBleManager.kt:384-390 |
 | F5 | The extended-read characteristic is one cursor shared by all characteristics, so two overlapping multi-frame reads interleave and corrupt each other. Legacy states it in a code comment; its guard allows one multi-frame read at a time, so daily use never overlapped two | Reported | legacy main: ble/YpsoPumpLink.kt:750-753 |
 | F6 | A write is split the same way and written frame by frame to the command characteristic, each frame after the previous write callback | Seen 2026-09-14, V05.00.52 | legacy issue 12 (2026-09-14); sdk: YpsoPump_Technical_Documentation_EN:656-674 |
-| F7 | An encrypted message is plaintext + 12-byte counter tail + 16-byte tag + 24-byte nonce. A selector write (8-byte GLB) is 4 frames; a status read 4 frames; a bolus status read 6 frames | Seen 2026-09-14, V05.00.52 | legacy issue 12 (2026-09-14): "four fragment callbacks"; legacy test: CapturedStatusProtocolTest.kt:17-20, 39-43 |
+| F7 | An encrypted message is plaintext + 12-byte counter tail + 16-byte tag + 24-byte nonce. A selector write (8-byte GLB) is 4 frames; a status read 4 frames; a bolus status read 6 frames | Seen 2026-09-14, V05.00.52 | legacy main: crypto/SessionCrypto.kt:20-46, comm/YpsoGlb.kt:10; legacy issue 12 (2026-09-14): "four fragment callbacks"; legacy test: CapturedStatusProtocolTest.kt:17-20, 39-43 |
 | F8 | A header whose total nibble is 0 has never been seen | Unknown | legacy test: YpsoFramingTest.kt:62-65; legacy issue 6 (2026-09-08) |
 | F9 | The SDK reads a total of 0 as 1 frame | Reported | sdk: YpsoPump_Technical_Documentation_EN:627-629 |
 | F10 | Status 141 means a fragmentation (reassembly) error | Reported | research: docs/02-ble-protocol.md:169; legacy issue 14 (2026-09-16), quoting the vendor app's error enum |
@@ -118,10 +118,10 @@ These are three separate checks: the Android Bluetooth bond, the access password
 | ID | Fact | Grade | Source |
 |---|---|---|---|
 | C1 | Checksum: the input is zero-padded to a multiple of 4 and each 4-byte block reversed; CRC-32 with polynomial `0x04C11DB7`, initial value `0xFFFFFFFF`, MSB first, no final XOR, runs over that; the low 16 bits are appended little-endian | Seen 2026-09-08, V05.00.52 | legacy main: comm/YpsoCrc.kt:6-9, 16-52; legacy test: CapturedStatusProtocolTest.kt:25-26 (real bodies validate) |
-| C2 | The checksum sits inside the plaintext, before the counter tail, on: system status, bolus status and history values (responses), and the bolus command (request) | Seen 2026-09-18, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 63; legacy main: ble/YpsoBleManager.kt:1301; legacy issue 7 (2026-09-18) |
-| C3 | No checksum on: the temporary basal command, selector writes, setting values, history counts, and date and time reads | Seen 2026-09-16, V05.00.52 | legacy main: comm/commands/TbrCommand.kt:9, data/YpsoProfileReadback.kt:18-19, ble/YpsoBleManager.kt:558-561 |
+| C2 | The checksum sits inside the plaintext, before the counter tail, on: system status, bolus status and history values (responses), and the bolus command (request) | Seen 2026-09-18, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 63; legacy: pump/ypsopump/docs/history.md:5; legacy main: ble/YpsoBleManager.kt:1301; legacy issue 7 (2026-09-18) |
+| C3 | No checksum on: the temporary basal command, selector writes, setting values, history counts, and date and time reads | Seen 2026-09-16, V05.00.52 | legacy main: comm/commands/TbrCommand.kt:9, data/YpsoProfileReadback.kt:18-19, ble/YpsoBleManager.kt:558-561, 590, 601, 828 |
 | C4 | Date and time carry a checksum. For reads this contradicts C3; writes were never tried | Reported | sdk: YpsoPump_Technical_Documentation_EN:85-86, 753 |
-| C5 | The bolus notification's last 2 bytes are the checksum of its first 11 bytes. Checked for this document by computing C1 over the four captured notifications | Seen, date not recorded, V05.00.52 | legacy test: YpsoBolusNotificationTest.kt:19-20, 33-34; sdk main: internal/protocol/YpsoProtocolConstants.kt:153-155 |
+| C5 | The bolus notification's last 2 bytes are the checksum of its first 11 bytes. Shown by this document's own computation of C1 over the four captured notifications cited; no source states the 11-byte range | Seen, date not recorded, V05.00.52 | legacy test: YpsoBolusNotificationTest.kt:19-20, 33-34; sdk main: internal/protocol/YpsoProtocolConstants.kt:153-155 |
 | C6 | GLB safe variable: value as u32 little-endian, then its bitwise complement as u32 little-endian, 8 bytes | Seen 2026-09-16, V05.00.52 | legacy main: comm/YpsoGlb.kt:6; legacy issue 14 (2026-09-16): "exact 8-byte GLB" |
 
 ## Encrypted envelope and counters
@@ -129,18 +129,18 @@ These are three separate checks: the Android Bluetooth bond, the access password
 | ID | Fact | Grade | Source |
 |---|---|---|---|
 | E1 | Cipher: XChaCha20-Poly1305 (IETF), no associated data, 16-byte tag, random 24-byte nonce appended after ciphertext and tag | Seen 2026-09-08, V05.00.52 | legacy main: crypto/SessionCrypto.kt:20-46; legacy test: CapturedStatusProtocolTest.kt:24 |
-| E2 | The last 12 plaintext bytes are the counter tail: reboot counter u32 then counter u64, both little-endian. In a response the u64 is the pump's read counter, in a write the app's write counter | Seen 2026-09-08, V05.00.52 | legacy main: crypto/SessionCrypto.kt:22-23, 44-45; legacy issue 8 (2026-09-04, reference note): "Target captures established little-endian counters" |
+| E2 | The last 12 plaintext bytes are the counter tail: reboot counter u32 then counter u64, both little-endian. In a response the u64 is the pump's read counter, in a write the app's write counter | Seen 2026-09-08, V05.00.52 | legacy main: crypto/SessionCrypto.kt:22-23, 44-45, crypto/PumpSession.kt:813; legacy: pump/ypsopump/docs/protocol.md:7; legacy issue 8 (2026-09-04, reference note): "Target captures established little-endian counters" |
 | E3 | Every encrypted response carries the counter tail | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:7 |
 | E4 | The read counter rises with each encrypted response within one reboot generation (for example 1220, 1227, 1233 over minutes) | Seen 2026-09-08, V05.00.52 | legacy issue 8 (2026-09-08) |
 | E5 | Whether a new key restarts the read counter | Unknown (Q11) | legacy issue 8 (2026-09-10): after a new key the first response read 173 in reboot 17, which started at 1 that morning |
 | E6 | The pump accepted the next write counter (floor + 1) and one skipped counter (floor + 2) on selector writes | Seen 2026-09-14, V05.00.52 | legacy issue 12 (2026-09-14); legacy pull request 31 |
 | E7 | The pump accepted a jump of the write counter to 4096 from an unknown floor of at least 36 | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | E8 | The largest jump the pump accepts | Unknown (Q7) | legacy issue 14 (2026-09-16): "this does not prove acceptance of every possible gap" |
-| E9 | The write counter floor moved by at least 30 while legacy sent nothing; legacy names no cause. Another app using the same key is a possible one | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16): counter 36 rejected after floor 6; "cause of its advancement remain unknown" |
+| E9 | After legacy established write floor 6 (2026-09-14), a selector write with counter 36 returned 139 (2026-09-16), so the floor had passed 36. Legacy records that "the exact prior pump counter and cause of its advancement remain unknown". This document's inference: the floor moved by more than 30 between those dates; the sources do not say what moved it | Seen 2026-09-14 and 2026-09-16, V05.00.52 | legacy issue 12 (2026-09-14): "floor established at 6"; legacy issue 14 (2026-09-16): "counter 36 still returned peripheral `139`" |
 | E10 | Whether a write reusing the last accepted counter is accepted. Legacy saw a reused counter's selector read back as requested, with 139 on the final frame, then found that read-back confounded by the selector's auto-advance (H6) | Unknown (Q8) | legacy issue 12 (2026-09-14); legacy issue 14 (2026-09-16) |
 | E11 | Whether a reboot resets the write counter floor. In reboot generation 21 the pump accepted write counters 3 to 6 | Unknown (Q6) | legacy issue 8 (2026-09-10): "Write reset semantics remain unmeasured"; legacy issue 12 (2026-09-14) |
 | E12 | Apps reset their write counter to 0 when the reboot counter changes, and must decrypt one response before the first write | Reported | research: docs/19-key-lifecycle-pump-rotation.md:90-111; sdk: YpsoPump_Technical_Documentation_EN:285-297 |
-| E13 | Encrypted: system status, bolus status, bolus and temporary basal commands, setting ID and value, date, time, history count, index and value. Unencrypted: access password, version strings, bolus notification | Seen 2026-09-16, V05.00.52 | legacy main: ble/YpsoBleManager.kt:341-365, 550-561, 920-923, 195 |
+| E13 | Encrypted: system status, bolus status, bolus and temporary basal commands, setting ID and value, date, time, history count, index and value. Unencrypted: access password, version strings, bolus notification | Seen 2026-09-16, V05.00.52 | legacy main: ble/YpsoBleManager.kt:341-365, 550-561, 590, 601, 828, 920-923, 1215-1221, 1369-1371, 195, crypto/PumpSession.kt:813, ble/YpsoPumpLink.kt:485-486 |
 
 ## Final-frame status codes
 
@@ -163,12 +163,12 @@ write. Frames before it return 0. In every observed rejection the pump state and
 | X11 | 139 `0x8B` | A setting selector write at counter 4281 returned 139 on its 4th and final frame; the selector stayed at 1 | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
 | X12 | 139 `0x8B` | An event selector write at counter 36 returned 139; the cursor moved 3 → 4, the auto-advance of a read, not to the requested 17 | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | X13 | 139 `0x8B` | Whether 139 always means the write had no effect. One bench write with 139 read back as applied; legacy later judged that read-back confounded by auto-advance (E10) and never re-tested it | Unknown (Q8) | legacy issue 12 (2026-09-14); legacy issue 14 (2026-09-16): "Audit earlier history-selector acceptance claims that followed 139" |
-| X14 | 140 `0x8C` | The key is no longer accepted. Returned as the status of a read callback; seen after prolonged use of one key | Seen, date not recorded, V05.00.52 | legacy main: ble/YpsoPumpLink.kt:883-884; legacy: pump/ypsopump/docs/protocol.md:25 |
+| X14 | 140 `0x8C` | The key is no longer accepted. Returned as the status of a read callback; seen after prolonged use of one key | Seen, date not recorded, V05.00.52 | legacy main: ble/YpsoPumpLink.kt:796-806, 883-884; legacy: pump/ypsopump/docs/protocol.md:25 |
 | X15 | 140 `0x8C` | Whether the pump also returns 140 on the password write. Legacy handles it there, but no source records it on that write | Unknown | legacy main: ble/YpsoPumpLink.kt:536-540 |
 | X16 | 141 | See F10 | Reported | research: docs/02-ble-protocol.md:169 |
 | X17 | 176 | Temporary basal command temporarily unavailable | Reported | research: guides/building-a-driver-app.md:425 |
-| X18 | 8 | A setting write was refused with 8, `INSUF_AUTHORIZATION`. The maintainer confirms the refusal; legacy records no setting, value, date or counter for it | Seen, date not recorded, V05.00.52 | legacy issue 14 (2026-09-17, resolution); maintainer, through this document's brief (2026-12-14) |
-| X19 | — | A non-zero code on a frame before the last, or a missing callback, has never been seen | Unknown | legacy: pump/ypsopump/docs/protocol.md:17 |
+| X18 | 8 | `INSUF_AUTHORIZATION`. Legacy's only record is one parenthetical, "no remote configuration write is attempted (the pump returned `8` / `INSUF_AUTHORIZATION`)": it names no setting, value, date or counter, and the same sentence says no configuration write is attempted | Reported | legacy issue 14 (2026-09-17, resolution) |
+| X19 | — | A code on a frame before the last, a missing callback or an unlisted code has no measured meaning and is an unknown outcome | Unknown | legacy: pump/ypsopump/docs/protocol.md:17 |
 
 ## System status and bolus status
 
@@ -189,12 +189,12 @@ unsigned little-endian.
 | S1 | The 18-byte layout above, with checksum | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:45-54; legacy test: CapturedStatusProtocolTest.kt:25, 95 |
 | S2 | Mode 3 is Stop, mode 10 is running; no other mode has been seen | Seen 2026-09-08, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:37-38, 45; legacy test: StatusCommandTest.kt:11-14 |
 | S3 | This pump offers Stop, not Pause | Seen 2026-09-08, V05.00.52 | legacy issue 6 (2026-09-08) |
-| S4 | Battery is bars 0–5; values 2 and 3 seen | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:51; legacy test: StatusCommandTest.kt:16, CapturedStatusProtocolTest.kt:102 |
-| S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be` | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117 |
-| S6 | A new 160 U cartridge read 171.29 U | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:29-31 |
+| S4 | Battery is bars 0–5; values 2 and 3 seen | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:51; legacy test: StatusCommandTest.kt:17, CapturedStatusProtocolTest.kt:102 |
+| S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be` | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge) |
+| S6 | A new 160 U cartridge read 171.29 U | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:33-36 |
 | S7 | In Stop the basal field is 0 | Seen 2026-09-08, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 34 |
-| S8 | With no temporary basal, percent reads 100 and remaining 0 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:13, 20-21 |
-| S9 | The basal field is the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h: 130 % of 0.60 read 0.78; 0 % read 0.00 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:12-19; legacy: pump/ypsopump/docs/protocol.md:37 |
+| S8 | With no temporary basal, percent reads 100 and remaining 0 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:13, 24 |
+| S9 | The basal field is the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h: 130 % of 0.60 read 0.78; 0 % read 0.00 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:12-13, 20-23, CapturedStatusProtocolTest.kt:95-100; legacy: pump/ypsopump/docs/protocol.md:37 |
 | S10 | A 6-byte status: mode 0–7 (0 stopped, 1 basal, 2 temporary basal, 3 fast bolus, 4 extended bolus, 5 bolus and basal, 6 priming, 7 paused), reservoir, battery percent | Reported | sdk: YpsoPump_Technical_Documentation_EN:874-893; research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:9-17 |
 
 Bolus status, `fcbee28b7bc5`. The decrypted body is 44 bytes: 42 bytes and the checksum.
@@ -238,7 +238,7 @@ Bolus start, `fcbee18b7bc5`. Plaintext of 13 bytes, checksum appended, then encr
 | ID | Fact | Grade | Source |
 |---|---|---|---|
 | B1 | The pump accepted and delivered this layout: 3.0 U and 6.0 U standard, 0.5 U over 15 min square, 1.0 U combination of 0.4 U now and 0.6 U over 15 min | Seen 2026-09-18, V05.00.52, no cartridge | legacy issue 7 (2026-09-18) |
-| B2 | Cancel: 13 zero bytes except byte 12, which is 1 for the fast block and 2 for the slow block; checksum appended | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18); legacy main: comm/commands/BolusCommand.kt:119-120 |
+| B2 | Cancel: 13 zero bytes except byte 12, which is 1 for the fast block and 2 for the slow block; checksum appended | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18); legacy main: comm/commands/BolusCommand.kt:11, 119-120 |
 | B3 | A 10.0 U standard bolus cancelled on the same link stopped after 0.91 U; square and combination boluses were cancelled after a reconnection | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
 | B4 | A standard bolus delivers at about 1 U per second | Seen 2026-09-18, V05.00.52 | legacy issue 7 (2026-09-18) |
 | B5 | Boluses of 0.1 U and in 0.1 U steps are accepted and delivered (0.1, 0.2 and 0.4 U in the bench loop runs) | Seen in daily use, V05.00.52; 2026-09-24 to 2026-09-28 | legacy: pump/ypsopump/docs/driver.md:37; legacy pull request 74 |
@@ -280,7 +280,7 @@ minutes (u32 LE), its complement.
 
 | ID | Fact | Grade | Source |
 |---|---|---|---|
-| N1 | The 13-byte body above, unencrypted | Seen, date not recorded, V05.00.52 | legacy main: comm/YpsoBolusNotification.kt:12-15; legacy test: YpsoBolusNotificationTest.kt:11 |
+| N1 | The 13-byte body above, unencrypted | Seen, date not recorded, V05.00.52 | legacy main: comm/YpsoBolusNotification.kt:12-15, ble/YpsoBleManager.kt:194-195; legacy test: YpsoBolusNotificationTest.kt:11 |
 | N2 | Status 1 when a block starts delivering, for example `01edbb000000000000005f4fb3` | Seen, date not recorded, V05.00.52 | legacy test: YpsoBolusNotificationTest.kt:33 |
 | N3 | Status 4 when a block stops, for completion and for cancellation alike; a cancelled extended bolus gave `000000000004ecbb00005e543c` | Seen, date not recorded, V05.00.52 | legacy main: comm/YpsoBolusNotification.kt:46-50; legacy test: YpsoBolusNotificationTest.kt:18-20 |
 | N4 | Status 3 means cancelled | Reported | sdk main: internal/protocol/YpsoProtocolConstants.kt:164-168; research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:144-148 |
@@ -293,12 +293,12 @@ minutes (u32 LE), its complement.
 
 | ID | Fact | Grade | Source |
 |---|---|---|---|
-| P1 | Read a setting: write an encrypted GLB of the setting ID to `fcbeb3147bc5` (a counter-bearing write), read `fcbeb3147bc5` back for the selected ID as GLB, then read `fcbeb4147bc5` for the value as an encrypted 8-byte GLB | Seen 2026-09-16, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:43; legacy issue 14 (2026-09-17, resolution) |
+| P1 | Read a setting: write an encrypted GLB of the setting ID to `fcbeb3147bc5` (a counter-bearing write), read `fcbeb3147bc5` back for the selected ID as GLB, then read `fcbeb4147bc5` for the value as an encrypted 8-byte GLB | Seen 2026-09-16, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:43; legacy main: ble/YpsoWritePolicy.kt:23, ble/YpsoGattPort.kt:83, ble/YpsoBleManager.kt:601-618; legacy issue 14 (2026-09-16, 2026-09-17) |
 | P2 | Setting 1 is the active program: 3 for A, 10 for B | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | P3 | Settings 14–37 are program A's hourly rates for 00:00 to 23:00, 38–61 program B's, in centi-units per hour; all 48 matched the pump's screen | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
 | P4 | Switching program by hand on the pump adds one history entry per switch | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16); legacy issue 14 (2026-09-16) |
-| P5 | Writing an hourly rate or setting 1 over BLE was never tried by legacy; one other setting write was refused with 8 (X18) | Unknown (Q1, Q2, Q3) | legacy issue 14 (2026-09-17, resolution) |
-| P6 | Write a rate: GLB(ID) to `fcbeb3147bc5`, then GLB(rate in centi-units per hour) to `fcbeb4147bc5`; switch program by writing 3 or 10 to setting 1 | Reported | sdk: YpsoPump_Technical_Documentation_EN:1038-1089 |
+| P5 | Writing an hourly rate or setting 1 over BLE was never tried by legacy; legacy's one mention of code 8 on a configuration write has no details (X18) | Unknown (Q1, Q2, Q3) | legacy issue 14 (2026-09-17, resolution) |
+| P6 | Write a rate: GLB(ID) to `fcbeb3147bc5`, then GLB(rate in centi-units per hour) to `fcbeb4147bc5`; switch program by writing 3 or 10 to setting 1 | Reported | sdk: YpsoPump_Technical_Documentation_EN:93-95, 1038-1089 |
 | P7 | Whether the setting selector advances by itself after a value read, as the event selector does | Unknown (Q12) | legacy issue 14 (2026-09-17, resolution): a changed-identity witness is used when the selector already holds the requested ID |
 
 ## Event history
@@ -320,9 +320,9 @@ little-endian.
 |---|---|---|---|
 | H1 | The event count is one encrypted 8-byte GLB | Seen 2026-09-15, V05.00.52 | legacy: pump/ypsopump/docs/history.md:5 |
 | H2 | The 17-byte payload layout above, with checksum | Seen 2026-09-15, V05.00.52 | legacy: pump/ypsopump/docs/history.md:5-13; legacy issue 13 (2026-09-15) |
-| H3 | A row is selected by writing an encrypted GLB index to `fcbecc3b7bc5`; reading `fcbecc3b7bc5` returns the current index | Seen 2026-09-14, V05.00.52 | legacy issue 12 (2026-09-14) |
+| H3 | A row is selected by writing an encrypted GLB index to `fcbecc3b7bc5`; reading `fcbecc3b7bc5` returns the current index | Seen 2026-09-14, V05.00.52 | legacy main: ble/YpsoWritePolicy.kt:17; legacy issue 12 (2026-09-14) |
 | H4 | Index 0 is the newest row; an index moves as new events are appended, so the index is never identity | Seen 2026-09-16, V05.00.52 | legacy: pump/ypsopump/docs/history.md:15; legacy issue 13 (2026-09-16): a new row shifted an older row from index 8 to 10 |
-| H5 | The selector is pump state: it keeps its position between reads and between connections | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16); legacy issue 14 (2026-09-16) |
+| H5 | The selector is pump state: it keeps its position between reads, and a position left by an earlier, unresolved selector write was still in effect when legacy next tried to read rows. No source records the selector across a reconnect explicitly | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16): "advances a persistent selector"; legacy issue 14 (2026-09-16): "remained displaced behind an unresolved earlier selector write" |
 | H6 | Reading a value advances the event selector by one, toward older rows | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16); legacy issue 14 (2026-09-16): "cursor 3 became 4" |
 | H7 | The event ring holds 3000 rows: the count stayed 3000 when a row was added | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-15, 2026-09-16) |
 | H8 | The alarm count read 200 and the system count 600, each with its selector at 0; whether these are the rings' capacities | Unknown (Q13, Q14) | legacy issue 12 (2026-09-14) |
@@ -336,18 +336,18 @@ little-endian.
 | H16 | Type 18, combination done: value 1 delivered total, value 2 immediate part, value 3 minutes; a cancelled run read value 1 = 40 | Seen 2026-09-18, V05.00.52 | legacy main: history/YpsoHistoryContract.kt:148-152; legacy issue 7 (2026-09-18) |
 | H17 | Type 9, temporary basal started: value 1 percent, value 2 requested minutes. The row is written at the start, before status shows it running | Seen 2026-09-15, V05.00.52 | legacy: pump/ypsopump/docs/history.md:35; legacy pull request 314 |
 | H18 | When a temporary basal ends, the same row (same sequence, same timestamp, the start time) is rewritten as type 10: value 1 keeps the percent, value 2 becomes the elapsed whole minutes. Expiry leaves the requested minutes; a BLE stop, a menu cancel or a pump Stop leaves fewer, 0 within the first minute | Seen 2026-09-16, V05.00.52 | legacy: pump/ypsopump/docs/history.md:36; legacy issue 13 (2026-09-16): sequence 47881 `150/15` → `150/1` |
-| H19 | No type 32 abort row was written for any temporary basal end | Seen in daily use, V05.00.52; date not recorded | legacy: pump/ypsopump/docs/history.md:36 |
+| H19 | No type 32 abort row was written for any temporary basal end. Legacy code handles a type 32 row (H28), but none was observed | Seen in daily use, V05.00.52; date not recorded | legacy: pump/ypsopump/docs/history.md:36; legacy main: history/YpsoHistoryContract.kt:433-439 |
 | H20 | A pump Stop during a temporary basal first rewrites the temporary basal row, then appends type 14 with value 1 = 3; Run appends type 14 with value 1 = 10 | Seen in daily use, V05.00.52; date not recorded | legacy: pump/ypsopump/docs/history.md:37 |
 | H21 | Rejected temporary basal commands (130, 134, 135) add no row | Seen in daily use, V05.00.52; date not recorded | legacy: pump/ypsopump/docs/history.md:38 |
 | H22 | A running square bolus row is rewritten in place when the bolus ends | Seen 2026-09-22, V05.00.52 | legacy pull request 48 |
 | H23 | Running bolus rows become their finished type in place, keeping sequence and timestamp: 1 → 3, 19 → 2, 17 → 18; a finished row's delivered total can still change | Seen in daily use, V05.00.52 | legacy main: history/YpsoHistoryEntry.kt:61-75 |
 | H24 | Types 12 and 13, date and time set, are stamped with the clock they replaced and carry the new setting: type 12 value 1 day, value 2 month, value 3 year − 2000, time of day kept; type 13 values hour, minute, second, date kept | Seen 2026-10-25, firmware not stated | legacy pull request 315; legacy test: YpsoHistoryClockSegmentTest.kt:173-195 |
 | H25 | Type 4 priming finished and type 16 rewind finished appear on priming and rewind | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16, resolution) |
-| H26 | Type 4 value 1 is the primed amount in centi-units. Legacy classifies it but never uses the amount | Reported | legacy main: history/YpsoHistoryContract.kt:117, history/YpsoHistoryIngestion.kt:204-207 |
+| H26 | Type 4 value 1 is the primed amount in centi-units. Legacy classifies it, and its ingestion drops the row without using the amount | Reported | legacy main: history/YpsoHistoryContract.kt:117, history/YpsoHistoryIngestion.kt:207, tbr/YpsoTbrHistoryAccounting.kt:73-76 |
 | H27 | Alarm rows use the same 19-byte layout; types 101 battery empty, 103 no cartridge and 104 cartridge empty matched the pump's alarm screen. Type 101 value 1 read 65535 or small numbers of unknown meaning | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16) |
-| H28 | The other type numbers: 1, 5, 6, 7, 8, 17, 19–34, alarms 100, 102, 105–108, and 150. Both public implementations agree on them; they may share one Python ancestor. Legacy classifies them but acts on none except through H23 | Reported | legacy main: history/YpsoHistoryContract.kt:7-17, 104-178; sdk main: internal/protocol/YpsoProtocolConstants.kt:51-100 |
+| H28 | The other type numbers: 1, 5, 6, 7, 8, 17, 19–34, alarms 100, 102, 105–108, and 150. Both public implementations agree on them; they may share one Python ancestor. Of these, legacy code acts on 17 and 19 (H23) and on 32, which ends its tracking of a running temporary basal; no type 32 row was ever observed (H19) | Reported | legacy main: history/YpsoHistoryContract.kt:7-17, 104-178, 433-439, 522; sdk main: internal/protocol/YpsoProtocolConstants.kt:51-100 |
 | H29 | Type 6, basal program changed: legacy lists it among types paired on the pump, but its rows were never read off the pump; whether its values name A or B | Unknown (Q15) | legacy issue 13 (2026-09-16); legacy test: YpsoHistoryEntryTest.kt:27-30 |
-| H30 | Meaning of the values of types 23 (daily total), 29–31 (bolus aborted) and 32 (temporary basal aborted) | Unknown (Q16, Q17) | legacy issue 13 (2026-09-16) |
+| H30 | Meaning of the values of types 23 (daily total), 29–31 (bolus aborted) and 32 (temporary basal aborted). Legacy code handles type 32 (H28), but no type 32 row was observed | Unknown (Q16, Q17) | legacy issue 13 (2026-09-16); legacy main: history/YpsoHistoryContract.kt:166 |
 | H31 | System history rows: their layout | Unknown (Q20) | no source has read one |
 
 ## Pump clock, its change rows and DST
@@ -397,8 +397,8 @@ the SDK's waits after the password A11.
 
 | ID | Fact | Grade | Source |
 |---|---|---|---|
-| O1 | GATT traffic takes about 60 ms per frame | Seen 2026-09-24, V05.00.52 | legacy issue 49 |
-| O2 | A full read of both programs (about 50 selector writes, 48 value reads, active program before and after, clock) took 60–78 s, 85 s with the loop running; most of it was the phone's journal commits. An active-program check took 3.8 s | Seen 2026-09-17 and 2026-09-27, V05.00.52 | legacy issue 14 (2026-09-17); legacy issue 73; legacy issue 49 |
+| O1 | GATT traffic takes about 60 ms per frame | Seen 2026-09-24, firmware not stated | legacy issue 49 (2026-09-24) |
+| O2 | A full read of both programs (50 selector writes, 48 hourly values, active program before and after, clock) took about 60–78 s. With the loop disabled, two full reads took 85 s each; while the loop runs, such a read almost never completed, because legacy abandons it whenever another command is queued. Legacy found the per-write time dominated by phone-side keystore work, not the radio. An active-program check took 3.8 s | Seen 2026-09-17 on V05.00.52; 2026-09-24 and 2026-09-27, firmware not stated | legacy issue 14 (2026-09-17); legacy issue 73 (2026-09-27); legacy issue 49 (2026-09-24) |
 | O3 | Temporary basal from idle took 5–6 s, a replacement about 9 s with a 1–2 s gap between stop and start; 22 of 24 commands completed in 1–8 s. Most of that time was phone-side commits | Seen 2026-09-24 to 2026-09-28, V05.00.52 | legacy issue 15 (2026-09-28); legacy pull request 74 |
 | O4 | In daily use on 2026-10-25, 70 of 184 connection attempts failed, each within 1–4 s, most of them between 00:00 and 03:00 | Seen 2026-10-25, firmware not stated | legacy issue 310 |
 | O5 | How long the pump keeps an idle link, and how it advertises after a disconnect | Unknown (Q9) | no source records it |
@@ -434,10 +434,10 @@ Legacy's position is this document's position. The last column says what a pump 
 Each question is answered by one observation on a bench pump connected to no one. Record the date, firmware and
 counter values with each answer.
 
-1. Does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame,
+1. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame,
    and which code does it return if not?
 2. After that write returns 0, does reading setting 38 back return the written value?
-3. Does writing 10 to setting 1 while A is active make the pump's screen show program B?
+3. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does writing 10 to setting 1 while A is active make the pump's screen show program B?
 4. Does a date write to `fcbedc3b7bc5` change the date on the pump's screen, and which type 12 row does it add?
 5. Does a time write to `fcbedd3b7bc5` change the time on the pump's screen, and which type 13 row does it add?
 6. Right after a storage-mode reboot, is a selector write with write counter 1 accepted (read-back equals the request,
@@ -453,19 +453,19 @@ counter values with each answer.
 12. After reading setting 14's value once, does a read of `fcbeb3147bc5` still return 14?
 13. After an alarm while the alarm count reads 200, does the count still read 200?
 14. After an event that writes a system row while the system count reads 600, does the count still read 600?
-15. After switching from A to B on the pump, what are the type and values of the newest event row?
+15. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: after switching from A to B on the pump, what are the type and values of the newest event row?
 16. On a day whose total the pump shows, what are the values of that day's type 23 row?
-17. After a temporary basal is cancelled from the pump's menu, is a type 32 row added?
+17. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: after a temporary basal is cancelled from the pump's menu, is a type 32 row added?
 18. With the phone's bond to the pump removed, does a password write followed by an encrypted status read succeed?
 19. Does a read of `00002a25-0000-1000-8000-00805f9b34fb` succeed, and what does it return?
 20. What length are the decrypted bodies of the system history value, and does a checksum validate them?
-21. Does any notification carry status 3, for example after a bolus is cancelled from the pump's menu, and what does
+21. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does any notification carry status 3, for example after a bolus is cancelled from the pump's menu, and what does
     byte 10 of each notification hold?
-22. Does a bolus started from the pump's menu send a bolus notification?
-23. What code does a square bolus of 0.5 U over 14 minutes return, and what does one over 1441 minutes return?
-24. What code does a 30.1 U standard bolus return? (A rejection delivers nothing; run it with no cartridge.)
+22. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does a bolus started from the pump's menu send a bolus notification?
+23. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: what code does a square bolus of 0.5 U over 14 minutes return, and what does one over 1441 minutes return?
+24. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: what code does a 30.1 U standard bolus return?
 25. If a read of `fcbeb3147bc5` is made between frame 1 and frame 2 of a multi-frame status read, does the status
     read's reassembled message still decrypt?
 26. After a storage-mode reboot, what date and time does the pump show before the user sets it, and does setting it
     add a type 12 or 13 row?
-27. What code does an encrypted write with one byte of its tag flipped return on its final frame?
+27. What code does an encrypted selector write with one byte of its tag flipped return on its final frame?
