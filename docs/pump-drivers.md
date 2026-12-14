@@ -25,3 +25,5 @@
 - **Report a wrong result with an assertion.** `RetryRule` reruns a test after any other exception, so the failure
   shows only as a `RetryRule:` line in logcat.
 - **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
+- **YpsoPump:** what is known about its BLE protocol and behaviour, with a grade and a source for each fact, is in
+  [ypsopump-protocol.md](ypsopump-protocol.md).
