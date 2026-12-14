@@ -86,6 +86,9 @@ class YpsoCodecsTest {
         assertThat(YpsoVersions.decodeFirmware("V05.00.52".toByteArray())).isInstanceOf(YpsoDecoding.Malformed::class.java)
         assertThat(YpsoVersions.decodeFirmware("V5.0.52\u0000\u0000\u0000".toByteArray())).isInstanceOf(YpsoDecoding.Malformed::class.java)
         assertThat(YpsoVersions.decodeServiceVersion("1.x".toByteArray())).isInstanceOf(YpsoDecoding.Malformed::class.java)
+        listOf("99999999999.1", "1.99999999999", "V99999999999.00.52").forEach {
+            assertThat(YpsoVersions.decodeServiceVersion(it.toByteArray())).isInstanceOf(YpsoDecoding.Failure::class.java)
+        }
         assertThat(YpsoVersions.decodeFirmware("V05.02.03\u0000".toByteArray()).ok()).isGreaterThan(FirmwareVersion(5, 0, 52))
     }
 }

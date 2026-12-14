@@ -24,7 +24,9 @@ object YpsoVersions {
     fun decodeServiceVersion(value: ByteArray): YpsoDecoding<ServiceVersion> {
         val text = String(if (value.lastOrNull() == 0.toByte()) value.copyOf(value.size - 1) else value, Charsets.US_ASCII)
         val match = service.matchEntire(text) ?: return YpsoDecoding.Malformed("service version is not x.y")
-        val (major, minor) = match.destructured
-        return YpsoDecoding.Ok(ServiceVersion(major.toInt(), minor.toInt()))
+        val major = match.groupValues[1].toIntOrNull()
+        val minor = match.groupValues[2].toIntOrNull()
+        if (major == null || minor == null) return YpsoDecoding.Malformed("service version number out of range")
+        return YpsoDecoding.Ok(ServiceVersion(major, minor))
     }
 }
