@@ -1,10 +1,9 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** Codes graded Seen in facts X1 to X18; a code with only a reported meaning is not here. */
+/** Codes graded Seen in facts X1 to X14; a code with only a reported meaning is not here. */
 enum class YpsoGattStatus(val code: Int) {
 
     SUCCESS(0),
-    INSUFFICIENT_AUTHORIZATION(8),
     VALUE_INVALID(130),
     INVALID_ID(131),
     TEMP_BASAL_RUNNING(134),

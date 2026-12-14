@@ -71,7 +71,7 @@ class YpsoCodecsTest {
         assertThat(YpsoGattStatus.of(139).ok()).isEqualTo(YpsoGattStatus.COUNTER_BELOW_FLOOR)
         assertThat(YpsoGattStatus.of(140).ok()).isEqualTo(YpsoGattStatus.KEY_NOT_ACCEPTED)
         assertThat(YpsoGattStatus.of(0).ok()).isEqualTo(YpsoGattStatus.SUCCESS)
-        listOf(133, 136, 138, 141, 176).forEach { assertThat(YpsoGattStatus.of(it)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java) }
+        listOf(8, 133, 136, 138, 141, 176).forEach { assertThat(YpsoGattStatus.of(it)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java) }
     }
 
     @Test
