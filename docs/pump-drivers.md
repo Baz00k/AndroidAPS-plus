@@ -1,0 +1,20 @@
+# Pump drivers
+
+- **Done** means passing upstream's [PUMP_DRIVER_ACCEPTANCE.md](../_docs/PUMP_DRIVER_ACCEPTANCE.md).
+- **Order of proof:** capture the real pump's bytes and timing, write the emulator from the capture, pass the scenario
+  tests, then test on a bench pump connected to no one.
+- **Module:** a new driver is its own module under `pump/` with its emulator beside it, as `pump/diaconn` and
+  `pump/diaconn/emulator` are. Its upstream edits are the `include` lines in `settings.gradle` and its
+  `pumpTestSources` entry in `app/build.gradle.kts`; a change to core is the seam of last resort.
+- **Scenario tests** run the driver against its emulator through the real command queue. The shared scenarios are
+  `AbstractPumpScenarioTest` in `app/src/androidTest/kotlin/app/aaps/e2e/scenario`, with one adapter per pump in
+  `app/src/androidTestPumps/<pump>`. Build `:app:assembleFullDebug :app:assembleFullDebugAndroidTest`, then run
+  `adb -s <serial> shell am instrument -w -r -e class app.aaps.e2e.<Pump>ScenarioTest info.nightscout.androidaps.test/app.aaps.runners.AapsTestRunner`.
+    - Add `-e emulatorSpeed real` to look for timing faults; the default shortens the pump's actions.
+    - `appKilledDuringABolus` is skipped unless it is run twice, with `-e killRestart 1` and then `-e killRestart 2`.
+- **A scenario whose fault never fired passes and proves nothing.** Confirm in the log that the fault fired.
+- **When a scenario fails,** decide first whether the emulator guesses or the driver is wrong, and settle it on the
+  real pump.
+- **Report a wrong result with an assertion.** `RetryRule` reruns a test after any other exception, so the failure
+  shows only as a `RetryRule:` line in logcat.
+- **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
