@@ -387,19 +387,25 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     fun twoOperationsRequestedAtOnceGoOutOneAfterTheOther() = runTest {
         val pump = ready()
         val first = async { ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)) }
-        val second = async { ypso.read(YpsoCharacteristic.SYSTEM_STATUS) }
+        val second = async { ypso.write(YpsoCharacteristic.SETTING_ID, byteArrayOf(2)) }
+        val third = async { ypso.read(YpsoCharacteristic.SYSTEM_STATUS) }
         runCurrent()
 
         assertEquals(listOf(Request(Op.WRITE, YpsoCharacteristic.BOLUS_START_STOP)), pump.requests.map { it.request })
         pump.answerWrite(YpsoCharacteristic.BOLUS_START_STOP, BluetoothGatt.GATT_SUCCESS)
         runCurrent()
         assertEquals(GattWrite.Success, first.await())
+        assertEquals(Request(Op.WRITE, YpsoCharacteristic.SETTING_ID), pump.requests.last().request)
+        assertEquals(2, pump.requests.size)
+        pump.answerWrite(YpsoCharacteristic.SETTING_ID, 139)
+        runCurrent()
+        assertEquals(GattWrite.Status(139), second.await())
         assertEquals(Request(Op.READ, YpsoCharacteristic.SYSTEM_STATUS), pump.requests.last().request)
         pump.answerRead(YpsoCharacteristic.SYSTEM_STATUS, byteArrayOf(9), BluetoothGatt.GATT_SUCCESS)
         runCurrent()
 
-        assertArrayEquals(byteArrayOf(9), (second.await() as GattRead.Value).bytes)
-        assertEquals(2, pump.requests.size)
+        assertArrayEquals(byteArrayOf(9), (third.await() as GattRead.Value).bytes)
+        assertEquals(3, pump.requests.size)
     }
 
     @Test
