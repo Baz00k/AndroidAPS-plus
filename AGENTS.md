@@ -31,6 +31,11 @@ Therapy safety overrides every other goal: an overdose can kill.
 Put new work in its own module. Edit an upstream file only to wire that work in, or to add a seam it cannot work
 without, written so upstream could accept it: every such edit conflicts on every rebase.
 
+## Code
+
+Default to no comment. Write one only for a constraint, external quirk or invariant the code cannot show, in 1–4
+lines.
+
 ## Verifying
 
 - Commit before running Gradle: `main` carries a release version, so it stops with "There are uncommitted changes"
