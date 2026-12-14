@@ -3,6 +3,7 @@ package app.aaps.pump.ypsopump.protocol.ble
 import app.aaps.core.interfaces.pump.ble.BleTransport
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 sealed interface GattRead {
 
@@ -39,6 +40,12 @@ sealed interface GattWrite {
  * `BluetoothGatt`, and by the emulator.
  */
 interface YpsoBleTransport : BleTransport {
+
+    /** Connects and discovers services, requiring an existing bond. It never retries and never reconnects later. */
+    suspend fun connect(address: String): GattConnect
+
+    /** Lets a caller that waits for a notification learn of a drop without starting an operation. */
+    val link: StateFlow<GattLink>
 
     suspend fun read(characteristic: YpsoCharacteristic): GattRead
 
