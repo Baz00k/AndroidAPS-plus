@@ -190,7 +190,7 @@ unsigned little-endian.
 | S3 | This pump offers Stop, not Pause | Seen 2026-09-08, V05.00.52 | legacy issue 6 (2026-09-08) |
 | S4 | Battery is bars 0–5; values 2 and 3 seen | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:51; legacy test: StatusCommandTest.kt:17, CapturedStatusProtocolTest.kt:102 |
 | S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be` | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge) |
-| S6 | A new 160 U cartridge read 171.29 U | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:33-36 |
+| S6 | A newly inserted cartridge, which legacy's note calls a 160 U cartridge, read 171.29 U. A full cartridge holds about 175 U: the reading depends on how far the user fills it and on the calibration after the rewind | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:33-36; maintainer, on issue 6 of this repository (2026-12-14) |
 | S7 | In Stop the basal field is 0 | Seen 2026-09-08, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 34 |
 | S8 | With no temporary basal, percent reads 100 and remaining 0 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:13, 24 |
 | S9 | The basal field is the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h: 130 % of 0.60 read 0.78; 0 % read 0.00 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:12-13, 20-23, CapturedStatusProtocolTest.kt:95-100; legacy: pump/ypsopump/docs/protocol.md:37 |
