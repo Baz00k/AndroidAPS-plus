@@ -15,3 +15,10 @@ dependencies {
 
     testImplementation(project(":shared:tests"))
 }
+
+val factsDocument = rootProject.file("docs/ypsopump-protocol.md")
+
+tasks.withType<Test>().configureEach {
+    inputs.file(factsDocument).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("factsDocument")
+    systemProperty("ypso.factsDocument", factsDocument.absolutePath)
+}
