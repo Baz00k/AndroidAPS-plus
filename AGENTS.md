@@ -38,8 +38,6 @@ lines.
 
 ## Verifying
 
-- Commit before running Gradle: `main` carries a release version, so it stops with "There are uncommitted changes"
-  while a tracked file is modified.
 - Pick the unit-test task by module type, because a root-level task skips every module that lacks it:
   `testFullDebugUnitTest` for `:app` and `:wear`, `testDebugUnitTest` for an Android library, and
   `testAndroidHostTest` (`androidHostTest`) and `jvmTest` (`commonTest`) for a multiplatform module.
