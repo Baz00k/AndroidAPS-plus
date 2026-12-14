@@ -18,6 +18,16 @@
   real pump.
 - **Report a wrong result with an assertion.** `RetryRule` reruns a test after any other exception, so the failure
   shows only as a `RetryRule:` line in logcat.
+- **A lost answer is an unknown outcome** at every layer, the transport and its message helpers included (acceptance
+  D7, S4 to S6). A pump's answer is a result type with its own no-answer case. Only an answer the pump was seen to
+  give gets a name, and nothing says the pump did nothing unless it was seen doing nothing.
+- **When reviewing a driver change,** hold it to these as well as to its tests, which share their author's beliefs:
+    - A comment or pull request that cites a fact or a `file:line` says only what that source says.
+    - A dose limit or plausibility bound that no fact records is labelled as chosen, and the pull request lists it as
+      a decision for the maintainer.
+    - A result whose name or documentation says what the pump did rests on that exact case having been seen on a pump.
+    - Ask what each result and each report line tells its reader when the run did not go to plan: list the end states,
+      and change one interlock at a time to see which test notices.
 - **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
 - **YpsoPump:** what is known about its BLE protocol and behaviour, with a grade and a source for each fact, is in
   [ypsopump-protocol.md](ypsopump-protocol.md).
