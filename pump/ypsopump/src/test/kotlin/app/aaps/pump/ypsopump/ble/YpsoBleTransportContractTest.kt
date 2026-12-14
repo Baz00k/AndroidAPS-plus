@@ -294,6 +294,28 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     }
 
     @Test
+    fun aConnectionCallbackArrivingBeforeConnectGattReturnsIsNotLost() = runTest {
+        val pump = FakePump()
+        val early = CopyOnWriteArrayList<Thread>()
+        RecordingShadowBluetoothGatt.onCallbackSet = {
+            RecordingShadowBluetoothGatt.onCallbackSet = null
+            pump.attach()
+            early += thread { pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED) }
+            Thread.sleep(EARLY_CALLBACK_HEAD_START_MILLIS)
+        }
+        try {
+            val connect = connecting()
+            early.single().join()
+            runCurrent()
+
+            assertTrue(connect.await() is GattConnect.Ready)
+            assertFalse(shadowOf(pump.gatt).isClosed)
+        } finally {
+            RecordingShadowBluetoothGatt.onCallbackSet = null
+        }
+    }
+
+    @Test
     fun aConnectWhileALinkIsOpenLeavesItAlone() = runTest {
         val connecting = connecting()
         assertEquals(GattConnect.AlreadyOpen, ypso.connect(ADDRESS))
@@ -805,12 +827,15 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         val racer = YpsoBleTransportImpl(context, logger, callbackTimeoutMillis = RACE_TIMEOUT_MILLIS)
         val results = mutableListOf<GattWrite>()
         repeat(RACE_ITERATIONS) { iteration ->
-            val clients = shadowOf(device).bluetoothGatts.size
             val connect = async(Dispatchers.Default) { racer.connect(ADDRESS) }
-            spinUntil { shadowOf(device).bluetoothGatts.size > clients }
+            // Robolectric lists a new GATT before it sets its callback; the link turns Connecting only after both.
+            spinUntil { racer.link.value == GattLink.Connecting }
             val pump = FakePump().also { it.attach() }
             pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-            val link = (connect.await() as GattConnect.Ready).link
+            val link = when (val connected = connect.await()) {
+                is GattConnect.Ready -> connected.link
+                else                 -> fail("iteration $iteration: connect ended $connected").let { 0 }
+            }
 
             val write = async(Dispatchers.Default) { racer.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(iteration.toByte())) }
             spinUntil { pump.requests.isNotEmpty() }
@@ -969,6 +994,7 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         const val PERMISSIONS = BluetoothGattCharacteristic.PERMISSION_READ or BluetoothGattCharacteristic.PERMISSION_WRITE
         const val RACE_TIMEOUT_MILLIS = 20L
         const val RACE_ITERATIONS = 200
+        const val EARLY_CALLBACK_HEAD_START_MILLIS = 50L
 
         fun uuid(characteristic: YpsoCharacteristic): UUID = UUID.fromString(characteristic.uuid)
     }

@@ -68,7 +68,8 @@ import java.util.UUID
 internal class YpsoBleTransportImpl(
     private val context: Context,
     private val aapsLogger: AAPSLogger,
-    private val callbackTimeoutMillis: Long = CALLBACK_TIMEOUT_MILLIS
+    private val callbackTimeoutMillis: Long = CALLBACK_TIMEOUT_MILLIS,
+    private val connectStepTimeoutMillis: Long = CALLBACK_TIMEOUT_MILLIS
 ) : YpsoBleTransport {
 
     private val bluetoothAdapter: BluetoothAdapter?
@@ -210,7 +211,7 @@ internal class YpsoBleTransportImpl(
 
     /** Null when the step succeeded. */
     private suspend fun awaitPhase(phase: CompletableDeferred<Phase>, step: GattStep): GattConnect? =
-        when (val answer = withTimeoutOrNull(callbackTimeoutMillis) { phase.await() }) {
+        when (val answer = withTimeoutOrNull(connectStepTimeoutMillis) { phase.await() }) {
             null, Phase.Closed -> GattConnect.NoCallback(step)
             is Phase.Dropped   -> GattConnect.Status(step, answer.status)
             is Phase.Answered  -> if (answer.status == BluetoothGatt.GATT_SUCCESS) null else GattConnect.Status(step, answer.status)
