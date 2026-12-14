@@ -58,9 +58,10 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
 
             GattRead.NoCallback    -> return MessageRead.UnknownOutcome(number, null)
         }
-        if (number == 1) total = when (val declared = YpsoFraming.totalFrames(frames.first())) {
-            is YpsoDecoding.Ok      -> declared.value
-            is YpsoDecoding.Failure -> return MessageRead.BadFrames(declared)
+        val checked = if (number == 1) YpsoFraming.totalFrames(frames.last()) else YpsoFraming.checkFrame(frames.last(), number, total)
+        total = when (checked) {
+            is YpsoDecoding.Ok      -> checked.value
+            is YpsoDecoding.Failure -> return MessageRead.BadFrames(checked)
         }
         number++
     }

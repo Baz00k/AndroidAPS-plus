@@ -10,7 +10,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:interfaces"))
+    api(project(":core:interfaces"))
     implementation(libs.com.google.crypto.tink)
 
     testImplementation(project(":shared:tests"))

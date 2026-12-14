@@ -97,6 +97,7 @@ class YpsoMessagesTest {
             .reply(YpsoCharacteristic.SYSTEM_STATUS, frames[0])
             .reply(YpsoCharacteristic.EXTENDED_READ, frames[2], frames[1], frames[3])
         assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(MessageRead.BadFrames::class.java)
+        assertThat(transport.readLog).hasSize(2)
     }
 
     @Test

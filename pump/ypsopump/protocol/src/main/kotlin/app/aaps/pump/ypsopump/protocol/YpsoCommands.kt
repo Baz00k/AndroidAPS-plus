@@ -52,7 +52,7 @@ object YpsoCommands {
         if (id !in READABLE_SETTINGS) YpsoEncoding.Refused("setting $id was never read from a pump")
         else YpsoSafeVariable.encode(id.toLong())
 
-    /** Fact H3. */
+    /** Fact H3. Selects a row of the event ring only; the alarm and system rings have no selector here. */
     fun selectEvent(index: Int): YpsoEncoding<ByteArray> =
         if (index !in EVENT_INDEXES) YpsoEncoding.Refused("event index $index outside $EVENT_INDEXES")
         else YpsoSafeVariable.encode(index.toLong())
