@@ -61,6 +61,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     var connectResult: GattConnect = GattConnect.Ready(1)
     var advertiseAfterMillis: Long? = 2_000
     var bluetoothOn = true
+    val unreadable = mutableSetOf<YpsoCharacteristic>()
 
     /** Returns a status that rejects the write without applying it, or null to let the pump's rules decide. */
     var reject: (Write) -> Int? = { null }
@@ -89,6 +90,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
         ops += "R $characteristic"
         if (linkState.value !is GattLink.Ready) return GattRead.NoCallback
         if (characteristic == YpsoCharacteristic.EXTENDED_READ) return extended.removeFirstOrNull()?.let { GattRead.Value(it) } ?: GattRead.Status(1)
+        if (characteristic in unreadable) return GattRead.Status(131)
         if (!characteristic.framed) return GattRead.Value(unframed(characteristic))
         val body = respond(characteristic) ?: return GattRead.Status(131)
         val sealed = (YpsoEnvelope.seal(key, body, CounterTail(reboot, ++readCounter)) as YpsoEncoding.Ok).value

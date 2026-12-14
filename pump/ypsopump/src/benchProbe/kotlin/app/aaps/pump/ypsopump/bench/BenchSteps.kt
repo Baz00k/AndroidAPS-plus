@@ -184,7 +184,7 @@ object BenchSteps {
             status()
             val now = phone.now()
             if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
-            val before = date("pump date")
+            val before = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so no date was written")
             time("pump time")
             say("phone: $now")
             val test = now.toLocalDate().plusDays(1)
@@ -193,22 +193,22 @@ object BenchSteps {
             if (!session.linkReady) {
                 observe("the link is ${session.pump.link.value} after the date write (fact K7)")
                 if (!reopen()) {
-                    report.restoreFailed("pump date unknown after a write of $test; it held ${before ?: "an unread date"} before. Set the date on the pump.")
+                    report.restoreFailed("pump date unknown after a write of $test; it held $before before. Set the date on the pump.")
                     return@BenchStep
                 }
             }
             val readBack = date("pump date after the test write")
             observe("date reads ${readBack ?: "nothing"} after writing $test (it read $before)")
-            if (readBack == before && before != null) say("the pump still holds its date; nothing to restore")
+            if (readBack == before) say("the pump still holds its date; nothing to restore")
             else {
                 val phoneDate = phone.now().toLocalDate()
                 session.write(YpsoCharacteristic.SYSTEM_DATE, ProbeEncoders.date(phoneDate, checksum), "restore date $phoneDate")
                 if (!session.linkReady && !reopen()) {
-                    report.restoreFailed("pump date unknown after restoring $phoneDate; it held ${before ?: "an unread date"} before. Set the date on the pump.")
+                    report.restoreFailed("pump date unknown after restoring $phoneDate; it held $before before. Set the date on the pump.")
                     return@BenchStep
                 }
                 val restored = date("pump date after the restore")
-                if (restored != phoneDate) report.restoreFailed("pump date now ${restored ?: "unknown"}; it held ${before ?: "an unread date"} before, the phone's date is $phoneDate. Set the date on the pump.")
+                if (restored != phoneDate) report.restoreFailed("pump date now ${restored ?: "unknown"}; it held $before before, the phone's date is $phoneDate. Set the date on the pump.")
             }
             newestEvents(NEWEST_ROWS)
         },
@@ -227,7 +227,7 @@ object BenchSteps {
             val test = now.plusMinutes(offset)
             if (now.toLocalTime() !in CLOCK_WINDOW || test.toLocalDate() != now.toLocalDate() || test.toLocalTime() !in CLOCK_WINDOW)
                 throw ProbeRefusal("the phone's time ${now.toLocalTime()} plus $offset minutes comes within 15 minutes of midnight (fact K2); run this step later")
-            val before = time("pump time")
+            val before = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so no time was written")
             date("pump date")
             say("phone: $now")
             val testTime = test.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
@@ -236,24 +236,24 @@ object BenchSteps {
             if (!session.linkReady) {
                 observe("the link is ${session.pump.link.value} after the time write (fact K7)")
                 if (!reopen()) {
-                    report.restoreFailed("pump time unknown after a write of $testTime; it held ${before ?: "an unread time"} before. Set the time on the pump.")
+                    report.restoreFailed("pump time unknown after a write of $testTime; it held $before before. Set the time on the pump.")
                     return@BenchStep
                 }
             }
             val readBack = time("pump time after the test write")
             observe("time reads ${readBack ?: "nothing"} after writing $testTime (it read $before)")
             val phoneTime = phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS)
-            if (before != null && readBack != null && near(readBack, phoneTime)) say("the pump still holds the phone's time; nothing to restore")
+            if (readBack != null && near(readBack, phoneTime)) say("the pump still holds the phone's time; nothing to restore")
             else {
                 session.write(YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(phone.now().toLocalTime().truncatedTo(ChronoUnit.SECONDS), checksum), "restore time to the phone's")
                 if (!session.linkReady && !reopen()) {
-                    report.restoreFailed("pump time unknown after restoring the phone's time; it held ${before ?: "an unread time"} before. Set the time on the pump.")
+                    report.restoreFailed("pump time unknown after restoring the phone's time; it held $before before. Set the time on the pump.")
                     return@BenchStep
                 }
                 val restored = time("pump time after the restore")
                 val reference = phone.now().toLocalTime()
                 if (restored == null || !near(restored, reference))
-                    report.restoreFailed("pump time now ${restored ?: "unknown"} while the phone reads ${reference.truncatedTo(ChronoUnit.SECONDS)}; it held ${before ?: "an unread time"} before. Set the time on the pump.")
+                    report.restoreFailed("pump time now ${restored ?: "unknown"} while the phone reads ${reference.truncatedTo(ChronoUnit.SECONDS)}; it held $before before. Set the time on the pump.")
             }
             newestEvents(NEWEST_ROWS)
         },

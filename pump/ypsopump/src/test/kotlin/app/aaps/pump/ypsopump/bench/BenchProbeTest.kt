@@ -386,6 +386,16 @@ class BenchProbeTest {
     }
 
     @Test
+    fun `the clock steps write nothing when the pump's clock does not read`() = runTest {
+        val date = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes")) { unreadable += SYSTEM_DATE }
+        assertThat(date.sent).isEmpty()
+        assertThat(date.text).contains("REFUSED: the pump's date did not read, so no date was written")
+        val time = probe(bench + ("step" to "clock-time") + ("startCounter" to "4001") + ("clockChecksum" to "yes") + ("offsetMinutes" to "30")) { unreadable += SYSTEM_TIME }
+        assertThat(time.sent).isEmpty()
+        assertThat(time.text).contains("REFUSED: the pump's time did not read, so no time was written")
+    }
+
+    @Test
     fun `clock-date refuses near midnight`() = runTest {
         val run = probe(bench + ("step" to "clock-date") + ("startCounter" to "4001") + ("clockChecksum" to "yes"), clock = LocalDateTime.of(2026, 12, 14, 23, 50))
         assertThat(run.sent).isEmpty()
