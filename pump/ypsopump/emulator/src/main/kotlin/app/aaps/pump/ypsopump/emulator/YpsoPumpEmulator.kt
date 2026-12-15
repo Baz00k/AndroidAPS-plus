@@ -40,12 +40,10 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoChecksum
-import app.aaps.pump.ypsopump.protocol.YpsoClock
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
 import app.aaps.pump.ypsopump.protocol.YpsoFraming
-import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.YpsoSafeVariable
 import app.aaps.pump.ypsopump.protocol.YpsoSettings
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
@@ -56,8 +54,11 @@ import java.io.ObjectInputStream
 import java.io.ObjectOutputStream
 import java.security.SecureRandom
 import java.time.Duration
+import java.time.DateTimeException
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -83,8 +84,17 @@ class YpsoPumpEmulator internal constructor(
     ) : this(newPump(clock(), zone, random), clock, zone, aapsLogger)
 
     private val lock = Any()
-    private val outbox = mutableListOf<Notification>()
-    private var rules = PumpRules(d, outbox)
+    private var rules = PumpRules(d)
+
+    /** Called, outside the pump's lock, after anything that may queue a notification or move the pump's next event. */
+    @Volatile internal var onChange: () -> Unit = {}
+
+    private inline fun <T> changing(block: () -> T): T =
+        try {
+            synchronized(lock, block)
+        } finally {
+            onChange()
+        }
 
     /** Of the link that is up now. */
     private var passwordGiven = false
@@ -104,20 +114,16 @@ class YpsoPumpEmulator internal constructor(
 
     internal fun now(): Long = clock()
 
-    // ---- The phone's bond, held here so that it outlives an app restart ----------------------------------------
-
     internal fun isBonded(address: String): Boolean = synchronized(lock) { address == d.address && d.bonded }
 
     internal fun bond(address: String): Boolean = synchronized(lock) { (address == d.address).also { if (it) d.bonded = true } }
 
     internal fun unbond(address: String) = synchronized(lock) { if (address == d.address) d.bonded = false }
 
-    // ---- Link ----------------------------------------------------------------------------------------------------
-
     internal fun linkUp() = synchronized(lock) {
         val now = clock()
         rules.settle(now)
-        outbox.removeAll { it.dueAt <= now }
+        d.outbox.removeAll { it.dueAt <= now }
         passwordGiven = false
         pendingWrite = null
     }
@@ -131,15 +137,15 @@ class YpsoPumpEmulator internal constructor(
     internal fun takeDueNotifications(): List<Notification> = synchronized(lock) {
         val now = clock()
         rules.settle(now)
-        outbox.filter { it.dueAt <= now }.sortedBy { it.dueAt }.also { outbox.removeAll(it) }
+        d.outbox.filter { it.dueAt <= now }.sortedBy { it.dueAt }.also { d.outbox.removeAll(it) }
     }
 
     /** When the pump next ends a delivery or sends a notification; null when nothing is due. */
     internal fun nextEventAt(): Long? = synchronized(lock) {
-        listOfNotNull(outbox.minOfOrNull { it.dueAt }, d.fast?.endsAt, d.slow?.endsAt).minOrNull()
+        listOfNotNull(d.outbox.minOfOrNull { it.dueAt }, d.fast?.endsAt, d.slow?.endsAt).minOrNull()
     }
 
-    // ---- GATT ----------------------------------------------------------------------------------------------------
+    internal fun isUnlocked(): Boolean = synchronized(lock) { passwordGiven }
 
     internal enum class Fault { LOSE_COMMAND, LOSE_ANSWER }
 
@@ -178,9 +184,9 @@ class YpsoPumpEmulator internal constructor(
                 Bodies.historyRow(row, d.eventIndex).also { d.eventIndex++ }
             }
 
-            ALARM_COUNT          -> glb(ALARM_RING_SIZE.toLong())
+            ALARM_COUNT          -> glb(PumpLimits.ALARM_RING_SIZE.toLong())
             ALARM_INDEX          -> glb(d.alarmIndex.toLong())
-            SYSTEM_HISTORY_COUNT -> glb(SYSTEM_RING_SIZE.toLong())
+            SYSTEM_HISTORY_COUNT -> glb(PumpLimits.SYSTEM_RING_SIZE.toLong())
             SYSTEM_HISTORY_INDEX -> glb(d.systemHistoryIndex.toLong())
             else                 -> return answered(READ_NOT_PERMITTED)
         }
@@ -209,8 +215,9 @@ class YpsoPumpEmulator internal constructor(
         else                                                       -> null
     }
 
-    internal fun write(characteristic: YpsoCharacteristic, frame: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> = synchronized(lock) {
-        rules.settle(clock())
+    internal fun write(characteristic: YpsoCharacteristic, frame: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> = changing {
+        val now = clock()
+        rules.settle(now)
         if (characteristic !in WRITABLE) return written(WRITE_NOT_PERMITTED)
         if (characteristic == ACCESS_PASSWORD) {
             passwordGiven = (YpsoAccessPassword.forAddress(d.address) as YpsoEncoding.Ok).value.contentEquals(frame)
@@ -243,10 +250,10 @@ class YpsoPumpEmulator internal constructor(
         }
         val message = (YpsoFraming.reassemble(pendingWrite!!.frames) as YpsoDecoding.Ok).value
         pendingWrite = null
-        return command(characteristic, message, faults)
+        return command(now, characteristic, message, faults)
     }
 
-    private fun command(characteristic: YpsoCharacteristic, message: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> {
+    private fun command(now: Long, characteristic: YpsoCharacteristic, message: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> {
         // An ATT refusal: the value is neither decrypted nor counted.
         if (characteristic == SETTING_VALUE) {
             d.commands++
@@ -268,7 +275,7 @@ class YpsoPumpEmulator internal constructor(
             opened.tail.counter <= d.writeCounter    -> COUNTER_ERROR
             else                                     -> {
                 d.writeCounter = opened.tail.counter
-                carryOut(characteristic, opened.body)
+                carryOut(now, characteristic, opened.body)
             }
         }
         aapsLogger?.debug(LTag.PUMPEMULATOR, "YpsoPump emulator: write to $characteristic answered $status")
@@ -291,9 +298,8 @@ class YpsoPumpEmulator internal constructor(
         else                  -> null
     }
 
-    private fun carryOut(characteristic: YpsoCharacteristic, body: ByteArray): Int {
-        val now = clock()
-        return when (characteristic) {
+    private fun carryOut(now: Long, characteristic: YpsoCharacteristic, body: ByteArray): Int =
+        when (characteristic) {
             BOLUS_START_STOP      -> bolusCommand(now, body)
             TEMP_BASAL_START_STOP -> {
                 if (body.size != TEMP_BASAL_BODY_SIZE) return DECRYPTION_ERROR
@@ -303,26 +309,33 @@ class YpsoPumpEmulator internal constructor(
             }
 
             SETTING_ID            -> selector(body, Long.MAX_VALUE) { d.settingSelector = it }
-            EVENT_INDEX           -> selector(body, YpsoLimits.EVENT_RING_SIZE.toLong()) { d.eventIndex = it.toInt() }
-            ALARM_INDEX           -> selector(body, ALARM_RING_SIZE.toLong()) { d.alarmIndex = it.toInt() }
-            SYSTEM_HISTORY_INDEX  -> selector(body, SYSTEM_RING_SIZE.toLong()) { d.systemHistoryIndex = it.toInt() }
+            EVENT_INDEX           -> selector(body, PumpLimits.EVENT_RING_SIZE.toLong()) { d.eventIndex = it.toInt() }
+            ALARM_INDEX           -> selector(body, PumpLimits.ALARM_RING_SIZE.toLong()) { d.alarmIndex = it.toInt() }
+            SYSTEM_HISTORY_INDEX  -> selector(body, PumpLimits.SYSTEM_RING_SIZE.toLong()) { d.systemHistoryIndex = it.toInt() }
             SYSTEM_DATE           -> {
                 if (body.size != DATE_SIZE) return DECRYPTION_ERROR
-                val date = (YpsoClock.decodeDate(body) as? YpsoDecoding.Ok)?.value ?: return UNNAMED_REFUSAL
+                val year = body.u8(0) or (body.u8(1) shl 8)
+                val date = calendar { LocalDate.of(year, body.u8(2), body.u8(3)) }?.takeIf { year in PumpLimits.YEARS } ?: return UNNAMED_REFUSAL
                 rules.setDate(now, date)
                 GATT_SUCCESS
             }
 
             SYSTEM_TIME           -> {
                 if (body.size != TIME_SIZE) return DECRYPTION_ERROR
-                val time = (YpsoClock.decodeTime(body) as? YpsoDecoding.Ok)?.value ?: return UNNAMED_REFUSAL
+                val time = calendar { LocalTime.of(body.u8(0), body.u8(1), body.u8(2)) } ?: return UNNAMED_REFUSAL
                 rules.setTime(now, time)
                 GATT_SUCCESS
             }
 
             else                  -> UNNAMED_REFUSAL
         }
-    }
+
+    private inline fun <T> calendar(value: () -> T): T? =
+        try {
+            value()
+        } catch (e: DateTimeException) {
+            null
+        }
 
     private inline fun selector(body: ByteArray, size: Long, select: (Long) -> Unit): Int {
         if (body.size != YpsoSafeVariable.SIZE) return DECRYPTION_ERROR
@@ -353,8 +366,8 @@ class YpsoPumpEmulator internal constructor(
             }
 
             BolusBlock.SLOW.wire -> when {
-                minutes !in YpsoLimits.EXTENDED_BOLUS_MIN_MINUTES.toLong()..YpsoLimits.EXTENDED_BOLUS_MAX_MINUTES -> return UNNAMED_REFUSAL
-                minutes % YpsoLimits.EXTENDED_BOLUS_MINUTE_STEP != 0L                                    -> return UNNAMED_REFUSAL
+                minutes !in PumpLimits.EXTENDED_BOLUS_MIN_MINUTES.toLong()..PumpLimits.EXTENDED_BOLUS_MAX_MINUTES -> return UNNAMED_REFUSAL
+                minutes % PumpLimits.EXTENDED_BOLUS_MINUTE_STEP != 0L                                    -> return UNNAMED_REFUSAL
                 immediate >= total || !onStep(immediate)                                                 -> return UNNAMED_REFUSAL
                 immediate == 0L                                                                          -> BolusKind.SQUARE
                 else                                                                                     -> BolusKind.COMBINATION
@@ -362,33 +375,31 @@ class YpsoPumpEmulator internal constructor(
 
             else                 -> return UNNAMED_REFUSAL
         }
-        if (total !in YpsoLimits.BOLUS_STEP_CENTI_UNITS.toLong()..MAX_BOLUS_CENTI_UNITS || !onStep(total)) return UNNAMED_REFUSAL
+        if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS.toLong()..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total)) return UNNAMED_REFUSAL
         if (!rules.canStartBolus(total.toInt())) return UNNAMED_REFUSAL
         rules.startBolus(now, kind, total.toInt(), if (kind == BolusKind.STANDARD) total.toInt() else immediate.toInt(), minutes.toInt(), notifies = true)
         return GATT_SUCCESS
     }
 
-    private fun onStep(centiUnits: Long): Boolean = centiUnits % YpsoLimits.BOLUS_STEP_CENTI_UNITS == 0L
+    private fun onStep(centiUnits: Long): Boolean = centiUnits % PumpLimits.BOLUS_STEP_CENTI_UNITS == 0L
 
     private fun answered(code: Int): Outcome<GattRead> = Outcome.Answered(GattRead.Status(code))
 
     private fun written(code: Int): Outcome<GattWrite> = Outcome.Answered(if (code == GATT_SUCCESS) GattWrite.Success else GattWrite.Status(code))
 
-    // ---- What the user and the world do to the pump ------------------------------------------------------------
-
     /** The user gives a standard bolus on the pump's menu. It does not notify a phone. */
-    fun bolusOnPump(units: Double): Boolean = synchronized(lock) {
+    fun bolusOnPump(units: Double): Boolean = changing {
         val now = clock()
         rules.settle(now)
         val centiUnits = (units * CENTI).roundToInt()
-        if (centiUnits !in YpsoLimits.BOLUS_STEP_CENTI_UNITS..MAX_BOLUS_CENTI_UNITS || !onStep(centiUnits.toLong())) return false
+        if (centiUnits !in PumpLimits.BOLUS_STEP_CENTI_UNITS..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(centiUnits.toLong())) return false
         if (!rules.canStartBolus(centiUnits)) return false
         rules.startBolus(now, BolusKind.STANDARD, centiUnits, centiUnits, 0, notifies = false)
         true
     }
 
     /** Stop ends every delivery; Run does not restore a temporary basal. Run fails while the insulin level is unknown. */
-    fun suspendOnPump(suspended: Boolean): Boolean = synchronized(lock) {
+    fun suspendOnPump(suspended: Boolean): Boolean = changing {
         val now = clock()
         rules.settle(now)
         if (suspended) {
@@ -406,27 +417,36 @@ class YpsoPumpEmulator internal constructor(
         rules.settle(now)
         if (rates.size != HOURS) return false
         val centi = rates.map { it * CENTI }
-        if (centi.any { it < 0 || it > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR || Math.abs(it - Math.round(it)) > RATE_TOLERANCE }) return false
+        if (centi.any { it < 0 || it > PumpLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR || Math.abs(it - Math.round(it)) > RATE_TOLERANCE }) return false
         rules.programBasal(now, centi.map { Math.round(it).toInt() }.toIntArray())
         true
     }
 
-    /** The user sets the pump clock [offsetMs] further from where it is, time first, then date, as on the menu. */
-    fun shiftClock(offsetMs: Long): Boolean = synchronized(lock) {
+    /** The pump clock drifts [offsetMs] further from the phone clock. No row: nobody set it. */
+    fun driftClock(offsetMs: Long): Boolean = changing {
         val now = clock()
         rules.settle(now)
-        val target = rules.pumpClock(now).plus(Duration.ofMillis(offsetMs))
-        if (target.year !in YpsoLimits.PUMP_YEARS) return false
-        rules.setTime(now, target.toLocalTime())
-        rules.setDate(now, target.toLocalDate())
+        if (rules.pumpClock(now).plus(Duration.ofMillis(offsetMs)).year !in PumpLimits.YEARS) return false
+        rules.driftClock(offsetMs)
+        true
+    }
+
+    /** The user sets the pump clock to [wall] on the menu: the time, then the date, each writing its row if it changes. */
+    fun setClockOnPump(wall: LocalDateTime): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        if (wall.year !in PumpLimits.YEARS) return false
+        rules.setTime(now, wall.toLocalTime())
+        rules.setDate(now, wall.toLocalDate())
         true
     }
 
     /**
      * The storage-mode restart: Stop, then a reboot. The reboot counter rises, the write counter resets, the read
-     * counter restarts and the pump no longer knows its insulin level. History and its sequence are kept.
+     * counter restarts and the pump no longer knows its insulin level. History and its sequence are kept. It stands for
+     * the user's setting of date and time as well, without which the pump answers nothing after a reboot.
      */
-    fun reboot() = synchronized(lock) {
+    fun reboot() = changing {
         val now = clock()
         rules.settle(now)
         rules.stop(now)
@@ -455,11 +475,10 @@ class YpsoPumpEmulator internal constructor(
         d.key.copyOf()
     }
 
-    /** The pump stops accepting its key. */
     fun expireKey() = synchronized(lock) { d.keyAccepted = false }
 
     /** Another YpsoPump takes this one's place: a new serial, address and key, nothing running, and no bond. */
-    fun replaceWithNewPump(random: Random = SecureRandom().asKotlinRandom()) = synchronized(lock) {
+    fun replaceWithNewPump(random: Random = SecureRandom().asKotlinRandom()) = changing {
         val now = clock()
         rules.settle(now)
         val delivered = d.delivered
@@ -467,8 +486,7 @@ class YpsoPumpEmulator internal constructor(
         d = newPump(now, zone, random)
         d.delivered.addAll(delivered)
         d.speed = speed
-        outbox.clear()
-        rules = PumpRules(d, outbox)
+        rules = PumpRules(d)
     }
 
     fun state(linkUp: Boolean): EmulatedPumpState = synchronized(lock) {
@@ -496,7 +514,7 @@ class YpsoPumpEmulator internal constructor(
     }
 
     /** For tests of this module: sets up the pump as a test needs it. */
-    internal fun configure(block: PumpData.(PumpRules) -> Unit) = synchronized(lock) {
+    internal fun configure(block: PumpData.(PumpRules) -> Unit) = changing {
         rules.settle(clock())
         d.block(rules)
     }
@@ -537,17 +555,12 @@ class YpsoPumpEmulator internal constructor(
         const val KEY_NOT_ACCEPTED = 140
         const val REASSEMBLY_ERROR = 141
 
-        // The largest the vendor app takes; whether the pump has a limit of its own is not known.
-        private const val MAX_BOLUS_CENTI_UNITS = 3000
-
         private const val HOURS = 24
         private const val RATE_TOLERANCE = 1e-6
         private const val BOLUS_BODY_SIZE = 13 + YpsoChecksum.SIZE
         private const val TEMP_BASAL_BODY_SIZE = 16
         private const val DATE_SIZE = 4
         private const val TIME_SIZE = 3
-        private const val ALARM_RING_SIZE = 200
-        private const val SYSTEM_RING_SIZE = 600
 
         private val VERSIONS = mapOf(
             MASTER_SOFTWARE_VERSION to "V05.00.52",
@@ -568,12 +581,13 @@ class YpsoPumpEmulator internal constructor(
             ALARM_INDEX, SYSTEM_HISTORY_INDEX
         )
 
-        /** A pump in use: running program A, a known level, counters well past their start, set up with rewind and priming. */
+        /** A pump in use: running program A with nothing running, a known level, counters well past their start, a full ring. */
         private fun newPump(now: Long, zone: ZoneId, random: Random): PumpData {
             val serialNumber = SERIAL_BASE + random.nextInt(SERIAL_SPAN)
             val offset = serialNumber - SERIAL_BASE
             val wall = LocalDateTime.ofInstant(Instant.ofEpochMilli(now), zone)
-            val data = PumpData(
+            val nextSequence = 10_000L + random.nextInt(50_000)
+            return PumpData(
                 serial = serialNumber.toString(),
                 address = "EC:2A:F0:%02X:%02X:%02X".format(offset ushr 16, (offset ushr 8) and 0xFF, offset and 0xFF),
                 key = random.nextBytes(YpsoEnvelope.KEY_SIZE),
@@ -591,8 +605,8 @@ class YpsoPumpEmulator internal constructor(
                 pumpAtAnchor = Duration.between(HistoryRow.PUMP_EPOCH, wall).toMillis(),
                 phoneAtAnchor = now,
                 pumpDay = wall.toLocalDate().toEpochDay(),
-                history = ArrayList(),
-                nextSequence = 10_000L + random.nextInt(50_000),
+                history = PastHistory.rows(wall, nextSequence - 1, random),
+                nextSequence = nextSequence,
                 eventIndex = 0,
                 settingSelector = 0,
                 alarmIndex = 0,
@@ -600,21 +614,15 @@ class YpsoPumpEmulator internal constructor(
                 fast = null,
                 slow = null,
                 tempBasal = null,
-                statusLagUntil = 0,
-                statusTempBasal = null,
+                statusLag = ArrayList(),
                 settledAt = now,
                 notificationCounter = random.nextInt(256),
                 delivered = ArrayList(),
                 commands = 0,
                 extendedRead = ArrayList(),
-                speed = EmulatorSpeed.REAL
+                speed = EmulatorSpeed.REAL,
+                outbox = ArrayList()
             )
-            PumpRules(data, mutableListOf()).apply {
-                append(now, PumpRules.REWIND_FINISHED)
-                append(now, PumpRules.PRIMING_FINISHED)
-                append(now, PumpRules.STOP_OR_RUN, PumpMode.RUNNING.wire)
-            }
-            return data
         }
 
         private const val SERIAL_BASE = 10_000_000

@@ -23,11 +23,15 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.readMessage
+import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.time.ZoneOffset
+import kotlin.random.Random
 
 class YpsoPumpLinkTest {
 
@@ -337,5 +341,68 @@ class YpsoPumpLinkTest {
         assertThat(phone.transport.read(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(GattRead.NoCallback)
         phone.connect()
         assertThat(phone.systemStatus().mode).isEqualTo(PumpMode.RUNNING)
+    }
+
+    @Test
+    fun `notifications cannot be enabled before the access password`() = runTest {
+        val phone = Phone(this)
+        phone.transport.adapter.createBond(phone.pump.address)
+        phone.transport.connect(phone.pump.address)
+        assertThat(phone.transport.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION))
+            .isEqualTo(GattWrite.Status(YpsoPumpEmulator.UNNAMED_REFUSAL))
+        assertThat(phone.transport.writeAccessPassword(phone.pump.address).ok()).isEqualTo(GattWrite.Success)
+        val received = mutableListOf<ByteArray>()
+        backgroundScope.launch { phone.transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
+        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(100).ok())).isEqualTo(MessageWrite.Accepted)
+        delay(3_000)
+        assertThat(received).isEmpty()
+    }
+
+    @Test
+    fun `a key the pump no longer accepts gets 140 on a write, which is not carried out`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.pump.expireKey()
+        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(2).ok()).code).isEqualTo(YpsoReadStatus.KEY_NOT_ACCEPTED.code)
+        assertThat(phone.pump.inspect { eventIndex }).isEqualTo(0)
+    }
+
+    @Test
+    fun `a short frame before the last ends the write with 141 and nothing is carried out`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        val sealed = YpsoEnvelope.seal(phone.key, YpsoCommands.selectEvent(2).ok(), CounterTail(phone.reboot, phone.counter++)).ok()
+        val frames = YpsoFraming.split(sealed).ok()
+        assertThat(phone.transport.write(YpsoCharacteristic.EVENT_INDEX, frames[0].copyOf(10))).isEqualTo(GattWrite.Status(141))
+        frames.drop(1).forEach { phone.transport.write(YpsoCharacteristic.EVENT_INDEX, it) }
+        assertThat(phone.pump.inspect { eventIndex }).isEqualTo(0)
+    }
+
+    @Test
+    fun `a reboot clears the continuation register`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.transport.read(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(GattRead.Value::class.java)
+        phone.transport.reboot()
+        phone.reboot++
+        phone.connect()
+        assertThat(phone.transport.read(YpsoCharacteristic.EXTENDED_READ)).isEqualTo(GattRead.Status(YpsoPumpEmulator.UNNAMED_REFUSAL))
+    }
+
+    @Test
+    fun `each frame of a write reads the pump clock once`() = runTest {
+        var reads = 0
+        val pump = YpsoPumpEmulator(clock = { reads++; PHONE_START }, zone = ZoneOffset.UTC, random = Random(7))
+        pump.linkUp()
+        pump.write(YpsoCharacteristic.ACCESS_PASSWORD, YpsoAccessPassword.forAddress(pump.address).ok()) { null }
+        val tail = pump.inspect { CounterTail(rebootCounter, writeCounter + 1) }
+        val frames = YpsoFraming.split(YpsoEnvelope.seal(pump.key, YpsoCommands.startTempBasal(150, 30).ok(), tail).ok()).ok()
+        val clockReads = frames.map { frame ->
+            reads = 0
+            pump.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, frame) { null }
+            reads
+        }
+        assertThat(clockReads).containsExactlyElementsIn(List(frames.size) { 1 })
+        assertThat(pump.state(linkUp = true).tempBasal).isNotNull()
     }
 }

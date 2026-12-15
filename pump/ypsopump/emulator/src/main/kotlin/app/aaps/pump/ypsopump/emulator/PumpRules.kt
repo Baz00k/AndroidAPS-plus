@@ -6,7 +6,6 @@ import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.PumpMode
-import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -16,13 +15,8 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToLong
 
-/** A notification the pump sends at [dueAt] on the phone clock, if a phone listens then. */
-internal class Notification(val dueAt: Long, val value: ByteArray)
-
 /** What the pump does on its own and on each order, acting on [d]. The caller holds the pump's lock. */
-internal class PumpRules(private val d: PumpData, private val outbox: MutableList<Notification>) {
-
-    // ---- Clock -------------------------------------------------------------------------------------------------
+internal class PumpRules(private val d: PumpData) {
 
     fun pumpMillis(at: Long): Long = d.pumpAtAnchor + (at - d.phoneAtAnchor)
 
@@ -41,9 +35,6 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         return at + (Math.floorDiv(pump, MS_PER_HOUR) + 1) * MS_PER_HOUR - pump
     }
 
-    // ---- Time passing ------------------------------------------------------------------------------------------
-
-    /** Runs the pump up to [now]: basal, the ends of boluses and temporary basals, and each new day. */
     fun settle(now: Long) {
         while (d.settledAt < now) {
             val from = d.settledAt
@@ -82,14 +73,12 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         max(0.0, floor(level - (d.fast?.given(at) ?: 0) - (d.slow?.given(at) ?: 0))).toLong()
     }
 
-    // ---- History -----------------------------------------------------------------------------------------------
-
     private fun secondsOf(wall: LocalDateTime): Long = Duration.between(HistoryRow.PUMP_EPOCH, wall).seconds
 
     fun append(at: Long, type: Int, value1: Int = 0, value2: Int = 0, value3: Int = 0, stamp: Long = pumpSeconds(at)): Long {
         val sequence = d.nextSequence++
         d.history += HistoryEntry(stamp, type, value1, value2, value3, sequence)
-        if (d.history.size > YpsoLimits.EVENT_RING_SIZE) d.history.removeAt(0)
+        if (d.history.size > PumpLimits.EVENT_RING_SIZE) d.history.removeAt(0)
         return sequence
     }
 
@@ -104,8 +93,6 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
 
     /** Index 0 is the newest row. */
     fun row(index: Int): HistoryEntry? = d.history.getOrNull(d.history.size - 1 - index)
-
-    // ---- Boluses -----------------------------------------------------------------------------------------------
 
     fun canStartBolus(centiUnits: Int): Boolean {
         val level = d.reservoir ?: return false
@@ -161,18 +148,16 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
             counter = d.notificationCounter
         )
         d.notificationCounter = (d.notificationCounter + 1) and 0xFF
-        outbox += Notification(dueAt, value)
+        d.outbox += Notification(dueAt, value)
     }
-
-    // ---- Temporary basal ---------------------------------------------------------------------------------------
 
     fun tempBasal(at: Long, percent: Long, minutes: Long): Int {
         if (minutes == 0L) {
             stopTempBasalByCommand(at)
             return ACCEPTED
         }
-        val minuteRange = YpsoLimits.TEMP_BASAL_MIN_MINUTES.toLong()..YpsoLimits.TEMP_BASAL_MAX_MINUTES
-        if (percent > YpsoLimits.TEMP_BASAL_MAX_PERCENT || minutes !in minuteRange) return VALUE_INVALID
+        val minuteRange = PumpLimits.TEMP_BASAL_MIN_MINUTES.toLong()..PumpLimits.TEMP_BASAL_MAX_MINUTES
+        if (percent > PumpLimits.TEMP_BASAL_MAX_PERCENT || minutes !in minuteRange) return VALUE_INVALID
         if (d.mode == PumpMode.STOPPED) return PUMP_STOPPED
         if (percent == 100L) {
             stopTempBasalByCommand(at)
@@ -180,20 +165,28 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         }
         if (d.tempBasal != null) return TEMP_BASAL_RUNNING
         val sequence = append(at, TEMP_BASAL_STARTED, percent.toInt(), minutes.toInt())
-        showInStatusLater(at)
+        lagInStatus(at)
         d.tempBasal = TempBasal(sequence, percent.toInt(), minutes.toInt(), at)
         return ACCEPTED
     }
 
     private fun stopTempBasalByCommand(at: Long) {
         val running = d.tempBasal ?: return
-        showInStatusLater(at)
+        lagInStatus(at)
         endTempBasal(running, at)
     }
 
-    private fun showInStatusLater(at: Long) {
-        d.statusTempBasal = d.tempBasal
-        d.statusLagUntil = at + STATUS_LAG_MS
+    private fun lagInStatus(at: Long) {
+        d.statusLag.removeAll { it.at <= at - STATUS_LAG_MS }
+        d.statusLag += LaggedChange(at, d.tempBasal)
+    }
+
+    /** As it was [STATUS_LAG_MS] ago for a change over Bluetooth; a Stop and an expiry show at once. */
+    private fun tempBasalInStatus(at: Long): TempBasal? {
+        if (d.mode != PumpMode.RUNNING) return null
+        val lagged = d.statusLag.firstOrNull { it.at > at - STATUS_LAG_MS }
+        val shown = if (lagged != null) lagged.before else d.tempBasal
+        return shown?.takeIf { it.endsAt > at }
     }
 
     private fun endTempBasal(running: TempBasal, at: Long) {
@@ -201,14 +194,12 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         d.tempBasal = null
     }
 
-    // ---- Stop and Run ------------------------------------------------------------------------------------------
-
     fun stop(at: Long) {
         if (d.mode == PumpMode.STOPPED) return
         d.fast?.let { finishBolus(it, at) }
         d.slow?.let { finishBolus(it, at) }
         d.tempBasal?.let { endTempBasal(it, at) }
-        d.statusLagUntil = 0
+        d.statusLag.clear()
         append(at, STOP_OR_RUN, PumpMode.STOPPED.wire)
         d.mode = PumpMode.STOPPED
     }
@@ -222,7 +213,9 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         return true
     }
 
-    // ---- Clock writes ------------------------------------------------------------------------------------------
+    fun driftClock(offsetMs: Long) {
+        d.pumpAtAnchor += offsetMs
+    }
 
     fun setTime(at: Long, time: LocalTime) {
         val old = pumpClock(at)
@@ -239,8 +232,6 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         d.pumpDay = date.toEpochDay()
     }
 
-    // ---- Programs ----------------------------------------------------------------------------------------------
-
     fun programBasal(at: Long, rates: IntArray) {
         val other = if (d.activeProgram == BasalProgram.A) BasalProgram.B else BasalProgram.A
         when {
@@ -254,11 +245,9 @@ internal class PumpRules(private val d: PumpData, private val outbox: MutableLis
         }
     }
 
-    // ---- Status bodies -----------------------------------------------------------------------------------------
-
     fun systemStatus(at: Long): ByteArray {
         val running = d.mode == PumpMode.RUNNING
-        val shown = (if (at < d.statusLagUntil) d.statusTempBasal else d.tempBasal)?.takeIf { running }
+        val shown = tempBasalInStatus(at)
         val percent = shown?.percent ?: 100
         return Bodies.systemStatus(
             mode = d.mode.wire,

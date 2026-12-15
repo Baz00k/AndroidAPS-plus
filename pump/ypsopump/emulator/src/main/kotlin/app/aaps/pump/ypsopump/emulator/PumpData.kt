@@ -52,6 +52,12 @@ internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int,
     fun elapsedMinutes(at: Long): Int = min(minutes.toLong(), (at - startedAt).coerceAtLeast(0) / MS_PER_MINUTE).toInt()
 }
 
+/** A temporary basal change made over Bluetooth at [at], and what ran before it. */
+internal class LaggedChange(val at: Long, val before: TempBasal?) : Serializable
+
+/** A notification the pump sends at [dueAt] on the phone clock, if a phone listens then. */
+internal class Notification(val dueAt: Long, val value: ByteArray) : Serializable
+
 /** Everything the pump holds, and the phone's bond with it. Saved whole by [YpsoPumpEmulator.saveState]. */
 internal class PumpData(
     val serial: String,
@@ -82,15 +88,14 @@ internal class PumpData(
     var fast: RunningBolus?,
     var slow: RunningBolus?,
     var tempBasal: TempBasal?,
-    /** Until this time system status shows [statusTempBasal] instead of [tempBasal]. */
-    var statusLagUntil: Long,
-    var statusTempBasal: TempBasal?,
+    val statusLag: ArrayList<LaggedChange>,
     var settledAt: Long,
     var notificationCounter: Int,
     val delivered: ArrayList<Double>,
     var commands: Int,
     val extendedRead: ArrayList<ByteArray>,
-    var speed: EmulatorSpeed
+    var speed: EmulatorSpeed,
+    val outbox: ArrayList<Notification>
 ) : Serializable {
 
     fun program(program: BasalProgram): IntArray = if (program == BasalProgram.A) programA else programB

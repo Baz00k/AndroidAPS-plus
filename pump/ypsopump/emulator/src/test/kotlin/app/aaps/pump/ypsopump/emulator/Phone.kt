@@ -1,9 +1,9 @@
 package app.aaps.pump.ypsopump.emulator
 
+import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.CounterTail
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.SystemStatus
-import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
@@ -47,7 +47,7 @@ internal val PUBLIC_TEST_KEY = ByteArray(32) { it.toByte() }
 internal fun openCapture(vararg frames: String): ByteArray =
     YpsoEnvelope.open(PUBLIC_TEST_KEY, YpsoFraming.reassemble(frames.map(::hex)).ok()).ok().body
 
-/** 2026-12-15 06:00 UTC: no pump midnight falls into a test that does not ask for one. */
+/** 06:00 UTC: no pump midnight falls into a test that does not ask for one. */
 internal const val PHONE_START = 1_797_314_400_000L
 
 /** The status a write's final frame got: 0 for accepted. Null when no callback came. */
@@ -124,5 +124,6 @@ internal class Phone(private val test: TestScope, seed: Int = 7, restored: ByteA
         pumpDay = wall.toLocalDate().toEpochDay()
     }
 
-    fun historySize(): Int = pump.inspect { history.size }
+    /** How many rows the pump has written: the ring is full, so its size no longer changes. */
+    fun rowsWritten(): Long = pump.inspect { nextSequence }
 }

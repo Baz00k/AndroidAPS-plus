@@ -7,8 +7,10 @@ import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.CounterTail
+import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
+import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
@@ -38,13 +40,13 @@ class YpsoPumpControlTest {
     fun `a lost bolus command gives no bolus, writes no row, uses no counter, and the link is abandoned`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         val counter = phone.counter
         assertThat(phone.transport.loseCommand(EmulatedCommand.BOLUS_START)).isTrue()
         assertThat(phone.bolus(100)).isInstanceOf(MessageWrite.UnknownOutcome::class.java)
         assertThat(phone.transport.link.value).isEqualTo(GattLink.Abandoned)
         phone.connect()
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         assertThat(phone.transport.state().bolusRunning).isFalse()
         assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(0).ok(), counter = counter).code).isEqualTo(0)
     }
@@ -141,7 +143,7 @@ class YpsoPumpControlTest {
         phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(500).ok())
         val sequence = phone.bolusStatus().fast.sequence
         val readCounter = phone.lastTail!!.counter
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         val saved = phone.transport.saveState()
         phone.transport.breakLink()
 
@@ -155,7 +157,7 @@ class YpsoPumpControlTest {
         assertThat(status.fast.state).isEqualTo(BolusState.DELIVERING)
         assertThat(status.fast.sequence).isEqualTo(sequence)
         assertThat(next.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 150))
-        assertThat(next.pump.inspect { eventIndex to history.size }).isEqualTo(2 to rows)
+        assertThat(next.pump.inspect { eventIndex to nextSequence }).isEqualTo(2 to rows)
         delay(10_000)
         assertThat(next.transport.state().boluses).containsExactly(5.0)
         val reused = next.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(0).ok(), counter = phone.counter - 1)
@@ -210,5 +212,24 @@ class YpsoPumpControlTest {
         assertThat(again.code).isEqualTo(139)
         delay(5_000)
         assertThat(phone.transport.state().boluses).containsExactly(1.0)
+    }
+
+    @Test
+    fun `a pump saved between the end of a bolus and its end notification still sends it`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.listen()
+        phone.bolus(100)
+        delay(1_300)
+        assertThat(phone.notifications).hasSize(1)
+        assertThat(phone.transport.state().bolusRunning).isFalse()
+        val saved = phone.transport.saveState()
+        phone.transport.breakLink()
+
+        val next = Phone(this, restored = saved)
+        next.connect()
+        next.listen()
+        delay(1_000)
+        assertThat(next.notifications.map { YpsoStatus.decodeBolusNotification(it).ok().fastState }).containsExactly(NotifiedState.ENDED)
     }
 }

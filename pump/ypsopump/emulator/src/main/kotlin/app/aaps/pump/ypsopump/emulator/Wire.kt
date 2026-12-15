@@ -13,7 +13,6 @@ internal fun u16(value: Int): ByteArray = byteArrayOf(value.toByte(), (value ush
 
 internal fun u32(value: Long): ByteArray = ByteArray(4) { i -> (value ushr (8 * i)).toByte() }
 
-/** The plaintext bodies the pump sends; each read body is sealed with a counter tail afterwards. */
 internal object Bodies {
 
     const val LEVEL_UNKNOWN = 0xFFFFFFFFL

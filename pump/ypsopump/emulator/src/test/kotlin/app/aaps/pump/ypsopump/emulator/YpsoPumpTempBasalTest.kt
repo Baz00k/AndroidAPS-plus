@@ -13,6 +13,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.time.LocalDateTime
 
 class YpsoPumpTempBasalTest {
 
@@ -29,9 +30,9 @@ class YpsoPumpTempBasalTest {
     fun `a start writes its row at once, and status shows it within a second with a minute already begun`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val before = phone.historySize()
+        val before = phone.rowsWritten()
         assertThat(phone.tempBasal(150, 30)).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.historySize()).isEqualTo(before + 1)
+        assertThat(phone.rowsWritten()).isEqualTo(before + 1)
         assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.TempBasalStarted(150, 30))
         assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
         delay(1_000)
@@ -75,9 +76,9 @@ class YpsoPumpTempBasalTest {
         val phone = Phone(this)
         phone.connect()
         phone.tempBasal(150, 30)
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         assertThat(phone.tempBasal(50, 60)).isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.TEMP_BASAL_RUNNING))
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         delay(1_000)
         assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(150)
     }
@@ -87,9 +88,9 @@ class YpsoPumpTempBasalTest {
         val phone = Phone(this)
         phone.pump.suspendOnPump(true)
         phone.connect()
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         assertThat(phone.tempBasal(150, 30)).isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.PUMP_STOPPED))
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         delay(1_000)
         val status = phone.systemStatus()
         assertThat(status.mode).isEqualTo(PumpMode.STOPPED)
@@ -101,12 +102,12 @@ class YpsoPumpTempBasalTest {
     fun `out of range values get 130 and have no effect`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         assertThat(phone.rawTempBasal(510, 30).code).isEqualTo(130)
         assertThat(phone.rawTempBasal(150, 1).code).isEqualTo(130)
         assertThat(phone.rawTempBasal(150, 14).code).isEqualTo(130)
         assertThat(phone.rawTempBasal(150, 1455).code).isEqualTo(130)
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         assertThat(phone.transport.state().tempBasal).isNull()
     }
 
@@ -219,5 +220,86 @@ class YpsoPumpTempBasalTest {
         delay(60 * 60_000L)
         // 1 U/h scheduled, at 200 % for the hour.
         assertThat(phone.transport.state().reservoir).isWithin(0.02).of(98.0)
+    }
+
+    @Test
+    fun `a start stopped within the status lag shows in status as it was a second earlier`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.tempBasal(150, 30)
+        val started = phone.now()
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
+        phone.stopTempBasal()
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
+        delay(started + 1_140 - phone.now())
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(150)
+        delay(2_000)
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
+    }
+
+    @Test
+    fun `after a stop over Bluetooth status shows the temporary basal for up to a second`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.tempBasal(150, 30)
+        delay(2_000)
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(150)
+        phone.stopTempBasal()
+        assertThat(phone.transport.state().tempBasal).isNull()
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(150)
+        delay(1_000)
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
+    }
+
+    @Test
+    fun `a pump Stop shows in status at once`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.tempBasal(150, 30)
+        delay(2_000)
+        phone.stopTempBasal()
+        phone.pump.suspendOnPump(true)
+        val status = phone.systemStatus()
+        assertThat(status.tempBasalPercent).isEqualTo(100)
+        assertThat(status.basalCentiUnitsPerHour).isEqualTo(0)
+    }
+
+    @Test
+    fun `an out of range start while one runs gets 130, since the range is checked first`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.tempBasal(150, 30)
+        assertThat(phone.rawTempBasal(510, 30).code).isEqualTo(130)
+        assertThat(phone.rawTempBasal(50, 14).code).isEqualTo(130)
+        assertThat(phone.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 150))
+    }
+
+    @Test
+    fun `100 percent for 15 minutes or more in Stop gets 135`() = runTest {
+        val phone = Phone(this)
+        phone.pump.suspendOnPump(true)
+        phone.connect()
+        val rows = phone.rowsWritten()
+        assertThat(phone.rawTempBasal(100, 30)).isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.PUMP_STOPPED))
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+    }
+
+    @Test
+    fun `status rounds the scaled basal half up to the next centi-unit`() = runTest {
+        val phone = Phone(this)
+        phone.pump.configure { programA.fill(85) }
+        phone.connect()
+        phone.tempBasal(150, 30)
+        delay(1_000)
+        assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(128)
+    }
+
+    @Test
+    fun `a start row is stamped with the pump clock when it starts`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
+        phone.tempBasal(150, 30)
+        assertThat(phone.newestRow().pumpWallClock).isEqualTo(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
     }
 }

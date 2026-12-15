@@ -68,6 +68,10 @@ class YpsoEmulatorBleTransport(
 
     @Volatile private var outOfRange = false
 
+    init {
+        pump.onChange = { synchronized(lock) { current }?.wake?.trySend(Unit) }
+    }
+
     private inner class Link(val number: Int, val readyAt: Long) {
 
         val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
@@ -75,8 +79,6 @@ class YpsoEmulatorBleTransport(
         val wake = Channel<Unit>(Channel.CONFLATED)
         var ticker: Job? = null
     }
-
-    // ---- YpsoBleTransport ----------------------------------------------------------------------------------------
 
     override suspend fun connect(address: String): GattConnect {
         if (!connects.tryLock()) return GattConnect.AlreadyOpen
@@ -127,12 +129,13 @@ class YpsoEmulatorBleTransport(
                 is YpsoPumpEmulator.Outcome.Answered -> outcome.answer
                 YpsoPumpEmulator.Outcome.Lost        -> lost(opened, "write to $characteristic")
             }
-        }.also { synchronized(lock) { current }?.wake?.trySend(Unit) } ?: GattWrite.NoCallback
+        } ?: GattWrite.NoCallback
     }
 
     override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite {
         if (characteristic != YpsoCharacteristic.BOLUS_NOTIFICATION) return GattWrite.NoCallback
         return operate { opened ->
+            if (!pump.isUnlocked()) return@operate GattWrite.Status(YpsoPumpEmulator.UNNAMED_REFUSAL)
             synchronized(lock) { opened.enabled += characteristic }
             GattWrite.Success
         } ?: GattWrite.NoCallback
@@ -194,8 +197,6 @@ class YpsoEmulatorBleTransport(
         _link.value = next
     }
 
-    // ---- BleTransport ---------------------------------------------------------------------------------------------
-
     override val adapter: BleAdapter = object : BleAdapter {
         override fun enable() = Unit
         override fun getDeviceName(address: String): String? = pump.name.takeIf { address == pump.address }
@@ -237,8 +238,6 @@ class YpsoEmulatorBleTransport(
     }
 
     override fun setListener(listener: BleTransportListener?) = Unit
-
-    // ---- PumpEmulatorControl --------------------------------------------------------------------------------------
 
     private val lostCommands = mutableListOf<EmulatedCommand>()
     private val lostAnswers = mutableListOf<EmulatedCommand>()
@@ -288,7 +287,7 @@ class YpsoEmulatorBleTransport(
     /** False: how an occlusion ends a bolus, in status and in history, was never seen. */
     override fun stopNextBolusAt(units: Double): Boolean = false
 
-    override fun shiftPumpClock(offsetMs: Long): Boolean = pump.shiftClock(offsetMs)
+    override fun shiftPumpClock(offsetMs: Long): Boolean = pump.driftClock(offsetMs)
 
     override fun bolusOnPump(units: Double): Boolean = pump.bolusOnPump(units)
 

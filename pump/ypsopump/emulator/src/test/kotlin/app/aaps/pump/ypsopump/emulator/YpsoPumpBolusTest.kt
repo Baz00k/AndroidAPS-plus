@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.time.LocalDateTime
 
 class YpsoPumpBolusTest {
 
@@ -243,16 +244,16 @@ class YpsoPumpBolusTest {
         val phone = Phone(this)
         phone.connect()
         phone.bolus(500)
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         assertThat(phone.bolus(100).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         delay(10_000)
         phone.pump.suspendOnPump(true)
-        val stopped = phone.historySize()
+        val stopped = phone.rowsWritten()
         assertThat(phone.bolus(100).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.historySize()).isEqualTo(stopped)
+        assertThat(phone.rowsWritten()).isEqualTo(stopped)
         assertThat(phone.transport.state().boluses).containsExactly(5.0)
     }
 
@@ -260,10 +261,10 @@ class YpsoPumpBolusTest {
     fun `a standard bolus with its total also in the combination field gets 130 and gives nothing`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val rows = phone.historySize()
+        val rows = phone.rowsWritten()
         assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 0, 100, BolusBlock.FAST.wire)))
             .isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.VALUE_INVALID))
-        assertThat(phone.historySize()).isEqualTo(rows)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
         assertThat(phone.transport.state().bolusRunning).isFalse()
     }
 
@@ -371,5 +372,95 @@ class YpsoPumpBolusTest {
         assertThat(YpsoHistory.classify(stop).ok()).isEqualTo(HistoryEvent.PumpStopped)
         assertThat((YpsoHistory.classify(ended).ok() as HistoryEvent.StandardBolusDone).deliveredCentiUnits).isLessThan(500)
         assertThat(phone.transport.state().bolusRunning).isFalse()
+    }
+
+    @Test
+    fun `a standard bolus stopped on the pump sends its end notification a second later, with no phone traffic`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.listen()
+        phone.bolus(2000)
+        delay(2_000)
+        phone.pump.suspendOnPump(true)
+        delay(900)
+        assertThat(phone.notifications).hasSize(1)
+        delay(200)
+        assertThat(phone.notifications.decoded().map { it.fastState }).containsExactly(NotifiedState.STARTED, NotifiedState.ENDED).inOrder()
+    }
+
+    @Test
+    fun `a square bolus stopped on the pump sends its end notification a second later, with no phone traffic`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.listen()
+        phone.extended(200, 120)
+        delay(60_000)
+        phone.transport.suspendOnPump(true)
+        delay(900)
+        assertThat(phone.notifications).hasSize(1)
+        delay(200)
+        assertThat(phone.notifications.decoded().map { it.slowState }).containsExactly(NotifiedState.STARTED, NotifiedState.ENDED).inOrder()
+    }
+
+    @Test
+    fun `a pump Stop ends an extended bolus with what it gave, rewriting its row before the Stop row`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.extended(300, 60)
+        val started = phone.newestRow()
+        delay(20 * 60_000L + 30_000)
+        phone.transport.suspendOnPump(true)
+        val (stop, ended) = phone.rows(2)
+        assertThat(YpsoHistory.classify(stop).ok()).isEqualTo(HistoryEvent.PumpStopped)
+        assertThat(ended.sequence).isEqualTo(started.sequence)
+        assertThat(YpsoHistory.classify(ended).ok()).isEqualTo(HistoryEvent.ExtendedBolusDone(102, 20))
+        assertThat(phone.transport.state().extendedBolus).isNull()
+    }
+
+    @Test
+    fun `notifications do not reach a link that did not enable them`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.listen()
+        phone.transport.breakLink()
+        phone.connect()
+        val unasked = mutableListOf<ByteArray>()
+        backgroundScope.launch { phone.transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { unasked += it } }
+        assertThat(phone.bolus(100)).isEqualTo(MessageWrite.Accepted)
+        delay(3_000)
+        assertThat(unasked).isEmpty()
+        assertThat(phone.notifications).isEmpty()
+    }
+
+    @Test
+    fun `a bolus larger than the reservoir holds is refused and writes no row`() = runTest {
+        val phone = Phone(this)
+        phone.pump.configure { reservoir = 500.0 }
+        phone.connect()
+        val rows = phone.rowsWritten()
+        assertThat(phone.bolus(510).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.extended(510, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        assertThat(phone.bolus(400)).isEqualTo(MessageWrite.Accepted)
+    }
+
+    @Test
+    fun `an extended bolus whose immediate part is at or above its total is refused`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        val rows = phone.rowsWritten()
+        assertThat(phone.combination(100, 100, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 110, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        assertThat(phone.combination(100, 90, 15)).isEqualTo(MessageWrite.Accepted)
+    }
+
+    @Test
+    fun `a bolus row is stamped with the pump clock when the bolus starts`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
+        phone.bolus(100)
+        assertThat(phone.newestRow().pumpWallClock).isEqualTo(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
     }
 }
