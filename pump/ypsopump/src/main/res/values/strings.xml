@@ -14,6 +14,7 @@
     <string name="ypsopump_key_not_checked">The key could not be checked: %1$s</string>
     <string name="ypsopump_key_check_not_run">the pump was not reached</string>
     <string name="ypsopump_pairing">YpsoPump pairing</string>
+    <string name="ypsopump_pairing_leave_question">Leave now? What is not finished yet is not kept.</string>
     <string name="ypsopump_bonding">Confirm the Bluetooth pairing request on the phone.</string>
     <string name="ypsopump_bond_failed">The phone did not bond with the pump.</string>
     <string name="ypsopump_not_a_ypsopump">This device does not identify as a YpsoPump.</string>
@@ -32,6 +33,7 @@
     <string name="ypsopump_bonded_again">The phone is bonded with the YpsoPump again.</string>
     <string name="ypsopump_import_key">Import key</string>
     <string name="ypsopump_bond_again">Bond again</string>
+    <string name="ypsopump_no_pump">No YpsoPump is paired.</string>
     <string name="ypsopump_unpair_confirm">Remove the YpsoPump from AAPS? Its key and counters on this phone are deleted.</string>
     <string name="ypsopump_mode">Mode</string>
     <string name="ypsopump_running">Running</string>

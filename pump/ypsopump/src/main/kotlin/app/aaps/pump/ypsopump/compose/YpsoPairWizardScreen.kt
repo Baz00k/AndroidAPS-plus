@@ -27,16 +27,16 @@ import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import java.io.InputStream
 
 @Composable
-fun YpsoPairWizardScreen(viewModel: YpsoPairWizardViewModel, onFinish: () -> Unit, onCancel: () -> Unit) {
+fun YpsoPairWizardScreen(viewModel: YpsoPairWizardViewModel, mode: YpsoWizardMode, onFinish: () -> Unit, onCancel: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     WizardScreen(
-        currentStep = state.step,
+        currentStep = state.step.takeIf { state.mode == mode },
         totalSteps = YpsoPairStep.entries.size,
         currentStepIndex = state.step.ordinal,
         canGoBack = true,
         onBack = onCancel,
         cancelDialogTitle = stringResource(R.string.ypsopump_pairing),
-        cancelDialogText = stringResource(app.aaps.core.ui.R.string.cancel)
+        cancelDialogText = stringResource(R.string.ypsopump_pairing_leave_question)
     ) { step, cancel ->
         when (step) {
             YpsoPairStep.SCAN  -> BleScanStep(

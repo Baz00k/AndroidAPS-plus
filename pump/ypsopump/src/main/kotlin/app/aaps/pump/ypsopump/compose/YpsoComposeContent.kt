@@ -10,7 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,10 +35,17 @@ class YpsoComposeContent(
     @Composable
     override fun Render(setToolbarConfig: (ToolbarConfig) -> Unit, onNavigateBack: () -> Unit, onSettings: (() -> Unit)?) {
         val overview: YpsoOverviewViewModel = metroViewModel()
-        var wizard by remember { mutableStateOf<YpsoWizardMode?>(null) }
-        var confirmUnpair by remember { mutableStateOf(false) }
+        val pairing: YpsoPairWizardViewModel = metroViewModel()
+        var wizard by rememberSaveable { mutableStateOf<YpsoWizardMode?>(null) }
+        var bleReady by rememberSaveable { mutableStateOf(false) }
+        var confirmUnpair by rememberSaveable { mutableStateOf(false) }
         val pairingTitle = stringResource(R.string.ypsopump_pairing)
         val back = stringResource(app.aaps.core.ui.R.string.back)
+        val leaveWizard = {
+            pairing.end()
+            wizard = null
+            bleReady = false
+        }
 
         LaunchedEffect(wizard) {
             setToolbarConfig(
@@ -48,7 +55,7 @@ class YpsoComposeContent(
                     actions = { onSettings?.let { IconButton(onClick = it) { Icon(Icons.Filled.Settings, contentDescription = null) } } }
                 ) else ToolbarConfig(
                     title = pairingTitle,
-                    navigationIcon = { IconButton(onClick = { wizard = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
+                    navigationIcon = { IconButton(onClick = leaveWizard) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
                     actions = {}
                 )
             )
@@ -56,7 +63,7 @@ class YpsoComposeContent(
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
             isBackEnabled = wizard != null,
-            onBackCompleted = { wizard = null }
+            onBackCompleted = leaveWizard
         )
         LaunchedEffect(overview) {
             overview.events.collect { event ->
@@ -87,12 +94,10 @@ class YpsoComposeContent(
 
             else -> {
                 KeepScreenOnEffect()
-                var bleReady by remember { mutableStateOf(false) }
-                if (!bleReady) BlePreCheckHost(blePreCheck = blePreCheck, onReady = { bleReady = true }, onFailed = { wizard = null })
+                if (!bleReady) BlePreCheckHost(blePreCheck = blePreCheck, onReady = { bleReady = true }, onFailed = leaveWizard)
                 else {
-                    val viewModel: YpsoPairWizardViewModel = metroViewModel()
-                    LaunchedEffect(viewModel, mode) { viewModel.begin(mode) }
-                    YpsoPairWizardScreen(viewModel = viewModel, onFinish = { wizard = null }, onCancel = { wizard = null })
+                    LaunchedEffect(pairing, mode) { pairing.begin(mode) }
+                    YpsoPairWizardScreen(viewModel = pairing, mode = mode, onFinish = leaveWizard, onCancel = leaveWizard)
                 }
             }
         }

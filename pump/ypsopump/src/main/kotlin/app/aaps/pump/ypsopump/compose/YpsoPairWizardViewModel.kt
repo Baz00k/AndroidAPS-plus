@@ -19,6 +19,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,9 @@ enum class YpsoWizardMode { PAIR, IMPORT_KEY, BOND_AGAIN }
 
 enum class YpsoPairStep { SCAN, BOND, KEY, CHECK, DONE }
 
+/** [mode] is null until [YpsoPairWizardViewModel.begin]; no step is shown before it. */
 data class YpsoPairUiState(
+    val mode: YpsoWizardMode? = null,
     val step: YpsoPairStep = YpsoPairStep.SCAN,
     val devices: List<ScannedDevice> = emptyList(),
     val message: String? = null,
@@ -51,6 +54,9 @@ class YpsoPairWizardViewModel(
     private val _uiState = MutableStateFlow(YpsoPairUiState())
     val uiState: StateFlow<YpsoPairUiState> = _uiState.asStateFlow()
 
+    private var mode: YpsoWizardMode? = null
+    private var work: Job? = null
+
     init {
         viewModelScope.launch {
             transport.scanner.scannedDevices.collect { scanned ->
@@ -60,12 +66,27 @@ class YpsoPairWizardViewModel(
         }
     }
 
+    /** Starts the wizard in [mode], once until [end]: a screen composed again does not restart it, nor drop a pump found. */
     fun begin(mode: YpsoWizardMode) {
+        if (this.mode == mode) return
+        work?.cancel()
+        this.mode = mode
+        _uiState.update { it.copy(mode = mode) }
         when (mode) {
-            YpsoWizardMode.PAIR       -> _uiState.value = YpsoPairUiState(YpsoPairStep.SCAN)
-            YpsoWizardMode.IMPORT_KEY -> _uiState.value = YpsoPairUiState(YpsoPairStep.KEY)
+            YpsoWizardMode.PAIR       -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.SCAN, devices = it.devices) }
+            YpsoWizardMode.IMPORT_KEY -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.KEY, devices = it.devices) }
             YpsoWizardMode.BOND_AGAIN -> plugin.identity?.let { bond(it, "", again = true) }
+                ?: _uiState.update { YpsoPairUiState(mode, YpsoPairStep.DONE, devices = it.devices, message = rh.gs(R.string.ypsopump_no_pump)) }
         }
+    }
+
+    /** Stops the scan and whatever the wizard was doing, so the next [begin] starts clean. */
+    fun end() {
+        mode = null
+        stopScan()
+        work?.cancel()
+        work = null
+        _uiState.value = YpsoPairUiState()
     }
 
     fun startScan() = transport.scanner.startScan()
@@ -83,7 +104,8 @@ class YpsoPairWizardViewModel(
 
     private fun bond(identity: YpsoIdentity, name: String, again: Boolean) {
         _uiState.update { it.copy(step = YpsoPairStep.BOND, message = null) }
-        viewModelScope.launch {
+        work?.cancel()
+        work = viewModelScope.launch {
             val adapter = transport.adapter
             if (!adapter.isDeviceBonded(identity.address)) adapter.createBond(identity.address)
             var waited = 0
@@ -131,7 +153,8 @@ class YpsoPairWizardViewModel(
             return
         }
         _uiState.update { it.copy(step = YpsoPairStep.CHECK, message = null) }
-        viewModelScope.launch {
+        work?.cancel()
+        work = viewModelScope.launch {
             val result = plugin.verifyOfferedKey()
             _uiState.update {
                 if (result.success) it.copy(step = YpsoPairStep.DONE, done = rh.gs(R.string.ypsopump_paired))
