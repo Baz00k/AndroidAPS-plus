@@ -58,11 +58,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
-/** Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. */
-class YpsoVerifyKey(override val statusDescription: String) : CustomCommand
+/**
+ * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
+ * hands a custom command to whichever pump is active and reads no answer as success, so only [outcome] counts.
+ */
+class YpsoVerifyKey(override val statusDescription: String) : CustomCommand {
 
-/** Queued before a removal: the pump is reached if a status read succeeds. */
-class YpsoReachForRemoval(override val statusDescription: String) : CustomCommand
+    @Volatile var outcome: KeyCheck? = null
+        internal set
+}
+
+/** Queued before a removal: the pump is reached if a status read succeeds. Only [reached] counts, as for [YpsoVerifyKey]. */
+class YpsoReachForRemoval(override val statusDescription: String) : CustomCommand {
+
+    @Volatile var reached = false
+        internal set
+}
 
 @ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
 @PumpDriver
@@ -134,8 +145,18 @@ class YpsoPumpPlugin(
     val identity: YpsoIdentity?
         get() = YpsoIdentity.of(preferences.get(YpsoStringNonKey.Name), preferences.get(YpsoStringNonKey.Address))
 
-    /** A pump chosen in the wizard and bonded. A different pump than before ends what AAPS counted from that one. */
-    fun pairPump(pump: YpsoIdentity, name: String) {
+    /**
+     * A pump chosen in the wizard and bonded. A different pump than before ends what AAPS counted from that one. A
+     * removal still running is waited for, so it cannot erase the pump paired after it.
+     */
+    suspend fun pairPump(pump: YpsoIdentity, name: String) {
+        while (true) {
+            val running = synchronized(this) { removal?.takeIf { it.isActive } ?: return pairNow(pump, name) }
+            running.join()
+        }
+    }
+
+    private fun pairNow(pump: YpsoIdentity, name: String) {
         if (pump.address != preferences.get(YpsoStringNonKey.Address)) {
             driver.forgetPump()
             pumpSync.connectNewPump(endRunning = true)
@@ -147,23 +168,35 @@ class YpsoPumpPlugin(
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
 
-    suspend fun verifyOfferedKey(): PumpEnactResult = commandQueue.customCommand(YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key)))
+    /** A key whose check ends without having run, the caller cancelled included, is dropped. */
+    suspend fun verifyOfferedKey(): PumpEnactResult {
+        val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key))
+        try {
+            val queued = commandQueue.customCommand(command)
+            return command.outcome?.let(::keyResult)
+                ?: pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) }))
+        } finally {
+            if (command.outcome == null) driver.dropOfferedKey()
+        }
+    }
 
     private var removal: Job? = null
 
     /**
      * Tries the pump, then removes it from AAPS whether or not it was reached. It outlives the screen and a stop of
-     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. While a removal
-     * runs, asking again returns it.
+     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. What AAPS counted
+     * ends only while this is still the active pump. While a removal runs, asking again returns it.
      */
     fun removePump(): Job = synchronized(this) {
         removal?.takeIf { it.isActive } ?: pluginScope.launch {
-            val reached = commandQueue.customCommand(YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))).success
+            val command = YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))
+            commandQueue.customCommand(command)
+            val reached = command.reached
             driver.forgetPump()
             aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
             preferences.remove(YpsoStringNonKey.Address)
             preferences.remove(YpsoStringNonKey.Name)
-            pumpSync.connectNewPump(endRunning = true)
+            if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
             uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
             if (!reached) alerts.notReachedOnRemoval()
         }.also { removal = it }
@@ -185,14 +218,19 @@ class YpsoPumpPlugin(
     }
 
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
-        is YpsoVerifyKey       -> when (val check = runBlocking { driver.verifyKey() }) {
-            is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
-            KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
-            is KeyCheck.NotChecked -> pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, check.reason))
+        is YpsoVerifyKey       -> runBlocking { driver.verifyKey() }.also { customCommand.outcome = it }.let(::keyResult)
+        is YpsoReachForRemoval -> {
+            customCommand.reached = runBlocking { driver.readStatus() } is StatusRead.Read
+            pumpEnactResultProvider().success(customCommand.reached)
         }
 
-        is YpsoReachForRemoval -> pumpEnactResultProvider().success(runBlocking { driver.readStatus() } is StatusRead.Read)
         else                   -> null
+    }
+
+    private fun keyResult(check: KeyCheck): PumpEnactResult = when (check) {
+        is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
+        KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
+        is KeyCheck.NotChecked -> pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, check.reason))
     }
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))

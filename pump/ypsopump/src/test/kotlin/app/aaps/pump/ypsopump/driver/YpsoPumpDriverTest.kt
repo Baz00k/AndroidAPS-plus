@@ -1,5 +1,7 @@
 package app.aaps.pump.ypsopump.driver
 
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.TestVault
@@ -14,6 +16,7 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.session.FileSessionStore
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
+import app.aaps.shared.tests.AAPSLoggerTest
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
@@ -51,6 +54,7 @@ class YpsoPumpDriverTest {
     private class Phone(
         val test: TestScope,
         val store: SessionStore = MemorySessionStore(),
+        val logger: AAPSLogger = AAPSLoggerTest(),
         transport: (Rig) -> YpsoBleTransport = { it.emulator }
     ) {
 
@@ -68,7 +72,7 @@ class YpsoPumpDriverTest {
         var driver = newDriver()
 
         fun newDriver() = YpsoPumpDriver(
-            transport, YpsoSession(store, vault), alerts, rig.logger, StandardTestDispatcher(test.testScheduler),
+            transport, YpsoSession(store, vault), alerts, logger, StandardTestDispatcher(test.testScheduler),
             elapsed = { test.testScheduler.currentTime }, wallClock = { Rig.PHONE_START + test.testScheduler.currentTime }
         )
 
@@ -300,7 +304,7 @@ class YpsoPumpDriverTest {
     }
 
     @Test
-    fun `a pump that refuses the access password with 140 raises one alert however often it is tried`() = runTest {
+    fun `a pump that refuses the access password with 140 drops the offered key and is not tried again`() = runTest {
         val phone = Phone(this) { rig ->
             object : YpsoBleTransport by rig.emulator {
                 override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite =
@@ -313,9 +317,34 @@ class YpsoPumpDriverTest {
 
         repeat(3) { assertThat(phone.connect()).isFalse() }
 
-        assertThat(phone.connects).hasSize(3)
+        assertThat(phone.connects).hasSize(1)
+        assertThat(phone.driver.isConfigured).isFalse()
+        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
         assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
         assertThat(phone.alerts.raised).containsExactly("key rejected")
+    }
+
+    @Test
+    fun `a connection attempt that ends after a stop and a new start leaves the new start alone`() = runTest {
+        lateinit var phone: Phone
+        var restarted = false
+        val logger = object : AAPSLogger by AAPSLoggerTest() {
+            override fun warn(tag: LTag, message: String) {
+                if (restarted) return
+                restarted = true
+                phone.driver.stop()
+                phone.driver.start(phone.rig.address)
+            }
+        }
+        phone = Phone(this, logger = logger)
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+
+        assertThat(phone.connect()).isFalse()
+
+        assertThat(restarted).isTrue()
+        assertThat(phone.driver.problem.value).isNull()
+        assertThat(phone.alerts.raised).isEmpty()
     }
 
     @Test

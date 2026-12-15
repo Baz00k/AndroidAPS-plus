@@ -132,7 +132,11 @@ class YpsoPumpDriver(
         when (result) {
             is LinkOpen.Ready       -> if (_problem.value != YpsoProblem.KEY_REJECTED) _problem.value = null
             LinkOpen.NotBonded      -> raise(YpsoProblem.BOND_LOST) { alerts.bondLost() }
-            LinkOpen.KeyRejected    -> keyRejected()
+            LinkOpen.KeyRejected    -> {
+                dropOfferedKey()
+                keyRejected()
+            }
+
             is LinkOpen.Unsupported -> raise(YpsoProblem.UNSUPPORTED) { alerts.unsupported(result.reason) }
             is LinkOpen.Failed      -> Unit
         }
@@ -181,13 +185,18 @@ class YpsoPumpDriver(
         KeyOffer.Pending
     }
 
+    fun dropOfferedKey() = synchronized(lock) {
+        pendingKey?.fill(0)
+        pendingKey = null
+    }
+
     /** Run by the command queue on a link it opened. The key is installed only when the pump answered under it. */
     suspend fun verifyKey(): KeyCheck {
-        val (pump, offered) = synchronized(lock) {
+        val (pump, offered, candidate) = synchronized(lock) {
             val pump = pumpAddress ?: return KeyCheck.NotChecked("no pump")
-            pump to (pendingKey ?: return KeyCheck.NotChecked("no key offered"))
+            val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
+            Triple(pump, offered, offered.copyOf())
         }
-        val candidate = offered.copyOf()
         val check = link.checkKey(pump, candidate)
         candidate.fill(0)
         synchronized(lock) {

@@ -12,6 +12,7 @@
     <string name="ypsopump_key_verified">The pump answered under the new key</string>
     <string name="ypsopump_key_not_accepted">The pump does not accept this key</string>
     <string name="ypsopump_key_not_checked">The key could not be checked: %1$s</string>
+    <string name="ypsopump_key_check_not_run">the pump was not reached</string>
     <string name="ypsopump_pairing">YpsoPump pairing</string>
     <string name="ypsopump_bonding">Confirm the Bluetooth pairing request on the phone.</string>
     <string name="ypsopump_bond_failed">The phone did not bond with the pump.</string>
