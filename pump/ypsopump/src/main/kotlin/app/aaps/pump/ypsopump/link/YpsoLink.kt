@@ -77,7 +77,7 @@ sealed interface EncryptedWrite {
     /** The command write was not sent: the selector write that verifies the pump's floor ended with [gate]. */
     data class GateNotPassed(val gate: EncryptedWrite) : EncryptedWrite
 
-    /** The command write was not sent: the status read before it found that the pump restarted. */
+    /** The command write was not sent: the session holds a pump restart that has not been acknowledged. */
     data object PumpRestarted : EncryptedWrite
 
     /** A selector write was refused with 139 at every counter of its search; the link is closed. */
@@ -124,7 +124,8 @@ class YpsoLink(
 
     @Volatile private var opened: Int? = null
     private var decryptedOnLink = false
-    private var floorVerified = false
+    private var verifiedUnder: Long? = null
+    private val floorVerified: Boolean get() = verifiedUnder == session.keyGeneration
     private var pacedUntil = 0L
 
     val isReady: Boolean get() = opened?.let { transport.link.value == GattLink.Ready(it) } == true
@@ -173,7 +174,7 @@ class YpsoLink(
         if (transport.link.value != GattLink.Ready(number)) return LinkOpen.Failed("link dropped while opening")
         opened = number
         decryptedOnLink = false
-        floorVerified = false
+        verifiedUnder = null
         return LinkOpen.Ready(master)
     }
 
@@ -207,8 +208,9 @@ class YpsoLink(
     private suspend fun readLocked(characteristic: YpsoCharacteristic): EncryptedRead {
         if (!isReady) return EncryptedRead.NotConnected
         val message = when (val read = message(characteristic)) {
-            is Raw.Message -> read.bytes
-            is Raw.Failed  -> return read.failure
+            is Raw.Message     -> read.bytes
+            Raw.KeyNotAccepted -> return keyRejected()
+            is Raw.Failed      -> return read.failure
         }
         return when (val opened = session.open(message)) {
             is Opened.Body        -> {
@@ -227,6 +229,7 @@ class YpsoLink(
 
     private sealed interface Raw {
         class Message(val bytes: ByteArray) : Raw
+        data object KeyNotAccepted : Raw
         class Failed(val failure: EncryptedRead) : Raw
     }
 
@@ -234,8 +237,11 @@ class YpsoLink(
         val read = withTimeoutOrNull(OPERATION_TIMEOUT_MILLIS) { transport.readMessage(characteristic) }
         return when (read) {
             is MessageRead.Received       -> Raw.Message(read.message)
-            is MessageRead.ReadStatus     ->
-                Raw.Failed(if (read.status == YpsoReadStatus.KEY_NOT_ACCEPTED) keyRejected() else EncryptedRead.NotRead("read status ${read.status}"))
+            is MessageRead.ReadStatus     -> when {
+                read.status == YpsoReadStatus.KEY_NOT_ACCEPTED -> Raw.KeyNotAccepted
+                read.frameNumber > 1                           -> Raw.Failed(lost("read of $characteristic: frame ${read.frameNumber} status ${read.status}"))
+                else                                           -> Raw.Failed(EncryptedRead.NotRead("read status ${read.status}"))
+            }
 
             is MessageRead.UnknownOutcome -> Raw.Failed(lost("read of $characteristic: frame ${read.frameNumber} status ${read.status}"))
             is MessageRead.BadFrames      -> Raw.Failed(lost("read of $characteristic: ${read.failure.reason}"))
@@ -277,16 +283,18 @@ class YpsoLink(
 
     /**
      * Reads the system status under [candidate] and installs it for [address] when the pump answered authentically
-     * with a status that decodes. The installed key is not used and not changed.
+     * with a status that decodes. The installed key is not used and not changed; a 140 closes the link and leaves it to
+     * meet its own 140 when it is next used.
      */
     suspend fun checkKey(address: String, candidate: ByteArray): KeyCheck = exclusive {
         if (!isReady) return@exclusive KeyCheck.NotChecked("not connected")
         val message = when (val read = message(YpsoCharacteristic.SYSTEM_STATUS)) {
-            is Raw.Message -> read.bytes
-            is Raw.Failed  -> return@exclusive when (read.failure) {
-                EncryptedRead.KeyRejected -> KeyCheck.NotAccepted
-                else                      -> KeyCheck.NotChecked(read.failure.toString())
+            is Raw.Message     -> read.bytes
+            Raw.KeyNotAccepted -> {
+                close()
+                return@exclusive KeyCheck.NotAccepted
             }
+            is Raw.Failed      -> return@exclusive KeyCheck.NotChecked(read.failure.toString())
         }
         val opened = when (val open = YpsoEnvelope.open(candidate, message)) {
             is YpsoDecoding.Ok        -> open.value
@@ -297,26 +305,31 @@ class YpsoLink(
             is YpsoDecoding.Ok      -> decoded.value
             is YpsoDecoding.Failure -> return@exclusive KeyCheck.NotChecked(decoded.reason)
         }
-        floorVerified = false
+        verifiedUnder = null
         if (!session.install(address, candidate, opened.tail)) return@exclusive KeyCheck.NotChecked("key not stored")
         decryptedOnLink = true
         KeyCheck.Verified(status)
     }
 
+    /** See [YpsoSession.acknowledgeRestart]. */
+    suspend fun acknowledgeRestart(): Boolean = exclusive { session.acknowledgeRestart() }
+
     /**
      * Writes [body] to [characteristic], each send under a counter committed before it. A selector write refused with
      * 139 searches for the pump's floor. A command write goes out once, and only on a link where the pump has accepted a
-     * write; before it the link verifies the floor with a selector write of its own.
+     * write, and not while the session holds a restart nobody has acknowledged; before it the link verifies the floor
+     * with a selector write of its own.
      */
     suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = exclusive {
         if (!isReady) return@exclusive EncryptedWrite.NotConnected
         val selector = characteristic in SELECTORS
         if (!decryptedOnLink) when (val status = readStatusLocked()) {
-            is StatusRead.Read       -> if (status.rebooted && !selector) return@exclusive EncryptedWrite.PumpRestarted
+            is StatusRead.Read       -> Unit
             StatusRead.KeyRejected   -> return@exclusive EncryptedWrite.KeyRejected
             StatusRead.NotConnected  -> return@exclusive EncryptedWrite.NotConnected
-            is StatusRead.NotRead    -> return@exclusive EncryptedWrite.NotSent("no reboot counter: ${status.reason}")
+            is StatusRead.NotRead    -> if (selector || !session.restartSeen) return@exclusive EncryptedWrite.NotSent("no reboot counter: ${status.reason}")
         }
+        if (!selector && session.restartSeen) return@exclusive EncryptedWrite.PumpRestarted
         if (selector) return@exclusive selectorWrite(characteristic, body)
         if (!floorVerified) {
             val gate = selectorWrite(YpsoCharacteristic.EVENT_INDEX, GATE_BODY)
@@ -324,7 +337,7 @@ class YpsoLink(
         }
         when (val sent = send(characteristic, body, 1L)) {
             REFUSED_BELOW_FLOOR -> {
-                floorVerified = false
+                verifiedUnder = null
                 close()
                 EncryptedWrite.Unknown("write to $characteristic refused with 139 on a verified floor")
             }
@@ -337,7 +350,7 @@ class YpsoLink(
         var sent = send(characteristic, body, 1L)
         var probes = 0
         while (sent == REFUSED_BELOW_FLOOR) {
-            floorVerified = false
+            verifiedUnder = null
             if (probes == MAX_PROBES) {
                 close()
                 return EncryptedWrite.FloorNotFound
@@ -349,6 +362,7 @@ class YpsoLink(
     }
 
     private suspend fun send(characteristic: YpsoCharacteristic, body: ByteArray, step: Long): EncryptedWrite {
+        val generation = session.keyGeneration
         val envelope = when (val sealed = session.seal(body, step)) {
             is Sealed.Message   -> sealed.envelope
             Sealed.NoKey        -> return EncryptedWrite.NotSent("no key")
@@ -357,7 +371,7 @@ class YpsoLink(
         }
         return when (val written = withTimeoutOrNull(OPERATION_TIMEOUT_MILLIS) { transport.writeMessage(characteristic, envelope) }) {
             MessageWrite.Accepted            -> {
-                floorVerified = true
+                verifiedUnder = generation
                 EncryptedWrite.Accepted
             }
 

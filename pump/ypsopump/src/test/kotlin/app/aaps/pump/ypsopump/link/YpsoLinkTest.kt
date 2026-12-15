@@ -10,6 +10,7 @@ import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
+import app.aaps.pump.ypsopump.protocol.YpsoReadStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
@@ -607,6 +608,65 @@ class YpsoLinkTest {
 
         assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isEqualTo(KeyCheck.NotAccepted)
         assertThat(rig.session.hasKey).isFalse()
+    }
+
+    @Test
+    fun `a rejection that cannot be stored is still recognised for the rejected key`() = runTest {
+        val rig = Rig(this)
+        rig.pair()
+        rig.pump.expireKey()
+        rig.store.failing = true
+
+        assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
+
+        assertThat(rig.session.isRejectedKey(rig.address, rig.pump.key)).isTrue()
+        assertThat(rig.session.isRejectedKey(rig.address, Random(3).nextBytes(32))).isFalse()
+        assertThat(rig.session.isRejectedKey("EC:2A:F0:00:00:09", rig.pump.key)).isFalse()
+    }
+
+    @Test
+    fun `a listed read status on a later frame closes the link, and the next link reads`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.serve(ByteArray(3 * YpsoFraming.PAYLOAD_SIZE) { it.toByte() })
+        faults.served[1] = GattRead.Status(YpsoReadStatus.INVALID_ID.code)
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        faults.served.clear()
+        testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `a listed read status on the first frame leaves the link open`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.served.addLast(GattRead.Status(YpsoReadStatus.INVALID_ID.code))
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(rig.link.isReady).isTrue()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `code 140 while a key is checked leaves the installed key as it is`() = runTest {
+        val rig = Rig(this)
+        rig.pair()
+        rig.pump.expireKey()
+
+        assertThat(rig.link.checkKey(rig.address, Random(4).nextBytes(32))).isEqualTo(KeyCheck.NotAccepted)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.session.hasKey).isTrue()
+        assertThat(rig.session.keyRejected).isFalse()
+        assertThat(rig.store.session!!.keyRejected).isFalse()
     }
 
     /** Answers in place of the emulator where a test sets a fault; everything else goes to the emulator. */
