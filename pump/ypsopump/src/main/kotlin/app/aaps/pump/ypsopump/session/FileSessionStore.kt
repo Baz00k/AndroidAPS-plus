@@ -44,7 +44,6 @@ class FileSessionStore(
             rebootCounter = fields.getValue(REBOOT).toLongOrNull() ?: return null,
             readFloor = fields.getValue(READ_FLOOR).toLongOrNull() ?: return null,
             writeCounter = fields.getValue(WRITE).toLongOrNull() ?: return null,
-            floorUnknown = fields.getValue(FLOOR_UNKNOWN).toBooleanStrictOrNull() ?: return null,
             keyRejected = fields.getValue(KEY_REJECTED).toBooleanStrictOrNull() ?: return null
         )
     }
@@ -68,7 +67,6 @@ class FileSessionStore(
         REBOOT to session.rebootCounter,
         READ_FLOOR to session.readFloor,
         WRITE to session.writeCounter,
-        FLOOR_UNKNOWN to session.floorUnknown,
         KEY_REJECTED to session.keyRejected
     ).joinToString("\n") { (name, value) -> "$name=$value" }
 
@@ -79,9 +77,8 @@ class FileSessionStore(
         const val REBOOT = "reboot_counter"
         const val READ_FLOOR = "read_floor"
         const val WRITE = "write_counter"
-        const val FLOOR_UNKNOWN = "floor_unknown"
         const val KEY_REJECTED = "key_rejected"
-        val FIELDS = listOf(ADDRESS, SEALED_KEY, REBOOT, READ_FLOOR, WRITE, FLOOR_UNKNOWN, KEY_REJECTED)
+        val FIELDS = listOf(ADDRESS, SEALED_KEY, REBOOT, READ_FLOOR, WRITE, KEY_REJECTED)
     }
 }
 

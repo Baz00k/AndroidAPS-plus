@@ -152,8 +152,6 @@ class YpsoPumpDriver(
     }
 
     private fun keyRejected() {
-        session.rejectKey()
-        link.close()
         raise(YpsoProblem.KEY_REJECTED) { alerts.keyRejected() }
     }
 

@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.session
 
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.WireLog
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.KeyCheck
@@ -9,12 +10,17 @@ import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.CounterTail
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
 import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -24,17 +30,56 @@ class YpsoSessionCountersTest {
     private val select = YpsoCharacteristic.EVENT_INDEX
 
     @Test
-    fun `the first write of a new key holder clears the pump's floor it does not know`() = runTest {
-        val rig = Rig(this)
+    fun `one holder's writes after the first accepted one are accepted first time, one counter apart`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
         rig.pair()
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+        val first = rig.store.session!!.writeCounter
+        rig.open()
+        wire.clear()
+
+        val writes = listOf(
+            select to Rig.SELECT_NEWEST,
+            YpsoCharacteristic.TEMP_BASAL_START_STOP to (YpsoCommands.startTempBasal(150, 30) as YpsoEncoding.Ok).value,
+            YpsoCharacteristic.ALARM_INDEX to Rig.SELECT_NEWEST,
+            YpsoCharacteristic.TEMP_BASAL_START_STOP to YpsoCommands.stopTempBasal(),
+            select to Rig.SELECT_NEWEST
+        )
+        for ((characteristic, body) in writes) assertThat(rig.link.write(characteristic, body)).isEqualTo(EncryptedWrite.Accepted)
+
+        assertThat(wire.counters).containsExactlyElementsIn((1..writes.size).map { first + it }).inOrder()
+        wire.assertNoCounterRepeated()
+    }
+
+    @Test
+    fun `a new key with the pump's floor far above finds it with one selector write`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
+        rig.pair()
+        val floor = 1_000_000_000L
+        assertThat(rig.otherHolderSelects(floor, rig.store.session!!.rebootCounter)).isEqualTo(MessageWrite.Accepted)
+        rig.open()
+        wire.clear()
 
         assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+
+        // Counters 1, 2, 4, ..., 2^30: the first above 10^9.
+        assertThat(wire.sends).hasSize(31)
+        assertThat(wire.characteristics.toSet()).containsExactly(select)
+        val accepted = wire.counters.last()
+        assertThat(wire.counters.first()).isEqualTo(1L)
+        assertThat(accepted).isGreaterThan(floor)
+        assertThat(accepted - 1).isAtMost(2 * (floor - 1) + 1)
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(accepted)
+        wire.assertNoCounterRepeated()
     }
 
     @Test
     fun `the write counter is committed before the write goes out`() = runTest {
         val rig = Rig(this)
         rig.pair()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
         val commits = rig.store.commits
         rig.store.failing = true
         val commands = rig.commands()
@@ -61,6 +106,7 @@ class YpsoSessionCountersTest {
     fun `a process restart after the write went out and before its result was taken does not reuse its counter`() = runTest {
         val rig = Rig(this)
         rig.pair()
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
         val sent = rig.session.seal(Rig.SELECT_NEWEST) as Sealed.Message
         assertThat(rig.transport.writeMessage(select, sent.envelope)).isEqualTo(MessageWrite.Accepted)
 
@@ -71,38 +117,90 @@ class YpsoSessionCountersTest {
     }
 
     @Test
-    fun `after a 139 nothing is sent again, and the next write uses a higher counter`() = runTest {
-        val rig = Rig(this)
+    fun `a floor that another holder raised between links is found again, and the caller sees it accepted`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
         rig.pair()
         assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
         val ours = rig.store.session!!.writeCounter
-        val reboot = rig.store.session!!.rebootCounter
-        assertThat(rig.otherHolderSelects(ours + YpsoSession.FLOOR_JUMP / 2, reboot)).isEqualTo(MessageWrite.Accepted)
+        assertThat(rig.otherHolderSelects(ours + 1_000, rig.store.session!!.rebootCounter)).isEqualTo(MessageWrite.Accepted)
         rig.open()
-        rig.link.readStatus()
-        val commands = rig.commands()
-
-        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Refused(YpsoWriteStatus.COUNTER_BELOW_FLOOR))
-        assertThat(rig.commands()).isEqualTo(commands + 1)
+        wire.clear()
 
         assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
-        assertThat(rig.store.session!!.writeCounter).isGreaterThan(ours + YpsoSession.FLOOR_JUMP / 2)
+
+        // ours + 1, then steps 1, 2, 4, ..., 512: ours + 1024 is the first above ours + 1000.
+        assertThat(wire.counters).containsExactlyElementsIn((0..10).map { ours + (1L shl it) }).inOrder()
+        assertThat(wire.counters.last()).isEqualTo(ours + 1_024)
+        wire.assertNoCounterRepeated()
     }
 
     @Test
-    fun `a 139 that a restart separates from the next write still raises it`() = runTest {
-        val rig = Rig(this)
+    fun `a pump that refuses every counter costs a bounded number of sends and closes the link`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
         rig.pair()
-        rig.link.write(select, Rig.SELECT_NEWEST)
-        val ours = rig.store.session!!.writeCounter
-        rig.otherHolderSelects(ours + YpsoSession.FLOOR_JUMP / 2, rig.store.session!!.rebootCounter)
+        val before = rig.store.session!!.writeCounter
+        wire.answer = { GattWrite.Status(YpsoWriteStatus.COUNTER_BELOW_FLOOR.code) }
+
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.FloorNotFound)
+
+        assertThat(wire.sends).hasSize(33)
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.store.session!!.writeCounter - before).isAtMost(1L shl 32)
+        assertThat(wire.counters.last()).isEqualTo(before + (1L shl 32))
+        wire.assertNoCounterRepeated()
+    }
+
+    @Test
+    fun `a store that fails in the middle of a search stops it, and no counter is sent twice`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
+        rig.pair()
+        rig.otherHolderSelects(1_000_000_000L, rig.store.session!!.rebootCounter)
         rig.open()
-        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Refused(YpsoWriteStatus.COUNTER_BELOW_FLOOR))
+        wire.answer = { if (wire.sends.size == 5) rig.store.failing = true; null }
+
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.NotSent::class.java)
+
+        assertThat(wire.sends).hasSize(5)
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(wire.counters.last())
+        rig.store.failing = false
+        wire.answer = null
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+        wire.assertNoCounterRepeated()
+    }
+
+    @Test
+    fun `an app restart in the middle of a search goes on from the stored counter one step at a time`() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
+        rig.pair()
+        rig.otherHolderSelects(1_000_000_000L, rig.store.session!!.rebootCounter)
+        rig.open()
+        wire.answer = {
+            if (wire.sends.size == 6) {
+                entered.complete(Unit)
+                awaitCancellation()
+            }
+            null
+        }
+        val search = launch { rig.link.write(select, Rig.SELECT_NEWEST) }
+        entered.await()
+        search.cancel()
+        search.join()
+        val stored = rig.store.session!!.writeCounter
+        assertThat(stored).isEqualTo(wire.counters.last())
+        wire.answer = null
 
         rig.restart()
-        rig.open()
-
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+        wire.clear()
         assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+
+        assertThat(wire.counters.take(3)).containsExactly(stored + 1, stored + 2, stored + 4).inOrder()
+        wire.assertNoCounterRepeated()
     }
 
     @Test
@@ -137,10 +235,29 @@ class YpsoSessionCountersTest {
     }
 
     @Test
-    fun `a new key keeps the write counter rising`() = runTest {
-        val rig = Rig(this)
+    fun `installing the same key again keeps the write counter, and the next command write is gated`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
         rig.pair()
-        rig.link.write(select, Rig.SELECT_NEWEST)
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+        val before = rig.store.session!!.writeCounter
+
+        assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isInstanceOf(KeyCheck.Verified::class.java)
+
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(before)
+        wire.clear()
+        val tempBasal = (YpsoCommands.startTempBasal(150, 30) as YpsoEncoding.Ok).value
+        assertThat(rig.link.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.Accepted)
+        assertThat(wire.characteristics).containsExactly(select, YpsoCharacteristic.TEMP_BASAL_START_STOP).inOrder()
+        assertThat(wire.counters).containsExactly(before + 1, before + 2).inOrder()
+    }
+
+    @Test
+    fun `a different key starts the write counter at 1 and finds the floor the old key left`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
+        rig.pair()
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
         val before = rig.store.session!!.writeCounter
         val newKey = rig.pump.exchangeKey(Random(9))
         assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
@@ -149,10 +266,14 @@ class YpsoSessionCountersTest {
 
         assertThat(rig.link.checkKey(rig.address, newKey)).isInstanceOf(KeyCheck.Verified::class.java)
 
-        assertThat(rig.store.session!!.writeCounter).isAtLeast(before)
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(0L)
         assertThat(rig.store.session!!.keyRejected).isFalse()
+        wire.clear()
         assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
-        assertThat(rig.store.session!!.writeCounter).isGreaterThan(before)
+        assertThat(wire.counters.first()).isEqualTo(1L)
+        assertThat(wire.counters.last()).isGreaterThan(before)
+        assertThat(wire.sends.size).isGreaterThan(1)
+        wire.assertNoCounterRepeated()
     }
 
     @Test
@@ -221,25 +342,36 @@ class YpsoSessionCountersTest {
     }
 
     @Test
-    fun `a write counter that would pass the largest value is refused and not stored`() = runTest {
-        val rig = Rig(this)
+    fun `a write counter that would pass the largest value is refused and nothing is sent`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
         rig.pair()
-        val nearEnd = listOf(
-            rig.store.session!!.copy(writeCounter = Long.MAX_VALUE - YpsoSession.FLOOR_JUMP + 1, floorUnknown = true),
-            rig.store.session!!.copy(writeCounter = Long.MAX_VALUE, floorUnknown = false)
-        )
-        for (stored in nearEnd) {
-            rig.store.session = stored
-            rig.restart()
-            rig.open()
-            assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
-            val commands = rig.commands()
+        rig.store.session = rig.store.session!!.copy(writeCounter = Long.MAX_VALUE)
+        rig.restart()
+        rig.open()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
 
-            assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Refused::class.java)
-            assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.NotSent::class.java)
+        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Refused::class.java)
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.NotSent::class.java)
 
-            assertThat(rig.store.session!!.writeCounter).isEqualTo(stored.writeCounter)
-            assertThat(rig.commands()).isEqualTo(commands)
-        }
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(Long.MAX_VALUE)
+        assertThat(wire.sends).isEmpty()
+    }
+
+    @Test
+    fun `a search that would pass the largest value stops before it`() = runTest {
+        val rig = Rig(this, wrap = ::WireLog)
+        val wire = rig.transport as WireLog
+        rig.pair()
+        val start = Long.MAX_VALUE - 10
+        rig.store.session = rig.store.session!!.copy(writeCounter = start)
+        rig.restart()
+        rig.open()
+        wire.answer = { GattWrite.Status(YpsoWriteStatus.COUNTER_BELOW_FLOOR.code) }
+
+        assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.NotSent::class.java)
+
+        assertThat(wire.counters).containsExactly(start + 1, start + 2, start + 4, start + 8).inOrder()
+        assertThat(rig.store.session!!.writeCounter).isEqualTo(start + 8)
     }
 }

@@ -20,7 +20,7 @@ are defined under [Evidence](#evidence).
 | `inferred` | **Carries every value twice.** A message is either GLBs (a value and its complement) or closed by a checksum, inside encryption that already protects the link: the firmware's guard against a corrupted value, independent of the radio. Date and time reads are the exception. | Builds and parses every message through one codec that checks the redundancy, and treats a failed check as not read. |
 | `seen` | **Lets the key holder read its programs, not change them.** Basal programs and the active program can be read and the clock can be set, but every setting value write is refused (8) and the setting keeps its value. | Reads the programs and the active one, and has no way to change them. |
 | `once` | **Obeys one key holder.** The tag proves an order comes from the key holder (138 otherwise), and a new key exchange ends the previous key. | Stops and asks for a new key when a response fails to authenticate. |
-| `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter that only rises and is saved before each send. After a 139 its next write uses a higher counter, and it sends no extra write to find the pump's floor. Only a write that moves no insulin is sent again. |
+| `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter per key that only rises and is saved before each send. Sends a selector write refused with 139 again, at 1, 2, 4 and so on above the last counter, at most 32 times. Sends a command write once, only on a link where the pump has accepted a write, and takes a 139 on it as an unknown outcome. |
 | `maintainer` | **Counts reboots so that counters can restart.** The counter tail carries the reboot counter. A reboot raises it and resets the write counter, and the read counter restarts at 1: every earlier message is stale. | Takes the reboot counter from a decrypted response before its first write, and treats a change as the rare, deliberate event it is: it reads clock, status and history afresh. |
 | `seen` | **Exposes registers, not a conversation.** A read is a plain read of a small fixed register; a larger store (settings, history) is a selector register and a value register. Selectors are pump state that outlives the link, and all reads share one continuation register. | Runs one operation at a time from start to end, and writes and reads back the selector before every value. |
 | `maintainer` | **Keeps the user's time.** The clock is local wall time, set by hand, and it drifts. History is stamped with it, and a clock change writes a row stamped with the clock it replaced. | Orders rows by sequence and uses timestamps as labels, placed in real time through the change rows. |
@@ -180,6 +180,10 @@ higher than the last one it accepted and returns 139 on the final frame otherwis
 | `daily use` | Unknown floor | A driver cannot assume it knows the pump's last accepted value: a new key holder does not, and the value was seen to move by an unrecorded cause. |
 | `maintainer` | Reboot | A rise of the reboot counter resets the write counter. |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). |
+| `unknown` | Refusals in a row | Whether a pump tolerates some thirty 139s in a row on one link. |
+| `unknown` | Key exchange | Whether a key exchange resets the last accepted value. |
+| `unknown` | Other writers | Whether another key holder can write while a link is up. |
+| `unknown` | Order of checks | Whether the pump checks the counter before a selector's value, so that a refusal with another code also means the counter was above the last accepted. |
 
 ## Status codes
 

@@ -9,7 +9,7 @@ class FileSessionStoreTest {
 
     @TempDir lateinit var dir: File
 
-    private val session = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, (1L shl 32) + 5, floorUnknown = false, keyRejected = true)
+    private val session = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, (1L shl 32) + 5, keyRejected = true)
     private val file get() = File(dir, "s")
     private val folderSyncs = mutableListOf<String?>()
 
@@ -33,7 +33,6 @@ class FileSessionStoreTest {
         assertThat(loaded.address).isEqualTo(session.address)
         assertThat(loaded.sealedKey).isEqualTo(session.sealedKey)
         assertThat(listOf(loaded.rebootCounter, loaded.readFloor, loaded.writeCounter)).containsExactly(7L, 1234L, (1L shl 32) + 5).inOrder()
-        assertThat(loaded.floorUnknown).isFalse()
         assertThat(loaded.keyRejected).isTrue()
     }
 
@@ -108,5 +107,12 @@ class FileSessionStoreTest {
             file.writeText(variant.joinToString("\n"))
             assertThat(store().load()).isNull()
         }
+    }
+
+    @Test
+    fun `a file with the floor_unknown line of an earlier build is no session`() {
+        val lines = written.split('\n')
+        file.writeText((lines.dropLast(1) + "floor_unknown=false" + lines.last()).joinToString("\n"))
+        assertThat(store().load()).isNull()
     }
 }
