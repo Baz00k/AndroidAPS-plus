@@ -10,8 +10,8 @@ sealed interface Reservoir {
 
     data class Level(val centiUnits: Long) : Reservoir
 
-    /** Fact S5: one value for no cartridge and for an empty one. */
-    data object NoCartridgeOrEmpty : Reservoir
+    /** Fact S5: the pump does not know its level, and delivers no insulin until it does. */
+    data object Unknown : Reservoir
 }
 
 data class SystemStatus(
@@ -59,7 +59,7 @@ object YpsoStatus {
     const val SYSTEM_STATUS_SIZE = 20
     const val BOLUS_STATUS_SIZE = 44
     const val NOTIFICATION_SIZE = 13
-    private const val NO_CARTRIDGE = 0xFFFFFFFFL
+    private const val LEVEL_UNKNOWN = 0xFFFFFFFFL
 
     /** Facts S1, S2, S4, S5, S7 and T2. Takes the opened body: 18 bytes and the checksum. */
     fun decodeSystemStatus(body: ByteArray): YpsoDecoding<SystemStatus> = YpsoChecksum.strip(body, SYSTEM_STATUS_SIZE).then { b ->
@@ -71,7 +71,7 @@ object YpsoStatus {
         val remaining = b.u32le(14)
         when {
             mode == null                                         -> YpsoDecoding.NotUnderstood("mode ${b.u8(0)}")
-            reservoir != NO_CARTRIDGE && reservoir > YpsoLimits.RESERVOIR_MAX_CENTI_UNITS -> YpsoDecoding.NotUnderstood("reservoir $reservoir cU")
+            reservoir != LEVEL_UNKNOWN && reservoir > YpsoLimits.RESERVOIR_MAX_CENTI_UNITS -> YpsoDecoding.NotUnderstood("reservoir $reservoir cU")
             battery !in 0..5                                     -> YpsoDecoding.NotUnderstood("battery $battery bars")
             basal > YpsoLimits.STATUS_BASAL_MAX_CENTI_UNITS_PER_HOUR -> YpsoDecoding.NotUnderstood("basal $basal cU/h")
             mode == PumpMode.STOPPED && basal != 0L              -> YpsoDecoding.NotUnderstood("basal $basal cU/h in Stop")
@@ -80,7 +80,7 @@ object YpsoStatus {
             else                                                 -> YpsoDecoding.Ok(
                 SystemStatus(
                     mode = mode,
-                    reservoir = if (reservoir == NO_CARTRIDGE) Reservoir.NoCartridgeOrEmpty else Reservoir.Level(reservoir),
+                    reservoir = if (reservoir == LEVEL_UNKNOWN) Reservoir.Unknown else Reservoir.Level(reservoir),
                     batteryBars = battery,
                     basalCentiUnitsPerHour = basal,
                     tempBasalPercent = percent,

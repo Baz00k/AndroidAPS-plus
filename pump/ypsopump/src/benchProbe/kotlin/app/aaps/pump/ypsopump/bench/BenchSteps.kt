@@ -139,7 +139,7 @@ object BenchSteps {
             sends = "SETTING_ID GLB(1), GLB(14..61); SETTING_VALUE GLB(rate), then GLB(original)",
             restores = "reads the rate and writes the original back unless it already reads so, reconnecting first if needed; a failure is the first line"
         ) {
-            requireNoCartridge(status())
+            status()
             val target = BasalProgram.valueOf(args.choice(program))
             val hourOfDay = args.number(hour).toInt()
             val active = activeProgram() ?: throw ProbeRefusal("the active program did not read, so no rate was written")
@@ -176,7 +176,7 @@ object BenchSteps {
             sends = "SETTING_ID GLB(1); SETTING_VALUE GLB(3 or 10), then GLB(original); EVENT_INDEX GLB(0)",
             restores = "always writes the original program back, unless the switch was refused with a named status and setting 1 still reads the original; reconnects first if needed; a failure is the first line"
         ) {
-            requireNoCartridge(status())
+            status()
             val active = activeProgram() ?: throw ProbeRefusal("the active program did not read, so nothing was written")
             val other = if (active == BasalProgram.A) BasalProgram.B else BasalProgram.A
             checklist += "the pump runs program $active (shown as the active basal program)"

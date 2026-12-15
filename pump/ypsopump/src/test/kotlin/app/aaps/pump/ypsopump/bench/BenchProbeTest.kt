@@ -189,12 +189,16 @@ class BenchProbeTest {
     }
 
     @Test
-    fun `the rate and program steps refuse a pump with a cartridge`() = runTest {
-        for (step in listOf("basal-rate", "program-switch")) {
-            val run = probe(rateRun + ("step" to step)) { reservoir = 12_000 }
-            assertThat(run.pump.ops).isEqualTo(open + status + close)
-            assertThat(run.text).contains("a cartridge is in")
-        }
+    fun `the rate and program steps write and restore on a pump that reports a reservoir level`() = runTest {
+        val rate = probe(rateRun) { reservoir = 12_000 }
+        assertThat(rate.sent.filter { it.characteristic == SETTING_VALUE }.map { it.plaintext.toList() }).containsExactly(glb(55).toList(), glb(83).toList()).inOrder()
+        assertThat(rate.pump.settings[43]).isEqualTo(83)
+        assertThat(rate.report!!.restoreFailed).isFalse()
+        val switch = probe(switchRun) { reservoir = 12_000 }
+        assertThat(switch.sent.filter { it.characteristic == SETTING_VALUE }.map { it.plaintext.toList() }).containsExactly(glb(10).toList(), glb(3).toList()).inOrder()
+        assertThat(switch.pump.settings[1]).isEqualTo(3)
+        assertThat(switch.text).contains("LOOK AT THE PUMP'S SCREEN NOW")
+        assertThat(switch.report!!.restoreFailed).isFalse()
     }
 
     @Test
@@ -1027,14 +1031,6 @@ class BenchProbeTest {
         }
         assertThat(run.pump.settings[43]).isEqualTo(83)
         assertThat(run.report!!.restoreFailed).isFalse()
-    }
-
-    @Test
-    fun `a status that does not read stops the steps that check the cartridge`() = runTest {
-        for (args in listOf(rateRun, switchRun)) {
-            val run = probe(args) { unreadable += SYSTEM_STATUS }
-            assertThat(run.sent).isEmpty()
-        }
     }
 
     @Test

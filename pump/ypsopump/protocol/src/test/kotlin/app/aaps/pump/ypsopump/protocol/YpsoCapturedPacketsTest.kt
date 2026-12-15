@@ -41,7 +41,7 @@ class YpsoCapturedPacketsTest {
     }
 
     @Test
-    fun `no cartridge status decodes to its own reservoir value`() {
+    fun `a status with an unknown level decodes to its own reservoir value`() {
         // Legacy test CapturedStatusProtocolTest.kt:112-115; 2026-09-09, V05.00.52 (fact S5, legacy issue 8).
         val body = openCapture(
             "14ae0e2a6d65cd3086114ea1c7a2066a4f2966e2", "24f3b5083fccc274dbe3ecbabab8377c18a80e30",
@@ -49,7 +49,7 @@ class YpsoCapturedPacketsTest {
         )
         assertThat(body.toHex()).isEqualTo("03ffffffff0300000000640000000000000076be")
         val status = YpsoStatus.decodeSystemStatus(body).ok()
-        assertThat(status.reservoir).isEqualTo(Reservoir.NoCartridgeOrEmpty)
+        assertThat(status.reservoir).isEqualTo(Reservoir.Unknown)
         assertThat(status.mode).isEqualTo(PumpMode.STOPPED)
     }
 

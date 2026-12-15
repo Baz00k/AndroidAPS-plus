@@ -2,7 +2,6 @@ package app.aaps.pump.ypsopump.bench
 
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.HistoryRow
-import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoClock
@@ -153,13 +152,6 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
             is YpsoDecoding.Ok      -> status.value.also { say("  $label: $it") }
             is YpsoDecoding.Failure -> null.also { say("  $label does not decode: ${status.reason}") }
         }
-    }
-
-    /** Bench questions 1 and 3 run only with no cartridge: the pump delivers if it accepts the write. */
-    fun requireNoCartridge(status: SystemStatus?) {
-        if (status == null) throw ProbeRefusal("the cartridge state is unknown because system status did not read")
-        if (status.reservoir != Reservoir.NoCartridgeOrEmpty)
-            throw ProbeRefusal("a cartridge is in (${status.reservoir}); this step runs only with no cartridge (open bench questions 1 and 3)")
     }
 
     suspend fun glb(characteristic: YpsoCharacteristic, label: String): Long? {
