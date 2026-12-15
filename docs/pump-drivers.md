@@ -35,5 +35,5 @@
     - Ask what each result and each report line tells its reader when the run did not go to plan: list the end states,
       and change one interlock at a time to see which test notices.
 - **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
-- **YpsoPump:** what is known about its BLE protocol and behaviour, with a grade and a source for each fact, is in
+- **YpsoPump:** how the pump behaves over BLE, and how far each statement can be trusted, is in
   [ypsopump-protocol.md](ypsopump-protocol.md).

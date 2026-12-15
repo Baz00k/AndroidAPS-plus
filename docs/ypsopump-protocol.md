@@ -8,13 +8,13 @@ a pump can still answer is under [Bench questions](#bench-questions).
 Everything observed comes from one pump on firmware V05.00.52 (master and supervisor), with one Samsung phone for
 legacy and one Android 15 phone for this repository's bench session of 2026-12-14 (issue 11; no delivery command,
 each result seen once). A statement with no mark was seen on that pump: on legacy's bench, in legacy's use or on
-this repository's bench. Marks:
+this repository's bench. Without *daily use* it may rest on a single bench run. Marks:
 
 - *daily use*: legacy's final code depends on it on a path its months of daily therapy exercised. The strongest
   evidence here.
 - *once*: seen a single time.
 - *firmware not stated*: its source does not give the firmware.
-- *maintainer*: the maintainer's statement. Authoritative.
+- *maintainer*: the maintainer's statement, from using this pump daily. Authoritative, though not observed over BLE.
 - *legacy code*: in legacy's code or notes, never seen on the pump.
 - *reported*: only the research repositories (static analysis of the vendor apps, never run against a pump) or the
   SDK (verified on V05.02.03) say it. They lose wherever legacy disagrees; a disagreement is mentioned where a reader
@@ -22,8 +22,8 @@ this repository's bench. Marks:
 - *unknown*: no source answers it.
 
 A legacy workaround is evidence of what the pump did, not a recommendation. Legacy issues and pull requests are those
-of `Baz00k/AndroidAPS`. The sources, dates and observations behind each statement are in this file's git history:
-`git show 4860b061ab:docs/ypsopump-protocol.md`.
+of `Baz00k/AndroidAPS`. The sources, dates and observations behind each statement are in this file's git history, in
+the last version that still has the fact tables (`git log -- docs/ypsopump-protocol.md`).
 
 IDs in brackets, such as [E2], are cited from code comments and stay until issue 33 removes those citations.
 
@@ -41,7 +41,7 @@ strings are unencrypted ASCII ending in one NUL; every other read and write is e
 | `fcbeb0147bc5`, `fcbeb1147bc5` | master, supervisor firmware | 10 bytes `Vxx.yy.zz` + NUL; both `V05.00.52` | [G2] |
 | `fcbee08b7bc5` | control service version | `1.3` | [G3] |
 | `fcbee43b7bc5` | history service version | `1.4` | [G4] |
-| `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | `1.1`, `1.7`; legacy read both on every connection, *daily use* | [G5] |
+| `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | `1.1`, `1.7` (*once*); legacy read both on every connection, *daily use* | [G5] |
 | `fcbee48b7bc5` | system status | read | [G6] |
 | `fcbee28b7bc5` | bolus status | read | [G7] |
 | `fcbee18b7bc5` | bolus start and stop | write | [G8] |
@@ -100,7 +100,8 @@ session key that authenticates every encrypted message.
   frame number, the low nibble the total. Every frame but the last is exactly 20 bytes; a 6-frame read has headers
   `0x16` to `0x66` (*daily use*) [F1, F2]. A total of 0 has never been seen; the SDK reads it as 1.
 - **Reads** are plain GATT reads: frame 1 from the named characteristic, frames 2..n from the extended-read
-  characteristic (*daily use*) [F3]. There is no request write and no notification, as the research notes describe.
+  characteristic (*daily use*) [F3]. There is no request write and no notification; the research notes'
+  request-and-notify flow is wrong for this pump.
 - **One multi-frame read at a time.** All characteristics share the extended read, so overlapping reads take each
   other's frames [F5]. Seen *once*: frame 1 of a status read, frame 1 of a selector read, then three extended reads;
   the selector read decrypted, the status read failed authentication, and the next uninterrupted status read was fine.
@@ -134,17 +135,18 @@ session key that authenticates every encrypted message.
   counter, in a write the app's write counter. Every encrypted response carries the tail.
 - **Encrypted** [E13]: system status, bolus status, bolus and temporary basal commands, setting selector and value,
   date, time, history count, index and value. Unencrypted: access password, version strings, bolus notification.
-- **Read counter** rises by one with each encrypted response within a reboot generation, across connections and idle
-  links. Whether a new key restarts it is *unknown*: the first response after a new key read 173 in a generation that
-  had started at 1 that morning.
-- **Write counter.** The pump accepts a write whose counter is above the last one it accepted; at or below it, the
-  final frame returns 139 (*daily use*: legacy recovers by raising its counter) [X10]. The
+- **Read counter** rises with each encrypted response within a reboot generation, across connections and idle
+  links; in one 22-minute session each printed value was one above the last. Whether a new key restarts it is
+  *unknown*: the first response after a new key read 173 in a generation that had started at 1 that morning.
+- **Write counter.** The pump accepts a write whose counter is above the last one it accepted. Below it, the final
+  frame returns 139 (*daily use*: legacy recovers by raising its counter); equal to it, the same (*once*) [X10]. The
   edges of that evidence:
-    - Accepted gaps, all on selector writes: +1, +2, +1000 from a known last counter, and jumps to 4096 and 16385
-      from unknown floors. No source records a limit, and no larger jump from a known counter was tried. Legacy's
-      final code relies on there being none: with no known floor, as after every new key, it starts at 0 and doubles
-      its step after each 139.
-    - A reused counter returned 139, seen *once* on an event selector write that read back unmoved.
+    - Accepted gaps, all on selector writes: +1, +2, +1000 from a known last counter (*once*), and jumps to 4096 and
+      16385 from unknown floors (each *once*). No source records a limit, and no larger jump from a known counter
+      was tried. Legacy's final code relies on there being none (*legacy code*): with no known floor, as after every
+      new key, it starts at 0 and doubles its step after each 139, up to a step of 2^19.
+    - A reused counter returned 139, seen *once* on an event selector write that read back unmoved. So did a write
+      at counter 1 in reboot generation 21 (*once*).
     - The floor moved past 36 between two of legacy's bench days, by a cause legacy recorded as unknown. A driver
       cannot assume it knows the floor.
     - Whether a reboot resets the floor is *unknown*; in reboot generation 21 the pump accepted counters 3 to 6. The
@@ -195,13 +197,13 @@ The decrypted body is 20 bytes: these 18, then the checksum. Fields are unsigned
 - **Battery** [S4]: bars 0–5; 2 and 3 seen.
 - **Basal** [S7, S9]: the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h (130 % read 1.3 times
   the rate, 0 % read 0.00); 0 in Stop. With no temporary basal, percent reads 100 and remaining 0 [S8].
-- **Unknown level** [S5]: the reservoir reads `0xFFFFFFFF` when the pump does not know its insulin level, because it
-  has not run its detection procedure since a rewind or a hard reboot (*maintainer*). Seen *once*, after a rewind:
-  `03 ffffffff 03 00000000 64000000 00000000 76be`. After a reboot it rests on the maintainer and a legacy code
-  comment. While the level is unknown the pump delivers nothing: no basal, and boluses are disabled (*maintainer*).
-  A legacy code comment says an empty cartridge reads the same; nothing else records that.
-- **Cartridge** [S6]: the pump cannot detect whether a cartridge is in it and keeps reporting a level when one is
-  taken out (*maintainer*; on 2026-12-14, with the cartridge out by the operator's word, it reported a level). A full
+- **Unknown level** [S5]: the reservoir reads `0xFFFFFFFF` when the pump does not know its insulin level, because it has
+  not run its detection procedure since a rewind or a hard reboot (*maintainer*). Seen *once*, after a rewind:
+  `03 ffffffff 03 00000000 64000000 00000000 76be`, which is mode Stop with basal 0. After a reboot it rests on the
+  maintainer and a legacy code comment. While the level is unknown the pump delivers nothing: no basal, and boluses are
+  disabled (*maintainer*). A legacy code comment says an empty cartridge reads the same; nothing else records that.
+- **Cartridge** [S6]: the pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken
+  out (*maintainer*; *once*, on 2026-12-14, with the cartridge out by the operator's word, it reported a level). A full
   cartridge holds about 175 U (*maintainer*); a new one read above 160 U, depending on the fill and the calibration
   after the rewind.
 
@@ -250,6 +252,7 @@ Bolus start goes to `fcbee18b7bc5`: 13 bytes, the checksum appended, then encryp
 - **Largest bolus** [B9]: the vendor app lets a user enter up to 30.0 U and legacy took its limit from there
   (*maintainer*). Whether the pump enforces a maximum, and what it returns beyond it, is *unknown*: no bolus above
   10 U was ever sent, and 6.0 U is the largest on record as delivered. The SDK clamps the total to 0.01–25.00 U.
+  Which other amounts and durations the pump rejects, and with which code, is *unknown* too.
 - **Cancel** [B2]: 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. A 10.0 U
   standard bolus cancelled on the same link stopped after 0.91 U; square and combination boluses were cancelled after
   a reconnection [B3].
@@ -263,6 +266,8 @@ complement [T1]. Everything below is *daily use* unless marked.
 
 - **Range** [T2]: 0–500 % in 1 % steps, 15–1440 minutes in 1-minute steps. The pump's menu offers 0–200 % in 10 %
   steps and 15-minute steps, and the SDK states the narrower 0–200 % in 15-minute multiples. Out of range returns 130.
+  The SDK says a centi-percent value is rejected with 130 and a payload of another length with 138 (*reported*).
+
 What a command does depends on the pump's state [T5]; the first row was seen on legacy's bench:
 
 | Command | None running | One running | Pump in Stop |
@@ -293,7 +298,8 @@ What a command does depends on the pump's state [T5]; the first row was seen on 
 
 - Status 1 when a block starts delivering, for example `01edbb000000000000005f4fb3` [N2].
 - Status 4 when a block stops, for completion and cancellation alike; a cancelled extended bolus gave
-  `000000000004ecbb00005e543c` [N3]. The SDK and research's "3 means cancelled" is wrong for V05.00.52.
+  `000000000004ecbb00005e543c` [N3]. That BLE cancel gave 4, not the 3 that the SDK and research give for a cancel.
+  Whether any notification carries 3, for example after a cancel on the pump's menu, is *unknown*.
 - The end notification came about one second after delivery stopped, in one capture [N5].
 - The sequence it names is that of the bolus's history row, so a bolus that ends before any status read can still be
   matched.
@@ -339,7 +345,8 @@ little-endian; alarm rows share the layout.
   2026-12-14), including a position left by an earlier write whose result was unknown.
 - **Reading a value advances the event selector** by one, toward older rows [H6].
 - **Ring size** [H7]: the event ring holds 3000 rows; the count stayed 3000 when a row was added. Alarm and system
-  counts read 200 and 600, but were never read after an alarm or system event, so their ring sizes are *unknown*.
+  counts read 200 and 600; no source records either read after an alarm or a system event, so their ring sizes are
+  *unknown*.
 - **Sequence** is one counter shared by all event families, so consecutive boluses have gaps. It continued across
   reboots, and history was kept.
 - **Timestamp** [H11]: the pump's wall clock, not UTC (*daily use*): 842796136 is 2026-09-15 14:02:16, the time the
@@ -356,11 +363,11 @@ little-endian; alarm rows share the layout.
   earlier legacy comment called value 2 the programmed duration, and the SDK a second amount; both are wrong here.
 - **18, combination done**: value 1 delivered total, value 2 immediate part, value 3 minutes; a cancelled one read
   value 1 = 40.
-- **9, temporary basal started**: value 1 percent, value 2 requested minutes, written at the start, before status
-  shows it running. When it ends the same row (same sequence, start timestamp) becomes **10**, value 2 now the elapsed
-  whole minutes: the requested minutes on expiry, fewer after a BLE stop, a menu cancel or a pump Stop, 0 within the
-  first minute. No type 32 row was written for any end, a menu cancel included, and a rejected command (130, 134,
-  135) adds no row (*daily use*).
+- **9, temporary basal started**: value 1 percent, value 2 requested minutes, written at the start, before status shows
+  it running. When it ends the same row (same sequence, start timestamp) becomes **10**: value 1 keeps the percent and
+  value 2 becomes the elapsed whole minutes: the requested minutes on expiry, fewer after a BLE stop, a menu cancel or a
+  pump Stop, 0 within the first minute. No type 32 row was written for any end, a menu cancel included, and a rejected
+  command (130, 134, 135) adds no row (*daily use*).
 - **14**: value 1 = 3 on Stop, 10 on Run. A Stop during a temporary basal first rewrites its row, then appends 14
   (*daily use*).
 - **12 and 13, date and time set** [H24], *firmware not stated*: stamped with the clock they replaced. Type 12 carries
