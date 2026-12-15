@@ -99,7 +99,7 @@ Key lifetime is `unknown`, and the sources disagree:
 | Source | Says | Mark |
 |---|---|---|
 | maintainer | Keys last at most 28 days, from a source that does not say how the figure was found. | `maintainer` |
-| legacy | A key stopped working once, age not recorded. | `seen` |
+| legacy | A key stopped working once, age not recorded. | `firmware not stated` |
 | legacy | Code 140 appeared after prolonged use of one key. | `seen` |
 | research | The 28-day limit is the vendor app's alone; the pump does not check a key's age. | `reported` |
 | SDK | About an hour (one failed after 82 minutes), ended by time, not by another app pairing. | `reported` |
@@ -163,7 +163,8 @@ otherwise [X10]:
 |---|---|---|
 | below the last accepted | 139; legacy recovers by raising its counter | `daily use` |
 | equal to the last accepted | 139; the event selector write read back unmoved | `once` |
-| +1, +2, +1000 from a known last counter | accepted, on selector writes | `once` |
+| +1, +2 from a known last counter | accepted, on selector writes | `seen` |
+| +1000 from a known last counter | accepted, on a selector write | `once` |
 | jump to 4096, and to 16385, from an unknown floor | accepted, on selector writes | `once` each |
 
 - `once` A write at counter 1 in reboot generation 21 returned 139.
@@ -287,8 +288,8 @@ What the pump delivered; the `seen` rows were on legacy's bench with no cartridg
 
 - `maintainer` Largest bolus [B9]: the vendor app lets a user enter up to 30.0 U and legacy took its limit from
   there.
-- `unknown` [B9] Whether the pump enforces a maximum, and what it returns beyond it: no bolus above 10 U was ever sent, and
-  6.0 U is the largest on record as delivered. The SDK clamps the total to 0.01–25.00 U.
+- `unknown` [B9] Whether the pump enforces a maximum, and what it returns beyond it: no bolus above 10 U was ever
+  sent, and 6.0 U is the largest on record as delivered. The SDK clamps the total to 0.01–25.00 U.
 - `unknown` Which other amounts and durations the pump rejects, and with which code.
 - `seen` Cancel [B2]: 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. A
   10.0 U standard bolus cancelled on the same link stopped after 0.91 U; square and combination boluses were cancelled
@@ -362,7 +363,7 @@ counter), read the selector back for the selected ID, then read the value as an 
   switches program by writing 3 or 10 to setting 1.
 
 A status 8 on a configuration write, mentioned once in legacy issue 14 with no setting, value, date or counter, is
-  not counted: the maintainer does not recall such a write.
+not counted: the maintainer does not recall such a write.
 
 ## History
 
