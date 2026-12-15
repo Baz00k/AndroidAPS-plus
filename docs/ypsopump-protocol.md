@@ -3,6 +3,27 @@
 How the YpsoPump behaves over BLE, for the AAPS+ YpsoPump driver and its emulator (issue 6 and its stages). What only
 a pump can still answer is under [Bench questions](#bench-questions).
 
+## The pump as a system
+
+The YpsoPump is a complete insulin pump with no phone: it delivers basal from its own programs by its own clock,
+takes every order on its own menu, raises its own alarms and records what it did. BLE adds one remote control at a
+time and a way to read that record. Every mechanism in this document serves one of the purposes below. Where a section
+has no answer, reason from the purpose; a behaviour that contradicts one is a finding for the maintainer. The marks
+are defined under [Evidence](#evidence).
+
+| Mark | The pump | So a driver |
+|---|---|---|
+| `seen` | **Works alone.** Programs, clock, delivery state and history live in the pump, and its menu can change each of them while no phone is connected. | Holds no pump state of its own: after every connection it reads status and history, and what it remembers from before is a guess. |
+| `maintainer` | **Records what it carried out.** History holds only what the pump did or is doing, each row under a sequence that survives reboots. A write status of 0 and a bolus notification are transport events. | Confirms delivery by the history row alone, matches rows by sequence, and settles an unknown outcome by reading history before it sends anything again. |
+| `seen` | **Refuses and never adjusts.** A command outside what the pump allows is rejected whole with a code (130, 134, 135), leaving state and history as they were. Nothing is clamped or replaced. The pump's own range is wider than its menu's (temporary basal to 500 %, the menu to 200 %), so a limit in the menu or the vendor app says nothing about the pump's own. | Sends exact values, takes a listed code on the final frame as "nothing happened", and enforces its own limits without counting on the pump's. |
+| `maintainer` | **Delivers only what it is sure of.** With an unknown insulin level it delivers nothing, a rewind leaves it in Stop, and a Stop ends a temporary basal for good. | Reports "not delivering" as a normal state, which the user ends at the pump. |
+| `inferred` | **Carries every value twice.** A message is either GLBs (a value and its complement) or closed by a checksum, inside encryption that already protects the link: the firmware's guard against a corrupted value, independent of the radio. Date and time reads are the exception. | Builds and parses every message through one codec that checks the redundancy, and treats a failed check as not read. |
+| `once` | **Obeys one key holder.** The tag proves an order comes from the key holder (138 otherwise), and a new key exchange ends the previous key. | Stops and asks for a new key when a response fails to authenticate. |
+| `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter that only rises and is saved before each send, and on 139 raises it and sends again. It needs to know neither the pump's floor nor what a rejected write did to it. |
+| `inferred` | **Counts reboots so that counters can restart.** The counter tail carries the reboot counter; after a reboot the read counter restarts at 1 under a new reboot counter, which makes every earlier message stale. | Takes the reboot counter from a decrypted response before its first write, and treats a change as the rare, deliberate event it is: it reads clock, status and history afresh. |
+| `seen` | **Exposes registers, not a conversation.** A read is a plain read of a small fixed register; a larger store (settings, history) is a selector register and a value register. Selectors are pump state that outlives the link, and all reads share one continuation register. | Runs one operation at a time from start to end, and writes and reads back the selector before every value. |
+| `maintainer` | **Keeps the user's time.** The clock is local wall time, set by hand, and it drifts. History is stamped with it, and a clock change writes a row stamped with the clock it replaced. | Orders rows by sequence and uses timestamps as labels, placed in real time through the change rows. |
+
 ## Evidence
 
 Everything observed comes from one pump on firmware V05.00.52 (master and supervisor), with one Samsung phone for
@@ -21,6 +42,7 @@ table has no Mark column: the marked sentence that introduces it gives its mark.
 | `maintainer` | The maintainer's statement, from using this pump daily. Authoritative, though not observed over BLE. |
 | `legacy code` | In legacy's code, never seen on the pump. |
 | `reported` | Stated by a source, never seen on this pump: the research repositories (static analysis of the vendor apps, never run against a pump), the SDK (verified on V05.02.03), or a legacy issue or note. |
+| `inferred` | Reasoned from the purpose of a mechanism. Neither observed nor stated by the maintainer. |
 | `unknown` | No source answers it. |
 
 Reported claims lose wherever legacy disagrees; a disagreement is mentioned where a reader who met the claim elsewhere
@@ -149,7 +171,8 @@ Key lifetime is `unknown`, and the sources disagree:
 ### Write counter
 
 The write counter stops replay: a captured command sent again is rejected. The pump accepts a write whose counter is
-higher than the last one it accepted and returns 139 on the final frame otherwise [X10].
+higher than the last one it accepted and returns 139 on the final frame otherwise [X10]. A driver whose counter only rises
+needs neither unknown below.
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
@@ -183,9 +206,9 @@ observed rejection the pump state and event history were unchanged. Names are th
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `unknown` | Other results | A code on an earlier frame, a missing callback or an unlisted code has no measured meaning: treat it as an unknown outcome. | [X19] |
-| `unknown` | 138 | Whether a 138 used up the write counter. Research says 138 means counter mismatch, the SDK wrong length; neither was tried. | |
+| `unknown` | 138 | Whether a 138 used up the write counter, which a driver that never reuses a counter need not know. Research says 138 means counter mismatch, the SDK wrong length; neither was tried. | |
 | `unknown` | 140 on the password write | Whether 140 also comes there; legacy handles it there. | |
-| `unknown` | 139 | Whether 139 always means the write had no effect. Its effect was checked only on selector writes. | [X13] |
+| `inferred` | 139 | The write was not carried out: a replay that took effect would defeat the counter. Checked on selector writes only. | [X13] |
 | `daily use` | 139 | It comes on any encrypted write, as legacy's notes record. | |
 | `seen` | 139 on selector writes | The selector did not reach the requested index. | |
 
