@@ -171,8 +171,8 @@ Key lifetime is `unknown`, and the sources disagree:
 ### Write counter
 
 The write counter stops replay: a captured command sent again is rejected. The pump accepts a write whose counter is
-higher than the last one it accepted and returns 139 on the final frame otherwise [X10]. A driver whose counter only rises
-needs neither unknown below.
+higher than the last one it accepted and returns 139 on the final frame otherwise [X10]. A driver whose counter only
+rises needs neither unknown below.
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
