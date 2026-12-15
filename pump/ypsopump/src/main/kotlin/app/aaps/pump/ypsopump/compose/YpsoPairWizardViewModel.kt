@@ -57,6 +57,9 @@ class YpsoPairWizardViewModel(
     private var mode: YpsoWizardMode? = null
     private var work: Job? = null
 
+    /** The pump this run of the wizard paired, until its key is verified. */
+    private var pairedHere: YpsoIdentity? = null
+
     init {
         viewModelScope.launch {
             transport.scanner.scannedDevices.collect { scanned ->
@@ -70,13 +73,14 @@ class YpsoPairWizardViewModel(
     fun begin(mode: YpsoWizardMode) {
         if (this.mode == mode) return
         work?.cancel()
+        abandonPairing()
         this.mode = mode
         _uiState.update { it.copy(mode = mode) }
-        when (mode) {
-            YpsoWizardMode.PAIR       -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.SCAN, devices = it.devices) }
-            YpsoWizardMode.IMPORT_KEY -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.KEY, devices = it.devices) }
-            YpsoWizardMode.BOND_AGAIN -> plugin.identity?.let { bond(it, "", again = true) }
-                ?: _uiState.update { YpsoPairUiState(mode, YpsoPairStep.DONE, devices = it.devices, message = rh.gs(R.string.ypsopump_no_pump)) }
+        when {
+            mode != YpsoWizardMode.PAIR && !plugin.isEnabled() -> stopAt(mode, R.string.ypsopump_not_active_pump)
+            mode == YpsoWizardMode.PAIR                        -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.SCAN, devices = it.devices) }
+            mode == YpsoWizardMode.IMPORT_KEY                  -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.KEY, devices = it.devices) }
+            else                                               -> plugin.identity?.let { bond(it, "", again = true) } ?: stopAt(mode, R.string.ypsopump_no_pump)
         }
     }
 
@@ -86,7 +90,16 @@ class YpsoPairWizardViewModel(
         stopScan()
         work?.cancel()
         work = null
+        abandonPairing()
         _uiState.value = YpsoPairUiState()
+    }
+
+    private fun stopAt(mode: YpsoWizardMode, message: Int) =
+        _uiState.update { YpsoPairUiState(mode, YpsoPairStep.DONE, devices = it.devices, message = rh.gs(message)) }
+
+    private fun abandonPairing() {
+        pairedHere?.let(plugin::abandonPairing)
+        pairedHere = null
     }
 
     fun startScan() = transport.scanner.startScan()
@@ -118,9 +131,14 @@ class YpsoPairWizardViewModel(
                 return@launch
             }
             if (again) {
+                if (!plugin.isEnabled()) {
+                    _uiState.update { it.copy(step = YpsoPairStep.DONE, message = rh.gs(R.string.ypsopump_not_active_pump)) }
+                    return@launch
+                }
                 _uiState.update { it.copy(step = YpsoPairStep.DONE, done = rh.gs(R.string.ypsopump_bonded_again)) }
                 commandQueue.readStatus(rh.gs(R.string.ypsopump_bonded_again))
             } else if (plugin.pairPump(identity, name)) {
+                pairedHere = identity
                 _uiState.update { it.copy(step = YpsoPairStep.KEY) }
             } else {
                 _uiState.update { it.copy(step = YpsoPairStep.DONE, message = rh.gs(R.string.ypsopump_not_active_pump)) }
@@ -138,7 +156,7 @@ class YpsoPairWizardViewModel(
                     KeyOffer.Pending          -> null
                     KeyOffer.RejectedKey      -> R.string.ypsopump_key_rejected_again
                     KeyOffer.AlreadyInstalled -> R.string.ypsopump_key_already_installed
-                    KeyOffer.NoPump           -> R.string.ypsopump_not_a_ypsopump
+                    KeyOffer.NoPump           -> if (plugin.isEnabled()) R.string.ypsopump_no_pump else R.string.ypsopump_not_active_pump
                 }
             }
 
@@ -157,6 +175,7 @@ class YpsoPairWizardViewModel(
         work?.cancel()
         work = viewModelScope.launch {
             val result = plugin.verifyOfferedKey()
+            if (result.success) pairedHere = null
             _uiState.update {
                 if (result.success) it.copy(step = YpsoPairStep.DONE, done = rh.gs(R.string.ypsopump_paired))
                 else it.copy(step = YpsoPairStep.KEY, message = result.comment.ifEmpty { rh.gs(R.string.ypsopump_key_not_accepted) })
@@ -165,6 +184,8 @@ class YpsoPairWizardViewModel(
     }
 
     override fun onCleared() {
+        work?.cancel()
+        abandonPairing()
         stopScan()
         super.onCleared()
     }

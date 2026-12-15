@@ -59,7 +59,7 @@ class YpsoOverviewViewModel(
 
     val uiState: StateFlow<PumpOverviewUiState> =
         combine(
-            listOf(plugin.driver.paired, plugin.driver.reading, plugin.driver.problem, plugin.driver.firmware, communicationStatus.refreshTrigger, tickerFlow(60_000L))
+            listOf(plugin.driver.paired, plugin.driver.reading, plugin.driver.problem, plugin.driver.firmware, plugin.removing, communicationStatus.refreshTrigger, tickerFlow(60_000L))
         ) { build() }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), build())
 
@@ -67,14 +67,19 @@ class YpsoOverviewViewModel(
         plugin.removePump()
     }
 
+    fun unpairQuestion(): String = rh.gs(if (plugin.storesKey()) R.string.ypsopump_unpair_confirm else R.string.ypsopump_unpair_confirm_no_key)
+
     private fun build(): PumpOverviewUiState {
         val driver = plugin.driver
-        val paired = driver.address != null
+        val active = plugin.isEnabled()
+        val removing = plugin.removing.value
+        val paired = if (active) driver.address != null else plugin.identity != null
         val reading = driver.reading.value
         val status = reading?.status
         val problem = driver.problem.value
         val rows = if (!paired) emptyList() else buildList {
             add(PumpInfoRow(rh.gs(CoreUiR.string.serial_number), plugin.serialNumber()))
+            if (!active) return@buildList
             add(
                 PumpInfoRow(
                     rh.gs(R.string.ypsopump_key),
@@ -86,7 +91,7 @@ class YpsoOverviewViewModel(
                     if (driver.hasKey) StatusLevel.NORMAL else StatusLevel.CRITICAL
                 )
             )
-            if (problem == YpsoProblem.BOND_LOST) add(PumpInfoRow(rh.gs(R.string.ypsopump_bond), rh.gs(R.string.ypsopump_bond_lost), StatusLevel.CRITICAL))
+            if (problem == YpsoProblem.BOND_LOST) add(PumpInfoRow(rh.gs(R.string.ypsopump_bond), rh.gs(R.string.ypsopump_bond_lost_here), StatusLevel.CRITICAL))
             driver.firmware.value?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.firmware), rh.gs(R.string.ypsopump_firmware_version, it.major, it.minor, it.patch))) }
             if (reading != null && status != null) {
                 add(PumpInfoRow(rh.gs(CoreUiR.string.last_connection_label), dateUtil.timeString(reading.at)))
@@ -108,31 +113,35 @@ class YpsoOverviewViewModel(
                     )
                 )
                 add(PumpInfoRow(rh.gs(CoreUiR.string.battery_label), rh.gs(R.string.ypsopump_battery_bars, status.batteryBars)))
-                add(
-                    PumpInfoRow(
-                        rh.gs(CoreUiR.string.tempbasal_label),
-                        rh.gs(R.string.ypsopump_temp_basal, status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt()),
-                        visible = status.tempBasalMinutesRemaining > 0
-                    )
-                )
+                if (status.tempBasalMinutesRemaining > 0)
+                    add(PumpInfoRow(rh.gs(CoreUiR.string.tempbasal_label), rh.gs(R.string.ypsopump_temp_basal, status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())))
             }
         }
-        val primary = listOf(
+        val primary = if (!active || removing) emptyList() else listOf(
             ScreenAction(rh.gs(CoreUiR.string.refresh), Icons.Filled.Refresh, visible = plugin.isConfigured()) {
-                viewModelScope.launch { commandQueue.readStatus(rh.gs(CoreUiR.string.clicked_connect_to_pump)) }
+                if (plugin.isEnabled()) viewModelScope.launch { commandQueue.readStatus(rh.gs(CoreUiR.string.clicked_connect_to_pump)) }
             }
         )
-        val management = buildList {
-            if (!paired) add(ScreenAction(rh.gs(CoreUiR.string.pump_pair), Icons.Filled.Bluetooth) { _events.tryEmit(YpsoOverviewEvent.PAIR) })
-            else {
-                add(ScreenAction(rh.gs(R.string.ypsopump_import_key), Icons.Filled.Key) { _events.tryEmit(YpsoOverviewEvent.IMPORT_KEY) })
-                if (problem == YpsoProblem.BOND_LOST)
-                    add(ScreenAction(rh.gs(R.string.ypsopump_bond_again), Icons.Filled.Bluetooth) { _events.tryEmit(YpsoOverviewEvent.BOND_AGAIN) })
+        val management = when {
+            removing -> emptyList()
+            !paired  -> if (active) listOf(ScreenAction(rh.gs(CoreUiR.string.pump_pair), Icons.Filled.Bluetooth) { _events.tryEmit(YpsoOverviewEvent.PAIR) }) else emptyList()
+            else     -> buildList {
+                if (active) {
+                    add(ScreenAction(rh.gs(R.string.ypsopump_import_key), Icons.Filled.Key) { _events.tryEmit(YpsoOverviewEvent.IMPORT_KEY) })
+                    if (problem == YpsoProblem.BOND_LOST)
+                        add(ScreenAction(rh.gs(R.string.ypsopump_bond_again), Icons.Filled.Bluetooth) { _events.tryEmit(YpsoOverviewEvent.BOND_AGAIN) })
+                }
                 add(ScreenAction(rh.gs(CoreUiR.string.pump_unpair), Icons.Filled.Bluetooth) { _events.tryEmit(YpsoOverviewEvent.CONFIRM_UNPAIR) })
             }
         }
+        val banner = when {
+            removing -> StatusBanner(rh.gs(R.string.ypsopump_unpairing), StatusLevel.WARNING)
+            !active  -> StatusBanner(rh.gs(if (paired) R.string.ypsopump_not_selected_paired else R.string.ypsopump_not_selected), StatusLevel.WARNING)
+            !paired  -> StatusBanner(rh.gs(R.string.ypsopump_no_pump))
+            else     -> communicationStatus.statusBanner()
+        }
         return PumpOverviewUiState(
-            statusBanner = if (paired) communicationStatus.statusBanner() else StatusBanner(rh.gs(R.string.ypsopump_no_pump)),
+            statusBanner = banner,
             queueStatus = communicationStatus.queueStatus(),
             infoRows = rows,
             primaryActions = primary,

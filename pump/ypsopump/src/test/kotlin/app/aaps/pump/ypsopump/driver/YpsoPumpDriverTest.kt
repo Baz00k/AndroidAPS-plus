@@ -513,4 +513,37 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.hasKey).isFalse()
         assertThat((phone.store as MemorySessionStore).session).isNull()
     }
+
+    @Test
+    fun `a new key verified across a stop and a start clears the rejection that start loaded`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        val new = phone.rig.pump.exchangeKey(Random(8))
+        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
+        val store = phone.store as MemorySessionStore
+        var restarted = false
+        phone.driver.stop()
+        phone.driver = YpsoPumpDriver(
+            phone.transport, YpsoSession(store, object : KeyVault by phone.vault {
+                override fun seal(key: ByteArray): ByteArray? {
+                    if (!restarted && key.contentEquals(new)) {
+                        restarted = true
+                        phone.driver.stop()
+                        phone.driver.start(phone.rig.address)
+                        assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
+                    }
+                    return phone.vault.seal(key)
+                }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+        )
+        phone.driver.start(phone.rig.address)
+        assertThat(phone.driver.offerKey(new)).isEqualTo(KeyOffer.Pending)
+        phone.connect()
+
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
+
+        assertThat(restarted).isTrue()
+        assertThat(phone.driver.hasKey).isTrue()
+        assertThat(phone.driver.problem.value).isNull()
+    }
 }

@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump
 
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.plugin.EnforcedState
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationId
@@ -54,6 +55,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import kotlin.random.Random
 
@@ -121,15 +123,24 @@ class YpsoPumpPluginTest {
     }
     private val notificationManager: NotificationManager = mock()
     private val pumpSync: PumpSync = mock()
+    private val uel: UserEntryLogger = mock()
     private val store = MemorySessionStore()
     private val plugin = YpsoPumpPlugin(
         app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), pumpSync, mock<UserEntryLogger>(), { FakeResult() }
+        transport, store, TestVault(), pumpSync, uel, { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
+    @Volatile private var deselected = false
+
     init {
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        plugin.pluginDescription.enforce(EnforcedState.Disabled) { deselected }
+    }
+
+    /** Another pump was selected and this plugin's stop has not run yet, as between the switch and its scheduled onStop. */
+    private fun deselectBeforeStop() {
+        deselected = true
     }
 
     @AfterEach
@@ -544,5 +555,149 @@ class YpsoPumpPluginTest {
 
         assertThat(second.await().success).isTrue()
         assertThat(store.session).isNotNull()
+    }
+
+    @Test
+    fun `a removal while the phone has no bond with the pump removes it at once and says it was not reached`() = runBlocking {
+        pair()
+        var reaches = 0
+        reach = {
+            reaches++
+            runByThisPump(it)
+        }
+        emulator.adapter.removeBond(pump.address)
+
+        plugin.removePump().join()
+
+        assertThat(reaches).isEqualTo(0)
+        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(pumpSync).connectNewPump(true)
+        assertThat(store.session).isNull()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `a removal while YpsoPump is not the selected pump erases the stored key without trying the pump`() = runBlocking {
+        pair()
+        var reaches = 0
+        reach = {
+            reaches++
+            runByAnotherPump(it)
+        }
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        assertThat(store.session).isNotNull()
+
+        plugin.removePump().join()
+
+        assertThat(reaches).isEqualTo(0)
+        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(pumpSync, never()).connectNewPump(any())
+        assertThat(store.session).isNull()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `a removal is shown as running until it ends`() = runBlocking {
+        pair()
+        val answer = CompletableDeferred<PumpEnactResult>()
+        val reaching = CompletableDeferred<Unit>()
+        reach = {
+            reaching.complete(Unit)
+            answer.await()
+        }
+        assertThat(plugin.removing.value).isFalse()
+
+        val removal = plugin.removePump()
+        assertThat(plugin.removing.value).isTrue()
+        withTimeout(5_000) { reaching.await() }
+        assertThat(plugin.removing.value).isTrue()
+        answer.complete(FakeResult().success(true))
+        removal.join()
+
+        assertThat(plugin.removing.value).isFalse()
+    }
+
+    @Test
+    fun `a pairing left before its key was verified is undone without trying the pump or raising an alarm`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(pump.key)
+        clearInvocations(commandQueue)
+
+        plugin.abandonPairing(identity)
+
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(stored[YpsoStringNonKey.Name.key]).isNull()
+        assertThat(plugin.driver.address).isNull()
+        assertThat(plugin.isConfigured()).isFalse()
+        verify(commandQueue, never()).customCommand(any())
+        verify(notificationManager, never()).post(any<NotificationId>(), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verifyNoInteractions(uel)
+    }
+
+    @Test
+    fun `undoing a pairing leaves a pump paired since alone`() = runBlocking {
+        pair()
+
+        plugin.abandonPairing(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"))
+
+        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
+        assertThat(store.session).isNotNull()
+        assertThat(plugin.driver.hasKey).isTrue()
+    }
+
+    @Test
+    fun `a key check with no key offered says that no key is waiting`() = runBlocking {
+        whenever(rh.gs(R.string.ypsopump_key_none_offered)).thenReturn("no key waiting")
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+
+        val result = plugin.verifyOfferedKey()
+
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).isEqualTo("no key waiting")
+    }
+
+    @Test
+    fun `a key check while YpsoPump is not the selected pump queues nothing`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(pump.key)
+        deselectBeforeStop()
+        clearInvocations(commandQueue)
+
+        assertThat(plugin.verifyOfferedKey().success).isFalse()
+
+        verify(commandQueue, never()).customCommand(any())
+    }
+
+    @Test
+    fun `a stored key is known whether or not the plugin runs`() = runBlocking {
+        assertThat(plugin.storesKey()).isFalse()
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        assertThat(plugin.storesKey()).isFalse()
+
+        pair()
+        assertThat(plugin.storesKey()).isTrue()
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        assertThat(plugin.storesKey()).isTrue()
+    }
+
+    @Test
+    fun `a removal asked for after another pump was selected, before this one stopped, does not try the pump`() = runBlocking {
+        pair()
+        var reaches = 0
+        reach = {
+            reaches++
+            runByAnotherPump(it)
+        }
+        deselectBeforeStop()
+
+        plugin.removePump().join()
+
+        assertThat(reaches).isEqualTo(0)
+        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        assertThat(store.session).isNull()
     }
 }

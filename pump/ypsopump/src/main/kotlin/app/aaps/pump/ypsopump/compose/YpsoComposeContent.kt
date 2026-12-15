@@ -9,6 +9,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,7 +79,7 @@ class YpsoComposeContent(
         if (confirmUnpair) OkCancelDialog(
             title = pluginName,
             icon = Icons.Filled.Bluetooth,
-            message = stringResource(R.string.ypsopump_unpair_confirm),
+            message = remember { overview.unpairQuestion() },
             onConfirm = {
                 overview.unpair()
                 confirmUnpair = false

@@ -243,6 +243,7 @@ class YpsoPumpDriver(
             if (pendingKey === start.offered) dropOfferedKey()
             if (connectScope !== start.scope) {
                 if (connectScope == null) session.forget()
+                else if (check is KeyCheck.Verified && pumpAddress.value == start.pump && hasKey && _problem.value == YpsoProblem.KEY_REJECTED) _problem.value = null
                 return check
             }
             if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {

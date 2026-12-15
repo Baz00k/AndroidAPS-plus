@@ -55,7 +55,9 @@ import dev.zacsweers.metro.binding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -88,8 +90,8 @@ class YpsoPumpPlugin(
     commandQueue: CommandQueue,
     notificationManager: NotificationManager,
     blePreCheck: BlePreCheck,
-    @YpsoBle transport: YpsoBleTransport,
-    sessionStore: SessionStore,
+    @param:YpsoBle private val transport: YpsoBleTransport,
+    private val sessionStore: SessionStore,
     keyVault: KeyVault,
     private val pumpSync: PumpSync,
     private val uel: UserEntryLogger,
@@ -177,7 +179,8 @@ class YpsoPumpPlugin(
      * at a time. A key whose check ends without having run, the caller cancelled included, is dropped.
      */
     suspend fun verifyOfferedKey(): PumpEnactResult {
-        val offer = driver.offered ?: return notChecked(rh.gs(R.string.ypsopump_key_check_not_run))
+        if (!isEnabled()) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_not_active_pump))
+        val offer = driver.offered ?: return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_none_offered))
         val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key), offer)
         try {
             while (commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
@@ -191,26 +194,69 @@ class YpsoPumpPlugin(
     private fun notChecked(reason: String) = pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, reason))
 
     private var removal: Job? = null
+    private val _removing = MutableStateFlow(false)
+
+    /** A removal is running. */
+    val removing: StateFlow<Boolean> = _removing.asStateFlow()
 
     /**
      * Tries the pump, then removes it from AAPS whether or not it was reached. It outlives the screen and a stop of
-     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. What AAPS counted
-     * ends only while this is still the active pump. While a removal runs, asking again returns it.
+     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. The pump is not
+     * tried while this is not the active pump, as the queue would hand the try to another, nor while the phone has
+     * no bond with it, as no connection could succeed. What AAPS counted ends only while this is still the active
+     * pump. While a removal runs, asking again returns it.
      */
     fun removePump(): Job = synchronized(this) {
-        removal?.takeIf { it.isActive } ?: pluginScope.launch {
-            val command = YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))
-            commandQueue.customCommand(command)
-            val reached = command.reached
-            driver.forgetPump()
-            aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
-            preferences.remove(YpsoStringNonKey.Address)
-            preferences.remove(YpsoStringNonKey.Name)
-            if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
-            uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
-            if (!reached) alerts.notReachedOnRemoval()
-        }.also { removal = it }
+        removal?.takeIf { it.isActive } ?: run {
+            _removing.value = true
+            pluginScope.launch {
+                try {
+                    val reached = canReach() && reach()
+                    driver.forgetPump()
+                    aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
+                    preferences.remove(YpsoStringNonKey.Address)
+                    preferences.remove(YpsoStringNonKey.Name)
+                    if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
+                    uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
+                    if (!reached) alerts.notReachedOnRemoval()
+                } finally {
+                    _removing.value = false
+                }
+            }.also { removal = it }
+        }
     }
+
+    private fun canReach(): Boolean {
+        val pump = identity ?: return false
+        if (!isEnabled()) return false
+        if (!transport.adapter.isDeviceBonded(pump.address)) {
+            aapsLogger.info(LTag.PUMP, "YpsoPump removal: the phone has no bond with the pump, so it is not tried")
+            return false
+        }
+        return true
+    }
+
+    private suspend fun reach(): Boolean {
+        val command = YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))
+        commandQueue.customCommand(command)
+        return command.reached
+    }
+
+    /**
+     * Undoes a pairing the wizard made for [pump] and left before its key was verified. Nothing was sent to the pump
+     * under a key, so it is neither tried nor reported as unreached. What AAPS counted from a pump it replaced ended
+     * at pairing and stays ended.
+     */
+    fun abandonPairing(pump: YpsoIdentity) = synchronized(this) {
+        if (removal?.isActive == true || preferences.get(YpsoStringNonKey.Address) != pump.address) return
+        driver.forgetPump()
+        preferences.remove(YpsoStringNonKey.Address)
+        preferences.remove(YpsoStringNonKey.Name)
+        aapsLogger.info(LTag.PUMP, "YpsoPump pairing left before a key was verified; the pump is not kept")
+    }
+
+    /** A key, usable or rejected, is stored for the paired pump. Read from storage, so it holds while this is stopped. */
+    fun storesKey(): Boolean = identity?.let { pump -> sessionStore.load()?.address == pump.address } == true
 
     override fun isConfigured(): Boolean = driver.isConfigured
     override fun isInitialized(): Boolean = driver.isConfigured && driver.reading.value != null

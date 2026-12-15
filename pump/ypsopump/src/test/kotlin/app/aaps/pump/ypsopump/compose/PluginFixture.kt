@@ -32,6 +32,9 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
 
 /**
@@ -58,8 +61,9 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         onBlocking { customCommand(any()) } doSuspendableAnswer { customCommand(it.arguments[0] as CustomCommand) }
     }
     val store = MemorySessionStore()
+    val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
-        AAPSLoggerTest(), rh, preferences, commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
+        AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
         transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
@@ -77,9 +81,15 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         check(plugin.verifyOfferedKey().success)
     }
 
+    /** Returns once the connection attempt has ended, so what it read is in the driver. */
     suspend fun connect() = withContext(Dispatchers.Default) {
         plugin.connect("test")
-        withTimeout(5_000) { while (!plugin.isConnected()) delay(10) }
+        withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
+    }
+
+    fun assertNothingQueued() = runBlocking {
+        verify(commandQueue, never()).customCommand(any())
+        verify(commandQueue, never()).readStatus(any())
     }
 
     fun close() = scope.cancel()

@@ -19,6 +19,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.verifyNoInteractions
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class YpsoPairWizardViewModelTest {
@@ -206,4 +211,157 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
         assertThat(fixture.plugin.driver.address).isNull()
     }
+
+    private fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
+        wizard.begin(YpsoWizardMode.PAIR)
+        wizard.startScan()
+        runCurrent()
+        wizard.selectDevice(wizard.uiState.value.devices.single())
+        runCurrent()
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.KEY)
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isEqualTo(fixture.pump.address)
+    }
+
+    @Test
+    fun `leaving at the key step removes the pump this wizard paired, quietly`() = runTest {
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+        clearInvocations(fixture.commandQueue)
+
+        wizard.end()
+        runCurrent()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(fixture.stored[YpsoStringNonKey.Name.key]).isNull()
+        assertThat(fixture.plugin.driver.address).isNull()
+        fixture.assertNothingQueued()
+        verifyNoInteractions(fixture.notificationManager)
+    }
+
+    @Test
+    fun `leaving the key step after a key was refused still removes the pump this wizard paired`() = runTest {
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+        wizard.submitKey("zz")
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_invalid))
+
+        wizard.end()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `leaving an import of a key for a pump paired before keeps the pump and its key`() = runTest {
+        fixture.pairWithKey()
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.IMPORT_KEY)
+        runCurrent()
+
+        wizard.end()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isEqualTo(fixture.pump.address)
+        assertThat(fixture.plugin.driver.hasKey).isTrue()
+        assertThat(fixture.store.session).isNotNull()
+    }
+
+    @Test
+    fun `leaving after the key was verified keeps the pump`() = runTest {
+        fixture.customCommand = { command ->
+            fixture.connect()
+            fixture.plugin.executeCustomCommand(command)!!
+        }
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+
+        wizard.submitKey(fixture.pump.key.hex())
+        withContext(Dispatchers.Default) {
+            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
+        }
+        runCurrent()
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+
+        wizard.end()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isEqualTo(fixture.pump.address)
+        assertThat(fixture.plugin.driver.hasKey).isTrue()
+    }
+
+    @Test
+    fun `beginning another mode after this wizard paired a pump without a key removes it`() = runTest {
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+
+        wizard.begin(YpsoWizardMode.IMPORT_KEY)
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `importing a key while YpsoPump is not the selected pump says so and queues nothing`() = runTest {
+        fixture.pairWithKey()
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        clearInvocations(fixture.commandQueue)
+        val wizard = wizard()
+
+        wizard.begin(YpsoWizardMode.IMPORT_KEY)
+        runCurrent()
+
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+        fixture.assertNothingQueued()
+    }
+
+    @Test
+    fun `a key entered after YpsoPump stopped being the selected pump is answered with that`() = runTest {
+        fixture.emulator.adapter.createBond(fixture.pump.address)
+        fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.IMPORT_KEY)
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        clearInvocations(fixture.commandQueue)
+
+        wizard.submitKey(fixture.pump.key.hex())
+        runCurrent()
+
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+        fixture.assertNothingQueued()
+    }
+
+    @Test
+    fun `bonding again while YpsoPump is not the selected pump says so, asks for no bond and queues nothing`() = runTest {
+        fixture.pairWithKey()
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        clearInvocations(fixture.commandQueue)
+        val wizard = wizard()
+
+        wizard.begin(YpsoWizardMode.BOND_AGAIN)
+        advanceTimeBy(120_000)
+        runCurrent()
+
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+        assertThat(bondRequests).isEqualTo(0)
+        fixture.assertNothingQueued()
+    }
+
+    @Test
+    fun `a bond made again after YpsoPump stopped being the selected pump queues no status read`() = runTest {
+        fixture.pairWithKey()
+        emulator.adapter.removeBond(fixture.pump.address)
+        bondsAccepted = false
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.BOND_AGAIN)
+        runCurrent()
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        clearInvocations(fixture.commandQueue)
+
+        emulator.adapter.createBond(fixture.pump.address)
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+        fixture.assertNothingQueued()
+    }
 }
+
+private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
