@@ -194,14 +194,14 @@ unsigned little-endian.
 | S2 | Mode 3 is Stop, mode 10 is running; no other mode has been seen | Seen 2026-09-08, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:37-38, 45; legacy test: StatusCommandTest.kt:11-14 |
 | S3 | This pump offers Stop, not Pause | Seen 2026-09-08, V05.00.52 | legacy issue 6 (2026-09-08) |
 | S4 | Battery is bars 0–5; values 2 and 3 seen | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:51; legacy test: StatusCommandTest.kt:17, CapturedStatusProtocolTest.kt:102 |
-| S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be`. What the reading tracks is in S18 to S20 | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge) |
+| S5 | Reservoir reads `0xFFFFFFFF` when the pump does not know its insulin level: it has not run its detection procedure since a rewind or a hard reboot. Body after a rewind: `03 ffffffff 03 00000000 64000000 00000000 76be`. Legacy's code comment says an empty cartridge reads the same; nothing else records that | Seen 2026-09-09, V05.00.52 (the reading after a rewind); its meaning Reported | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge); maintainer, 2026-12-15 |
 | S6 | A newly inserted cartridge, which legacy's note calls a 160 U cartridge, read 171.29 U. A full cartridge holds about 175 U: the reading depends on how far the user fills it and on the calibration after the rewind | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:33-36; maintainer, on issue 6 of this repository (2026-12-14) |
 | S7 | In Stop the basal field is 0 | Seen 2026-09-08, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 34 |
 | S8 | With no temporary basal, percent reads 100 and remaining 0 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:13, 24 |
 | S9 | The basal field is the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h: 130 % of 0.60 read 0.78; 0 % read 0.00 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:12-13, 20-23, CapturedStatusProtocolTest.kt:95-100; legacy: pump/ypsopump/docs/protocol.md:37 |
 | S10 | A 6-byte status: mode 0–7 (0 stopped, 1 basal, 2 temporary basal, 3 fast bolus, 4 extended bolus, 5 bolus and basal, 6 priming, 7 paused), reservoir, battery percent | Reported | sdk: YpsoPump_Technical_Documentation_EN:874-893; research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:9-17 |
-| S18 | The pump goes on reporting a reservoir level whether or not a cartridge is physically in it. It reads no level (`0xFFFFFFFF`, S5) only after a rewind, until the next cartridge is in | Reported | maintainer, 2026-12-15 |
-| S19 | While the reservoir reads no level, the pump rejects all insulin commands | Reported | maintainer, 2026-12-15 |
+| S18 | The pump cannot detect whether a cartridge is physically in it. One can be taken out at any time, and the pump goes on reporting a level | Reported | maintainer, 2026-12-15 |
+| S19 | While the level is unknown (S5) the pump delivers no insulin: no basal, and boluses are disabled | Reported | maintainer, 2026-12-15 |
 | S20 | With the cartridge out of the pump, by the operator's word, system status reported a reservoir level, not `0xFFFFFFFF` | Seen 2026-12-14, V05.00.52 | bench session 2026-12-14, issue 11 of this repository |
 
 Bolus status, `fcbee28b7bc5`. The decrypted body is 44 bytes: 42 bytes and the checksum.
@@ -380,7 +380,7 @@ little-endian.
 | R2 | A cartridge rewind shows the boot screen and self-test but does not change the reboot counter; the read counter continues | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10) |
 | R3 | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running | Reported | legacy issue 8 (2026-09-10): operator's explanation |
 | R4 | Reboot generations 18, 19, 20 and 21 followed, each keeping history and sequence continuity | Seen, dates not recorded, V05.00.52 | legacy issue 13 (2026-09-16) |
-| R5 | After a reboot the reservoir reads `0xFFFFFFFF` until a cartridge is in (S5). The maintainer ties the reading to a rewind, not to whether a cartridge is in (S18) | Seen 2026-09-09, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:39-41; legacy issue 8 (2026-09-10) |
+| R5 | After a reboot the reservoir reads `0xFFFFFFFF` until the pump has run its detection procedure (S5) | Seen 2026-09-09, V05.00.52; its end Reported | legacy main: comm/commands/StatusCommand.kt:39-41; legacy issue 8 (2026-09-10); maintainer, 2026-12-15 |
 | R6 | The shared key survives a reboot; the reboot counter only resynchronises counters | Reported | research: docs/02-ble-protocol.md:181-189 |
 | R7 | Restarts are near impossible in daily use: internal battery, running all the time | Reported | legacy issue 318 (2026-10-28) |
 | R8 | The write counter after a reboot | Unknown (Q6) | see E11 |
