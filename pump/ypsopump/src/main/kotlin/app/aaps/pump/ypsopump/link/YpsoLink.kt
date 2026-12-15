@@ -118,7 +118,7 @@ class YpsoLink(
 
     val isReady: Boolean get() = opened?.let { transport.link.value == GattLink.Ready(it) } == true
 
-    suspend fun open(address: String): LinkOpen = operations.withLock {
+    suspend fun open(address: String): LinkOpen = exclusive {
         val wait = pacedUntil - now()
         if (wait > 0) delay(wait)
         val started = now()
@@ -148,7 +148,10 @@ class YpsoLink(
         }
         when (password) {
             GattWrite.Success                                         -> Unit
-            GattWrite.Status(YpsoReadStatus.KEY_NOT_ACCEPTED.code) -> return LinkOpen.KeyRejected
+            GattWrite.Status(YpsoReadStatus.KEY_NOT_ACCEPTED.code) -> {
+                rejectStoredKey()
+                return LinkOpen.KeyRejected
+            }
             else                                                      -> return LinkOpen.Failed("password write: $password")
         }
         val master = readVersion(YpsoCharacteristic.MASTER_SOFTWARE_VERSION, YpsoVersions::decodeFirmware) ?: return LinkOpen.Failed("no master version")
@@ -177,7 +180,17 @@ class YpsoLink(
         if (transport.link.value is GattLink.Ready || transport.link.value == GattLink.Connecting) transport.gatt.close()
     }
 
-    suspend fun read(characteristic: YpsoCharacteristic): EncryptedRead = operations.withLock { readLocked(characteristic) }
+    /** An operation that ends by an exception, cancellation included, may leave a GATT step running: the link closes. */
+    private suspend inline fun <T> exclusive(crossinline block: suspend () -> T): T = operations.withLock {
+        try {
+            block()
+        } catch (e: Throwable) {
+            closeLocked()
+            throw e
+        }
+    }
+
+    suspend fun read(characteristic: YpsoCharacteristic): EncryptedRead = exclusive { readLocked(characteristic) }
 
     private suspend fun readLocked(characteristic: YpsoCharacteristic): EncryptedRead {
         if (!isReady) return EncryptedRead.NotConnected
@@ -213,7 +226,7 @@ class YpsoLink(
                 Raw.Failed(if (read.status == YpsoReadStatus.KEY_NOT_ACCEPTED) keyRejected() else EncryptedRead.NotRead("read status ${read.status}"))
 
             is MessageRead.UnknownOutcome -> Raw.Failed(lost("read of $characteristic: frame ${read.frameNumber} status ${read.status}"))
-            is MessageRead.BadFrames      -> Raw.Failed(EncryptedRead.NotRead(read.failure.reason))
+            is MessageRead.BadFrames      -> Raw.Failed(lost("read of $characteristic: ${read.failure.reason}"))
             is MessageRead.NotFramed      -> Raw.Failed(EncryptedRead.NotRead("$characteristic is not framed"))
             null                          -> {
                 close()
@@ -228,12 +241,16 @@ class YpsoLink(
     }
 
     private fun keyRejected(): EncryptedRead.KeyRejected {
-        session.rejectKey()
+        rejectStoredKey()
         close()
         return EncryptedRead.KeyRejected
     }
 
-    suspend fun readStatus(): StatusRead = operations.withLock { readStatusLocked() }
+    private fun rejectStoredKey() {
+        if (!session.rejectKey() && session.address != null) aapsLogger.error(LTag.PUMP, "YpsoPump key rejected, and the rejection was not stored")
+    }
+
+    suspend fun readStatus(): StatusRead = exclusive { readStatusLocked() }
 
     private suspend fun readStatusLocked(): StatusRead = when (val read = readLocked(YpsoCharacteristic.SYSTEM_STATUS)) {
         is EncryptedRead.Body        -> when (val decoded = YpsoStatus.decodeSystemStatus(read.body)) {
@@ -250,25 +267,25 @@ class YpsoLink(
      * Reads the system status under [candidate] and installs it for [address] when the pump answered authentically
      * with a status that decodes. The installed key is not used and not changed.
      */
-    suspend fun checkKey(address: String, candidate: ByteArray): KeyCheck = operations.withLock {
-        if (!isReady) return@withLock KeyCheck.NotChecked("not connected")
+    suspend fun checkKey(address: String, candidate: ByteArray): KeyCheck = exclusive {
+        if (!isReady) return@exclusive KeyCheck.NotChecked("not connected")
         val message = when (val read = message(YpsoCharacteristic.SYSTEM_STATUS)) {
             is Raw.Message -> read.bytes
-            is Raw.Failed  -> return@withLock when (read.failure) {
+            is Raw.Failed  -> return@exclusive when (read.failure) {
                 EncryptedRead.KeyRejected -> KeyCheck.NotAccepted
                 else                      -> KeyCheck.NotChecked(read.failure.toString())
             }
         }
         val opened = when (val open = YpsoEnvelope.open(candidate, message)) {
             is YpsoDecoding.Ok        -> open.value
-            YpsoDecoding.NotAuthentic -> return@withLock KeyCheck.NotAccepted
-            is YpsoDecoding.Failure   -> return@withLock KeyCheck.NotChecked(open.reason)
+            YpsoDecoding.NotAuthentic -> return@exclusive KeyCheck.NotAccepted
+            is YpsoDecoding.Failure   -> return@exclusive KeyCheck.NotChecked(open.reason)
         }
         val status = when (val decoded = YpsoStatus.decodeSystemStatus(opened.body)) {
             is YpsoDecoding.Ok      -> decoded.value
-            is YpsoDecoding.Failure -> return@withLock KeyCheck.NotChecked(decoded.reason)
+            is YpsoDecoding.Failure -> return@exclusive KeyCheck.NotChecked(decoded.reason)
         }
-        if (!session.install(address, candidate, opened.tail)) return@withLock KeyCheck.NotChecked("key not stored")
+        if (!session.install(address, candidate, opened.tail)) return@exclusive KeyCheck.NotChecked("key not stored")
         decryptedOnLink = true
         KeyCheck.Verified(status)
     }
@@ -278,19 +295,19 @@ class YpsoLink(
      * write carries the pump's current reboot counter. A 139 makes the next write jump above the pump's floor; the
      * write itself is not sent again.
      */
-    suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = operations.withLock {
-        if (!isReady) return@withLock EncryptedWrite.NotConnected
+    suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = exclusive {
+        if (!isReady) return@exclusive EncryptedWrite.NotConnected
         if (!decryptedOnLink) when (val status = readStatusLocked()) {
             is StatusRead.Read       -> Unit
-            StatusRead.KeyRejected   -> return@withLock EncryptedWrite.KeyRejected
-            StatusRead.NotConnected  -> return@withLock EncryptedWrite.NotConnected
-            is StatusRead.NotRead    -> return@withLock EncryptedWrite.NotSent("no reboot counter: ${status.reason}")
+            StatusRead.KeyRejected   -> return@exclusive EncryptedWrite.KeyRejected
+            StatusRead.NotConnected  -> return@exclusive EncryptedWrite.NotConnected
+            is StatusRead.NotRead    -> return@exclusive EncryptedWrite.NotSent("no reboot counter: ${status.reason}")
         }
         val envelope = when (val sealed = session.seal(body)) {
             is Sealed.Message   -> sealed.envelope
-            Sealed.NoKey        -> return@withLock EncryptedWrite.NotSent("no key")
-            Sealed.NotStored    -> return@withLock EncryptedWrite.NotSent("write counter not stored")
-            is Sealed.Refused   -> return@withLock EncryptedWrite.NotSent(sealed.reason)
+            Sealed.NoKey        -> return@exclusive EncryptedWrite.NotSent("no key")
+            Sealed.NotStored    -> return@exclusive EncryptedWrite.NotSent("write counter not stored")
+            is Sealed.Refused   -> return@exclusive EncryptedWrite.NotSent(sealed.reason)
         }
         when (val written = withTimeoutOrNull(OPERATION_TIMEOUT_MILLIS) { transport.writeMessage(characteristic, envelope) }) {
             MessageWrite.Accepted            -> EncryptedWrite.Accepted
@@ -301,7 +318,7 @@ class YpsoLink(
 
             is MessageWrite.UnknownOutcome   ->
                 if (written.status == YpsoReadStatus.KEY_NOT_ACCEPTED.code) {
-                    session.rejectKey()
+                    rejectStoredKey()
                     close()
                     EncryptedWrite.KeyRejected
                 } else {

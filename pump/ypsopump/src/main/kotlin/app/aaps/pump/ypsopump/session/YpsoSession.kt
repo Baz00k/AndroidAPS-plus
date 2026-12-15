@@ -47,10 +47,17 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     private var stored: StoredSession? = null
     private var key: ByteArray? = null
 
-    /** Loads the session of the pump at [address]; any other pump's session is not used. True when a key is usable. */
+    /**
+     * Loads the session of the pump at [address]; any other pump's session is not used. True when a key is usable. A
+     * rejected key is not loaded, but its session is, so [keyRejected] and the counters still read.
+     */
     fun load(address: String): Boolean = synchronized(lock) {
         forget()
         val loaded = store.load()?.takeIf { it.address == address } ?: return false
+        if (loaded.keyRejected) {
+            stored = loaded
+            return false
+        }
         val opened = vault.open(loaded.sealedKey) ?: return false
         stored = loaded
         key = opened
@@ -152,7 +159,15 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     /** The pump refused a write's counter: its floor is above what the session knows. */
     fun counterRefused(): Boolean = update { it.copy(floorUnknown = true) }
 
-    fun rejectKey(): Boolean = update { it.copy(keyRejected = true) }
+    /** Drops the key from memory whether or not the rejection is stored. True when it was stored. */
+    fun rejectKey(): Boolean = synchronized(lock) {
+        key?.fill(0)
+        key = null
+        val current = stored ?: return false
+        val next = current.copy(keyRejected = true)
+        stored = next
+        store.commit(next)
+    }
 
     private inline fun update(change: (StoredSession) -> StoredSession): Boolean = synchronized(lock) {
         val current = stored ?: return false

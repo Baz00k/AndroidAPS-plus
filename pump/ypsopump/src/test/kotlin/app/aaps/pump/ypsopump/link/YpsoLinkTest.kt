@@ -15,8 +15,12 @@ import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import app.aaps.pump.ypsopump.session.Opened
+import app.aaps.pump.ypsopump.session.Sealed
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -92,6 +96,47 @@ class YpsoLinkTest {
         assertThat(rig.store.session!!.keyRejected).isTrue()
         rig.restart()
         assertThat(rig.session.keyRejected).isTrue()
+    }
+
+    @Test
+    fun `a rejected key seals and opens nothing, before and after a restart`() = runTest {
+        val rig = Rig(this)
+        rig.pair()
+        val floor = rig.store.session!!
+        val response = (YpsoEnvelope.seal(rig.pump.key, ByteArray(20), CounterTail(floor.rebootCounter, floor.readFloor + 1_000)) as YpsoEncoding.Ok).value
+        rig.pump.expireKey()
+
+        assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
+
+        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+        assertThat(rig.session.open(response)).isEqualTo(Opened.NoKey)
+        rig.restart()
+        assertThat(rig.session.keyRejected).isTrue()
+        assertThat(rig.session.hasKey).isFalse()
+        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+        assertThat(rig.session.open(response)).isEqualTo(Opened.NoKey)
+        assertThat(rig.session.isRejectedKey(rig.address, rig.pump.key)).isTrue()
+    }
+
+    @Test
+    fun `a rejection that cannot be stored still stops this process from using the key`() = runTest {
+        val rig = Rig(this)
+        rig.pair()
+        rig.pump.expireKey()
+        rig.store.failing = true
+
+        assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
+
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+        assertThat(rig.session.keyRejected).isTrue()
+        assertThat(rig.session.hasKey).isFalse()
+        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+        rig.store.failing = false
+        testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
+        rig.open()
+        val commands = rig.commands()
+        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isNotEqualTo(EncryptedWrite.Accepted)
+        assertThat(rig.commands()).isEqualTo(commands)
     }
 
     @Test
@@ -298,6 +343,137 @@ class YpsoLinkTest {
 
         assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
         assertThat(rig.link.isReady).isFalse()
+    }
+
+    @Test
+    fun `code 140 on the access password write rejects the stored key`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        rig.link.close()
+        faults.passwordStatus = GattWrite.Status(140)
+
+        assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
+
+        assertThat(rig.store.session!!.keyRejected).isTrue()
+        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+    }
+
+    @Test
+    fun `a cancelled write closes the link, and the next link writes`() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        var hang = true
+        val rig = Rig(this, wrap = { inner ->
+            object : YpsoBleTransport by inner {
+                override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
+                    if (hang && characteristic == YpsoCharacteristic.EVENT_INDEX) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                    return inner.write(characteristic, value)
+                }
+            }
+        })
+        rig.pair()
+        val job = launch { rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST) }
+        entered.await()
+
+        job.cancel()
+        job.join()
+
+        assertThat(job.isCancelled).isTrue()
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        hang = false
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
+    }
+
+    @Test
+    fun `a read, status read or key check cancelled between frames closes the link, and the next link reads`() = runTest {
+        var entered = CompletableDeferred<Unit>()
+        var hang = false
+        val rig = Rig(this, wrap = { inner ->
+            object : YpsoBleTransport by inner {
+                override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
+                    if (hang && characteristic == YpsoCharacteristic.EXTENDED_READ) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                    return inner.read(characteristic)
+                }
+            }
+        })
+        rig.pair()
+        val operations = listOf<suspend () -> Any>(
+            { rig.link.read(YpsoCharacteristic.SYSTEM_STATUS) },
+            { rig.link.readStatus() },
+            { rig.link.checkKey(rig.address, rig.pump.key) }
+        )
+        for (operation in operations) {
+            entered = CompletableDeferred()
+            hang = true
+            val job = launch { operation() }
+            entered.await()
+
+            job.cancel()
+            job.join()
+
+            assertThat(job.isCancelled).isTrue()
+            assertThat(rig.link.isReady).isFalse()
+            assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+            hang = false
+            assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+            assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+        }
+    }
+
+    @Test
+    fun `a cancelled connect leaves no link behind, and the next open connects`() = runTest {
+        val entered = CompletableDeferred<Unit>()
+        var hang = true
+        val rig = Rig(this, wrap = { inner ->
+            object : YpsoBleTransport by inner {
+                override suspend fun connect(address: String): GattConnect {
+                    val connected = inner.connect(address)
+                    if (hang) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                    return connected
+                }
+            }
+        })
+        rig.bond()
+        val job = launch { rig.open() }
+        entered.await()
+
+        job.cancel()
+        job.join()
+
+        assertThat(job.isCancelled).isTrue()
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        hang = false
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+    }
+
+    @Test
+    fun `bad frames in the middle of a read close the link, and the next link reads`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.serve(ByteArray(3 * YpsoFraming.PAYLOAD_SIZE) { it.toByte() })
+        faults.served[1] = GattRead.Value((faults.served[1] as GattRead.Value).bytes.copyOf().also { it[0] = 0x34 })
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+        faults.served.clear()
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
     }
 
     @Test
