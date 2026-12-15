@@ -12,7 +12,7 @@
     <string name="ypsopump_verifying_key">VERIFY YPSOPUMP KEY</string>
     <string name="ypsopump_removing">REACH YPSOPUMP BEFORE UNPAIRING</string>
     <string name="ypsopump_key_verified">The pump answered under the new key</string>
-    <string name="ypsopump_key_not_accepted">The pump does not accept this key. Import the key the pump uses now: a key exchange by another app ends the key before it.</string>
+    <string name="ypsopump_key_not_accepted">The pump does not accept this key. Import the pump\'s current key: a key exchange by another app replaces the key before it.</string>
     <string name="ypsopump_key_none_offered">No key is waiting to be checked. Enter the key again.</string>
     <string name="ypsopump_key_not_checked">The key could not be checked: %1$s</string>
     <string name="ypsopump_key_check_not_run">the pump was not reached</string>

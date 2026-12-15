@@ -67,8 +67,7 @@ class YpsoPairWizardViewModelTest {
     fun `a pump the scan found before the wizard began is kept`() = runTest {
         val wizard = wizard()
 
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
         wizard.begin(YpsoWizardMode.PAIR)
 
         assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
@@ -81,8 +80,7 @@ class YpsoPairWizardViewModelTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
 
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
         wizard.begin(YpsoWizardMode.PAIR)
 
         assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
@@ -104,8 +102,7 @@ class YpsoPairWizardViewModelTest {
         bondsAccepted = false
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
         wizard.selectDevice(wizard.uiState.value.devices.single())
         runCurrent()
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.BOND)
@@ -125,8 +122,7 @@ class YpsoPairWizardViewModelTest {
     fun `entering the wizard again after a cancel starts clean`() = runTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
 
         wizard.end()
         wizard.begin(YpsoWizardMode.PAIR)
@@ -167,8 +163,7 @@ class YpsoPairWizardViewModelTest {
     fun `a pump found and bonded is paired and the wizard asks for its key`() = runTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
 
         wizard.selectDevice(wizard.uiState.value.devices.single())
         runCurrent()
@@ -182,8 +177,7 @@ class YpsoPairWizardViewModelTest {
         bondsAccepted = false
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
         wizard.selectDevice(wizard.uiState.value.devices.single())
         runCurrent()
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.BOND)
@@ -202,8 +196,7 @@ class YpsoPairWizardViewModelTest {
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
 
         wizard.selectDevice(wizard.uiState.value.devices.single())
         runCurrent()
@@ -214,10 +207,20 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.plugin.driver.address).isNull()
     }
 
+    /** The emulator advertises from its own thread, so the listing is waited for. */
+    private fun TestScope.scan(wizard: YpsoPairWizardViewModel) {
+        wizard.startScan()
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (wizard.uiState.value.devices.isEmpty()) {
+            check(System.nanoTime() < deadline) { "the scan listed no pump" }
+            Thread.sleep(5)
+            runCurrent()
+        }
+    }
+
     private fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
         wizard.begin(YpsoWizardMode.PAIR)
-        wizard.startScan()
-        runCurrent()
+        scan(wizard)
         wizard.selectDevice(wizard.uiState.value.devices.single())
         runCurrent()
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.KEY)
