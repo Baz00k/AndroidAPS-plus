@@ -194,12 +194,15 @@ unsigned little-endian.
 | S2 | Mode 3 is Stop, mode 10 is running; no other mode has been seen | Seen 2026-09-08, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:37-38, 45; legacy test: StatusCommandTest.kt:11-14 |
 | S3 | This pump offers Stop, not Pause | Seen 2026-09-08, V05.00.52 | legacy issue 6 (2026-09-08) |
 | S4 | Battery is bars 0–5; values 2 and 3 seen | Seen 2026-09-08, V05.00.52 | legacy: pump/ypsopump/docs/protocol.md:51; legacy test: StatusCommandTest.kt:17, CapturedStatusProtocolTest.kt:102 |
-| S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be` | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge) |
+| S5 | Reservoir reads `0xFFFFFFFF` with no cartridge and with an empty cartridge, including after a rewind; body `03 ffffffff 03 00000000 64000000 00000000 76be`. What the reading tracks is in S18 to S20 | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10); legacy test: CapturedStatusProtocolTest.kt:117; legacy main: comm/commands/StatusCommand.kt:39-41 (empty cartridge) |
 | S6 | A newly inserted cartridge, which legacy's note calls a 160 U cartridge, read 171.29 U. A full cartridge holds about 175 U: the reading depends on how far the user fills it and on the calibration after the rewind | Seen, date not recorded, V05.00.52 | legacy test: StatusCommandTest.kt:33-36; maintainer, on issue 6 of this repository (2026-12-14) |
 | S7 | In Stop the basal field is 0 | Seen 2026-09-08, V05.00.52 | legacy test: CapturedStatusProtocolTest.kt:25, 34 |
 | S8 | With no temporary basal, percent reads 100 and remaining 0 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:13, 24 |
 | S9 | The basal field is the scheduled rate scaled by the temporary percent, rounded to 0.01 U/h: 130 % of 0.60 read 0.78; 0 % read 0.00 | Seen 2026-09-08, V05.00.52 | legacy test: StatusCommandTest.kt:12-13, 20-23, CapturedStatusProtocolTest.kt:95-100; legacy: pump/ypsopump/docs/protocol.md:37 |
 | S10 | A 6-byte status: mode 0–7 (0 stopped, 1 basal, 2 temporary basal, 3 fast bolus, 4 extended bolus, 5 bolus and basal, 6 priming, 7 paused), reservoir, battery percent | Reported | sdk: YpsoPump_Technical_Documentation_EN:874-893; research: ypsopump-test/app/src/main/java/com/ypsopump/test/data/PumpDataModels.kt:9-17 |
+| S18 | The pump goes on reporting a reservoir level whether or not a cartridge is physically in it. It reads no level (`0xFFFFFFFF`, S5) only after a rewind, until the next cartridge is in | Reported | maintainer, 2026-12-15 |
+| S19 | While the reservoir reads no level, the pump rejects all insulin commands | Reported | maintainer, 2026-12-15 |
+| S20 | With the cartridge out of the pump, by the operator's word, system status reported a reservoir level, not `0xFFFFFFFF` | Seen 2026-12-14, V05.00.52 | bench session 2026-12-14, issue 11 of this repository |
 
 Bolus status, `fcbee28b7bc5`. The decrypted body is 44 bytes: 42 bytes and the checksum.
 
@@ -377,7 +380,7 @@ little-endian.
 | R2 | A cartridge rewind shows the boot screen and self-test but does not change the reboot counter; the read counter continues | Seen 2026-09-09, V05.00.52 | legacy issue 8 (2026-09-10) |
 | R3 | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running | Reported | legacy issue 8 (2026-09-10): operator's explanation |
 | R4 | Reboot generations 18, 19, 20 and 21 followed, each keeping history and sequence continuity | Seen, dates not recorded, V05.00.52 | legacy issue 13 (2026-09-16) |
-| R5 | After a reboot the reservoir reads `0xFFFFFFFF` until a cartridge is in (S5) | Seen 2026-09-09, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:39-41; legacy issue 8 (2026-09-10) |
+| R5 | After a reboot the reservoir reads `0xFFFFFFFF` until a cartridge is in (S5). The maintainer ties the reading to a rewind, not to whether a cartridge is in (S18) | Seen 2026-09-09, V05.00.52 | legacy main: comm/commands/StatusCommand.kt:39-41; legacy issue 8 (2026-09-10) |
 | R6 | The shared key survives a reboot; the reboot counter only resynchronises counters | Reported | research: docs/02-ble-protocol.md:181-189 |
 | R7 | Restarts are near impossible in daily use: internal battery, running all the time | Reported | legacy issue 318 (2026-10-28) |
 | R8 | The write counter after a reboot | Unknown (Q6) | see E11 |
@@ -441,10 +444,10 @@ Legacy's position is this document's position. The last column says what a pump 
 Each question is answered by one observation on a bench pump connected to no one. Record the date, firmware and
 counter values with each answer. An answered question keeps its number and names the fact that holds its answer.
 
-1. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame,
+1. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame,
    and which code does it return if not?
 2. After that write returns 0, does reading setting 38 back return the written value?
-3. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does writing 10 to setting 1 while A is active make the pump's screen show program B?
+3. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does writing 10 to setting 1 while A is active make the pump's screen show program B?
 4. Does a date write to `fcbedc3b7bc5` change the date on the pump's screen, and which type 12 row does it add?
 5. Does a time write to `fcbedd3b7bc5` change the time on the pump's screen, and which type 13 row does it add?
 6. Right after a storage-mode reboot, is a selector write with write counter 1 accepted (read-back equals the request,
@@ -467,17 +470,17 @@ counter values with each answer. An answered question keeps its number and names
     Open. On 2026-12-14 the count read 200; no count was read after an alarm. See H8.
 14. After an event that writes a system row while the system count reads 600, does the count still read 600?
     Open. On 2026-12-14 the count read 600; no count was read after a system event. See H8.
-15. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: after switching from A to B on the pump, what are the type and values of the newest event row?
+15. Only on a bench pump connected to no one, because the pump delivers if it accepts this: after switching from A to B on the pump, what are the type and values of the newest event row?
 16. On a day whose total the pump shows, what are the values of that day's type 23 row?
-17. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: after a temporary basal is cancelled from the pump's menu, is a type 32 row added?
+17. Only on a bench pump connected to no one, because the pump delivers if it accepts this: after a temporary basal is cancelled from the pump's menu, is a type 32 row added?
 18. With the phone's bond to the pump removed, does a password write followed by an encrypted status read succeed?
 19. Does a read of `00002a25-0000-1000-8000-00805f9b34fb` succeed, and what does it return?
 20. What length are the decrypted bodies of the system history value, and does a checksum validate them?
-21. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does any notification carry status 3, for example after a bolus is cancelled from the pump's menu, and what does
+21. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does any notification carry status 3, for example after a bolus is cancelled from the pump's menu, and what does
     byte 10 of each notification hold?
-22. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: does a bolus started from the pump's menu send a bolus notification?
-23. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: what code does a square bolus of 0.5 U over 14 minutes return, and what does one over 1441 minutes return?
-24. Only on a bench pump connected to no one and with no cartridge, because the pump delivers if it accepts this: what code does a 30.1 U standard bolus return?
+22. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does a bolus started from the pump's menu send a bolus notification?
+23. Only on a bench pump connected to no one, because the pump delivers if it accepts this: what code does a square bolus of 0.5 U over 14 minutes return, and what does one over 1441 minutes return?
+24. Only on a bench pump connected to no one, because the pump delivers if it accepts this: what code does a 30.1 U standard bolus return?
 25. If a read of `fcbeb3147bc5` is made between frame 1 and frame 2 of a multi-frame status read, does the status
     read's reassembled message still decrypt?
     Answered 2026-12-14, V05.00.52, reboot 21, read counters 55480 to 55483: no, once. See F5.
