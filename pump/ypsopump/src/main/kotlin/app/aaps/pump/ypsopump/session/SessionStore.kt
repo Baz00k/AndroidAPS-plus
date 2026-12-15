@@ -2,9 +2,8 @@ package app.aaps.pump.ypsopump.session
 
 /**
  * What the driver keeps of its session with one pump. [sealedKey] is the key as [KeyVault.seal] returned it.
- * [rebootCounter] and [readFloor] are the last ones taken from an authentic response; [writeCounter] is the last one
- * committed for a write, sent or not. [floorUnknown]: the pump's last accepted write counter may be above
- * [writeCounter], so the next write jumps.
+ * [rebootCounter] and [readFloor] are the last ones taken from an authentic response; [writeCounter] is the highest one
+ * committed for a write under this key, sent or not, and 0 when none was.
  */
 class StoredSession(
     val address: String,
@@ -12,7 +11,6 @@ class StoredSession(
     val rebootCounter: Long,
     val readFloor: Long,
     val writeCounter: Long,
-    val floorUnknown: Boolean,
     val keyRejected: Boolean
 ) {
 
@@ -20,9 +18,8 @@ class StoredSession(
         rebootCounter: Long = this.rebootCounter,
         readFloor: Long = this.readFloor,
         writeCounter: Long = this.writeCounter,
-        floorUnknown: Boolean = this.floorUnknown,
         keyRejected: Boolean = this.keyRejected
-    ) = StoredSession(address, sealedKey, rebootCounter, readFloor, writeCounter, floorUnknown, keyRejected)
+    ) = StoredSession(address, sealedKey, rebootCounter, readFloor, writeCounter, keyRejected)
 }
 
 /** Plain durable storage, kept out of settings exports. */

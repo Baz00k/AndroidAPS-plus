@@ -39,7 +39,7 @@ sealed interface Sealed {
 /**
  * The key and the counters of the session with one pump. Every change of a counter is committed to [store] before
  * it is used: a read floor before the response is trusted, a write counter before the write goes out. The write
- * counter only rises, across reboots and keys.
+ * counter only rises while the key stays the same, across reboots too.
  */
 class YpsoSession(private val store: SessionStore, private val vault: KeyVault) {
 
@@ -93,20 +93,23 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
 
     val writeCounter: Long? get() = synchronized(lock) { stored?.writeCounter }
 
+    /** The pump's reboot counter as last taken from an authentic response. */
+    val rebootCounter: Long? get() = synchronized(lock) { stored?.rebootCounter }
+
     /**
-     * Installs [candidate] for [address] after the pump answered under it with [tail]. The write counter keeps rising
-     * from where any earlier session of the same pump left it; the pump's floor is unknown to a new key holder.
+     * Installs [candidate] for [address] after the pump answered under it with [tail]. The write counter continues when
+     * the stored session is of the same pump and key; otherwise the first write carries 1.
      */
     fun install(address: String, candidate: ByteArray, tail: CounterTail): Boolean = synchronized(lock) {
         val sealed = vault.seal(candidate) ?: return false
-        val previousWrite = store.load()?.takeIf { it.address == address }?.writeCounter ?: 0L
+        val previous = store.load()?.takeIf { it.address == address }
+        val sameKey = previous?.let { vault.open(it.sealedKey) }?.let { old -> old.contentEquals(candidate).also { old.fill(0) } } == true
         val next = StoredSession(
             address = address,
             sealedKey = sealed,
             rebootCounter = tail.reboot,
             readFloor = tail.counter,
-            writeCounter = previousWrite,
-            floorUnknown = true,
+            writeCounter = previous?.takeIf { sameKey }?.writeCounter ?: 0L,
             keyRejected = false
         )
         if (!store.commit(next)) return false
@@ -139,15 +142,15 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         Opened.Body(message.body, tail, rebooted)
     }
 
-    /** Commits the next write counter, then seals [body] under it. */
-    fun seal(body: ByteArray): Sealed = synchronized(lock) {
+    /** Commits the write counter [step] above the last one committed, then seals [body] under it. */
+    fun seal(body: ByteArray, step: Long = 1L): Sealed = synchronized(lock) {
+        require(step > 0) { "step $step" }
         val current = stored
         val usable = key
         if (current == null || usable == null) return Sealed.NoKey
-        val step = if (current.floorUnknown) FLOOR_JUMP else 1L
         if (current.writeCounter > Long.MAX_VALUE - step) return Sealed.Refused("write counter exhausted")
         val counter = current.writeCounter + step
-        val next = current.copy(writeCounter = counter, floorUnknown = false)
+        val next = current.copy(writeCounter = counter)
         if (!store.commit(next)) return Sealed.NotStored
         stored = next
         when (val sealed = YpsoEnvelope.seal(usable, body, CounterTail(current.rebootCounter, counter))) {
@@ -155,9 +158,6 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
             is YpsoEncoding.Refused -> Sealed.Refused(sealed.reason)
         }
     }
-
-    /** The pump refused a write's counter: its floor is above what the session knows. */
-    fun counterRefused(): Boolean = update { it.copy(floorUnknown = true) }
 
     /** Drops the key from memory whether or not the rejection is stored. True when it was stored. */
     fun rejectKey(): Boolean = synchronized(lock) {
@@ -167,20 +167,5 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         val next = current.copy(keyRejected = true)
         stored = next
         store.commit(next)
-    }
-
-    private inline fun update(change: (StoredSession) -> StoredSession): Boolean = synchronized(lock) {
-        val current = stored ?: return false
-        val next = change(current)
-        if (!store.commit(next)) return false
-        stored = next
-        true
-    }
-
-    companion object {
-
-        // Chosen: far above any counter that rises by one per write, so one jump clears a floor nobody recorded, and
-        // 2^31 jumps fit below the u64 field's signed limit.
-        const val FLOOR_JUMP = 1L shl 32
     }
 }

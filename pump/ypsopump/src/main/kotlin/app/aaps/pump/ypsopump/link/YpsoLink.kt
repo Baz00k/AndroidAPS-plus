@@ -6,6 +6,7 @@ import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.ServiceVersion
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
@@ -63,15 +64,24 @@ sealed interface EncryptedWrite {
     /** Every frame got 0, which does not prove the command took effect. */
     data object Accepted : EncryptedWrite
 
-    /** The pump refused the write with a listed code: nothing happened. */
+    /** The pump refused the write with a listed code other than 139: nothing happened. */
     data class Refused(val status: YpsoWriteStatus) : EncryptedWrite
 
     data object KeyRejected : EncryptedWrite
 
     data object NotConnected : EncryptedWrite
 
-    /** Nothing went out. */
+    /** Nothing went out, or only sends of a selector write that the pump refused with 139. */
     data class NotSent(val reason: String) : EncryptedWrite
+
+    /** The command write was not sent: the selector write that verifies the pump's floor ended with [gate]. */
+    data class GateNotPassed(val gate: EncryptedWrite) : EncryptedWrite
+
+    /** The command write was not sent: the status read before it found that the pump restarted. */
+    data object PumpRestarted : EncryptedWrite
+
+    /** A selector write was refused with 139 at every counter of its search; the link is closed. */
+    data object FloorNotFound : EncryptedWrite
 
     /** It may have gone out and may have taken effect. */
     data class Unknown(val reason: String) : EncryptedWrite
@@ -114,6 +124,7 @@ class YpsoLink(
 
     @Volatile private var opened: Int? = null
     private var decryptedOnLink = false
+    private var floorVerified = false
     private var pacedUntil = 0L
 
     val isReady: Boolean get() = opened?.let { transport.link.value == GattLink.Ready(it) } == true
@@ -162,6 +173,7 @@ class YpsoLink(
         if (transport.link.value != GattLink.Ready(number)) return LinkOpen.Failed("link dropped while opening")
         opened = number
         decryptedOnLink = false
+        floorVerified = false
         return LinkOpen.Ready(master)
     }
 
@@ -285,36 +297,71 @@ class YpsoLink(
             is YpsoDecoding.Ok      -> decoded.value
             is YpsoDecoding.Failure -> return@exclusive KeyCheck.NotChecked(decoded.reason)
         }
+        floorVerified = false
         if (!session.install(address, candidate, opened.tail)) return@exclusive KeyCheck.NotChecked("key not stored")
         decryptedOnLink = true
         KeyCheck.Verified(status)
     }
 
     /**
-     * Commits the next write counter, then sends. Before the first write of a link it reads the system status, so the
-     * write carries the pump's current reboot counter. A 139 makes the next write jump above the pump's floor; the
-     * write itself is not sent again.
+     * Writes [body] to [characteristic], each send under a counter committed before it. A selector write refused with
+     * 139 searches for the pump's floor. A command write goes out once, and only on a link where the pump has accepted a
+     * write; before it the link verifies the floor with a selector write of its own.
      */
     suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = exclusive {
         if (!isReady) return@exclusive EncryptedWrite.NotConnected
+        val selector = characteristic in SELECTORS
         if (!decryptedOnLink) when (val status = readStatusLocked()) {
-            is StatusRead.Read       -> Unit
+            is StatusRead.Read       -> if (status.rebooted && !selector) return@exclusive EncryptedWrite.PumpRestarted
             StatusRead.KeyRejected   -> return@exclusive EncryptedWrite.KeyRejected
             StatusRead.NotConnected  -> return@exclusive EncryptedWrite.NotConnected
             is StatusRead.NotRead    -> return@exclusive EncryptedWrite.NotSent("no reboot counter: ${status.reason}")
         }
-        val envelope = when (val sealed = session.seal(body)) {
-            is Sealed.Message   -> sealed.envelope
-            Sealed.NoKey        -> return@exclusive EncryptedWrite.NotSent("no key")
-            Sealed.NotStored    -> return@exclusive EncryptedWrite.NotSent("write counter not stored")
-            is Sealed.Refused   -> return@exclusive EncryptedWrite.NotSent(sealed.reason)
+        if (selector) return@exclusive selectorWrite(characteristic, body)
+        if (!floorVerified) {
+            val gate = selectorWrite(YpsoCharacteristic.EVENT_INDEX, GATE_BODY)
+            if (gate != EncryptedWrite.Accepted) return@exclusive EncryptedWrite.GateNotPassed(gate)
         }
-        when (val written = withTimeoutOrNull(OPERATION_TIMEOUT_MILLIS) { transport.writeMessage(characteristic, envelope) }) {
-            MessageWrite.Accepted            -> EncryptedWrite.Accepted
-            is MessageWrite.FinalFrameStatus -> {
-                if (written.status == YpsoWriteStatus.COUNTER_BELOW_FLOOR) session.counterRefused()
-                EncryptedWrite.Refused(written.status)
+        when (val sent = send(characteristic, body, 1L)) {
+            REFUSED_BELOW_FLOOR -> {
+                floorVerified = false
+                close()
+                EncryptedWrite.Unknown("write to $characteristic refused with 139 on a verified floor")
             }
+
+            else                -> sent
+        }
+    }
+
+    private suspend fun selectorWrite(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite {
+        var sent = send(characteristic, body, 1L)
+        var probes = 0
+        while (sent == REFUSED_BELOW_FLOOR) {
+            floorVerified = false
+            if (probes == MAX_PROBES) {
+                close()
+                return EncryptedWrite.FloorNotFound
+            }
+            sent = send(characteristic, body, 1L shl probes)
+            probes++
+        }
+        return sent
+    }
+
+    private suspend fun send(characteristic: YpsoCharacteristic, body: ByteArray, step: Long): EncryptedWrite {
+        val envelope = when (val sealed = session.seal(body, step)) {
+            is Sealed.Message   -> sealed.envelope
+            Sealed.NoKey        -> return EncryptedWrite.NotSent("no key")
+            Sealed.NotStored    -> return EncryptedWrite.NotSent("write counter not stored")
+            is Sealed.Refused   -> return EncryptedWrite.NotSent(sealed.reason)
+        }
+        return when (val written = withTimeoutOrNull(OPERATION_TIMEOUT_MILLIS) { transport.writeMessage(characteristic, envelope) }) {
+            MessageWrite.Accepted            -> {
+                floorVerified = true
+                EncryptedWrite.Accepted
+            }
+
+            is MessageWrite.FinalFrameStatus -> EncryptedWrite.Refused(written.status)
 
             is MessageWrite.UnknownOutcome   ->
                 if (written.status == YpsoReadStatus.KEY_NOT_ACCEPTED.code) {
@@ -346,5 +393,19 @@ class YpsoLink(
         // Failed connection attempts were seen to end within 1 to 4 s.
         const val FAST_FAILURE_MILLIS = 4_000L
         const val PACING_MILLIS = 3_000L
+
+        private val SELECTORS = setOf(
+            YpsoCharacteristic.EVENT_INDEX,
+            YpsoCharacteristic.ALARM_INDEX,
+            YpsoCharacteristic.SYSTEM_HISTORY_INDEX,
+            YpsoCharacteristic.SETTING_ID
+        )
+
+        // Doubling lands at most about twice the gap above the floor, so two holders taking turns stay close; 32 probes
+        // bound what a pump that refuses everything costs to 2^32 of counter.
+        const val MAX_PROBES = 32
+
+        private val REFUSED_BELOW_FLOOR = EncryptedWrite.Refused(YpsoWriteStatus.COUNTER_BELOW_FLOOR)
+        private val GATE_BODY: ByteArray = (YpsoCommands.selectEvent(0) as YpsoEncoding.Ok).value
     }
 }
