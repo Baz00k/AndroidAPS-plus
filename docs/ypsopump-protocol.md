@@ -19,8 +19,8 @@ are defined under [Evidence](#evidence).
 | `maintainer` | **Delivers only what it is sure of.** With an unknown insulin level it delivers nothing, a rewind leaves it in Stop, and a Stop ends a temporary basal for good. | Reports "not delivering" as a normal state, which the user ends at the pump. |
 | `inferred` | **Carries every value twice.** A message is either GLBs (a value and its complement) or closed by a checksum, inside encryption that already protects the link: the firmware's guard against a corrupted value, independent of the radio. Date and time reads are the exception. | Builds and parses every message through one codec that checks the redundancy, and treats a failed check as not read. |
 | `once` | **Obeys one key holder.** The tag proves an order comes from the key holder (138 otherwise), and a new key exchange ends the previous key. | Stops and asks for a new key when a response fails to authenticate. |
-| `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter that only rises and is saved before each send, and on 139 raises it and sends again. It needs to know neither the pump's floor nor what a rejected write did to it. |
-| `inferred` | **Counts reboots so that counters can restart.** The counter tail carries the reboot counter; after a reboot the read counter restarts at 1 under a new reboot counter, which makes every earlier message stale. | Takes the reboot counter from a decrypted response before its first write, and treats a change as the rare, deliberate event it is: it reads clock, status and history afresh. |
+| `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter that only rises and is saved before each send. After a 139 its next write uses a higher counter, and it sends no extra write to find the pump's floor. Only a write that moves no insulin is sent again. |
+| `maintainer` | **Counts reboots so that counters can restart.** The counter tail carries the reboot counter. A reboot raises it and resets the write counter, and the read counter restarts at 1: every earlier message is stale. | Takes the reboot counter from a decrypted response before its first write, and treats a change as the rare, deliberate event it is: it reads clock, status and history afresh. |
 | `seen` | **Exposes registers, not a conversation.** A read is a plain read of a small fixed register; a larger store (settings, history) is a selector register and a value register. Selectors are pump state that outlives the link, and all reads share one continuation register. | Runs one operation at a time from start to end, and writes and reads back the selector before every value. |
 | `maintainer` | **Keeps the user's time.** The clock is local wall time, set by hand, and it drifts. History is stamped with it, and a clock change writes a row stamped with the clock it replaced. | Orders rows by sequence and uses timestamps as labels, placed in real time through the change rows. |
 
@@ -171,8 +171,7 @@ Key lifetime is `unknown`, and the sources disagree:
 ### Write counter
 
 The write counter stops replay: a captured command sent again is rejected. The pump accepts a write whose counter is
-higher than the last one it accepted and returns 139 on the final frame otherwise [X10]. A driver whose counter only
-rises needs neither unknown below.
+higher than the last one it accepted and returns 139 on the final frame otherwise [X10].
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
@@ -180,7 +179,7 @@ rises needs neither unknown below.
 | `daily use` | Below the last accepted | 139; raising the counter recovers. | |
 | `once` | Equal to the last accepted | 139; the event selector did not move. | |
 | `daily use` | Unknown floor | A driver cannot assume it knows the pump's last accepted value: a new key holder does not, and the value was seen to move by an unrecorded cause. | |
-| `unknown` | Floor after a reboot | Whether a reboot resets it. | |
+| `maintainer` | Reboot | A rise of the reboot counter resets the write counter. | |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). | |
 
 ## Status codes
@@ -293,6 +292,7 @@ What the pump delivered:
 | `unknown` | Pump maximum | Whether the pump enforces one, and what it returns beyond it (Q24). | [B9] |
 | `reported` | SDK limit | The SDK clamps the total to 0.01–25.00 U. | [B9] |
 | `unknown` | Other rejections | Which other amounts and durations the pump rejects, and with which code. | |
+| `unknown` | Refused states | What a bolus command returns while the pump is in Stop, and while another bolus delivers (Q27, Q28). | |
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. | [B2] |
 | `seen` | Cancel | Stops a standard bolus on the link that started it, and square and combination boluses after a reconnection. | [B3] |
 | `seen` | Speed | A standard bolus delivers about 1 U per second. | |
@@ -487,7 +487,7 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
 values. When one is answered, write the answer into the section it concerns and delete the question. Questions 1, 3,
-15 and 24 change what the pump delivers if the pump accepts them.
+15, 24, 27 and 28 change what the pump delivers if the pump accepts them.
 
 To ask on the bench:
 
@@ -506,4 +506,6 @@ Waiting for a later stage:
 |---|---|---|---|
 | Q16 | On a day whose total the pump shows, what are the values of that day's type 23 row? | 21 | Issue 21 builds daily totals only if this is answered. |
 | Q24 | On a bench pump connected to no one, what code does a 30.1 U standard bolus return? | 17 | Issue 17 is the bolus stage. |
+| Q27 | On a bench pump connected to no one and in Stop, what code does a 0.1 U standard bolus return? | 17 | |
+| Q28 | On a bench pump connected to no one, what code does a 0.1 U standard bolus return while a 5 U standard bolus delivers, and what do the two history rows show? | 17 | |
 | Q26 | After a storage-mode reboot, what date and time does the pump show before the user sets it, and does setting it add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
