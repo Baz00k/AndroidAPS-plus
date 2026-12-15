@@ -63,6 +63,13 @@ interface PumpEmulatorControl {
     fun suspendOnPump(suspended: Boolean): Boolean = false
 
     /**
+     * The user programs the basal on the pump itself, without the app: [rates] in U/h for each hour of the day from
+     * midnight, set as the pump's menu sets them, and the pump logs what its menu logs. For a pump that takes no basal
+     * profile from the app. False for a pump that takes its basal from the app.
+     */
+    fun programBasalOnPump(rates: List<Double>): Boolean = false
+
+    /**
      * The user removed this pump because it did not answer, and pairs the next one, which is in range. A patch or a pod is
      * new: a new serial, nothing activated, nothing running. A pump that is kept (a Dana, a Diaconn) is the same pump back
      * after a new battery: no temp basal and no extended bolus runs. False for an emulator that cannot.
