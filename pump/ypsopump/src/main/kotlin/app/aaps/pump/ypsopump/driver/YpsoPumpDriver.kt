@@ -6,6 +6,7 @@ import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.link.YpsoLink
+import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
@@ -77,10 +78,18 @@ class YpsoPumpDriver(
     private var connectScope: CoroutineScope? = null
     private var connecting: Job? = null
     private var pendingKey: ByteArray? = null
-    private var pumpAddress: String? = null
+    private val pumpAddress = MutableStateFlow<String?>(null)
     private var forgets = 0
 
-    val address: String? get() = synchronized(lock) { pumpAddress }
+    val address: String? get() = pumpAddress.value
+
+    /** The pump this driver was started for. */
+    val paired: StateFlow<String?> = pumpAddress.asStateFlow()
+
+    private val _firmware = MutableStateFlow<FirmwareVersion?>(null)
+
+    /** As read at the last connection since [start]. */
+    val firmware: StateFlow<FirmwareVersion?> = _firmware.asStateFlow()
 
     private val _reading = MutableStateFlow<YpsoReading?>(null)
     val reading: StateFlow<YpsoReading?> = _reading.asStateFlow()
@@ -91,10 +100,10 @@ class YpsoPumpDriver(
     fun start(pumpAddress: String?) = synchronized(lock) {
         stop()
         val pump = pumpAddress?.takeIf { it.isNotEmpty() } ?: return
-        this.pumpAddress = pump
         connectScope = CoroutineScope(SupervisorJob() + connectContext)
         session.load(pump)
         if (session.keyRejected) _problem.value = YpsoProblem.KEY_REJECTED
+        this.pumpAddress.value = pump
     }
 
     fun stop() = synchronized(lock) {
@@ -105,13 +114,14 @@ class YpsoPumpDriver(
         session.forget()
         pendingKey?.fill(0)
         pendingKey = null
-        pumpAddress = null
+        pumpAddress.value = null
+        _firmware.value = null
         _reading.value = null
         _problem.value = null
     }
 
     /** A pump whose key the pump rejected is not configured: nothing is tried until a different key is verified. */
-    val isConfigured: Boolean get() = synchronized(lock) { pumpAddress != null && (pendingKey != null || hasKey) }
+    val isConfigured: Boolean get() = synchronized(lock) { pumpAddress.value != null && (pendingKey != null || hasKey) }
 
     val hasKey: Boolean get() = session.hasKey && !session.keyRejected
 
@@ -120,7 +130,7 @@ class YpsoPumpDriver(
     val isConnecting: Boolean get() = synchronized(lock) { connecting?.isActive == true }
 
     fun connect() = synchronized(lock) {
-        val target = pumpAddress ?: return
+        val target = pumpAddress.value ?: return
         val scope = connectScope ?: return
         if (!isConfigured || link.isReady || isConnecting) return
         connecting = scope.launch {
@@ -131,7 +141,11 @@ class YpsoPumpDriver(
 
     private fun opened(result: LinkOpen) {
         when (result) {
-            is LinkOpen.Ready       -> if (_problem.value != YpsoProblem.KEY_REJECTED) _problem.value = null
+            is LinkOpen.Ready       -> {
+                _firmware.value = result.firmware
+                if (_problem.value != YpsoProblem.KEY_REJECTED) _problem.value = null
+            }
+
             LinkOpen.NotBonded      -> raise(YpsoProblem.BOND_LOST) { alerts.bondLost() }
             LinkOpen.KeyRejected    -> {
                 dropOfferedKey()
@@ -183,7 +197,7 @@ class YpsoPumpDriver(
 
     /** Holds [candidate] for [verifyKey]. A key is offered for the paired pump only. */
     fun offerKey(candidate: ByteArray): KeyOffer = synchronized(lock) {
-        val pump = pumpAddress ?: return KeyOffer.NoPump
+        val pump = pumpAddress.value ?: return KeyOffer.NoPump
         if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
         if (session.isKey(candidate) && !session.keyRejected) return KeyOffer.AlreadyInstalled
         pendingKey?.fill(0)
@@ -199,7 +213,7 @@ class YpsoPumpDriver(
     /** Run by the command queue on a link it opened. The key is installed only when the pump answered under it. */
     suspend fun verifyKey(): KeyCheck {
         val (pump, offered, candidate) = synchronized(lock) {
-            val pump = pumpAddress ?: return KeyCheck.NotChecked("no pump")
+            val pump = pumpAddress.value ?: return KeyCheck.NotChecked("no pump")
             val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
             Triple(pump, offered, offered.copyOf())
         }
@@ -215,7 +229,7 @@ class YpsoPumpDriver(
                 offered.fill(0)
                 pendingKey = null
             }
-            if (check is KeyCheck.Verified && pumpAddress == pump) {
+            if (check is KeyCheck.Verified && pumpAddress.value == pump) {
                 _problem.value = null
                 _reading.value = YpsoReading(check.status, wallClock())
             }

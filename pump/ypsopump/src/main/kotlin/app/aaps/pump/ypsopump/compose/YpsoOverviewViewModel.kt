@@ -16,6 +16,7 @@ import app.aaps.core.ui.compose.StatusLevel
 import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.core.ui.compose.pump.PumpInfoRow
 import app.aaps.core.ui.compose.pump.PumpOverviewUiState
+import app.aaps.core.ui.compose.pump.StatusBanner
 import app.aaps.core.ui.compose.pump.tickerFlow
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
@@ -57,7 +58,9 @@ class YpsoOverviewViewModel(
     private val communicationStatus = PumpCommunicationStatus(rxBus, commandQueue, rh, viewModelScope)
 
     val uiState: StateFlow<PumpOverviewUiState> =
-        combine(plugin.driver.reading, plugin.driver.problem, communicationStatus.refreshTrigger, tickerFlow(60_000L)) { _, _, _, _ -> build() }
+        combine(
+            listOf(plugin.driver.paired, plugin.driver.reading, plugin.driver.problem, plugin.driver.firmware, communicationStatus.refreshTrigger, tickerFlow(60_000L))
+        ) { build() }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), build())
 
     fun unpair() {
@@ -83,7 +86,8 @@ class YpsoOverviewViewModel(
                     if (driver.hasKey) StatusLevel.NORMAL else StatusLevel.CRITICAL
                 )
             )
-            if (problem == YpsoProblem.BOND_LOST) add(PumpInfoRow(rh.gs(R.string.ypsopump_bond_again), rh.gs(R.string.ypsopump_bond_lost), StatusLevel.CRITICAL))
+            if (problem == YpsoProblem.BOND_LOST) add(PumpInfoRow(rh.gs(R.string.ypsopump_bond), rh.gs(R.string.ypsopump_bond_lost), StatusLevel.CRITICAL))
+            driver.firmware.value?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.firmware), rh.gs(R.string.ypsopump_firmware_version, it.major, it.minor, it.patch))) }
             if (reading != null && status != null) {
                 add(PumpInfoRow(rh.gs(CoreUiR.string.last_connection_label), dateUtil.timeString(reading.at)))
                 add(
@@ -128,7 +132,7 @@ class YpsoOverviewViewModel(
             }
         }
         return PumpOverviewUiState(
-            statusBanner = communicationStatus.statusBanner(),
+            statusBanner = if (paired) communicationStatus.statusBanner() else StatusBanner(rh.gs(R.string.ypsopump_no_pump)),
             queueStatus = communicationStatus.queueStatus(),
             infoRows = rows,
             primaryActions = primary,

@@ -7,9 +7,9 @@
     <string name="ypsopump_key_rejected">YpsoPump rejected its key. Nothing is sent to it until you import a new key in the YpsoPump screen.</string>
     <string name="ypsopump_bond_lost">The phone lost its Bluetooth bond with the YpsoPump. Bond it again in the YpsoPump screen; the key is kept.</string>
     <string name="ypsopump_unsupported">This YpsoPump is not supported: %1$s</string>
-    <string name="ypsopump_removed_not_reached">The YpsoPump was removed from AAPS without being reached. It may still give its own basal: check it, and stop it on its menu if you take it off.</string>
+    <string name="ypsopump_removed_not_reached">The YpsoPump was unpaired from AAPS without being reached. It may still give its own basal: check it, and stop it on its menu if you take it off.</string>
     <string name="ypsopump_verifying_key">VERIFY YPSOPUMP KEY</string>
-    <string name="ypsopump_removing">REACH YPSOPUMP BEFORE REMOVAL</string>
+    <string name="ypsopump_removing">REACH YPSOPUMP BEFORE UNPAIRING</string>
     <string name="ypsopump_key_verified">The pump answered under the new key</string>
     <string name="ypsopump_key_not_accepted">The pump does not accept this key</string>
     <string name="ypsopump_key_not_checked">The key could not be checked: %1$s</string>
@@ -34,8 +34,10 @@
     <string name="ypsopump_bonded_again">The phone is bonded with the YpsoPump again.</string>
     <string name="ypsopump_import_key">Import key</string>
     <string name="ypsopump_bond_again">Bond again</string>
+    <string name="ypsopump_bond">Bluetooth bond</string>
+    <string name="ypsopump_firmware_version">V%1$02d.%2$02d.%3$02d</string>
     <string name="ypsopump_no_pump">No YpsoPump is paired.</string>
-    <string name="ypsopump_unpair_confirm">Remove the YpsoPump from AAPS? Its key and counters on this phone are deleted.</string>
+    <string name="ypsopump_unpair_confirm">Unpair the YpsoPump from AAPS? Its key and counters on this phone are deleted.</string>
     <string name="ypsopump_mode">Mode</string>
     <string name="ypsopump_running">Running</string>
     <string name="ypsopump_stopped">Stop</string>
