@@ -145,7 +145,7 @@ Key lifetime is `unknown`, and the sources disagree:
 | `daily use` | Counter tail | In a response the u64 is the pump's read counter, in a write the app's write counter. Every encrypted response carries the tail. | [E2] |
 | `seen` | Encrypted | System status, bolus status, bolus and temporary basal commands, setting selector and value, date, time, history count, index and value. | [E13] |
 | `seen` | Unencrypted | Access password, version strings, bolus notification. | [E13] |
-| `seen` | Read counter | Rises by one with each encrypted response within a reboot generation, across connections and idle links. | |
+| `seen` | Read counter | Rises with each encrypted response within a reboot generation, across connections and idle links. | |
 | `unknown` | Read counter after a new key | Whether a new key restarts it. | |
 
 ### Write counter
@@ -156,7 +156,6 @@ higher than the last one it accepted and returns 139 on the final frame otherwis
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `maintainer` | Jump | Any jump is accepted; only the counter itself is bounded, by its u64 field (see the counter tail). | |
-| `daily use` | Jump | Legacy's final code relies on there being no jump limit. | |
 | `daily use` | Below the last accepted | 139; legacy recovers by raising its counter. | |
 | `once` | Equal to the last accepted | 139; the event selector did not move. | |
 | `seen` | Floor | It can move by a cause legacy recorded as unknown: a driver cannot assume it knows the floor. | |
