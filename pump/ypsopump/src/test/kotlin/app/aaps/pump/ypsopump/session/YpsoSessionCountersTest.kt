@@ -333,12 +333,100 @@ class YpsoSessionCountersTest {
         assertThat(session.hasKey).isFalse()
     }
 
+    @Test
+    fun `the same key installed again continues the counter when the vault can no longer open the stored key`() {
+        val store = MemorySessionStore()
+        val vault = TestVault()
+        val key = Random(1).nextBytes(32)
+        val session = YpsoSession(store, vault)
+        assertThat(session.install(ADDRESS, key, CounterTail(4, 100))).isTrue()
+        repeat(5) { assertThat(session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Message::class.java) }
+        vault.lost = true
+
+        assertThat(session.install(ADDRESS, key, CounterTail(4, 101))).isTrue()
+        assertThat(store.session!!.writeCounter).isEqualTo(5L)
+
+        val restarted = YpsoSession(store, vault)
+        assertThat(restarted.install(ADDRESS, key, CounterTail(4, 102))).isTrue()
+        assertThat(store.session!!.writeCounter).isEqualTo(5L)
+    }
+
+    @Test
+    fun `a different key held in memory restarts the counter even when the vault cannot open the stored key`() {
+        val store = MemorySessionStore()
+        val vault = TestVault()
+        val session = YpsoSession(store, vault)
+        session.install(ADDRESS, Random(1).nextBytes(32), CounterTail(4, 100))
+        repeat(5) { session.seal(Rig.SELECT_NEWEST) }
+        vault.lost = true
+
+        assertThat(session.install(ADDRESS, Random(2).nextBytes(32), CounterTail(4, 101))).isTrue()
+
+        assertThat(store.session!!.writeCounter).isEqualTo(0L)
+    }
+
+    @Test
+    fun `the same key installed for another pump starts the counter at 0`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        val key = Random(1).nextBytes(32)
+        session.install(ADDRESS, key, CounterTail(4, 100))
+        repeat(5) { session.seal(Rig.SELECT_NEWEST) }
+
+        assertThat(session.install(OTHER_ADDRESS, key, CounterTail(4, 100))).isTrue()
+
+        assertThat(store.session!!.writeCounter).isEqualTo(0L)
+        assertThat(store.session!!.address).isEqualTo(OTHER_ADDRESS)
+    }
+
+    @Test
+    fun `installing a key for the same pump keeps an unacknowledged restart, and one it reveals`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        val key = Random(1).nextBytes(32)
+        session.install(ADDRESS, key, CounterTail(4, 100))
+        assertThat(store.session!!.restartSeen).isFalse()
+
+        session.install(ADDRESS, key, CounterTail(5, 1))
+        assertThat(store.session!!.restartSeen).isTrue()
+        session.install(ADDRESS, Random(2).nextBytes(32), CounterTail(5, 2))
+        assertThat(session.restartSeen).isTrue()
+        assertThat(session.acknowledgeRestart()).isTrue()
+        assertThat(store.session!!.restartSeen).isFalse()
+
+        session.install(OTHER_ADDRESS, key, CounterTail(9, 1))
+        assertThat(store.session!!.restartSeen).isFalse()
+    }
+
+    @Test
+    fun `a higher reboot counter is recorded as a restart in the same commit, and only an acknowledgement clears it`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        val key = Random(1).nextBytes(32)
+        session.install(ADDRESS, key, CounterTail(4, 100))
+        store.failing = true
+        assertThat(session.open(envelope(key, CounterTail(5, 1)))).isEqualTo(Opened.NotStored)
+        assertThat(session.restartSeen).isFalse()
+        store.failing = false
+
+        assertThat(session.open(envelope(key, CounterTail(5, 1)))).isInstanceOf(Opened.Body::class.java)
+        val commits = store.commits
+
+        assertThat(store.session!!.restartSeen).isTrue()
+        assertThat(session.open(envelope(key, CounterTail(5, 2)))).isInstanceOf(Opened.Body::class.java)
+        assertThat(store.session!!.restartSeen).isTrue()
+        assertThat(store.commits).isEqualTo(commits + 1)
+        assertThat(session.acknowledgeRestart()).isTrue()
+        assertThat(store.session!!.restartSeen).isFalse()
+    }
+
     private fun envelope(key: ByteArray, tail: CounterTail): ByteArray =
         (YpsoEnvelope.seal(key, ByteArray(20), tail) as YpsoEncoding.Ok).value
 
     private companion object {
 
         const val ADDRESS = "EC:2A:F0:00:00:01"
+        const val OTHER_ADDRESS = "EC:2A:F0:00:00:02"
     }
 
     @Test

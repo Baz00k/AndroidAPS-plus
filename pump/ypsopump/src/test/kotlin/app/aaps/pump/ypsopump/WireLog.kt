@@ -10,20 +10,23 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import com.google.common.truth.Truth.assertThat
 
 /**
- * Records the characteristic and write counter of every encrypted write whose final frame reaches the transport,
- * opened under the pump's current key. [answer] may answer a final frame in the pump's place; null passes it on.
+ * Records the characteristic, write counter and body of every encrypted write whose final frame reaches the
+ * transport, opened under the pump's current key. [answer] may answer a final frame in the pump's place; null passes it on.
+ * [acceptsFrames] answers success to the earlier frames of a write in the pump's place.
  */
 class WireLog(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTransport by emulator {
 
-    class Send(val characteristic: YpsoCharacteristic, val counter: Long)
+    class Send(val characteristic: YpsoCharacteristic, val counter: Long, val body: ByteArray)
 
     val sends = mutableListOf<Send>()
     private val everByKey = mutableMapOf<Int, MutableList<Long>>()
     var answer: (suspend (Send) -> GattWrite?)? = null
+    var acceptsFrames: (YpsoCharacteristic) -> Boolean = { false }
     private val frames = mutableListOf<ByteArray>()
 
     val counters: List<Long> get() = sends.map { it.counter }
     val characteristics: List<YpsoCharacteristic> get() = sends.map { it.characteristic }
+    val bodies: List<List<Byte>> get() = sends.map { it.body.toList() }
 
     override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
         if (!characteristic.framed || value.isEmpty()) return emulator.write(characteristic, value)
@@ -31,10 +34,11 @@ class WireLog(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTransport
         val total = value[0].toInt() and 0x0F
         if (number == 1) frames.clear()
         frames += value
-        if (number < total) return emulator.write(characteristic, value)
+        if (number < total) return if (acceptsFrames(characteristic)) GattWrite.Success else emulator.write(characteristic, value)
         val message = (YpsoFraming.reassemble(frames.toList()) as YpsoDecoding.Ok).value
-        val counter = (YpsoEnvelope.open(emulator.pump.key, message) as YpsoDecoding.Ok).value.tail.counter
-        val send = Send(characteristic, counter)
+        val opened = (YpsoEnvelope.open(emulator.pump.key, message) as YpsoDecoding.Ok).value
+        val counter = opened.tail.counter
+        val send = Send(characteristic, counter, opened.body)
         sends += send
         everByKey.getOrPut(emulator.pump.key.contentHashCode()) { mutableListOf() } += counter
         return answer?.invoke(send) ?: emulator.write(characteristic, value)
