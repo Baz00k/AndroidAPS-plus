@@ -86,6 +86,15 @@ class YpsoPumpEmulator internal constructor(
     private val lock = Any()
     private var rules = PumpRules(d)
 
+    init {
+        logKey()
+    }
+
+    private fun logKey() {
+        val key = d.key.joinToString("") { "%02x".format(it) }
+        aapsLogger?.info(LTag.PUMPEMULATOR, "YpsoPump emulator: pump $ADVERTISED_NAME_PREFIX${d.serial} at ${d.address} has key $key")
+    }
+
     /** Called, outside the pump's lock, after anything that may queue a notification or move the pump's next event. */
     @Volatile internal var onChange: () -> Unit = {}
 
@@ -472,6 +481,7 @@ class YpsoPumpEmulator internal constructor(
     fun exchangeKey(random: Random = SecureRandom().asKotlinRandom()): ByteArray = synchronized(lock) {
         d.key = random.nextBytes(YpsoEnvelope.KEY_SIZE)
         d.keyAccepted = true
+        logKey()
         d.key.copyOf()
     }
 
@@ -487,6 +497,7 @@ class YpsoPumpEmulator internal constructor(
         d.delivered.addAll(delivered)
         d.speed = speed
         rules = PumpRules(d)
+        logKey()
     }
 
     fun state(linkUp: Boolean): EmulatedPumpState = synchronized(lock) {
