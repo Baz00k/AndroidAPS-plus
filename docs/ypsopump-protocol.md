@@ -16,7 +16,7 @@ are defined under [Evidence](#evidence).
 | `seen` | **Works alone.** Programs, clock, delivery state and history live in the pump, and its menu can change each of them while no phone is connected. | Holds no pump state of its own: after every connection it reads status and history, and what it remembers from before is a guess. |
 | `maintainer` | **Records what it carried out.** History holds only what the pump did or is doing, each row under a sequence that survives reboots. A write status of 0 and a bolus notification are transport events. | Confirms delivery by the history row alone, matches rows by sequence, and settles an unknown outcome by reading history before it sends anything again. |
 | `seen` | **Refuses and never adjusts.** A command outside what the pump allows is rejected whole with a code (130, 134, 135), leaving state and history as they were. Nothing is clamped or replaced. The pump's own range is wider than its menu's (temporary basal to 500 %, the menu to 200 %), so a limit in the menu or the vendor app says nothing about the pump's own. | Sends exact values, takes a listed code on the final frame as "nothing happened", and enforces its own limits without counting on the pump's. |
-| `maintainer` | **Delivers only what it is sure of.** With an unknown insulin level it delivers nothing, a rewind leaves it in Stop, and a Stop ends a temporary basal for good. | Reports "not delivering" as a normal state, which the user ends at the pump. |
+| `maintainer` | **Delivers only what it is sure of.** With an unknown insulin level or an empty cartridge it delivers nothing, a rewind leaves it in Stop, and a Stop ends a temporary basal for good. | Reports "not delivering" as a normal state, which the user ends at the pump. |
 | `inferred` | **Carries every value twice.** A message is either GLBs (a value and its complement) or closed by a checksum, inside encryption that already protects the link: the firmware's guard against a corrupted value, independent of the radio. Date and time reads are the exception. | Builds and parses every message through one codec that checks the redundancy, and treats a failed check as not read. |
 | `seen` | **Lets the key holder read its programs, not change them.** Basal programs and the active program can be read and the clock can be set, but every setting value write is refused (8) and the setting keeps its value. | Reads the programs and the active one, and has no way to change them. |
 | `once` | **Obeys one key holder.** The tag proves an order comes from the key holder (138 otherwise), and a new key exchange ends the previous key. | Stops and asks for a new key when a response fails to authenticate. |
@@ -236,7 +236,8 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `maintainer` | Unknown level | The reservoir reads `0xFFFFFFFF` when the pump does not know its insulin level, because it has not run its detection procedure since a rewind or a hard reboot. |
 | `once` | Unknown level after a rewind | Read `03 ffffffff 03 00000000 64000000 00000000 76be`, which is mode Stop with basal 0. |
 | `maintainer` | Delivery at unknown level | The pump delivers nothing: no basal, and boluses are disabled. |
-| `legacy code` | Empty cartridge | A legacy code comment says an empty cartridge reads the same; nothing else records that. |
+| `maintainer` | Empty cartridge | At a level of 0 U the pump delivers no basal and boluses are disabled. It raises an alarm the user has to confirm, and repeats it until the cartridge is changed. |
+| `legacy code` | Empty cartridge | A legacy code comment says an empty cartridge reads `0xFFFFFFFF`; nothing else records that. |
 | `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. |
 | `maintainer` | Cartridge size | 160 U by specification; about 175 U when filled to the maximum. The same for every pump. |
 | `maintainer` | Reading | Depends on how far the user fills the cartridge and on the calibration after the rewind. |
@@ -295,6 +296,8 @@ What the pump delivered:
 | `reported` | SDK limit | The SDK clamps the total to 0.01–25.00 U. |
 | `unknown` | Other rejections | Which other amounts and durations the pump rejects, and with which code. |
 | `unknown` | Refused states | What a bolus command returns while the pump is in Stop, and while another bolus delivers (Q27, Q28). |
+| `maintainer` | More than the level | The vendor app refuses a bolus larger than the level the pump reports. |
+| `unknown` | More than the level | What a bolus command larger than the level returns and how much the pump then delivers, and what commands return at 0 U (Q29, Q30). |
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. |
 | `seen` | Cancel | Stops a standard bolus on the link that started it, and square and combination boluses after a reconnection. |
 | `seen` | Speed | A standard bolus delivers about 1 U per second. |
@@ -467,7 +470,8 @@ finished row's delivered total can still change.
 | Mark | Subject | Statement |
 |---|---|---|
 | `once` | Storage mode | Stop, battery out for five minutes, restart (user manual §7.7): reboots the pump. |
-| `once` | Storage mode | The reboot counter rose by one, the read counter restarted at 1, the same key kept working, and the pump ran its self-test and asked for date and time. |
+| `once` | Storage mode | The reboot counter rose by one, the read counter restarted at 1, the same key kept working, and the pump ran its self-test. |
+| `maintainer` | Storage mode | After the restart the pump shows only the request for date and time. Neither its menu nor Bluetooth works until both are set. |
 | `seen` | Later reboots | Each kept history and sequence. |
 | `seen` | Rewind | Shows the boot screen and self-test but does not change the reboot counter; the read counter continues. |
 | `reported` | Battery removal | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running. |
@@ -494,7 +498,7 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
 values. When one is answered, write the answer into the section it concerns and delete the question. Questions 24,
-27 and 28 change what the pump delivers if the pump accepts them.
+27, 28, 29 and 30 change what the pump delivers if the pump accepts them.
 
 Waiting for a later stage:
 
@@ -504,4 +508,6 @@ Waiting for a later stage:
 | Q24 | On a bench pump connected to no one, what code does a 30.1 U standard bolus return? | 17 | Issue 17 is the bolus stage. |
 | Q27 | On a bench pump connected to no one and in Stop, what code does a 0.1 U standard bolus return? | 17 | |
 | Q28 | On a bench pump connected to no one, what code does a 0.1 U standard bolus return while a 5 U standard bolus delivers, and what do the two history rows show? | 17 | |
-| Q26 | After a storage-mode reboot, what date and time does the pump show before the user sets it, and does setting it add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
+| Q29 | On a bench pump connected to no one, what code does a standard bolus larger than the level return, and what do status and history show afterwards? | 17 | |
+| Q30 | On a bench pump connected to no one and at 0 U, what does system status read, and what codes do a 0.1 U standard bolus and a temporary basal start return? | 17 | |
+| Q26 | After a storage-mode reboot, does setting the date and time add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
