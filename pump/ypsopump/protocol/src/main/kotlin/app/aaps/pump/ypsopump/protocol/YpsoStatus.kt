@@ -10,7 +10,7 @@ sealed interface Reservoir {
 
     data class Level(val centiUnits: Long) : Reservoir
 
-    /** Fact S5: the pump does not know its level, and delivers no insulin until it does. */
+    /** The pump does not know its level, and delivers no insulin until it does. */
     data object Unknown : Reservoir
 }
 
@@ -61,7 +61,7 @@ object YpsoStatus {
     const val NOTIFICATION_SIZE = 13
     private const val LEVEL_UNKNOWN = 0xFFFFFFFFL
 
-    /** Facts S1, S2, S4, S5, S7 and T2. Takes the opened body: 18 bytes and the checksum. */
+    /** Takes the opened body: 18 bytes and the checksum. */
     fun decodeSystemStatus(body: ByteArray): YpsoDecoding<SystemStatus> = YpsoChecksum.strip(body, SYSTEM_STATUS_SIZE).then { b ->
         val mode = PumpMode.entries.firstOrNull { it.wire == b.u8(0) }
         val reservoir = b.u32le(1)
@@ -90,7 +90,7 @@ object YpsoStatus {
         }
     }
 
-    /** Facts S11, S12 and S14. Takes the opened body: 42 bytes and the checksum. */
+    /** Takes the opened body: 42 bytes and the checksum. */
     fun decodeBolusStatus(body: ByteArray): YpsoDecoding<BolusStatus> = YpsoChecksum.strip(body, BOLUS_STATUS_SIZE).then { b ->
         val fast = BolusState.entries.firstOrNull { it.wire == b.u8(0) && it != BolusState.DELIVERING_COMBINATION }
         val slow = BolusState.entries.firstOrNull { it.wire == b.u8(13) }
@@ -113,7 +113,7 @@ object YpsoStatus {
         }
     }
 
-    /** Facts N1 to N3 and C5. Takes the notification as received; it is not encrypted. */
+    /** Takes the notification as received; it is not encrypted. */
     fun decodeBolusNotification(value: ByteArray): YpsoDecoding<BolusNotification> = YpsoChecksum.strip(value, NOTIFICATION_SIZE).then { b ->
         val fast = NotifiedState.entries.firstOrNull { it.wire == b.u8(0) }
         val slow = NotifiedState.entries.firstOrNull { it.wire == b.u8(5) }

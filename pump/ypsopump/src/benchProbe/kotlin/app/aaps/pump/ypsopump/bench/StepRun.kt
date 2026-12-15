@@ -223,7 +223,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     }
 
     /**
-     * One event selector write whose effect is told from auto-advance (facts H6, X12, X13): the index is read twice
+     * One event selector write whose effect is told from auto-advance: the index is read twice
      * before (an index read must not move it), the target is at least [MIN_DISTANCE] from the index and from the index
      * plus one and from every target in [avoid], no value is read in between, and the index is read once after.
      */
@@ -247,7 +247,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         return Witness(second, target, after, write).also { observe("$label: ${SessionText.write(write)}; ${it.classify()}") }
     }
 
-    /** Selects the newest event and reads [rows] rows; each value read moves the selector one row older (fact H6). */
+    /** Selects the newest event and reads [rows] rows; each value read moves the selector one row older. */
     suspend fun newestEvents(rows: Int) {
         val plaintext = (YpsoCommands.selectEvent(0) as YpsoEncoding.Ok).value
         session.write(YpsoCharacteristic.EVENT_INDEX, plaintext, "select newest event")

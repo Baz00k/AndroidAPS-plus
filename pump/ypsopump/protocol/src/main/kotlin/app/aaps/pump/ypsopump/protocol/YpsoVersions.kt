@@ -7,7 +7,7 @@ data class FirmwareVersion(val major: Int, val minor: Int, val patch: Int) : Com
 
 data class ServiceVersion(val major: Int, val minor: Int)
 
-/** Facts G2 to G4: unencrypted ASCII. */
+/** Version strings are unencrypted ASCII. */
 object YpsoVersions {
 
     private val firmware = Regex("""V(\d{2})\.(\d{2})\.(\d{2})""")

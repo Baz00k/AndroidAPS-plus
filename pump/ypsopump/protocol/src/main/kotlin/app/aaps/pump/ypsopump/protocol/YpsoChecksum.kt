@@ -1,6 +1,5 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** Fact C1. */
 object YpsoChecksum {
 
     const val SIZE = 2

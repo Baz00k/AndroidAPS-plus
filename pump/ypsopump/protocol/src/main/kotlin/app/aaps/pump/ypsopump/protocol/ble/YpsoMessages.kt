@@ -12,7 +12,6 @@ sealed interface MessageRead {
 
     class Received(val message: ByteArray) : MessageRead
 
-    /** A read callback carried a status the facts grade Seen for reads. */
     data class ReadStatus(val frameNumber: Int, val status: YpsoReadStatus) : MessageRead
 
     /** [status] is the raw callback status, or null when no callback arrived. */
@@ -26,15 +25,14 @@ sealed interface MessageRead {
 
 sealed interface MessageWrite {
 
-    /** Every frame's callback returned 0. It does not prove the command took effect (fact X1). */
+    /** Every frame's callback returned 0. It does not prove the command took effect. */
     data object Accepted : MessageWrite
 
-    /** The final frame's callback carried a status the facts grade Seen for a write. */
     data class FinalFrameStatus(val status: YpsoWriteStatus) : MessageWrite
 
     /**
-     * The pump may or may not have acted: no callback on some frame, a status before the final frame (fact X19),
-     * or a final-frame status not graded Seen for a write. [status] is the raw status, or null when no callback arrived.
+     * The pump may or may not have acted: no callback on some frame, a status before the final frame, or a
+     * final-frame status that is not a [YpsoWriteStatus]. [status] is the raw status, or null when no callback arrived.
      */
     data class UnknownOutcome(val frameNumber: Int, val status: Int?) : MessageWrite
 
@@ -42,7 +40,7 @@ sealed interface MessageWrite {
 }
 
 /**
- * The extended-read characteristic is one cursor shared by every characteristic (fact F5): the caller
+ * The extended-read characteristic is one cursor shared by every characteristic: the caller
  * must not start another read until this one returns. A message never spans two links: a change of [YpsoBleTransport.link]
  * between frames ends the read as an unknown outcome.
  */
@@ -75,7 +73,7 @@ suspend fun YpsoBleTransport.readMessage(characteristic: YpsoCharacteristic): Me
 }
 
 /**
- * Writes frame by frame (fact F6) and stops at the first frame without a success. It never sends a frame twice. A
+ * Writes frame by frame and stops at the first frame without a success. It never sends a frame twice. A
  * message never spans two links: a change of [YpsoBleTransport.link] between frames ends the write as an unknown outcome.
  */
 suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, message: ByteArray): MessageWrite {
@@ -100,7 +98,7 @@ suspend fun YpsoBleTransport.writeMessage(characteristic: YpsoCharacteristic, me
     return MessageWrite.Accepted
 }
 
-/** Fact A1: the password is written raw, unframed and unencrypted. */
+/** The password is written raw, unframed and unencrypted. */
 suspend fun YpsoBleTransport.writeAccessPassword(bluetoothAddress: String): YpsoEncoding<GattWrite> =
     when (val password = YpsoAccessPassword.forAddress(bluetoothAddress)) {
         is YpsoEncoding.Ok      -> YpsoEncoding.Ok(write(YpsoCharacteristic.ACCESS_PASSWORD, password.value))

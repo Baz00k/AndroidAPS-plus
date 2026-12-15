@@ -36,7 +36,7 @@ import java.time.LocalTime
 
 /**
  * A pump written for these tests: real framing and encryption, counters, settings, the event selector and the clock.
- * Its rules are the facts' Seen behaviour where they exist; the rest are choices of the test that sets them.
+ * Its rules are the pump's observed behaviour where it is known; the rest are choices of the test that sets them.
  */
 class ScriptedPump(private val key: ByteArray, private val address: String, private val scope: CoroutineScope, private val now: () -> Long = { 0L }) : YpsoBleTransport {
 

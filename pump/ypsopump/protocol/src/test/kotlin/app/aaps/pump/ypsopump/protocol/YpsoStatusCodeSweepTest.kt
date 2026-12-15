@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Test
 /** Every status a callback can carry, on every frame: only the listed statuses come back named. */
 class YpsoStatusCodeSweepTest {
 
-    // Facts X2, X3, X6, X7, X10 and X11: seen on the final frame of a write.
     private val namedOnFinalWriteFrame = mapOf(
         130 to YpsoWriteStatus.VALUE_INVALID,
         134 to YpsoWriteStatus.TEMP_BASAL_RUNNING,
@@ -33,7 +32,6 @@ class YpsoStatusCodeSweepTest {
         139 to YpsoWriteStatus.COUNTER_BELOW_FLOOR
     )
 
-    // Facts X4 and X14: seen on a read.
     private val namedOnRead = mapOf(
         131 to YpsoReadStatus.INVALID_ID,
         140 to YpsoReadStatus.KEY_NOT_ACCEPTED

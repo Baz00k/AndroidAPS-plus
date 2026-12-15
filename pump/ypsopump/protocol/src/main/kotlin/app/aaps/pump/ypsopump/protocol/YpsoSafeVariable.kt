@@ -1,6 +1,6 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** The GLB "safe variable" of fact C6: value and its complement, both u32 little-endian. */
+/** The pump's GLB, or "safe variable": a value and its complement, both u32 little-endian. */
 object YpsoSafeVariable {
 
     const val SIZE = 8

@@ -15,7 +15,6 @@ object YpsoCommands {
     val TEMP_BASAL_PERCENT = 0..YpsoLimits.TEMP_BASAL_MAX_PERCENT
     val TEMP_BASAL_MINUTES = YpsoLimits.TEMP_BASAL_MIN_MINUTES..YpsoLimits.TEMP_BASAL_MAX_MINUTES
 
-    /** Facts P2 and P3. */
     val READABLE_SETTINGS = setOf(YpsoSettings.ACTIVE_PROGRAM) + YpsoSettings.HOURLY_RATES
 
     val EVENT_INDEXES = 0 until YpsoLimits.EVENT_RING_SIZE
@@ -34,7 +33,6 @@ object YpsoCommands {
         else                                                      -> YpsoEncoding.Ok(bolus(centiUnits, minutes, BolusBlock.SLOW))
     }
 
-    /** Fact B2. */
     fun cancelBolus(block: BolusBlock): ByteArray = YpsoChecksum.append(ByteArray(12) + block.wire.toByte())
 
     fun startTempBasal(percent: Int, minutes: Int): YpsoEncoding<ByteArray> = when {
@@ -44,15 +42,14 @@ object YpsoCommands {
         else                           -> YpsoEncoding.Ok(tempBasal(percent, minutes))
     }
 
-    /** Fact T5: any percent for 0 minutes ends a running temporary basal and is harmless when none runs. */
+    /** Any percent for 0 minutes ends a running temporary basal and is harmless when none runs. */
     fun stopTempBasal(): ByteArray = tempBasal(100, 0)
 
-    /** Fact P1. */
     fun selectSetting(id: Int): YpsoEncoding<ByteArray> =
         if (id !in READABLE_SETTINGS) YpsoEncoding.Refused("setting $id was never read from a pump")
         else YpsoSafeVariable.encode(id.toLong())
 
-    /** Fact H3. Selects a row of the event ring only; the alarm and system rings have no selector here. */
+    /** Selects a row of the event ring only; the alarm and system rings have no selector here. */
     fun selectEvent(index: Int): YpsoEncoding<ByteArray> =
         if (index !in EVENT_INDEXES) YpsoEncoding.Refused("event index $index outside $EVENT_INDEXES")
         else YpsoSafeVariable.encode(index.toLong())

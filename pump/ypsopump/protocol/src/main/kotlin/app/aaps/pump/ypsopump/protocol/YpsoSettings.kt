@@ -6,7 +6,6 @@ enum class BasalProgram(val wire: Long) {
     B(10)
 }
 
-/** Facts P1 to P3: setting values are GLBs. */
 object YpsoSettings {
 
     const val ACTIVE_PROGRAM = 1
@@ -28,6 +27,6 @@ object YpsoSettings {
         if (rate > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR) YpsoDecoding.NotUnderstood("hourly rate $rate cU/h") else YpsoDecoding.Ok(rate)
     }
 
-    /** Fact P1: reading the selector back returns the selected id. */
+    /** Reading the selector back returns the selected id. */
     fun decodeSelectedId(body: ByteArray): YpsoDecoding<Long> = decodeValue(body)
 }

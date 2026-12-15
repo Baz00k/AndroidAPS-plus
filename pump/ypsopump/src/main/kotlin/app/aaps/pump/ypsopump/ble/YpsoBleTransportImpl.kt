@@ -526,10 +526,9 @@ internal class YpsoBleTransportImpl(
 
     companion object {
 
-        /** Legacy's guess for each GATT callback (ble/YpsoPumpLink.kt:668-673, :418-428); it held in daily use. */
+        /** Chosen, not measured, for each GATT callback; it held through months of daily use. */
         const val CALLBACK_TIMEOUT_MILLIS = 8_000L
 
-        /** Fact G25. */
         const val ADVERTISED_NAME_PREFIX = "YpsoPump_"
 
         private const val SCAN_BUFFER = 64

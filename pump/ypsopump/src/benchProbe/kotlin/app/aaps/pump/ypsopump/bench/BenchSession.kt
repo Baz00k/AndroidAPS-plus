@@ -54,7 +54,7 @@ class BenchSession(
 
     val linkReady: Boolean get() = pump.link.value is GattLink.Ready
 
-    /** Connect, access password (fact A1), bolus notification enable as legacy did before every command, firmware. */
+    /** Connect, access password, bolus notification enable as legacy did before every command, firmware. */
     suspend fun open(): Boolean {
         report.line("connect")
         val started = phone.elapsedMillis()
@@ -134,7 +134,7 @@ class BenchSession(
 
     /**
      * Seals [plaintext] with the pump's reboot counter and [counter], or the next counter of this run, and writes it once.
-     * [tamper] flips one byte of the tag (bench question 27).
+     * [tamper] flips one byte of the tag.
      */
     suspend fun write(characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false): MessageWrite {
         val reboot = reboot ?: throw ProbeRefusal("$label: no response has been decrypted, so the reboot counter is unknown (fact E12)")

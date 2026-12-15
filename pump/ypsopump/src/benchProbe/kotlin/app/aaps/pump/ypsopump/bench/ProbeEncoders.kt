@@ -9,19 +9,19 @@ import java.time.LocalTime
 /** Plaintexts of writes the facts grade Reported. They stay here until the bench confirms them. */
 object ProbeEncoders {
 
-    // Tests fact P6 (Reported, sdk): a setting value is written as a GLB to the setting value characteristic.
+    // Reported by the SDK: a setting value is written as a GLB to the setting value characteristic.
     fun settingValue(value: Long): ByteArray = when (val glb = YpsoSafeVariable.encode(value)) {
         is YpsoEncoding.Ok      -> glb.value
         is YpsoEncoding.Refused -> throw ProbeRefusal("setting value $value: ${glb.reason}")
     }
 
-    // Tests fact K9 (Reported, sdk): year u16 LE, month, day. Fact C4 (Reported) adds a checksum, fact K1 reads none.
+    // Reported by the SDK: year u16 LE, month, day. The SDK adds a checksum; a date read carries none.
     fun date(date: LocalDate, checksum: Boolean): ByteArray {
         val bytes = byteArrayOf(date.year.toByte(), (date.year shr 8).toByte(), date.monthValue.toByte(), date.dayOfMonth.toByte())
         return if (checksum) YpsoChecksum.append(bytes) else bytes
     }
 
-    // Tests fact K9 (Reported, sdk): hour, minute, second. Fact C4 (Reported) adds a checksum, fact K1 reads none.
+    // Reported by the SDK: hour, minute, second. The SDK adds a checksum; a time read carries none.
     fun time(time: LocalTime, checksum: Boolean): ByteArray {
         val bytes = byteArrayOf(time.hour.toByte(), time.minute.toByte(), time.second.toByte())
         return if (checksum) YpsoChecksum.append(bytes) else bytes
