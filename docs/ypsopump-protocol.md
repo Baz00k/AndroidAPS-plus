@@ -45,8 +45,7 @@ unless marked.
 | `seen` | `fcbeb0147bc5`, `fcbeb1147bc5` | master, supervisor firmware | 10 bytes `Vxx.yy.zz` + NUL; both `V05.00.52` | [G2] |
 | `seen` | `fcbee08b7bc5` | control service version | `1.3` | [G3] |
 | `seen` | `fcbee43b7bc5` | history service version | `1.4` | [G4] |
-| `daily use` | `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | legacy read both on every connection | [G5] |
-| `once` | `fcbee23b7bc5`, `fcbee33b7bc5` | their values | `1.1`, `1.7` | [G5] |
+| `seen` | `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | `1.1`, `1.7` | [G5] |
 | `seen` | `fcbee48b7bc5` | system status | read | [G6] |
 | `seen` | `fcbee28b7bc5` | bolus status | read | [G7] |
 | `seen` | `fcbee18b7bc5` | bolus start and stop | write | [G8] |
@@ -55,7 +54,7 @@ unless marked.
 | `seen` | `fcbeb3147bc5`, `fcbeb4147bc5` | setting selector, setting value | | [G11] |
 | `seen` | `fcbedc3b7bc5`, `fcbedd3b7bc5` | date, time | read | [G12] |
 | `seen` | `fcbecb3b7bc5`, `fcbecc3b7bc5`, `fcbecd3b7bc5` | event history count, index, value | | [G13] |
-| `seen` | `fcbec83b7bc5`, `fcbec93b7bc5` | alarm history count, index | legacy read alarm rows | [G14] |
+| `seen` | `fcbec83b7bc5`, `fcbec93b7bc5` | alarm history count, index | | [G14] |
 | `reported` | `fcbeca3b7bc5` | alarm history value | | [G15] |
 | `seen` | `fcff000000ff` | extended read: frames 2..n of every multi-frame read | | [G18] |
 | `seen` | `86a5a431-d442-2c8d-304b-19ee355571fc` | system history count | | [G16] |
@@ -71,8 +70,7 @@ unless marked.
 | `reported` | Scan filter | The research notes give a scan-filter service `669a0c20-0008-969e-e211-ffffffffffff`. | |
 | `seen` | Serial | 8 decimal digits starting with `10`. | |
 | `seen` | Bluetooth address | `EC:2A:F0`, then (serial − 10,000,000) as three octets, most significant first; the pump's own serial and address follow this rule. | |
-| `legacy code` | Device Information serial | Legacy recorded it (`0000180a-…`, serial `00002a25-…`) as unavailable. | |
-| `unknown` | Device Information serial | Whether it is usable. | |
+| `unknown` | Device Information serial | Whether the standard serial characteristic (`0000180a-…`, `00002a25-…`) is usable; the advertised name carries the serial. | |
 | `reported` | Status notifications | System status and bolus status also notify. | |
 | `reported` | Key exchange | `fcff0000000a` (the pump's public key and challenge, 64 bytes) and `fcff0000000b` (key exchange write) serve it; the driver does not do it. | |
 
@@ -156,10 +154,9 @@ higher than the last one it accepted and returns 139 on the final frame otherwis
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `maintainer` | Jump | Any jump is accepted; only the counter itself is bounded, by its u64 field (see the counter tail). | |
-| `daily use` | Below the last accepted | 139; legacy recovers by raising its counter. | |
+| `daily use` | Below the last accepted | 139; raising the counter recovers. | |
 | `once` | Equal to the last accepted | 139; the event selector did not move. | |
-| `seen` | Floor | It can move by a cause legacy recorded as unknown: a driver cannot assume it knows the floor. | |
-| `daily use` | No known floor | A new key holder does not know the pump's value. As after every new key, legacy starts at 0 and, as 139s repeat, doubles its step up to 2^19. | |
+| `daily use` | Unknown floor | A driver cannot assume it knows the pump's last accepted value: a new key holder does not, and the value was seen to move by an unrecorded cause. | |
 | `unknown` | Floor after a reboot | Whether a reboot resets it. | |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). | |
 
@@ -246,7 +243,6 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `seen` | Slow block | Its total is the whole amount; for a combination its injected amount includes the immediate part, which offsets 26 and 30 report alone. | [S14] |
 | `seen` | Sequence | That of the bolus's history row. | |
 | `daily use` | Finished block | Reads idle whether it completed or was cancelled, and its sequence and amounts are cleared, so a later read cannot name the bolus. | |
-| `daily use` | Bolus end | Legacy takes it from the notification. | |
 | `seen` | Progress | A captured 0.50 U square bolus over 15 minutes read 0.17 U injected at minute 5. | [S16] |
 
 ## Bolus and cancel commands
@@ -408,7 +404,7 @@ finished row's delivered total can still change.
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
-| `seen` | Type 3 | Keeps the start timestamp. An earlier legacy comment called value 2 the programmed duration, and the SDK a second amount; both are wrong here. | |
+| `seen` | Type 3 | Keeps the start timestamp. The SDK calls value 2 a second amount; that is wrong here. | |
 | `seen` | Type 9 | Written at the start, before status shows it running. When the temporary basal ends the same row (same sequence, start timestamp) becomes type 10. | |
 | `seen` | Type 10 value 2 | The requested minutes on expiry; fewer after a BLE stop, a menu cancel or a pump Stop; 0 within the first minute. | |
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. | |
@@ -428,7 +424,7 @@ finished row's delivered total can still change.
 | `seen` | Read | Bytes `ea 07 09 10` and `17 35 1c` read 2026-09-16 23:53:28, matching the phone. | [K1] |
 | `legacy code` | Midnight | Date and time are two reads, so a pair taken around midnight can straddle two days. | |
 | `firmware not stated` | Local time | Set by hand: no DST change and no time zone; the user sets it to the minute. | |
-| `firmware not stated` | Drift | About 40 s off the phone in daily use, and bolus end times about 15 s behind the phone on the bench. | |
+| `maintainer` | Drift | The pump keeps its own clock, and it drifts: tens of seconds against the phone were seen. | |
 | `seen` | Set | Every set writes one change row (types 12 and 13). | |
 | `once` | Forward time save | After one on the pump, BLE was unavailable for a while. | |
 | `reported` | Vendor app | Refuses to connect when the two clocks differ too much, as legacy issue 307 reports. | |
@@ -445,7 +441,7 @@ finished row's delivered total can still change.
 | `seen` | Later reboots | Each kept history and sequence. | |
 | `seen` | Rewind | Shows the boot screen and self-test but does not change the reboot counter; the read counter continues. | |
 | `reported` | Battery removal | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running. | |
-| `reported` | Restarts | Near impossible in daily use, as legacy issues report. | |
+| `maintainer` | Restarts | The pump is built so that a reboot is nearly impossible and always intentional: a handful in years of daily use. | |
 
 ## Timings
 
@@ -454,17 +450,15 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 | Mark | What | Took | IDs |
 |---|---|---|---|
 | `firmware not stated` | GATT traffic | about 60 ms per frame | |
-| `seen` | full read of both programs: 50 selector writes, 48 hourly values, active program twice, clock | 60–78 s | |
 | `firmware not stated` | connection attempts in daily use | many failed, each within 1–4 s, most between 00:00 and 03:00 | |
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
-| `seen` | Full read of both programs | The per-write time is dominated by phone-side keystore work. | |
 | `once` | Idle link | The pump did not end an idle link within 900 s. | |
 | `unknown` | Idle link | How long the pump keeps one, and how it advertises after ending one: nothing longer than 900 s was tried. | |
 | `once` | GATT client closed | After the phone closed its GATT client without a disconnect call, the pump was advertising about 9 s later. | |
 | `once` | Phone Bluetooth off | No disconnect reached the transport within 10 s, the link still read ready, and the phone reported the pump as bonded. | |
-| `once` | Phone out of range | Carrying the phone out of range was not tried. | |
+| `unknown` | Phone out of range | What the link does when the phone is carried out of range. | |
 
 ## Bench questions
 
