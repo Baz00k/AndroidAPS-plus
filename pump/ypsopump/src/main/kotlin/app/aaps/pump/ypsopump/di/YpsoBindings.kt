@@ -20,6 +20,7 @@ import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.Qualifier
 import dev.zacsweers.metro.SingleIn
+import java.io.File
 
 @Qualifier
 annotation class YpsoBle
@@ -48,7 +49,7 @@ object YpsoBindings {
 
     @Provides
     @SingleIn(AppScope::class)
-    fun provideSessionStore(context: Context): SessionStore = FileSessionStore(java.io.File(context.noBackupFilesDir, "ypsopump_session"))
+    fun provideSessionStore(context: Context): SessionStore = FileSessionStore { File(context.noBackupFilesDir, "ypsopump_session") }
 
     @Provides
     @SingleIn(AppScope::class)

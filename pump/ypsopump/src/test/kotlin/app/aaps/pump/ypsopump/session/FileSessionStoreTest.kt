@@ -13,9 +13,9 @@ class FileSessionStoreTest {
 
     @Test
     fun `a commit is read back by a new store, as after a restart`() {
-        assertThat(FileSessionStore(File(dir, "s")).commit(session)).isTrue()
+        assertThat(FileSessionStore { File(dir, "s") }.commit(session)).isTrue()
 
-        val loaded = FileSessionStore(File(dir, "s")).load()!!
+        val loaded = FileSessionStore { File(dir, "s") }.load()!!
         assertThat(loaded.address).isEqualTo(session.address)
         assertThat(loaded.sealedKey).isEqualTo(session.sealedKey)
         assertThat(listOf(loaded.rebootCounter, loaded.readFloor, loaded.writeCounter)).containsExactly(7L, 1234L, (1L shl 32) + 5).inOrder()
@@ -25,7 +25,7 @@ class FileSessionStoreTest {
 
     @Test
     fun `erasing leaves nothing, and a damaged file is no session`() {
-        val store = FileSessionStore(File(dir, "s"))
+        val store = FileSessionStore { File(dir, "s") }
         store.commit(session)
         assertThat(store.commit(null)).isTrue()
         assertThat(store.load()).isNull()

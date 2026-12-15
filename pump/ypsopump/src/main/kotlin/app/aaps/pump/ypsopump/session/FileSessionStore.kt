@@ -9,7 +9,9 @@ import java.util.Base64
  * A file of its own, outside the app's preferences and backups, so neither a settings export nor a cloud backup
  * carries it. Each commit is written to a temporary file, synced to disk, then renamed over the old one.
  */
-class FileSessionStore(private val file: File) : SessionStore {
+class FileSessionStore(location: () -> File) : SessionStore {
+
+    private val file by lazy(location)
 
     override fun load(): StoredSession? = try {
         if (!file.exists()) null else parse(file.readLines().associate { it.substringBefore('=') to it.substringAfter('=') })
