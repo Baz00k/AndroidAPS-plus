@@ -1,6 +1,6 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** Characteristics graded Seen in facts G1 to G19; Reported ones are absent. [framed]: carries encrypted framed messages (E13, F1). */
+/** Only characteristics seen in use on a pump. [framed]: carries encrypted framed messages. */
 enum class YpsoCharacteristic(val uuid: String, val framed: Boolean = true) {
 
     ACCESS_PASSWORD(pump("fcbeb2147bc5"), framed = false),

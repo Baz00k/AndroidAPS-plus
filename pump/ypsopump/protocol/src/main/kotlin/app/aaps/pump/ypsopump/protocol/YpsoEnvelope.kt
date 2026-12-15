@@ -3,7 +3,7 @@ package app.aaps.pump.ypsopump.protocol
 import com.google.crypto.tink.subtle.XChaCha20Poly1305
 import java.security.GeneralSecurityException
 
-/** Fact E2: reboot counter u32 then counter u64, both little-endian, as the last 12 plaintext bytes. */
+/** The reboot counter u32 then counter u64, both little-endian, as the last 12 plaintext bytes. */
 data class CounterTail(val reboot: Long, val counter: Long) {
 
     companion object {
@@ -27,7 +27,7 @@ data class CounterTail(val reboot: Long, val counter: Long) {
 
 class OpenedMessage(val body: ByteArray, val tail: CounterTail)
 
-/** Facts E1 and E2: XChaCha20-Poly1305 without associated data over body + counter tail; the nonce follows tag. */
+/** XChaCha20-Poly1305 without associated data over body + counter tail; the nonce follows tag. */
 object YpsoEnvelope {
 
     const val KEY_SIZE = 32

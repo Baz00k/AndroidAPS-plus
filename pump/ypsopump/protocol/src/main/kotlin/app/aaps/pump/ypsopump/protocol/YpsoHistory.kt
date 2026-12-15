@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-/** Fact H2; [pumpSeconds] count from 2000-01-01 00:00:00 on the pump's own wall clock (H11). */
+/** [pumpSeconds] count from 2000-01-01 00:00:00 on the pump's own wall clock, not UTC. */
 data class HistoryRow(
     val pumpSeconds: Long,
     val type: Int,
@@ -48,18 +48,17 @@ object YpsoHistory {
 
     const val ROW_SIZE = 19
 
-    /** Fact H1. */
     fun decodeCount(body: ByteArray): YpsoDecoding<Long> = YpsoSafeVariable.decode(body)
 
-    /** Fact H3: reading the index characteristic returns the current index. */
+    /** Reading the index characteristic returns the current index. */
     fun decodeIndex(body: ByteArray): YpsoDecoding<Long> = YpsoSafeVariable.decode(body)
 
-    /** Facts H2 and H27: event and alarm rows share this layout. */
+    /** Event and alarm rows share this layout. */
     fun decodeRow(body: ByteArray): YpsoDecoding<HistoryRow> = YpsoChecksum.strip(body, ROW_SIZE).then { b ->
         YpsoDecoding.Ok(HistoryRow(b.u32le(0), b.u8(4), b.u16le(5), b.u16le(7), b.u16le(9), b.u32le(11), b.u16le(15)))
     }
 
-    /** Only types and values graded Seen are classified; every other type is [YpsoDecoding.NotUnderstood]. */
+    /** Only types and values observed on a pump are classified; every other type is [YpsoDecoding.NotUnderstood]. */
     fun classify(row: HistoryRow): YpsoDecoding<HistoryEvent> = with(row) {
         when (type) {
             2    -> bounded(amount = value1) { HistoryEvent.StandardBolusDone(value1) }

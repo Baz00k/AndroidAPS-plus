@@ -57,10 +57,10 @@ interface YpsoBleTransport : BleTransport {
 
     suspend fun read(characteristic: YpsoCharacteristic): GattRead
 
-    /** The pump reports a command's result as the status of the final frame's write callback (fact X1). */
+    /** The pump reports a command's result as the status of the final frame's write callback. */
     suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite
 
-    /** Writes the descriptor that enables notifications (fact G10). */
+    /** Writes the descriptor that enables notifications. */
     suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite
 
     /**
