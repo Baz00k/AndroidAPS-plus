@@ -219,4 +219,27 @@ class YpsoSessionCountersTest {
 
         const val ADDRESS = "EC:2A:F0:00:00:01"
     }
+
+    @Test
+    fun `a write counter that would pass the largest value is refused and not stored`() = runTest {
+        val rig = Rig(this)
+        rig.pair()
+        val nearEnd = listOf(
+            rig.store.session!!.copy(writeCounter = Long.MAX_VALUE - YpsoSession.FLOOR_JUMP + 1, floorUnknown = true),
+            rig.store.session!!.copy(writeCounter = Long.MAX_VALUE, floorUnknown = false)
+        )
+        for (stored in nearEnd) {
+            rig.store.session = stored
+            rig.restart()
+            rig.open()
+            assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+            val commands = rig.commands()
+
+            assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Refused::class.java)
+            assertThat(rig.link.write(select, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.NotSent::class.java)
+
+            assertThat(rig.store.session!!.writeCounter).isEqualTo(stored.writeCounter)
+            assertThat(rig.commands()).isEqualTo(commands)
+        }
+    }
 }

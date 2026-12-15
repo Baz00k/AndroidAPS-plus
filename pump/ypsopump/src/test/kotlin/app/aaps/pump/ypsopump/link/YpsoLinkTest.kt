@@ -1,6 +1,10 @@
 package app.aaps.pump.ypsopump.link
 
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.protocol.CounterTail
+import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
+import app.aaps.pump.ypsopump.protocol.YpsoFraming
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
@@ -13,6 +17,7 @@ import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
@@ -272,5 +277,202 @@ class YpsoLinkTest {
         rig.bond()
 
         assertThat(rig.open()).isInstanceOf(LinkOpen.Unsupported::class.java)
+    }
+
+    @Test
+    fun `a link that drops while it is being opened is not reported ready`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.bond()
+        faults.dropAfter = YpsoCharacteristic.CONTROL_SERVICE_VERSION
+
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Failed::class.java)
+    }
+
+    @Test
+    fun `code 140 on the access password write rejects the key`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.bond()
+        faults.passwordStatus = GattWrite.Status(140)
+
+        assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
+        assertThat(rig.link.isReady).isFalse()
+    }
+
+    @Test
+    fun `an unknown read outcome closes a link that still looks ready, and the next link reads`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.statusReadStatus = GattRead.Status(UNLISTED_STATUS)
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+        faults.statusReadStatus = null
+        testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
+        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `code 140 on an encrypted write rejects the key and closes the link`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.writeStatus = GattWrite.Status(140)
+
+        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.KeyRejected)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.store.session!!.keyRejected).isTrue()
+    }
+
+    @Test
+    fun `an unknown write outcome closes a link that still looks ready`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.writeStatus = GattWrite.Status(UNLISTED_STATUS)
+
+        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.Unknown::class.java)
+
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+    }
+
+    @Test
+    fun `a write that never answers ends within the timeout and closes the link`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.hangWrites = true
+        val started = testScheduler.currentTime
+
+        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.Unknown::class.java)
+
+        assertThat(testScheduler.currentTime - started).isEqualTo(YpsoLink.OPERATION_TIMEOUT_MILLIS)
+        assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+    }
+
+    @Test
+    fun `a replayed status response is not used and leaves the key usable`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.recording = mutableListOf()
+        val original = rig.link.readStatus() as StatusRead.Read
+        val recorded = faults.recording!!.toList()
+        faults.recording = null
+        faults.served.addAll(recorded)
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(faults.served).isEmpty()
+        assertThat(rig.session.keyRejected).isFalse()
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+        assertThat((rig.link.readStatus() as StatusRead.Read).status.mode).isEqualTo(original.status.mode)
+    }
+
+    @Test
+    fun `a malformed status response is not used and leaves the key usable`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.pair()
+        faults.serve(ByteArray(YpsoEnvelope.OVERHEAD - 1) { it.toByte() })
+
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+
+        assertThat(faults.served).isEmpty()
+        assertThat(rig.store.session!!.keyRejected).isFalse()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `a key whose status does not decode is not installed`() = runTest {
+        val faults = Faults()
+        val rig = faults.rig(this)
+        rig.bond()
+        rig.open()
+        val notAStatus = (YpsoEnvelope.seal(rig.pump.key, byteArrayOf(1, 2, 3), CounterTail(0, 5)) as YpsoEncoding.Ok).value
+        faults.serve(notAStatus)
+
+        assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isInstanceOf(KeyCheck.NotChecked::class.java)
+
+        assertThat(faults.served).isEmpty()
+        assertThat(rig.store.session).isNull()
+        assertThat(rig.session.hasKey).isFalse()
+    }
+
+    @Test
+    fun `a key that cannot be stored is reported not checked and is not used`() = runTest {
+        val rig = Rig(this)
+        rig.bond()
+        rig.open()
+        rig.store.failing = true
+
+        assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isInstanceOf(KeyCheck.NotChecked::class.java)
+
+        assertThat(rig.session.hasKey).isFalse()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+    }
+
+    @Test
+    fun `code 140 while a key is checked means the key is not accepted`() = runTest {
+        val rig = Rig(this)
+        rig.bond()
+        rig.open()
+        rig.pump.expireKey()
+
+        assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isEqualTo(KeyCheck.NotAccepted)
+        assertThat(rig.session.hasKey).isFalse()
+    }
+
+    /** Answers in place of the emulator where a test sets a fault; everything else goes to the emulator. */
+    private class Faults {
+
+        var passwordStatus: GattWrite? = null
+        var writeStatus: GattWrite? = null
+        var hangWrites = false
+        var statusReadStatus: GattRead? = null
+        var dropAfter: YpsoCharacteristic? = null
+        var recording: MutableList<GattRead>? = null
+        val served = ArrayDeque<GattRead>()
+
+        fun rig(test: TestScope): Rig = Rig(test, wrap = { emulator ->
+            object : YpsoBleTransport by emulator {
+                override suspend fun read(characteristic: YpsoCharacteristic): GattRead {
+                    served.removeFirstOrNull()?.let { return it }
+                    if (characteristic == YpsoCharacteristic.SYSTEM_STATUS) statusReadStatus?.let { return it }
+                    val read = emulator.read(characteristic)
+                    recording?.add(read)
+                    if (characteristic == dropAfter) emulator.breakLink()
+                    return read
+                }
+
+                override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
+                    if (characteristic == YpsoCharacteristic.ACCESS_PASSWORD) passwordStatus?.let { return it }
+                    else {
+                        if (hangWrites) awaitCancellation()
+                        writeStatus?.let { return it }
+                    }
+                    return emulator.write(characteristic, value)
+                }
+            }
+        })
+
+        fun serve(message: ByteArray) {
+            (YpsoFraming.split(message) as YpsoEncoding.Ok).value.forEach { served.addLast(GattRead.Value(it)) }
+        }
+    }
+
+    private companion object {
+
+        const val UNLISTED_STATUS = 133
     }
 }
