@@ -49,7 +49,7 @@ object YpsoBindings {
 
     @Provides
     @SingleIn(AppScope::class)
-    fun provideSessionStore(context: Context): SessionStore = FileSessionStore { File(context.noBackupFilesDir, "ypsopump_session") }
+    fun provideSessionStore(context: Context): SessionStore = FileSessionStore({ File(context.noBackupFilesDir, "ypsopump_session") })
 
     @Provides
     @SingleIn(AppScope::class)
