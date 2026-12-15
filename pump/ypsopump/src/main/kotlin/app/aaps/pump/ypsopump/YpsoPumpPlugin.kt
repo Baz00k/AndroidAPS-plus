@@ -246,8 +246,9 @@ class YpsoPumpPlugin(
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
     override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()
 
-    // The pump takes no basal program over Bluetooth.
-    override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult = noDelivery()
+    // The pump takes no basal program over Bluetooth, and this stage does not read them.
+    override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult =
+        pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
     override fun isThisProfileSet(profile: PumpProfile): Boolean = false
 
     override val lastDataTime: StateFlow<Long> = driver.reading.mapState { it?.at ?: 0L }

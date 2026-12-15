@@ -52,6 +52,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 import kotlin.random.Random
 
 class FakeResult : PumpEnactResult {
@@ -422,5 +423,15 @@ class YpsoPumpPluginTest {
 
         assertThat(plugin.driver.address).isEqualTo(pump.address)
         assertThat(plugin.driver.hasKey).isTrue()
+    }
+
+    @Test
+    fun `a profile write is refused with its own reason, not as a refused delivery`() = runBlocking {
+        whenever(rh.gs(R.string.ypsopump_no_basal_program)).thenReturn("no basal programs yet")
+
+        val result = plugin.setNewBasalProfile(mock())
+
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).isEqualTo("no basal programs yet")
     }
 }

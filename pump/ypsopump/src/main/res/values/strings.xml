@@ -3,6 +3,7 @@
     <string name="ypsopump">YpsoPump</string>
     <string name="ypsopump_description">Pump integration for the mylife YpsoPump (status only, gives no insulin)</string>
     <string name="ypsopump_no_delivery">This YpsoPump driver gives no insulin yet</string>
+    <string name="ypsopump_no_basal_program">This version of the YpsoPump driver does not read or set basal programs yet, so AAPS cannot confirm that the pump\'s basal matches the profile. Nothing is wrong with the pump.</string>
     <string name="ypsopump_key_rejected">YpsoPump rejected its key. Nothing is sent to it until you import a new key in the YpsoPump screen.</string>
     <string name="ypsopump_bond_lost">The phone lost its Bluetooth bond with the YpsoPump. Bond it again in the YpsoPump screen; the key is kept.</string>
     <string name="ypsopump_unsupported">This YpsoPump is not supported: %1$s</string>
