@@ -13,10 +13,13 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.YpsoSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
 
 /** What the user is told, as a notification. */
 interface YpsoAlerts {
@@ -53,24 +56,30 @@ sealed interface KeyOffer {
 
 /**
  * The YpsoPump as AAPS sees it between command queue calls: which pump, whether its key works, and the last status
- * read. Holds nothing it did not load from storage or read from the pump since [start].
+ * read. Holds nothing it did not load from storage or read from the pump since [start]. Connecting runs on a scope
+ * of its own, created by [start] and cancelled by [stop].
  */
 class YpsoPumpDriver(
     transport: YpsoBleTransport,
     private val session: YpsoSession,
     private val alerts: YpsoAlerts,
     private val aapsLogger: AAPSLogger,
-    private val scope: CoroutineScope,
+    private val connectContext: CoroutineContext,
     private val elapsed: () -> Long,
     private val wallClock: () -> Long
 ) {
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
+
+    // Guards address, pendingKey, connecting, connectScope and every change of problem: they are used from the UI
+    // thread, the command queue's thread and the connect scope.
+    private val lock = Any()
+    private var connectScope: CoroutineScope? = null
     private var connecting: Job? = null
     private var pendingKey: ByteArray? = null
+    private var pumpAddress: String? = null
 
-    var address: String? = null
-        private set
+    val address: String? get() = synchronized(lock) { pumpAddress }
 
     private val _reading = MutableStateFlow<YpsoReading?>(null)
     val reading: StateFlow<YpsoReading?> = _reading.asStateFlow()
@@ -78,69 +87,74 @@ class YpsoPumpDriver(
     private val _problem = MutableStateFlow<YpsoProblem?>(null)
     val problem: StateFlow<YpsoProblem?> = _problem.asStateFlow()
 
-    fun start(pumpAddress: String?) {
+    fun start(pumpAddress: String?) = synchronized(lock) {
         stop()
-        address = pumpAddress?.takeIf { it.isNotEmpty() } ?: return
-        session.load(pumpAddress)
+        val pump = pumpAddress?.takeIf { it.isNotEmpty() } ?: return
+        this.pumpAddress = pump
+        connectScope = CoroutineScope(SupervisorJob() + connectContext)
+        session.load(pump)
         if (session.keyRejected) _problem.value = YpsoProblem.KEY_REJECTED
     }
 
-    fun stop() {
-        connecting?.cancel()
+    fun stop() = synchronized(lock) {
+        connectScope?.cancel()
+        connectScope = null
         connecting = null
         link.close()
         session.forget()
         pendingKey?.fill(0)
         pendingKey = null
-        address = null
+        pumpAddress = null
         _reading.value = null
         _problem.value = null
     }
 
     /** A pump whose key the pump rejected is not configured: nothing is tried until a different key is verified. */
-    val isConfigured: Boolean get() = address != null && (pendingKey != null || session.hasKey && !session.keyRejected)
+    val isConfigured: Boolean get() = synchronized(lock) { pumpAddress != null && (pendingKey != null || hasKey) }
 
     val hasKey: Boolean get() = session.hasKey && !session.keyRejected
 
     val isConnected: Boolean get() = link.isReady
 
-    val isConnecting: Boolean get() = connecting?.isActive == true
+    val isConnecting: Boolean get() = synchronized(lock) { connecting?.isActive == true }
 
-    fun connect() {
-        val target = address ?: return
+    fun connect() = synchronized(lock) {
+        val target = pumpAddress ?: return
+        val scope = connectScope ?: return
         if (!isConfigured || link.isReady || isConnecting) return
-        connecting = scope.launch { opened(link.open(target)) }
+        connecting = scope.launch {
+            val result = link.open(target)
+            synchronized(lock) { if (connectScope === scope) opened(result) }
+        }
     }
 
     private fun opened(result: LinkOpen) {
         when (result) {
             is LinkOpen.Ready       -> if (_problem.value != YpsoProblem.KEY_REJECTED) _problem.value = null
-            LinkOpen.NotBonded      -> {
-                if (_problem.value != YpsoProblem.BOND_LOST) alerts.bondLost()
-                _problem.value = YpsoProblem.BOND_LOST
-            }
-
+            LinkOpen.NotBonded      -> raise(YpsoProblem.BOND_LOST) { alerts.bondLost() }
             LinkOpen.KeyRejected    -> keyRejected()
-            is LinkOpen.Unsupported -> {
-                if (_problem.value != YpsoProblem.UNSUPPORTED) alerts.unsupported(result.reason)
-                _problem.value = YpsoProblem.UNSUPPORTED
-            }
-
+            is LinkOpen.Unsupported -> raise(YpsoProblem.UNSUPPORTED) { alerts.unsupported(result.reason) }
             is LinkOpen.Failed      -> Unit
         }
     }
 
+    private inline fun raise(problem: YpsoProblem, alert: () -> Unit) = synchronized(lock) {
+        if (_problem.value != problem) alert()
+        _problem.value = problem
+    }
+
     fun disconnect() {
-        connecting?.cancel()
-        connecting = null
+        synchronized(lock) {
+            connecting?.cancel()
+            connecting = null
+        }
         link.close()
     }
 
     private fun keyRejected() {
         session.rejectKey()
         link.close()
-        if (_problem.value != YpsoProblem.KEY_REJECTED) alerts.keyRejected()
-        _problem.value = YpsoProblem.KEY_REJECTED
+        raise(YpsoProblem.KEY_REJECTED) { alerts.keyRejected() }
     }
 
     suspend fun readStatus(): StatusRead {
@@ -160,44 +174,42 @@ class YpsoPumpDriver(
     }
 
     /** Holds [candidate] for [verifyKey]. A key is offered for the paired pump only. */
-    fun offerKey(candidate: ByteArray): KeyOffer {
-        val pump = address ?: return KeyOffer.NoPump
+    fun offerKey(candidate: ByteArray): KeyOffer = synchronized(lock) {
+        val pump = pumpAddress ?: return KeyOffer.NoPump
         if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
         if (session.isKey(candidate) && !session.keyRejected) return KeyOffer.AlreadyInstalled
         pendingKey?.fill(0)
         pendingKey = candidate.copyOf()
-        return KeyOffer.Pending
+        KeyOffer.Pending
     }
 
     /** Run by the command queue on a link it opened. The key is installed only when the pump answered under it. */
     suspend fun verifyKey(): KeyCheck {
-        val pump = address ?: return KeyCheck.NotChecked("no pump")
-        val candidate = pendingKey ?: return KeyCheck.NotChecked("no key offered")
-        val check = link.checkKey(pump, candidate)
-        if (check is KeyCheck.Verified) {
-            _problem.value = null
-            _reading.value = YpsoReading(check.status, wallClock())
+        val (pump, offered) = synchronized(lock) {
+            val pump = pumpAddress ?: return KeyCheck.NotChecked("no pump")
+            pump to (pendingKey ?: return KeyCheck.NotChecked("no key offered"))
         }
+        val candidate = offered.copyOf()
+        val check = link.checkKey(pump, candidate)
         candidate.fill(0)
-        pendingKey = null
+        synchronized(lock) {
+            if (pendingKey === offered) {
+                offered.fill(0)
+                pendingKey = null
+            }
+            if (check is KeyCheck.Verified && pumpAddress == pump) {
+                _problem.value = null
+                _reading.value = YpsoReading(check.status, wallClock())
+            }
+        }
         return check
     }
 
-    /**
-     * Tries the pump with [reach], then forgets it whether or not it was reached, and runs [removed] with the answer.
-     * It runs on the driver's scope, so the screen that started it can go away.
-     */
-    fun remove(reach: suspend () -> Boolean, removed: (reached: Boolean) -> Unit): Job = scope.launch {
-        val reached = reach()
-        forgetPump()
-        removed(reached)
-    }
-
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
-    fun forgetPump(): Boolean {
+    fun forgetPump(): Boolean = synchronized(lock) {
         disconnect()
         val erased = session.erase()
         stop()
-        return erased
+        erased
     }
 }

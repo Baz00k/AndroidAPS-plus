@@ -291,6 +291,13 @@ class PluginLifetimeWorkScanTest {
                 "the status-refresh observer. Pod writes, results unused. Abandoning the result is SAFE; the " +
                 "commands themselves still run, which is what we want here."
         ),
+        "YpsoPumpPlugin.kt#removePump" to Site(
+            1,
+            "customCommand(YpsoReachForRemoval), a status read, no dosing; then, whatever the answer, it erases the " +
+                "pump's session and address and calls connectNewPump(). A cancel would leave the read in the queue and " +
+                "skip the removal, leaving the pump half removed. MEANT to outlive the screen and a stop: the user asked " +
+                "for the removal. A second request while it runs gets the same job."
+        ),
 
         // The site this inventory was built for.
         "OmnipodDashPumpPlugin.kt#handleCommandConfirmation" to Site(

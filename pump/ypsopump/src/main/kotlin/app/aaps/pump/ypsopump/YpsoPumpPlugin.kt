@@ -52,8 +52,10 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.IntKey
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /** Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. */
@@ -115,7 +117,7 @@ class YpsoPumpPlugin(
     }
 
     val driver: YpsoPumpDriver = YpsoPumpDriver(
-        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, pluginScope,
+        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
         elapsed = { System.nanoTime() / 1_000_000 }, wallClock = System::currentTimeMillis
     )
 
@@ -147,19 +149,24 @@ class YpsoPumpPlugin(
 
     suspend fun verifyOfferedKey(): PumpEnactResult = commandQueue.customCommand(YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key)))
 
+    private var removal: Job? = null
+
     /**
-     * Tries the pump, then removes it from AAPS whether or not it was reached, on this plugin's scope so that leaving
-     * the screen does not stop it. A pump that was not reached may still be giving its basal, so the user is told.
+     * Tries the pump, then removes it from AAPS whether or not it was reached. It outlives the screen and a stop of
+     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. While a removal
+     * runs, asking again returns it.
      */
-    fun removePump(): Job = driver.remove(
-        reach = { commandQueue.customCommand(YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))).success }
-    ) { reached ->
-        aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
-        preferences.remove(YpsoStringNonKey.Address)
-        preferences.remove(YpsoStringNonKey.Name)
-        pumpSync.connectNewPump(endRunning = true)
-        uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
-        if (!reached) alerts.notReachedOnRemoval()
+    fun removePump(): Job = synchronized(this) {
+        removal?.takeIf { it.isActive } ?: pluginScope.launch {
+            val reached = commandQueue.customCommand(YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))).success
+            driver.forgetPump()
+            aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
+            preferences.remove(YpsoStringNonKey.Address)
+            preferences.remove(YpsoStringNonKey.Name)
+            pumpSync.connectNewPump(endRunning = true)
+            uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
+            if (!reached) alerts.notReachedOnRemoval()
+        }.also { removal = it }
     }
 
     override fun isConfigured(): Boolean = driver.isConfigured

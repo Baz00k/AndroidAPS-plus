@@ -10,7 +10,14 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
+import app.aaps.pump.ypsopump.session.FileSessionStore
+import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -41,23 +48,27 @@ class RecordingAlerts : YpsoAlerts {
 
 class YpsoPumpDriverTest {
 
-    private class Phone(val test: TestScope, transport: (Rig) -> YpsoBleTransport = { it.emulator }) {
+    private class Phone(
+        val test: TestScope,
+        val store: SessionStore = MemorySessionStore(),
+        transport: (Rig) -> YpsoBleTransport = { it.emulator }
+    ) {
 
         val rig = Rig(test)
         val connects = mutableListOf<String>()
-        val transport: YpsoBleTransport = object : YpsoBleTransport by transport(rig) {
+        private val inner = transport(rig)
+        val transport: YpsoBleTransport = object : YpsoBleTransport by inner {
             override suspend fun connect(address: String): GattConnect {
                 connects += address
-                return rig.emulator.connect(address)
+                return inner.connect(address)
             }
         }
-        val store = MemorySessionStore()
         val vault = TestVault()
         val alerts = RecordingAlerts()
         var driver = newDriver()
 
         fun newDriver() = YpsoPumpDriver(
-            transport, YpsoSession(store, vault), alerts, rig.logger, test,
+            transport, YpsoSession(store, vault), alerts, rig.logger, StandardTestDispatcher(test.testScheduler),
             elapsed = { test.testScheduler.currentTime }, wallClock = { Rig.PHONE_START + test.testScheduler.currentTime }
         )
 
@@ -110,7 +121,7 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotAccepted)
         assertThat(phone.driver.isConfigured).isFalse()
-        assertThat(phone.store.session).isNull()
+        assertThat((phone.store as MemorySessionStore).session).isNull()
     }
 
     @Test
@@ -232,7 +243,7 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.driver.forgetPump()).isTrue()
 
-        assertThat(phone.store.session).isNull()
+        assertThat((phone.store as MemorySessionStore).session).isNull()
         assertThat(phone.driver.address).isNull()
         assertThat(phone.driver.isConfigured).isFalse()
         assertThat(phone.rig.emulator.link.value).isNotInstanceOf(app.aaps.pump.ypsopump.protocol.ble.GattLink.Ready::class.java)
@@ -253,6 +264,105 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.connect()).isFalse()
         assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.UNSUPPORTED)
+        assertThat(phone.connect()).isFalse()
+        assertThat(phone.connect()).isFalse()
+
+        assertThat(phone.connects).hasSize(3)
         assertThat(phone.alerts.raised).containsExactly("unsupported")
+    }
+
+    @Test
+    fun `a key offered before a stop is neither checked nor counted after the next start`() = runTest {
+        val phone = Phone(this)
+        phone.rig.bond()
+        phone.driver.start(phone.rig.address)
+        assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.Pending)
+
+        phone.driver.stop()
+        phone.driver.start(phone.rig.address)
+
+        assertThat(phone.driver.isConfigured).isFalse()
+        assertThat(phone.connect()).isFalse()
+        assertThat(phone.connects).isEmpty()
+        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+    }
+
+    @Test
+    fun `the installed key offered again is already installed and leaves nothing to check`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        val commits = (phone.store as MemorySessionStore).commits
+
+        assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.AlreadyInstalled)
+
+        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat((phone.store as MemorySessionStore).commits).isEqualTo(commits)
+    }
+
+    @Test
+    fun `a pump that refuses the access password with 140 raises one alert however often it is tried`() = runTest {
+        val phone = Phone(this) { rig ->
+            object : YpsoBleTransport by rig.emulator {
+                override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite =
+                    if (characteristic == YpsoCharacteristic.ACCESS_PASSWORD) GattWrite.Status(140) else rig.emulator.write(characteristic, value)
+            }
+        }
+        phone.rig.bond()
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+
+        repeat(3) { assertThat(phone.connect()).isFalse() }
+
+        assertThat(phone.connects).hasSize(3)
+        assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
+        assertThat(phone.alerts.raised).containsExactly("key rejected")
+    }
+
+    @Test
+    fun `stop cancels a connection attempt in progress`() = runTest {
+        var cancelled = false
+        val phone = Phone(this) { rig ->
+            object : YpsoBleTransport by rig.emulator {
+                override suspend fun connect(address: String): GattConnect = try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            }
+        }
+        phone.rig.bond()
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+        phone.driver.connect()
+        testScheduler.runCurrent()
+        assertThat(phone.driver.isConnecting).isTrue()
+
+        phone.driver.stop()
+        testScheduler.runCurrent()
+
+        assertThat(cancelled).isTrue()
+        assertThat(phone.driver.isConnecting).isFalse()
+    }
+
+    @Test
+    fun `a damaged session file starts as no key, and the key can be imported again without removing the pump`(@TempDir dir: File) = runTest {
+        val file = File(dir, "session")
+        val phone = Phone(this, FileSessionStore({ file }) { true })
+        phone.pair()
+        phone.driver.stop()
+        file.writeText(file.readText().replace(Regex("sealed_key=.*"), "sealed_key=not*base64!"))
+
+        phone.restart()
+
+        assertThat(phone.driver.address).isEqualTo(phone.rig.address)
+        assertThat(phone.driver.hasKey).isFalse()
+        assertThat(phone.driver.isConfigured).isFalse()
+        assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.Pending)
+        assertThat(phone.connect()).isTrue()
+        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        phone.restart()
+        assertThat(phone.driver.hasKey).isTrue()
+        assertThat(phone.connect()).isTrue()
+        assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
     }
 }

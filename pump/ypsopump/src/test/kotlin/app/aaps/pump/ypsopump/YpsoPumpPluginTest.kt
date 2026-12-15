@@ -267,4 +267,40 @@ class YpsoPumpPluginTest {
         assertThat(store.session).isNull()
         assertThat(plugin.isConfigured()).isFalse()
     }
+
+    @Test
+    fun `a pump with a key is not initialized, nor suspended, until a status was read`() = runBlocking {
+        pair()
+        plugin.pairPump(identity, pump.name)
+        assertThat(plugin.isConfigured()).isTrue()
+
+        assertThat(plugin.isInitialized()).isFalse()
+        assertThat(plugin.isSuspended()).isFalse()
+
+        connect()
+        plugin.getPumpStatus("test")
+        assertThat(plugin.isInitialized()).isTrue()
+    }
+
+    @Test
+    fun `asking to remove again while a removal runs starts no second one`() = runBlocking {
+        pair()
+        val answer = CompletableDeferred<PumpEnactResult>()
+        var reaches = 0
+        reach = {
+            synchronized(this@YpsoPumpPluginTest) { reaches++ }
+            answer.await()
+        }
+
+        val first = plugin.removePump()
+        withTimeout(5_000) { while (synchronized(this@YpsoPumpPluginTest) { reaches } == 0) delay(10) }
+        val second = plugin.removePump()
+        answer.complete(FakeResult().success(true))
+        first.join()
+        second.join()
+
+        assertThat(second).isSameInstanceAs(first)
+        assertThat(reaches).isEqualTo(1)
+        verify(pumpSync, times(1)).connectNewPump(true)
+    }
 }
