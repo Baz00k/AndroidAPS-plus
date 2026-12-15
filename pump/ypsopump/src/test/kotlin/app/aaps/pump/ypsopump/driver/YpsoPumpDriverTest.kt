@@ -50,6 +50,9 @@ class RecordingAlerts : YpsoAlerts {
     }
 }
 
+/** The check the command queue would run for the key offered now. */
+internal suspend fun YpsoPumpDriver.checkOfferedKey(): KeyCheck = verifyKey(offered ?: -1L)
+
 class YpsoPumpDriverTest {
 
     private class Phone(
@@ -89,7 +92,7 @@ class YpsoPumpDriverTest {
             driver.start(rig.address)
             assertThat(driver.offerKey(rig.pump.key)).isEqualTo(KeyOffer.Pending)
             assertThat(connect()).isTrue()
-            assertThat(driver.verifyKey()).isInstanceOf(KeyCheck.Verified::class.java)
+            assertThat(driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
         }
 
         fun connect(): Boolean {
@@ -116,7 +119,7 @@ class YpsoPumpDriverTest {
         phone.driver.offerKey(phone.rig.pump.key)
         assertThat(phone.driver.isConfigured).isTrue()
         assertThat(phone.connect()).isTrue()
-        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
 
         assertThat(phone.driver.isConfigured).isTrue()
         assertThat(phone.driver.reading.value).isNotNull()
@@ -130,7 +133,7 @@ class YpsoPumpDriverTest {
         phone.driver.offerKey(Random(4).nextBytes(32))
         phone.connect()
 
-        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotAccepted)
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotAccepted)
         assertThat(phone.driver.isConfigured).isFalse()
         assertThat((phone.store as MemorySessionStore).session).isNull()
     }
@@ -171,12 +174,12 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.driver.offerKey(Random(2).nextBytes(32))).isEqualTo(KeyOffer.Pending)
         assertThat(phone.connect()).isTrue()
-        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotAccepted)
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotAccepted)
         assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
 
         assertThat(phone.driver.offerKey(new)).isEqualTo(KeyOffer.Pending)
         phone.connect()
-        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
         assertThat(phone.driver.problem.value).isNull()
         assertThat(phone.driver.isConfigured).isTrue()
         assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
@@ -295,7 +298,7 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.isConfigured).isFalse()
         assertThat(phone.connect()).isFalse()
         assertThat(phone.connects).isEmpty()
-        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
     }
 
     @Test
@@ -306,7 +309,7 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.AlreadyInstalled)
 
-        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
         assertThat((phone.store as MemorySessionStore).commits).isEqualTo(commits)
     }
 
@@ -326,7 +329,7 @@ class YpsoPumpDriverTest {
 
         assertThat(phone.connects).hasSize(1)
         assertThat(phone.driver.isConfigured).isFalse()
-        assertThat(phone.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
         assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
         assertThat(phone.alerts.raised).containsExactly("key rejected")
     }
@@ -395,7 +398,7 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.isConfigured).isFalse()
         assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.Pending)
         assertThat(phone.connect()).isTrue()
-        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
         phone.restart()
         assertThat(phone.driver.hasKey).isTrue()
         assertThat(phone.connect()).isTrue()
@@ -434,10 +437,80 @@ class YpsoPumpDriverTest {
         phone.driver.offerKey(phone.rig.pump.key)
         phone.connect()
 
-        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.NotChecked::class.java)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.NotChecked::class.java)
 
         assertThat(forgotten).isTrue()
         assertThat(store.session).isNull()
         assertThat(phone.driver.reading.value).isNull()
+    }
+
+    @Test
+    fun `a key check that ends after a stop leaves no key in memory, and the verified key stored`() = runTest {
+        val phone = Phone(this)
+        phone.rig.bond()
+        val store = phone.store as MemorySessionStore
+        var stopped = false
+        phone.driver = YpsoPumpDriver(
+            phone.transport, YpsoSession(store, object : KeyVault by phone.vault {
+                override fun seal(key: ByteArray): ByteArray? {
+                    if (!stopped) {
+                        stopped = true
+                        phone.driver.stop()
+                    }
+                    return phone.vault.seal(key)
+                }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+        )
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+        phone.connect()
+
+        phone.driver.checkOfferedKey()
+
+        assertThat(stopped).isTrue()
+        assertThat(phone.driver.address).isNull()
+        assertThat(phone.driver.hasKey).isFalse()
+        assertThat(phone.driver.reading.value).isNull()
+        assertThat(store.session?.address).isEqualTo(phone.rig.address)
+    }
+
+    @Test
+    fun `the copy of a key under check is zeroed when the check throws`() = runTest {
+        val phone = Phone(this)
+        phone.rig.bond()
+        var sealed: ByteArray? = null
+        phone.driver = YpsoPumpDriver(
+            phone.transport, YpsoSession(phone.store, object : KeyVault by phone.vault {
+                override fun seal(key: ByteArray): ByteArray? {
+                    sealed = key
+                    throw IllegalStateException("keystore unavailable")
+                }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+        )
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+        phone.connect()
+
+        assertThat(runCatching { phone.driver.checkOfferedKey() }.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+
+        assertThat(sealed!!.all { it == 0.toByte() }).isTrue()
+    }
+
+    @Test
+    fun `a key check runs for the key it was asked for and no other`() = runTest {
+        val phone = Phone(this)
+        phone.rig.bond()
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(Random(4).nextBytes(32))
+        val first = phone.driver.offered!!
+        phone.driver.offerKey(phone.rig.pump.key)
+        phone.connect()
+
+        assertThat(phone.driver.verifyKey(first)).isInstanceOf(KeyCheck.NotChecked::class.java)
+        phone.driver.dropOfferedKey(first)
+
+        assertThat(phone.driver.isConfigured).isTrue()
+        assertThat(phone.driver.hasKey).isFalse()
+        assertThat((phone.store as MemorySessionStore).session).isNull()
     }
 }

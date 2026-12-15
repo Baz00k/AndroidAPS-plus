@@ -20,6 +20,7 @@ import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.ypsopump.driver.KeyOffer
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import app.aaps.pump.ypsopump.driver.checkOfferedKey
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
@@ -33,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
@@ -109,11 +111,13 @@ class YpsoPumpPluginTest {
     private val runByAnotherPump: suspend (CustomCommand) -> PumpEnactResult = { FakeResult().success(true).enacted(false) }
     private var reach: suspend (CustomCommand) -> PumpEnactResult = runByThisPump
     private var keyCheck: suspend (CustomCommand) -> PumpEnactResult = runByThisPump
+    @Volatile private var keyCheckQueued = false
     private val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { invocation ->
             val command = invocation.arguments[0] as CustomCommand
             if (command is YpsoReachForRemoval) reach(command) else keyCheck(command)
         }
+        on { isCustomCommandInQueue(anyOrNull()) } doAnswer { keyCheckQueued }
     }
     private val notificationManager: NotificationManager = mock()
     private val pumpSync: PumpSync = mock()
@@ -123,6 +127,10 @@ class YpsoPumpPluginTest {
         transport, store, TestVault(), pumpSync, mock<UserEntryLogger>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
+
+    init {
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+    }
 
     @AfterEach
     fun tearDown() = scope.cancel()
@@ -327,7 +335,7 @@ class YpsoPumpPluginTest {
         assertThat(plugin.verifyOfferedKey().success).isFalse()
 
         assertThat(plugin.isConfigured()).isFalse()
-        assertThat(plugin.driver.verifyKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat(plugin.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
     }
 
     @Test
@@ -433,5 +441,108 @@ class YpsoPumpPluginTest {
 
         assertThat(result.success).isFalse()
         assertThat(result.comment).isEqualTo("no basal programs yet")
+    }
+
+    @Test
+    fun `a pairing that waited for a removal pairs nothing once YpsoPump is no longer the selected pump`() = runBlocking {
+        pair()
+        val answer = CompletableDeferred<PumpEnactResult>()
+        val reaching = CompletableDeferred<Unit>()
+        reach = {
+            reaching.complete(Unit)
+            answer.await()
+        }
+        val removal = plugin.removePump()
+        withTimeout(5_000) { reaching.await() }
+        val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
+        val pairing = async(Dispatchers.Default) { plugin.pairPump(other, "YpsoPump_10000001") }
+        delay(100)
+
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        answer.complete(FakeResult().success(true))
+        removal.join()
+
+        assertThat(pairing.await()).isFalse()
+        verify(pumpSync, never()).connectNewPump(any())
+        assertThat(plugin.driver.address).isNull()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `a key check left queued by a cancelled caller neither checks nor drops a key offered after it`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(ByteArray(32) { 1 })
+        val queued = CompletableDeferred<CustomCommand>()
+        keyCheck = {
+            queued.complete(it)
+            awaitCancellation()
+        }
+        val caller = launch(Dispatchers.Default) { plugin.verifyOfferedKey() }
+        val stale = queued.await()
+        caller.cancelAndJoin()
+        assertThat(plugin.offerKey(pump.key)).isEqualTo(KeyOffer.Pending)
+        connect()
+
+        assertThat(plugin.executeCustomCommand(stale)!!.success).isFalse()
+
+        assertThat(store.session).isNull()
+        assertThat(plugin.isConfigured()).isTrue()
+    }
+
+    @Test
+    fun `a key check that ends unrun after another key was offered leaves that key offered`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(ByteArray(32) { 1 })
+        val queued = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<PumpEnactResult>()
+        keyCheck = {
+            queued.complete(Unit)
+            release.await()
+        }
+        val first = launch(Dispatchers.Default) { plugin.verifyOfferedKey() }
+        queued.await()
+
+        plugin.offerKey(pump.key)
+        release.complete(FakeResult().success(false))
+        first.join()
+
+        assertThat(plugin.isConfigured()).isTrue()
+    }
+
+    @Test
+    fun `a key check asked for while another is queued waits for it, then checks its own key`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(ByteArray(32) { 1 })
+        val queued = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<PumpEnactResult>()
+        var calls = 0
+        keyCheck = { command ->
+            when {
+                keyCheckQueued -> FakeResult().success(false).comment("executing right now")
+                synchronized(this@YpsoPumpPluginTest) { calls++ } == 0 -> {
+                    keyCheckQueued = true
+                    queued.complete(Unit)
+                    release.await().also { keyCheckQueued = false }
+                }
+
+                else -> runByThisPump(command)
+            }
+        }
+        val first = launch(Dispatchers.Default) { plugin.verifyOfferedKey() }
+        queued.await()
+        plugin.offerKey(pump.key)
+        connect()
+
+        val second = async(Dispatchers.Default) { plugin.verifyOfferedKey() }
+        delay(300)
+        assertThat(second.isActive).isTrue()
+        release.complete(FakeResult().success(false))
+        first.join()
+
+        assertThat(second.await().success).isTrue()
+        assertThat(store.session).isNotNull()
     }
 }

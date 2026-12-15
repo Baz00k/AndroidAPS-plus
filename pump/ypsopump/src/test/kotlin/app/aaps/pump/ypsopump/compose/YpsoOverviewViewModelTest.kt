@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -108,5 +109,21 @@ class YpsoOverviewViewModelTest {
 
         assertThat(overview.row(R.string.ypsopump_bond).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_bond_lost))
         assertThat(overview.labels()).doesNotContain(fixture.rh.gs(R.string.ypsopump_bond_again))
+    }
+
+    @Test
+    fun `the firmware is shown as soon as a connection reads it, before any status`() = runTest {
+        val overview = overview()
+        fixture.emulator.adapter.createBond(fixture.pump.address)
+        fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
+        fixture.plugin.offerKey(fixture.pump.key)
+        runCurrent()
+        assertThat(overview.labels()).doesNotContain(fixture.rh.gs(CoreUiR.string.firmware))
+
+        runBlocking { fixture.connect() }
+        runCurrent()
+
+        assertThat(fixture.plugin.driver.reading.value).isNull()
+        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.SUPPORTED_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
     }
 }

@@ -72,7 +72,7 @@ class YpsoPumpDriver(
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
 
-    // Guards address, pendingKey, connecting, connectScope, forgets and every change of reading and problem: they are
+    // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.
     private val lock = Any()
     private var connectScope: CoroutineScope? = null
@@ -80,6 +80,7 @@ class YpsoPumpDriver(
     private var pendingKey: ByteArray? = null
     private val pumpAddress = MutableStateFlow<String?>(null)
     private var forgets = 0
+    private var offers = 0L
 
     val address: String? get() = pumpAddress.value
 
@@ -112,8 +113,7 @@ class YpsoPumpDriver(
         connecting = null
         link.close()
         session.forget()
-        pendingKey?.fill(0)
-        pendingKey = null
+        dropOfferedKey()
         pumpAddress.value = null
         _firmware.value = null
         _reading.value = null
@@ -200,36 +200,52 @@ class YpsoPumpDriver(
         val pump = pumpAddress.value ?: return KeyOffer.NoPump
         if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
         if (session.isKey(candidate) && !session.keyRejected) return KeyOffer.AlreadyInstalled
-        pendingKey?.fill(0)
+        dropOfferedKey()
         pendingKey = candidate.copyOf()
+        offers++
         KeyOffer.Pending
     }
 
-    fun dropOfferedKey() = synchronized(lock) {
+    /** Names the key offered now, for [verifyKey] and [dropOfferedKey]; null when none is. */
+    val offered: Long? get() = synchronized(lock) { offers.takeIf { pendingKey != null } }
+
+    /** Drops the offered key if it is still the one [offer] names. */
+    fun dropOfferedKey(offer: Long) = synchronized(lock) {
+        if (offers == offer) dropOfferedKey()
+    }
+
+    private fun dropOfferedKey() {
         pendingKey?.fill(0)
         pendingKey = null
     }
 
-    /** Run by the command queue on a link it opened. The key is installed only when the pump answered under it. */
-    suspend fun verifyKey(): KeyCheck {
-        val (pump, offered, candidate) = synchronized(lock) {
+    /**
+     * Run by the command queue on a link it opened, for the key [offer] names and no other. The key is installed only
+     * when the pump answered under it. A check that ends after a [stop] leaves no key in memory.
+     */
+    suspend fun verifyKey(offer: Long): KeyCheck {
+        val start = synchronized(lock) {
             val pump = pumpAddress.value ?: return KeyCheck.NotChecked("no pump")
             val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
-            Triple(pump, offered, offered.copyOf())
+            if (offers != offer) return KeyCheck.NotChecked("another key was offered since")
+            CheckStart(pump, offered, offered.copyOf(), connectScope, forgets)
         }
-        val forgetsBefore = synchronized(lock) { forgets }
-        val check = link.checkKey(pump, candidate)
-        candidate.fill(0)
+        val check = try {
+            link.checkKey(start.pump, start.candidate)
+        } finally {
+            start.candidate.fill(0)
+        }
         synchronized(lock) {
-            if (forgets != forgetsBefore) {
+            if (forgets != start.forgets) {
                 if (check is KeyCheck.Verified) session.erase()
                 return KeyCheck.NotChecked("the pump was removed during the check")
             }
-            if (pendingKey === offered) {
-                offered.fill(0)
-                pendingKey = null
+            if (pendingKey === start.offered) dropOfferedKey()
+            if (connectScope !== start.scope) {
+                if (connectScope == null) session.forget()
+                return check
             }
-            if (check is KeyCheck.Verified && pumpAddress.value == pump) {
+            if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {
                 _problem.value = null
                 _reading.value = YpsoReading(check.status, wallClock())
             }
@@ -246,3 +262,5 @@ class YpsoPumpDriver(
         erased
     }
 }
+
+private class CheckStart(val pump: String, val offered: ByteArray, val candidate: ByteArray, val scope: CoroutineScope?, val forgets: Int)

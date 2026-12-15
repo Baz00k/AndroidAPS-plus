@@ -120,9 +120,10 @@ class YpsoPairWizardViewModel(
             if (again) {
                 _uiState.update { it.copy(step = YpsoPairStep.DONE, done = rh.gs(R.string.ypsopump_bonded_again)) }
                 commandQueue.readStatus(rh.gs(R.string.ypsopump_bonded_again))
-            } else {
-                plugin.pairPump(identity, name)
+            } else if (plugin.pairPump(identity, name)) {
                 _uiState.update { it.copy(step = YpsoPairStep.KEY) }
+            } else {
+                _uiState.update { it.copy(step = YpsoPairStep.DONE, message = rh.gs(R.string.ypsopump_not_active_pump)) }
             }
         }
     }

@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.compose
 
+import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.ble.BleAdapter
 import app.aaps.core.interfaces.pump.ble.BleScanner
 import app.aaps.pump.ypsopump.R
@@ -167,5 +168,42 @@ class YpsoPairWizardViewModelTest {
 
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.KEY)
         assertThat(fixture.plugin.driver.address).isEqualTo(fixture.pump.address)
+    }
+
+    @Test
+    fun `beginning another mode while the phone bonds stops that bond's pairing`() = runTest {
+        bondsAccepted = false
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.PAIR)
+        wizard.startScan()
+        runCurrent()
+        wizard.selectDevice(wizard.uiState.value.devices.single())
+        runCurrent()
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.BOND)
+
+        wizard.begin(YpsoWizardMode.IMPORT_KEY)
+        emulator.adapter.createBond(fixture.pump.address)
+        advanceTimeBy(120_000)
+        runCurrent()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(fixture.plugin.driver.address).isNull()
+    }
+
+    @Test
+    fun `pairing while YpsoPump is not the selected pump says so and pairs nothing`() = runTest {
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.PAIR)
+        wizard.startScan()
+        runCurrent()
+
+        wizard.selectDevice(wizard.uiState.value.devices.single())
+        runCurrent()
+
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(fixture.plugin.driver.address).isNull()
     }
 }

@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.compose
 
+import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.pump.BlePreCheck
@@ -62,6 +63,10 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
+
+    init {
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+    }
 
     /** Bonded, paired and its key installed, with the link left open. */
     suspend fun pairWithKey() {

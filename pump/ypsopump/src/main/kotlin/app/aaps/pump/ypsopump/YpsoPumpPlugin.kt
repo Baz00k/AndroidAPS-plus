@@ -54,6 +54,7 @@ import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -62,7 +63,7 @@ import kotlinx.coroutines.runBlocking
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
  * hands a custom command to whichever pump is active and reads no answer as success, so only [outcome] counts.
  */
-class YpsoVerifyKey(override val statusDescription: String) : CustomCommand {
+class YpsoVerifyKey(override val statusDescription: String, val offer: Long) : CustomCommand {
 
     @Volatile var outcome: KeyCheck? = null
         internal set
@@ -134,11 +135,11 @@ class YpsoPumpPlugin(
 
     override suspend fun onStart() {
         super.onStart()
-        driver.start(preferences.get(YpsoStringNonKey.Address))
+        synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
     }
 
     override suspend fun onStop() {
-        driver.stop()
+        synchronized(this) { driver.stop() }
         super.onStop()
     }
 
@@ -147,16 +148,18 @@ class YpsoPumpPlugin(
 
     /**
      * A pump chosen in the wizard and bonded. A different pump than before ends what AAPS counted from that one. A
-     * removal still running is waited for, so it cannot erase the pump paired after it.
+     * removal still running is waited for, so it cannot erase the pump paired after it. Nothing is paired, and false
+     * returned, while this is not the active pump: what AAPS counted then belongs to another pump.
      */
-    suspend fun pairPump(pump: YpsoIdentity, name: String) {
+    suspend fun pairPump(pump: YpsoIdentity, name: String): Boolean {
         while (true) {
             val running = synchronized(this) { removal?.takeIf { it.isActive } ?: return pairNow(pump, name) }
             running.join()
         }
     }
 
-    private fun pairNow(pump: YpsoIdentity, name: String) {
+    private fun pairNow(pump: YpsoIdentity, name: String): Boolean {
+        if (!isEnabled()) return false
         if (pump.address != preferences.get(YpsoStringNonKey.Address)) {
             driver.forgetPump()
             pumpSync.connectNewPump(endRunning = true)
@@ -164,21 +167,28 @@ class YpsoPumpPlugin(
         preferences.put(YpsoStringNonKey.Address, pump.address)
         preferences.put(YpsoStringNonKey.Name, name)
         driver.start(pump.address)
+        return true
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
 
-    /** A key whose check ends without having run, the caller cancelled included, is dropped. */
+    /**
+     * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
+     * at a time. A key whose check ends without having run, the caller cancelled included, is dropped.
+     */
     suspend fun verifyOfferedKey(): PumpEnactResult {
-        val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key))
+        val offer = driver.offered ?: return notChecked(rh.gs(R.string.ypsopump_key_check_not_run))
+        val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key), offer)
         try {
+            while (commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
             val queued = commandQueue.customCommand(command)
-            return command.outcome?.let(::keyResult)
-                ?: pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) }))
+            return command.outcome?.let(::keyResult) ?: notChecked(queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) })
         } finally {
-            if (command.outcome == null) driver.dropOfferedKey()
+            if (command.outcome == null) driver.dropOfferedKey(offer)
         }
     }
+
+    private fun notChecked(reason: String) = pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, reason))
 
     private var removal: Job? = null
 
@@ -218,7 +228,7 @@ class YpsoPumpPlugin(
     }
 
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
-        is YpsoVerifyKey       -> runBlocking { driver.verifyKey() }.also { customCommand.outcome = it }.let(::keyResult)
+        is YpsoVerifyKey       -> runBlocking { driver.verifyKey(customCommand.offer) }.also { customCommand.outcome = it }.let(::keyResult)
         is YpsoReachForRemoval -> {
             customCommand.reached = runBlocking { driver.readStatus() } is StatusRead.Read
             pumpEnactResultProvider().success(customCommand.reached)
@@ -230,7 +240,7 @@ class YpsoPumpPlugin(
     private fun keyResult(check: KeyCheck): PumpEnactResult = when (check) {
         is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
         KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
-        is KeyCheck.NotChecked -> pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, check.reason))
+        is KeyCheck.NotChecked -> notChecked(check.reason)
     }
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
@@ -274,4 +284,9 @@ class YpsoPumpPlugin(
     override val isFakingTempsByExtendedBoluses: Boolean = false
     override suspend fun loadTDDs(): PumpEnactResult = pumpEnactResultProvider().success(false)
     override fun canHandleDST(): Boolean = false
+
+    private companion object {
+
+        const val QUEUE_POLL_MILLIS = 200L
+    }
 }
