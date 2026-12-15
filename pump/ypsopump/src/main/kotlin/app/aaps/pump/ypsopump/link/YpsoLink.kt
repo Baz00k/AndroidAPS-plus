@@ -223,7 +223,7 @@ class YpsoLink(
     }
 
     private fun lost(reason: String): EncryptedRead {
-        if (!isReady) close()
+        close()
         return EncryptedRead.NotRead(reason)
     }
 
@@ -305,7 +305,7 @@ class YpsoLink(
                     close()
                     EncryptedWrite.KeyRejected
                 } else {
-                    if (!isReady) close()
+                    close()
                     EncryptedWrite.Unknown("write to $characteristic: frame ${written.frameNumber} status ${written.status}")
                 }
 
