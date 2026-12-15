@@ -16,7 +16,7 @@ internal fun <T> YpsoEncoding<T>.ok(): T {
     return (this as YpsoEncoding.Ok).value
 }
 
-/** The public key legacy's author re-encrypted the captured envelopes under: bytes 00..1f. */
+/** The captured envelopes were re-encrypted under this public key: bytes 00..1f. */
 internal val PUBLIC_TEST_KEY = ByteArray(32) { it.toByte() }
 
 internal fun openCapture(vararg frames: String): ByteArray =

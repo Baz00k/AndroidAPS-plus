@@ -49,7 +49,7 @@ class YpsoDecodersTest {
 
     @Test
     fun `history rows decode every field little endian`() {
-        // Synthetic row from legacy test YpsoHistoryEntryTest.kt:13, packed with Python struct by legacy's author.
+        // Synthetic row, packed with Python struct.
         assertThat(YpsoHistory.decodeRow(hex("785634129abc00efbe3412efcdab8988774ead")).ok())
             .isEqualTo(HistoryRow(0x12345678, 0x9a, 0x00bc, 0xbeef, 0x1234, 0x89abcdefL, 0x7788))
         assertThat(YpsoHistory.decodeRow(hex("785634129abc00efbe3412efcdab8988774eae"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
@@ -58,8 +58,7 @@ class YpsoDecodersTest {
 
     @Test
     fun `transformed pump rows classify`() {
-        // Legacy test YpsoHistoryEntryTest.kt:18-26: real rows with time and sequence replaced and checksum recomputed by
-        // legacy's author; dates not recorded, V05.00.52.
+        // Real rows from firmware V05.00.52, with time and sequence replaced and the checksum recomputed.
         mapOf(
             "7856341202960000000000650000000000ac4d" to HistoryEvent.StandardBolusDone(150),
             "78563412032c010f0000006600000000001989" to HistoryEvent.ExtendedBolusDone(300, 15),

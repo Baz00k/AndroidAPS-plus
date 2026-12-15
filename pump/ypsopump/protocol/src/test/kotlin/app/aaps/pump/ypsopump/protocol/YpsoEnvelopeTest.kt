@@ -7,7 +7,7 @@ class YpsoEnvelopeTest {
 
     @Test
     fun `counter tail decodes little endian from an independently sealed envelope`() {
-        // Legacy test SessionCryptoTest.kt:14: synthetic body aabbcc, reboot 8, counter 2743, sealed with libsodium by legacy's author.
+        // Synthetic body aabbcc, reboot 8, counter 2743, sealed with libsodium outside this code.
         val opened = YpsoEnvelope.open(
             PUBLIC_TEST_KEY,
             hex("873858d502cde7d78f6906561187572ee28bc6380dd1d0e092b58d09876aea28292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f")
