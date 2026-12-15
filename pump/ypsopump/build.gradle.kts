@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":core:utils"))
 
     testImplementation(project(":shared:tests"))
+    testImplementation(project(":pump:ypsopump:emulator"))
     // The shared Bluetooth transport contract runs on Robolectric, a JUnit 4 runner.
     testImplementation(libs.org.robolectric)
     testRuntimeOnly(libs.org.junit.vintage.engine)
