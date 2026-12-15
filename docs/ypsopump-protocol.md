@@ -196,7 +196,7 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `seen` | 134 `0x86` | Temporary basal start while one runs; not started. Research's "invalid shared key" is wrong here. |
 | `seen` | 135 `0x87` | Temporary basal start while the pump is in Stop; not started. |
 | `reported` | 136 | Key exchange blocked or busy. |
-| `seen` | 138 `0x8A` | Refused: a write with one tag byte flipped, and a clock write whose tag was intact and whose body had the wrong length (a checksum appended). Selector, status and clock were unchanged. |
+| `seen` | 138 `0x8A` | Decryption error: returned for a write with one tag byte flipped, and for a clock write whose tag was intact and whose body had the wrong length (a checksum appended). Selector, status and clock were unchanged. |
 | `daily use` | 139 `0x8B` | Counter error: write counter below the last accepted; equal to it, seen once (see [Write counter](#write-counter)). The SDK's "busy or timeout" is wrong here. |
 | `seen` | 140 `0x8C` | The key is no longer accepted; the status of a read callback. |
 | `reported` | 141 | Reassembly error. |
@@ -206,7 +206,7 @@ observed rejection the pump state and event history were unchanged. Names are th
 |---|---|---|
 | `unknown` | Other results | A code on an earlier frame, a missing callback or an unlisted code has no measured meaning: treat it as an unknown outcome. |
 | `unknown` | 138 | Whether a 138 used up the write counter, which a driver that never reuses a counter need not know. |
-| `seen` | 138's meaning | The SDK's "wrong length" holds here; research's "counter mismatch" was not tried. |
+| `seen` | 138's meaning | The SDK's "wrong length" holds here. Research's "counter mismatch" is wrong here: a counter below or equal to the last accepted returns 139. |
 | `inferred` | 8 | The pump does not let this key holder write setting values, which is what the error means. |
 | `unknown` | 140 on the password write | Whether 140 also comes there; legacy handles it there. |
 | `inferred` | 139 | The write was not carried out: a replay that took effect would defeat the counter. Checked on selector writes only. |
