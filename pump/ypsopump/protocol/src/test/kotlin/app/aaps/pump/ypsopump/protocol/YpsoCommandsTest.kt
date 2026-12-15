@@ -3,7 +3,7 @@ package app.aaps.pump.ypsopump.protocol
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
-/** Expected bytes are laid out by hand from the facts document; checksums come from a Python implementation of fact C1. */
+/** Expected bytes are laid out by hand, not by this code; checksums come from a separate Python implementation. */
 class YpsoCommandsTest {
 
     @Test

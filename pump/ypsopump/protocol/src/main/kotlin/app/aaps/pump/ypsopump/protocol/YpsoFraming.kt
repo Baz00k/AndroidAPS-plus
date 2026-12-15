@@ -1,6 +1,5 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** Facts F1 to F3 and F6. */
 object YpsoFraming {
 
     const val FRAME_SIZE = 20
