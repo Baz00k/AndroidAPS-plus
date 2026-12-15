@@ -139,7 +139,7 @@ These are three separate checks: the Android Bluetooth bond, the access password
 | E5 | Whether a new key restarts the read counter | Unknown (Q11) | legacy issue 8 (2026-09-10): after a new key the first response read 173 in reboot 17, which started at 1 that morning |
 | E6 | The pump accepted the next write counter (floor + 1) and one skipped counter (floor + 2) on selector writes. On 2026-12-14 the next counter was accepted and applied three times: 16386 after 16385, 17387 after 17386, 17388 after 17387 | Seen 2026-09-14 and 2026-12-14, V05.00.52 | legacy issue 12 (2026-09-14); legacy pull request 31; bench session 2026-12-14, issue 11 of this repository (`counter-jump`, `counter-reuse`, `setting-selector-advance`) |
 | E7 | The pump accepted a jump of the write counter to 4096 from an unknown floor of at least 36 | Seen 2026-09-16, V05.00.52 | legacy issue 14 (2026-09-16) |
-| E8 | An event selector write at 17386, 1000 above the last accepted counter 16386, returned 0 on every frame, and the selector read back at the requested index. No larger jump from a known last accepted counter was tried; whether the pump has a limit is unknown | Seen 2026-12-14, V05.00.52 | bench session 2026-12-14, issue 11 of this repository (`counter-jump`); legacy issue 14 (2026-09-16): "this does not prove acceptance of every possible gap" |
+| E8 | The pump accepts a write counter far above the last accepted one. Legacy's final code relies on it: with no known floor, as with every new key, it starts at 0 and doubles its step after each 139, so the counter it lands on can be up to the floor's own value above the last accepted one. Daily use took this path with each new key, and keys were replaced in it (L2). On 2026-12-14 an event selector write at 17386, 1000 above the last accepted counter 16386, returned 0 on every frame, and the selector read back at the requested index. No source records a limit on the jump | Seen in daily use, V05.00.52; Seen 2026-12-14, V05.00.52 | legacy main: crypto/PumpSession.kt:333-344 (a new key starts with no write floor), 621-623, 647-650, 758-776, 932-935; legacy issue 211 (2026-10-09): a key stopped working on 2026-10-08; bench session 2026-12-14, issue 11 of this repository (`counter-jump`); legacy issue 14 (2026-09-16): "this does not prove acceptance of every possible gap" |
 | E9 | After legacy established write floor 6 (2026-09-14), a selector write with counter 36 returned 139 (2026-09-16), so the floor had passed 36. Legacy records that "the exact prior pump counter and cause of its advancement remain unknown". This document's inference: the floor moved by more than 30 between those dates; the sources do not say what moved it | Seen 2026-09-14 and 2026-09-16, V05.00.52 | legacy issue 12 (2026-09-14): "floor established at 6"; legacy issue 14 (2026-09-16): "counter 36 still returned peripheral `139`" |
 | E10 | An event selector write at 17387, accepted and applied moments before, was sent again to an index 137 away: frames 1 to 3 returned 0, the final frame 139, and the selector read back where it was. The index was read twice before and once after, with no value read in between (H6). Earlier, legacy saw a reused counter's selector read back as requested, with 139 on the final frame, then found that read-back confounded by the auto-advance | Seen 2026-12-14, V05.00.52 | bench session 2026-12-14, issue 11 of this repository (`counter-reuse`); legacy issue 12 (2026-09-14); legacy issue 14 (2026-09-16) |
 | E11 | Whether a reboot resets the write counter floor. In reboot generation 21 the pump accepted write counters 3 to 6 | Unknown (Q6) | legacy issue 8 (2026-09-10): "Write reset semantics remain unmeasured"; legacy issue 12 (2026-09-14) |
@@ -354,7 +354,7 @@ little-endian.
 | H27 | Alarm rows use the same 19-byte layout; types 101 battery empty, 103 no cartridge and 104 cartridge empty matched the pump's alarm screen. Type 101 value 1 read 65535 or small numbers of unknown meaning | Seen 2026-09-16, V05.00.52 | legacy issue 13 (2026-09-16) |
 | H28 | The other type numbers: 5, 6, 7, 8, 20–34, alarms 100, 102, 105–108, and 150. Both public implementations agree on them; they may share one Python ancestor. Of these, legacy code acts only on 32, which ends its tracking of a running temporary basal; no type 32 row was ever observed (H19). The running bolus types 1, 17 and 19 are not in this list: they are graded in H23 | Reported | legacy main: history/YpsoHistoryContract.kt:7-17, 104-178, 433-439, 522; sdk main: internal/protocol/YpsoProtocolConstants.kt:51-100 |
 | H29 | Type 6, basal program changed: legacy lists it among types paired on the pump, but its rows were never read off the pump; whether its values name A or B | Unknown (Q15) | legacy issue 13 (2026-09-16); legacy test: YpsoHistoryEntryTest.kt:27-30 |
-| H30 | Meaning of the values of types 23 (daily total), 29–31 (bolus aborted) and 32 (temporary basal aborted). Legacy code handles type 32 (H28), but no type 32 row was observed | Unknown (Q16, Q17) | legacy issue 13 (2026-09-16); legacy main: history/YpsoHistoryContract.kt:166 |
+| H30 | Meaning of the values of types 23 (daily total), 29–31 (bolus aborted) and 32 (temporary basal aborted). Legacy code handles type 32 (H28), but no type 32 row was observed (H19) | Unknown (Q16) | legacy issue 13 (2026-09-16); legacy main: history/YpsoHistoryContract.kt:166 |
 | H31 | System history rows: their layout | Unknown (Q20) | no source has read one |
 
 ## Pump clock, its change rows and DST
@@ -442,7 +442,15 @@ Legacy's position is this document's position. The last column says what a pump 
 ## Open bench questions
 
 Each question is answered by one observation on a bench pump connected to no one. Record the date, firmware and
-counter values with each answer. An answered question keeps its number and names the fact that holds its answer.
+counter values with each answer. An answered question keeps its number and names the fact that holds its answer; a
+question that is not asked keeps its number and says why. A question is asked only if its answer changes what the
+plan (issue 6 of this repository) builds.
+
+- **To ask on a bench:** 1, 2 and 3 (issue 19), 4 and 5 (issue 20), and 15 (issue 15). The probe's `program-switch`
+  step reads the newest history rows after its switch over BLE, so one run can answer 3 and show the row a switch
+  writes; question 15 asks about a switch on the pump's menu.
+- **Waiting for a later stage:** 16 (issue 21), 26 (issue 14).
+- Every other question is answered or not asked.
 
 1. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame,
    and which code does it return if not?
@@ -452,8 +460,12 @@ counter values with each answer. An answered question keeps its number and names
 5. Does a time write to `fcbedd3b7bc5` change the time on the pump's screen, and which type 13 row does it add?
 6. Right after a storage-mode reboot, is a selector write with write counter 1 accepted (read-back equals the request,
    and differs from where the selector's auto-advance would put it)?
+   Not asked: after a reboot the driver re-establishes the floor with a non-therapy write (issue 6, rule 3; issue 13),
+   and a search from 0 finds it whether or not the reboot reset it (E8), as legacy's did (legacy main:
+   crypto/PumpSession.kt:588-596, 647-650). This narrows question 3 of issue 11.
 7. Is a selector write whose counter is 1000 above the last accepted one accepted?
-   Answered 2026-12-14, V05.00.52, reboot 21, write counters 16386 and 17386: yes, once. See E8.
+   Answered 2026-12-14, V05.00.52, reboot 21, write counters 16386 and 17386: yes, once. Known before the bench from
+   legacy's daily use, which relies on it. See E8.
 8. Does a selector write that reuses the last accepted counter, to an index at least 10 away from the current one,
    return 139 and leave the selector where it was?
    Answered 2026-12-14, V05.00.52, reboot 21, write counter 17387: yes, once. See E10; X13 stays open.
@@ -461,30 +473,59 @@ counter values with each answer. An answered question keeps its number and names
    within 10 s of the disconnect?
    Partly answered 2026-12-14, V05.00.52, reboot 21: no disconnect within 900 s, nothing longer tried, so the
    advertising half was not observed. See O5.
+   Not asked further: no stage uses the number; the driver handles a dropped link whenever it comes (issue 13).
 10. On a key made fresh by the vendor app, how many hours pass before the first 140?
+    Not asked: the driver handles 140 whenever it comes (issue 13), and the expiry reminder of issue 21 never changes
+    dosing. One key's life does not fit a bench session.
 11. After a new key exchange, is the read counter of the first response under the new key lower than the last one under
     the old key?
+    Not asked: no stage depends on it. A new key can start with no read floor and take it from its first
+    authenticated response, as legacy's did (legacy main: crypto/PumpSession.kt:333-344, 560-567), which works either
+    way.
 12. After reading setting 14's value once, does a read of `fcbeb3147bc5` still return 14?
     Answered 2026-12-14, V05.00.52, reboot 21, write counter 17388: yes, once. See P7.
 13. After an alarm while the alarm count reads 200, does the count still read 200?
-    Open. On 2026-12-14 the count read 200; no count was read after an alarm. See H8.
+    On 2026-12-14 the count read 200; no count was read after an alarm. See H8.
+    Not asked: no stage uses the alarm ring's capacity. Issue 21's alarms are low and empty reservoir, low battery and
+    Stop, which system status reports (S1, S2), and occlusion only if its report has been seen; H27 holds the alarm
+    row layout.
 14. After an event that writes a system row while the system count reads 600, does the count still read 600?
-    Open. On 2026-12-14 the count read 600; no count was read after a system event. See H8.
+    On 2026-12-14 the count read 600; no count was read after a system event. See H8.
+    Not asked: no stage reads system history.
 15. Only on a bench pump connected to no one, because the pump delivers if it accepts this: after switching from A to B on the pump, what are the type and values of the newest event row?
 16. On a day whose total the pump shows, what are the values of that day's type 23 row?
+    Waits for issue 21, which builds daily totals only if this is answered; otherwise the driver reports none, as
+    legacy's did (legacy main: YpsoPumpPlugin.kt:444).
 17. Only on a bench pump connected to no one, because the pump delivers if it accepts this: after a temporary basal is cancelled from the pump's menu, is a type 32 row added?
+    Answered 2026-09-16, V05.00.52, by legacy: no; the cancel rewrites the temporary basal row as type 10. See
+    H18 and H19.
 18. With the phone's bond to the pump removed, does a password write followed by an encrypted status read succeed?
+    Not asked: the driver bonds before it connects (issue 13), as legacy did (A4).
 19. Does a read of `00002a25-0000-1000-8000-00805f9b34fb` succeed, and what does it return?
+    Not asked: the serial comes from the advertised name and the address rule (G25, G28); no stage reads the Device
+    Information service.
 20. What length are the decrypted bodies of the system history value, and does a checksum validate them?
+    Not asked: no stage reads system history.
 21. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does any notification carry status 3, for example after a bolus is cancelled from the pump's menu, and what does
     byte 10 of each notification hold?
+    Not asked: the driver takes a bolus's delivered amount from its history row whatever the notification says (issue
+    17); legacy treated 3 and 4 alike as an end and ignored byte 10 (legacy main: comm/YpsoBolusNotification.kt:12-15,
+    46-51).
 22. Only on a bench pump connected to no one, because the pump delivers if it accepts this: does a bolus started from the pump's menu send a bolus notification?
+    Not asked: a bolus given on the pump is imported from history (issue 14), and issue 17 binds an attempt to a
+    sequence shown with the requested amount, which a notification does not carry (N1), and allows for a bolus given
+    on the pump in the same seconds.
 23. Only on a bench pump connected to no one, because the pump delivers if it accepts this: what code does a square bolus of 0.5 U over 14 minutes return, and what does one over 1441 minutes return?
+    Not asked: the driver sends only 15 minutes to 12 hours in 15-minute steps (issue 18), which are accepted (B7).
 24. Only on a bench pump connected to no one, because the pump delivers if it accepts this: what code does a 30.1 U standard bolus return?
+    Not asked: the driver never sends more than 30 U (issue 17), the vendor app's limit, which legacy adopted
+    (B9).
 25. If a read of `fcbeb3147bc5` is made between frame 1 and frame 2 of a multi-frame status read, does the status
     read's reassembled message still decrypt?
     Answered 2026-12-14, V05.00.52, reboot 21, read counters 55480 to 55483: no, once. See F5.
 26. After a storage-mode reboot, what date and time does the pump show before the user sets it, and does setting it
     add a type 12 or 13 row?
+    Waits for issue 14: if setting the clock after a reboot adds no change row, rows written before the reboot and not
+    yet read cannot be placed in time. It needs a storage-mode reboot, which daily use almost never brings (R7).
 27. What code does an encrypted selector write with one byte of its tag flipped return on its final frame?
     Answered 2026-12-14, V05.00.52, reboot 21, write counter 17389: 138, once. See X9.
