@@ -2,8 +2,15 @@
 
 - **Done** means passing upstream's [PUMP_DRIVER_ACCEPTANCE.md](../_docs/PUMP_DRIVER_ACCEPTANCE.md). The skill it
   points to is not in this repository; this document stands in for it.
-- **Order of proof:** capture the real pump's bytes and timing, write the emulator from the capture, pass the scenario
-  tests, then test on a bench pump connected to no one.
+- **Order of proof:** start from what is known about the pump, capture from the real pump what is not, write the
+  emulator, pass the scenario tests, then test on a bench pump connected to no one.
+- **What is known about a pump** is settled in this order: the maintainer's statement, what a driver relied on through
+  daily therapy (for the YpsoPump, the legacy driver), what was seen on a pump, what follows from the purpose of a
+  mechanism, and last what another source reports.
+    - Build on what is settled. The bench is for what none of these answers.
+    - Understand what a mechanism is for before listing what it did: a purpose answers cases no one recorded.
+    - Evidence that contradicts a settled point goes to the maintainer as a question, and the point stands until they
+      answer.
 - **Module:** a new driver is its own module under `pump/` with its emulator beside it, as `pump/diaconn` and
   `pump/diaconn/emulator` are. Its upstream edits are the `include` lines in `settings.gradle` and its
   `pumpTestSources` entry in `app/build.gradle.kts`; a change to core is the seam of last resort.
@@ -25,13 +32,13 @@
 - **Report a wrong result with an assertion.** `RetryRule` reruns a test after any other exception, so the failure
   shows only as a `RetryRule:` line in logcat.
 - **A lost answer is an unknown outcome** at every layer, the transport and its message helpers included (acceptance
-  D7, S4 to S6). A pump's answer is a result type with its own no-answer case. Only an answer the pump was seen to
-  give gets a name, and nothing says the pump did nothing unless it was seen doing nothing.
+  D7, S4 to S6). A pump's answer is a result type with its own no-answer case. An answer gets a name, and a refusal
+  counts as the pump having done nothing, when that is known in the sense above.
 - **When reviewing a driver change,** hold it to these as well as to its tests, which share their author's beliefs:
     - A comment or pull request that cites a fact or a `file:line` says only what that source says.
     - A dose limit or plausibility bound that no fact records is labelled as chosen, and the pull request lists it as
       a decision for the maintainer.
-    - A result whose name or documentation says what the pump did rests on that exact case having been seen on a pump.
+    - A result whose name or documentation says what the pump did rests on something known in the sense above.
     - Ask what each result and each report line tells its reader when the run did not go to plan: list the end states,
       and change one interlock at a time to see which test notices.
 - **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
