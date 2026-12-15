@@ -9,7 +9,7 @@ class FileSessionStoreTest {
 
     @TempDir lateinit var dir: File
 
-    private val session = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, (1L shl 32) + 5, keyRejected = true)
+    private val session = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, (1L shl 32) + 5, keyRejected = true, restartSeen = false)
     private val file get() = File(dir, "s")
     private val folderSyncs = mutableListOf<String?>()
 
@@ -34,6 +34,16 @@ class FileSessionStoreTest {
         assertThat(loaded.sealedKey).isEqualTo(session.sealedKey)
         assertThat(listOf(loaded.rebootCounter, loaded.readFloor, loaded.writeCounter)).containsExactly(7L, 1234L, (1L shl 32) + 5).inOrder()
         assertThat(loaded.keyRejected).isTrue()
+        assertThat(loaded.restartSeen).isFalse()
+    }
+
+    @Test
+    fun `a restart not yet acknowledged is read back apart from a rejected key`() {
+        assertThat(store().commit(session.copy(keyRejected = false, restartSeen = true))).isTrue()
+
+        val loaded = store().load()!!
+        assertThat(loaded.keyRejected).isFalse()
+        assertThat(loaded.restartSeen).isTrue()
     }
 
     @Test
