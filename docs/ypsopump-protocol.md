@@ -9,8 +9,8 @@ Everything observed comes from one pump on firmware V05.00.52 (master and superv
 legacy and one Android 15 phone for this repository's bench session of 2026-12-14 (issue 11; no delivery command,
 each result seen once).
 
-In every table the mark is the first column and the IDs the last. A sentence that opens with a mark and introduces a
-table gives the mark of the whole table.
+In every table the mark is the first column and the IDs the last, and each row carries its own mark. A byte-layout
+table has no Mark column: the marked sentence that introduces it gives its mark.
 
 | Mark | Basis |
 |---|---|
@@ -19,8 +19,8 @@ table gives the mark of the whole table.
 | `once` | Seen a single time. |
 | `firmware not stated` | Its source does not give the firmware. |
 | `maintainer` | The maintainer's statement, from using this pump daily. Authoritative, though not observed over BLE. |
-| `legacy code` | In legacy's code or notes, never seen on the pump. |
-| `reported` | Only the research repositories (static analysis of the vendor apps, never run against a pump) or the SDK (verified on V05.02.03) say it. |
+| `legacy code` | In legacy's code, never seen on the pump. |
+| `reported` | Stated by a source, never seen on this pump: the research repositories (static analysis of the vendor apps, never run against a pump), the SDK (verified on V05.02.03), or a legacy issue or note. |
 | `unknown` | No source answers it. |
 
 Reported claims lose wherever legacy disagrees; a disagreement is mentioned where a reader who met the claim elsewhere
@@ -45,7 +45,8 @@ unless marked.
 | `seen` | `fcbeb0147bc5`, `fcbeb1147bc5` | master, supervisor firmware | 10 bytes `Vxx.yy.zz` + NUL; both `V05.00.52` | [G2] |
 | `seen` | `fcbee08b7bc5` | control service version | `1.3` | [G3] |
 | `seen` | `fcbee43b7bc5` | history service version | `1.4` | [G4] |
-| values `once`; reading `daily use` | `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | `1.1`, `1.7`; legacy read both on every connection | [G5] |
+| `daily use` | `fcbee23b7bc5`, `fcbee33b7bc5` | base, settings service version | legacy read both on every connection | [G5] |
+| `once` | `fcbee23b7bc5`, `fcbee33b7bc5` | their values | `1.1`, `1.7` | [G5] |
 | `seen` | `fcbee48b7bc5` | system status | read | [G6] |
 | `seen` | `fcbee28b7bc5` | bolus status | read | [G7] |
 | `seen` | `fcbee18b7bc5` | bolus start and stop | write | [G8] |
@@ -54,8 +55,8 @@ unless marked.
 | `seen` | `fcbeb3147bc5`, `fcbeb4147bc5` | setting selector, setting value | | [G11] |
 | `seen` | `fcbedc3b7bc5`, `fcbedd3b7bc5` | date, time | read | [G12] |
 | `seen` | `fcbecb3b7bc5`, `fcbecc3b7bc5`, `fcbecd3b7bc5` | event history count, index, value | | [G13] |
-| `seen` | `fcbec83b7bc5`, `fcbec93b7bc5` | alarm history count, index | | [G14] |
-| `reported` | `fcbeca3b7bc5` | alarm history value | legacy read alarm rows | [G15] |
+| `seen` | `fcbec83b7bc5`, `fcbec93b7bc5` | alarm history count, index | legacy read alarm rows | [G14] |
+| `reported` | `fcbeca3b7bc5` | alarm history value | | [G15] |
 | `seen` | `fcff000000ff` | extended read: frames 2..n of every multi-frame read | | [G18] |
 | `seen` | `86a5a431-d442-2c8d-304b-19ee355571fc` | system history count | | [G16] |
 | `seen` | `381ddce9-e934-b4ae-e345-eb87283db426` | system history index | | [G16] |
@@ -70,28 +71,28 @@ unless marked.
 | `reported` | Scan filter | The research notes give a scan-filter service `669a0c20-0008-969e-e211-ffffffffffff`. | |
 | `seen` | Serial | 8 decimal digits starting with `10`. | |
 | `seen` | Bluetooth address | `EC:2A:F0`, then (serial − 10,000,000) as three octets, most significant first; the pump's own serial and address follow this rule. | |
-| `seen` | Device Information serial | Legacy recorded it (`0000180a-…`, serial `00002a25-…`) as unavailable. | |
+| `legacy code` | Device Information serial | Legacy recorded it (`0000180a-…`, serial `00002a25-…`) as unavailable. | |
 | `unknown` | Device Information serial | Whether it is usable. | |
 | `reported` | Status notifications | System status and bolus status also notify. | |
-| `reported` | Key exchange | `fcff0000000a` (the pump's public key and challenge) and `fcff0000000b` serve it; the driver does not do it. | |
+| `reported` | Key exchange | `fcff0000000a` (the pump's public key and challenge, 64 bytes) and `fcff0000000b` (key exchange write) serve it; the driver does not do it. | |
 
 ## Connecting: bond, password and key
 
 Three separate checks: the Android Bluetooth bond, the access password written after connecting, and the 32-byte
-session key that authenticates every encrypted message.
+session key that authenticates every encrypted message, which the driver imports.
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `seen` | Password | MD5 over the six address octets in display order, then a fixed 10-byte protocol salt (in legacy's code and the SDK document). | [A1] |
 | `seen` | Password write | Its 16 bytes go unencrypted to the password characteristic. | [A1] |
-| `reported` | PIN | The password needs no PIN. | |
+| `reported` | PIN | The password needs no PIN or passkey. | |
 | `daily use` | Bonded phone | Connection, password and encrypted traffic work. | |
 | `unknown` | Unbonded phone | Whether the pump accepts one: legacy never connected unbonded. The research notes say pairing gives no protection; the SDK bonds when not bonded. | |
 | `firmware not stated` | Pairing prompt | Pairing raises Android's confirmation and passkey prompt. | |
 | `firmware not stated` | Pairing on Samsung | The settings list hid the unpaired pump until the developer option to show unsupported LE devices was on. | |
 | `firmware not stated` | Lost bond | Android once dropped the bond after `HCI_ERR_KEY_MISSING`; pairing again restored everything. | |
 | `reported` | Key | 32 bytes, from an X25519 exchange with the pump's factory public key passed through HChaCha20. | |
-| `reported` | Key source | The vendor app and its backend perform the exchange; the driver imports the key. | |
+| `reported` | Key source | The vendor app and its backend perform the exchange. | |
 | `once` | New key | A key exchange by another app invalidates the previous key: the pump went on sending complete responses that no longer authenticated under the old key. | |
 | `legacy code` | One device per key | Only one device should use a key at a time, legacy's notes say; so does the research. | |
 | `reported` | Delay after password | The SDK waits 300 ms before encrypted reads and 500 ms before writes. | |
@@ -100,7 +101,7 @@ Key lifetime is `unknown`, and the sources disagree:
 
 | Mark | Source | Says | IDs |
 |---|---|---|---|
-| `maintainer` | maintainer | Keys last at most 28 days, from a source that does not say how the figure was found. | |
+| `reported` | legacy issue 211; the maintainer confirms it | Keys last at most 28 days. The source does not say how the figure was found. | |
 | `firmware not stated` | legacy | A key stopped working once, age not recorded. | |
 | `seen` | legacy | Code 140 appeared after prolonged use of one key. | |
 | `reported` | research | The 28-day limit is the vendor app's alone; the pump does not check a key's age. | |
@@ -118,7 +119,7 @@ Key lifetime is `unknown`, and the sources disagree:
 | `daily use` | Reads | Plain GATT reads: frame 1 from the named characteristic, frames 2..n from the extended-read characteristic. | [F3] |
 | `daily use` | Reads | No request write and no notification; the research notes' request-and-notify flow is wrong for this pump. | |
 | `once` | One read at a time | Only one multi-frame read may run at a time: all characteristics share the extended read, so overlapping reads take each other's frames. | [F5] |
-| `once` | Legacy's reads | Legacy serialises its reads for this reason. | |
+| `legacy code` | Legacy's reads | Legacy serialises its reads for this reason. | |
 | `once` | Overlap test | Frame 1 of a status read, frame 1 of a selector read, then three extended reads. | |
 | `once` | Overlap result | The selector read decrypted, the status read failed authentication, and the next uninterrupted status read was fine. | |
 | `seen` | Writes | Framed the same way and written frame by frame, each after the previous frame's write callback. | [F6] |
@@ -135,7 +136,7 @@ Key lifetime is `unknown`, and the sources disagree:
 | `seen` | Checksum output | Append the low 16 bits little-endian. Captured pump bodies validate. | [C1] |
 | `seen` | Checksum present | Inside the plaintext, before the counter tail, on system status, bolus status and history values, and on the bolus command. | |
 | `seen` | Checksum absent | Temporary basal command, selector writes, setting values, history counts, and date and time reads. | |
-| `seen` | Checksum on date and time | The SDK puts one on date and time; for reads that is wrong, writes were never tried. | |
+| `reported` | Checksum on date and time | The SDK puts one on date and time. For reads that is wrong (the row above); writes were never tried. | |
 | `seen` | Notification checksum | The last 2 bytes are the checksum of the first 11. | [C5] |
 | `seen` | Notification checksum range | No source states it: all four captured notifications satisfy it. Legacy treats bytes 10 to 12 as unused; the SDK names a checksum in the last 2 bytes. | |
 | `seen` | GLB (safe variable) | The value as u32 little-endian, then its bitwise complement as u32 little-endian; 8 bytes. | [C6] |
@@ -152,27 +153,29 @@ Key lifetime is `unknown`, and the sources disagree:
 | `seen` | Unencrypted | Access password, version strings, bolus notification. | [E13] |
 | `seen` | Read counter | Rises with each encrypted response within a reboot generation, across connections and idle links. | |
 | `seen` | Read counter | In one 22-minute session each printed value was one above the last. | |
+| `once` | Read counter | The exception: a step of 3 across the two overlapping reads of the overlap test, whose counters were not printed. | |
 | `unknown` | Read counter after a new key | Whether a new key restarts it: the first response after a new key read 173 in a generation that had started at 1 that morning. | |
 
 ### Write counter
 
-`seen` The pump accepts a write whose counter is above the last one it accepted, and returns 139 on the final frame
-otherwise [X10]:
+Every write whose counter was above the last one the pump accepted was accepted; otherwise the final frame returned
+139 [X10]. Whether a jump can be too large is `unknown`. Each case has its own mark:
 
 | Mark | Write counter | Result | IDs |
 |---|---|---|---|
 | `daily use` | below the last accepted | 139; legacy recovers by raising its counter | |
-| `once` | equal to the last accepted | 139; the event selector write read back unmoved | |
+| `once` | equal to the last accepted | 139; the event selector read back unmoved (read twice before and once after, no value read in between) | |
 | `seen` | +1, +2 from a known last counter | accepted, on selector writes | |
 | `once` | +1000 from a known last counter | accepted, on a selector write | |
-| `once` each | jump to 4096, and to 16385, from an unknown floor | accepted, on selector writes | |
+| `once` | jump to 4096 from an unknown floor | accepted, on a selector write | |
+| `once` | jump to 16385 from an unknown floor | accepted, on a selector write | |
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `once` | Generation 21 | A write at counter 1 in reboot generation 21 returned 139. | |
 | `unknown` | Jump limit | Whether there is one: no source records one, and no larger jump from a known counter was tried. | |
 | `legacy code` | Jump limit | Legacy's final code relies on there being none. | |
-| `legacy code` | No known floor | As after every new key, legacy starts at 0 and doubles its step after each 139, up to a step of 2^19. | |
+| `legacy code` | No known floor | As after every new key, legacy starts at 0 and, as 139s repeat, doubles its step up to 2^19. | |
 | `seen` | Floor | Moved past 36 between two of legacy's bench days, by a cause legacy recorded as unknown. A driver cannot assume it knows the floor. | |
 | `unknown` | Floor after a reboot | Whether a reboot resets it. In reboot generation 21 the pump accepted counters 3 to 6. | |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). | |
@@ -192,7 +195,7 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `seen` | 135 `0x87` | Temporary basal start while the pump is in Stop; not started. | [X7] |
 | `reported` | 136 | Key exchange blocked or busy. | |
 | `once` | 138 `0x8A` | Decryption failed: a write with one tag byte flipped. Selector and status were unchanged. | |
-| `daily use`; at the floor `once` | 139 `0x8B` | Counter error: write counter at or below the pump's floor (see [Write counter](#write-counter)). The SDK's "busy or timeout" is wrong here. | [X10, X11, X12] |
+| `daily use` | 139 `0x8B` | Counter error: write counter below the pump's floor; at the floor it was seen once (see [Write counter](#write-counter)). The SDK's "busy or timeout" is wrong here. | [X10, X11, X12] |
 | `seen` | 140 `0x8C` | The key is no longer accepted; the status of a read callback. | [X14] |
 | `reported` | 141 | Reassembly error. | |
 | `reported` | 176 | Temporary basal command temporarily unavailable. | |
@@ -202,8 +205,9 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `unknown` | Other results | A code on an earlier frame, a missing callback or an unlisted code has no measured meaning: treat it as an unknown outcome. | [X19] |
 | `unknown` | 138 | Whether a 138 used up the write counter. Research says 138 means counter mismatch, the SDK wrong length; neither was tried. | |
 | `unknown` | 140 on the password write | Whether 140 also comes there; legacy handles it there. | |
-| `unknown` | 139 | Whether 139 always means the write had no effect. It was seen only on selector writes. | [X13] |
-| `unknown` | 139 on selector writes | Each time the selector did not reach the requested index, except one legacy read-back that legacy later judged confounded by the auto-advance and never re-tested. | |
+| `unknown` | 139 | Whether 139 always means the write had no effect. Its effect was checked only on selector writes. | [X13] |
+| `daily use` | 139 | It comes on any encrypted write, as legacy's notes record. | |
+| `seen` | 139 on selector writes | Each time the selector did not reach the requested index, except one legacy read-back that legacy later judged confounded by the auto-advance and never re-tested. | |
 
 ## System status
 
@@ -230,10 +234,11 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `once` | Unknown level after a rewind | Read `03 ffffffff 03 00000000 64000000 00000000 76be`, which is mode Stop with basal 0. | [S5] |
 | `maintainer` | Delivery at unknown level | The pump delivers nothing: no basal, and boluses are disabled. | |
 | `legacy code` | Empty cartridge | A legacy code comment says an empty cartridge reads the same; nothing else records that. | [S5] |
-| `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. | [S6] |
+| `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. | |
 | `once` | Cartridge out | On 2026-12-14, with the cartridge out by the operator's word, the pump reported a level. | |
 | `maintainer` | Full cartridge | Holds about 175 U. | [S6] |
-| `seen` | New cartridge | Read above 160 U, depending on the fill and the calibration after the rewind. | [S6] |
+| `once` | New cartridge | One newly inserted cartridge, which legacy's note calls a 160 U cartridge, read about 171 U. | [S6] |
+| `maintainer` | Reading | Depends on how far the user fills the cartridge and on the calibration after the rewind. | [S6] |
 
 ## Bolus status
 
@@ -282,13 +287,14 @@ What the pump delivered; the `seen` rows were on legacy's bench with no cartridg
 | `seen` | 3.0 U and 6.0 U standard | [B1] |
 | `seen` | 0.5 U over 15 minutes, square | [B1] |
 | `seen` | 1.0 U combination: 0.4 U now, 0.6 U over 15 minutes | [B1] |
-| `daily use` | 0.1 U and any 0.1 U step | [B5] |
+| `daily use` | 0.1 U and 0.1 U steps (0.1, 0.2 and 0.4 U on the bench); the largest is under Pump maximum | [B5] |
 | `daily use` | extended durations of 15 minutes to 12 hours in 15-minute steps | [B7] |
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `maintainer` | Largest bolus | The vendor app lets a user enter up to 30.0 U and legacy took its limit from there. | [B9] |
-| `unknown` | Pump maximum | Whether the pump enforces one, and what it returns beyond it (Q24): no bolus above 10 U was ever sent, and 6.0 U is the largest on record as delivered. | [B9] |
+| `unknown` | Pump maximum | Whether the pump enforces one, and what it returns beyond it (Q24). | [B9] |
+| `seen` | Largest on record | No source records a bolus above 10 U being sent, or one being rejected; 6.0 U is the largest recorded as delivered. | [B9] |
 | `reported` | SDK limit | The SDK clamps the total to 0.01–25.00 U. | [B9] |
 | `unknown` | Other rejections | Which other amounts and durations the pump rejects, and with which code. | |
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. | [B2] |
@@ -303,15 +309,16 @@ its complement [T1].
 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
-| `daily use` | Range | 0–500 % in 1 % steps, 15–1440 minutes in 1-minute steps. Out of range returns 130. | [T2] |
-| `daily use` | Narrower ranges | The pump's menu offers 0–200 % in 10 % steps and 15-minute steps, and the SDK states the narrower 0–200 % in 15-minute multiples. | [T2] |
+| `daily use` | Range | 0–500 % in 1 % steps, 15–1440 minutes in 1-minute steps. The pump's menu offers 0–200 % in 10 % steps and 15-minute steps. | [T2] |
+| `seen` | Out of range | 510 %, and durations of 1–14 or 1455 minutes, returned 130 with no effect. Other values were not tried. 0 minutes is a stop (the table below). | |
+| `reported` | SDK's range | 0–200 %, in multiples of 15 minutes. | |
 | `reported` | Other rejections | The SDK says a centi-percent value is rejected with 130 and a payload of another length with 138. | |
 
-What a command does depends on the pump's state [T5]:
+What a command does depends on the pump's state [T5]; the first row was seen on legacy's bench:
 
 | Mark | Command | None running | One running | Pump in Stop | IDs |
 |---|---|---|---|---|---|
-| `seen`, legacy's bench | X % (X ≠ 100), N ≥ 15 minutes | starts | 134, not started | 135, not started | |
+| `seen` | X % (X ≠ 100), N ≥ 15 minutes | starts | 134, not started | 135, not started | |
 | `daily use` | any %, 0 minutes | accepted, no effect | ends it at once | accepted, no effect | |
 | `daily use` | 100 %, N ≥ 15 minutes | accepted, no effect | ends it | not measured | |
 
@@ -359,7 +366,8 @@ counter), read the selector back for the selected ID, then read the value as an 
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `seen` | Rates | All 48 hourly rates matched the pump's screen. | |
-| `once` | Selectors | Reading a value did not move the setting selector, for one setting. The event selector does move. | |
+| `once` | Setting selector | Reading a value did not move it, for one setting. | |
+| `seen` | Event selector | Reading a value does move it (see [Reading rows](#reading-rows)). | |
 | `seen` | Menu program switch | Adds one history row per switch. | |
 | `unknown` | Writes | Legacy never wrote a rate or setting 1 (Q1 to Q3). | |
 | `reported` | SDK rate write | GLB(ID) to the selector, then GLB(rate in centi-units per hour) to the value. | |
@@ -414,7 +422,8 @@ finished row's delivered total can still change.
 | `daily use` | 14 | Stop or Run | v1 3 on Stop, 10 on Run | |
 | `firmware not stated` | 12 | date set | v1 day, v2 month, v3 year − 2000; keeps the time of day | [H24] |
 | `firmware not stated` | 13 | time set | hour, minute, second; keeps the date | [H24] |
-| `seen`; v1 `legacy code` | 4 | priming finished | v1 primed amount, centi-units | |
+| `seen` | 4 | priming finished | | |
+| `legacy code` | 4 | priming finished | v1 primed amount, centi-units | |
 | `seen` | 16 | rewind finished | | |
 | `seen` | 101 | alarm: battery empty | v1 read 65535 or small numbers of unknown meaning | [H27] |
 | `seen` | 103 | alarm: no cartridge | | [H27] |
@@ -430,7 +439,7 @@ finished row's delivered total can still change.
 | `seen` | Type 9 | Written at the start, before status shows it running. When the temporary basal ends the same row (same sequence, start timestamp) becomes type 10. | |
 | `seen` | Type 10 value 2 | The requested minutes on expiry; fewer after a BLE stop, a menu cancel or a pump Stop; 0 within the first minute. | |
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. | |
-| `daily use` | Rejected command | A rejected command (130, 134, 135) adds no row. | |
+| `daily use` | Rejected command | A rejected temporary basal command (130, 134, 135) adds no row. Rejected boluses were not checked. | |
 | `daily use` | Stop during a temporary basal | First rewrites its row, then appends 14. | |
 | `firmware not stated` | Types 12 and 13 | Stamped with the clock they replaced. | |
 | `seen` | Types 4 and 16 | Appear on priming and rewind. | |
@@ -438,7 +447,7 @@ finished row's delivered total can still change.
 | `unknown` | System history rows | Their layout. | |
 | `reported` | Other types | 5, 7, 8, 20–34; alarms 100, 102, 105–108; 150: from the SDK's and research's code, which agree and may share one ancestor. | |
 | `reported` | SDK document | Differs again (8 temporary basal started, 14 date or time set, 102 occlusion), and is wrong for 8 and 14 here. | |
-| `reported` | Legacy's use | Legacy acts only on 32, which ends its tracking of a running temporary basal. | |
+| `legacy code` | Legacy's use | Legacy acts only on 32, which ends its tracking of a running temporary basal. | |
 
 ## Pump clock
 
@@ -476,7 +485,8 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 | Mark | What | Took | IDs |
 |---|---|---|---|
 | `firmware not stated` | GATT traffic | about 60 ms per frame | |
-| `seen` | full read of both programs: 50 selector writes, 48 hourly values, active program twice, clock | 60–85 s | |
+| `seen` | full read of both programs: 50 selector writes, 48 hourly values, active program twice, clock | 60–78 s | |
+| `firmware not stated` | the same read with the loop disabled, twice | 85 s each | |
 | `seen` | active-program check | 3.8 s | |
 | `seen` | temporary basal from idle | 5–6 s | |
 | `seen` | temporary basal replacement | about 9 s, with a 1–2 s gap between stop and start | |
