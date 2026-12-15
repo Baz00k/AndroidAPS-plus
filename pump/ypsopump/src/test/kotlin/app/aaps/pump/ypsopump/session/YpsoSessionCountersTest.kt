@@ -391,7 +391,7 @@ class YpsoSessionCountersTest {
         assertThat(store.session!!.restartSeen).isTrue()
         session.install(ADDRESS, Random(2).nextBytes(32), CounterTail(5, 2))
         assertThat(session.restartSeen).isTrue()
-        assertThat(session.acknowledgeRestart()).isTrue()
+        assertThat(session.acknowledgeRestart(5)).isTrue()
         assertThat(store.session!!.restartSeen).isFalse()
 
         session.install(OTHER_ADDRESS, key, CounterTail(9, 1))
@@ -416,7 +416,11 @@ class YpsoSessionCountersTest {
         assertThat(session.open(envelope(key, CounterTail(5, 2)))).isInstanceOf(Opened.Body::class.java)
         assertThat(store.session!!.restartSeen).isTrue()
         assertThat(store.commits).isEqualTo(commits + 1)
-        assertThat(session.acknowledgeRestart()).isTrue()
+        assertThat(session.acknowledgeRestart(4)).isFalse()
+        assertThat(session.acknowledgeRestart(6)).isFalse()
+        assertThat(store.session!!.restartSeen).isTrue()
+        assertThat(store.commits).isEqualTo(commits + 1)
+        assertThat(session.acknowledgeRestart(5)).isTrue()
         assertThat(store.session!!.restartSeen).isFalse()
     }
 

@@ -312,7 +312,7 @@ class YpsoLink(
     }
 
     /** See [YpsoSession.acknowledgeRestart]. */
-    suspend fun acknowledgeRestart(): Boolean = exclusive { session.acknowledgeRestart() }
+    suspend fun acknowledgeRestart(rebootCounter: Long): Boolean = exclusive { session.acknowledgeRestart(rebootCounter) }
 
     /**
      * Writes [body] to [characteristic], each send under a counter committed before it. A selector write refused with
