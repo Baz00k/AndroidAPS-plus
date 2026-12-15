@@ -1,0 +1,270 @@
+package app.aaps.pump.ypsopump
+
+import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.DetailedBolusInfo
+import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.queue.CustomCommand
+import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.keys.interfaces.NonPreferenceKey
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.StringNonPreferenceKey
+import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.pump.ypsopump.driver.KeyOffer
+import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
+import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
+import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.ble.GattWrite
+import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import kotlin.random.Random
+
+class FakeResult : PumpEnactResult {
+
+    override var success = false
+    override var enacted = false
+    override var comment = ""
+    override var duration = 0
+    override var absolute = 0.0
+    override var percent = 0
+    override var isPercent = false
+    override var isTempCancel = false
+    override var bolusDelivered = 0.0
+    override var queued = false
+    override var cancelled = false
+    override fun success(success: Boolean) = apply { this.success = success }
+    override fun cancelled(cancelled: Boolean) = apply { this.cancelled = cancelled }
+    override fun enacted(enacted: Boolean) = apply { this.enacted = enacted }
+    override fun comment(comment: String) = apply { this.comment = comment }
+    override fun comment(ref: TextRef) = this
+    override fun duration(duration: Int) = apply { this.duration = duration }
+    override fun absolute(absolute: Double) = apply { this.absolute = absolute }
+    override fun percent(percent: Int) = apply { this.percent = percent }
+    override fun isPercent(isPercent: Boolean) = apply { this.isPercent = isPercent }
+    override fun isTempCancel(isTempCancel: Boolean) = apply { this.isTempCancel = isTempCancel }
+    override fun bolusDelivered(bolusDelivered: Double) = apply { this.bolusDelivered = bolusDelivered }
+    override fun queued(queued: Boolean) = apply { this.queued = queued }
+}
+
+/** The plugin with the emulator behind it, in real time with fast frames; the command queue is a stand-in. */
+class YpsoPumpPluginTest {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val pump = YpsoPumpEmulator(random = Random(21))
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    private val writes = mutableListOf<YpsoCharacteristic>()
+    private val transport: YpsoBleTransport = object : YpsoBleTransport by emulator {
+        override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
+            synchronized(writes) { writes += characteristic }
+            return emulator.write(characteristic, value)
+        }
+    }
+    private val stored = mutableMapOf<String, String>()
+    private val preferences: Preferences = mock {
+        on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
+        on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
+        on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
+    }
+    private val rh: ResourceHelper = mock(defaultAnswer = { if (it.method.returnType == String::class.java) "text" else null })
+    private var reach: suspend () -> PumpEnactResult = { FakeResult().success(true) }
+    private val commandQueue: CommandQueue = mock {
+        onBlocking { customCommand(any()) } doAnswer { invocation ->
+            val command = invocation.arguments[0] as CustomCommand
+            runBlocking { if (command is YpsoReachForRemoval) reach() else plugin.executeCustomCommand(command)!! }
+        }
+    }
+    private val notificationManager: NotificationManager = mock()
+    private val pumpSync: PumpSync = mock()
+    private val store = MemorySessionStore()
+    private val plugin = YpsoPumpPlugin(
+        app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
+        transport, store, TestVault(), pumpSync, mock<UserEntryLogger>(), { FakeResult() }
+    )
+    private val identity = YpsoIdentity(pump.serial, pump.address)
+
+    @AfterEach
+    fun tearDown() = scope.cancel()
+
+    private fun connect() = runBlocking {
+        plugin.connect("test")
+        withTimeout(5_000) { while (!plugin.isConnected()) delay(10) }
+    }
+
+    private fun pair() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        assertThat(plugin.offerKey(pump.key)).isEqualTo(KeyOffer.Pending)
+        connect()
+        assertThat(plugin.verifyOfferedKey().success).isTrue()
+        clearInvocations(pumpSync)
+    }
+
+    @Test
+    fun `no delivery entry point sends anything to the pump`() = runBlocking {
+        pair()
+        plugin.getPumpStatus("test")
+        val commands = pump.state(linkUp = true).commands
+        synchronized(writes) { writes.clear() }
+
+        val results = listOf(
+            plugin.deliverTreatment(DetailedBolusInfo().apply { insulin = 1.0 }),
+            plugin.setTempBasalAbsolute(2.0, 30, true, PumpSync.TemporaryBasalType.NORMAL),
+            plugin.setTempBasalPercent(150, 30, true, PumpSync.TemporaryBasalType.NORMAL),
+            plugin.cancelTempBasal(true),
+            plugin.setExtendedBolus(1.0, 30),
+            plugin.cancelExtendedBolus(),
+            plugin.setNewBasalProfile(mock())
+        )
+        plugin.stopBolusDelivering()
+
+        assertThat(results.map { it.success }).containsExactly(false, false, false, false, false, false, false)
+        assertThat(results.map { it.enacted }).containsExactly(false, false, false, false, false, false, false)
+        assertThat(synchronized(writes) { writes.toList() }).isEmpty()
+        assertThat(pump.state(linkUp = true).commands).isEqualTo(commands)
+        assertThat(pump.state(linkUp = true).boluses).isEmpty()
+        assertThat(pump.state(linkUp = true).tempBasal).isNull()
+    }
+
+    @Test
+    fun `the pump description is the driver's own`() {
+        val description = plugin.pumpDescription
+        assertThat(description.pumpType).isEqualTo(PumpType.YPSOPUMP)
+        assertThat(description.tempAbsoluteStep).isEqualTo(0.0)
+        assertThat(description.supportsTDDs).isFalse()
+        assertThat(description.needsManualTDDLoad).isFalse()
+        assertThat(description.isRefillingCapable).isFalse()
+    }
+
+    @Test
+    fun `the status read reaches the pump state AAPS shows`() = runBlocking {
+        pair()
+        plugin.getPumpStatus("test")
+        assertThat(plugin.isInitialized()).isTrue()
+        assertThat(plugin.isSuspended()).isFalse()
+        assertThat(plugin.reservoirLevel.value!!.cU).isWithin(1.0).of(160.0)
+        assertThat(plugin.batteryLevel.value).isEqualTo(60)
+        assertThat(plugin.serialNumber()).isEqualTo(pump.serial)
+
+        pump.suspendOnPump(true)
+        plugin.getPumpStatus("test")
+        assertThat(plugin.isSuspended()).isTrue()
+
+        emulator.reboot()
+        connect()
+        plugin.getPumpStatus("test")
+        assertThat(plugin.reservoirLevel.value).isNull()
+        assertThat(plugin.isSuspended()).isTrue()
+    }
+
+    @Test
+    fun `code 140 raises an urgent alert`() = runBlocking {
+        pair()
+        pump.expireKey()
+
+        plugin.getPumpStatus("test")
+
+        verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        assertThat(plugin.isConfigured()).isFalse()
+    }
+
+    @Test
+    fun `a removal that reaches the pump ends what AAPS counted and erases the pump`() = runBlocking {
+        pair()
+
+        plugin.removePump().join()
+
+        verify(pumpSync).connectNewPump(true)
+        verify(notificationManager, never()).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+        assertThat(store.session).isNull()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(plugin.isConfigured()).isFalse()
+    }
+
+    @Test
+    fun `a removal that does not reach the pump removes it anyway and says so`() = runBlocking {
+        pair()
+        reach = { FakeResult().success(false) }
+
+        plugin.removePump().join()
+
+        verify(pumpSync).connectNewPump(true)
+        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        assertThat(store.session).isNull()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `a removal goes on when the screen that started it is gone`() = runBlocking {
+        pair()
+        val answer = CompletableDeferred<PumpEnactResult>()
+        reach = { answer.await() }
+        val screen = CoroutineScope(Job())
+        val removal = CompletableDeferred<Job>()
+        screen.launch { removal.complete(plugin.removePump()) }
+        val job = removal.await()
+
+        screen.cancel()
+        answer.complete(FakeResult().success(false))
+        job.join()
+
+        verify(pumpSync).connectNewPump(true)
+        assertThat(store.session).isNull()
+    }
+
+    @Test
+    fun `a removal from the queue's own check uses a status read`() = runBlocking {
+        pair()
+        assertThat(plugin.executeCustomCommand(YpsoReachForRemoval("x"))!!.success).isTrue()
+        emulator.setOutOfRange(true)
+        assertThat(plugin.executeCustomCommand(YpsoReachForRemoval("x"))!!.success).isFalse()
+    }
+
+    @Test
+    fun `pairing a pump, or another one, ends what AAPS counted from the one before`() = runBlocking {
+        plugin.pairPump(identity, pump.name)
+        verify(pumpSync).connectNewPump(true)
+        plugin.pairPump(identity, pump.name)
+        verify(pumpSync).connectNewPump(true)
+
+        plugin.pairPump(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"), "YpsoPump_10000001")
+        verify(pumpSync, times(2)).connectNewPump(true)
+    }
+
+    @Test
+    fun `pairing another pump drops the key of the one before`() = runBlocking {
+        pair()
+        plugin.pairPump(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"), "YpsoPump_10000001")
+        assertThat(store.session).isNull()
+        assertThat(plugin.isConfigured()).isFalse()
+    }
+}

@@ -1,0 +1,231 @@
+package app.aaps.pump.ypsopump
+
+import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.data.pump.defs.ManufacturerType
+import app.aaps.core.data.pump.defs.PumpDescription
+import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.data.ue.Action
+import app.aaps.core.data.ue.Sources
+import app.aaps.core.interfaces.di.PumpDriver
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.plugin.PluginBase
+import app.aaps.core.interfaces.plugin.PluginDescription
+import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.DetailedBolusInfo
+import app.aaps.core.interfaces.pump.Pump
+import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.core.interfaces.pump.PumpPluginBase
+import app.aaps.core.interfaces.pump.PumpProfile
+import app.aaps.core.interfaces.pump.PumpRate
+import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.core.interfaces.pump.defs.fillFor
+import app.aaps.core.interfaces.pump.mapState
+import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.queue.CustomCommand
+import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.pump.ypsopump.compose.YpsoComposeContent
+import app.aaps.pump.ypsopump.di.YpsoBle
+import app.aaps.pump.ypsopump.driver.KeyOffer
+import app.aaps.pump.ypsopump.driver.YpsoAlerts
+import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import app.aaps.pump.ypsopump.driver.YpsoProblem
+import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
+import app.aaps.pump.ypsopump.link.KeyCheck
+import app.aaps.pump.ypsopump.link.StatusRead
+import app.aaps.pump.ypsopump.protocol.Reservoir
+import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import app.aaps.pump.ypsopump.session.KeyVault
+import app.aaps.pump.ypsopump.session.SessionStore
+import app.aaps.pump.ypsopump.session.YpsoSession
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesIntoMap
+import dev.zacsweers.metro.Inject
+import dev.zacsweers.metro.IntKey
+import dev.zacsweers.metro.SingleIn
+import dev.zacsweers.metro.binding
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+
+/** Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. */
+class YpsoVerifyKey(override val statusDescription: String) : CustomCommand
+
+/** Queued before a removal: the pump is reached if a status read succeeds. */
+class YpsoReachForRemoval(override val statusDescription: String) : CustomCommand
+
+@ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
+@PumpDriver
+@IntKey(1140)
+@SingleIn(AppScope::class)
+@Inject
+class YpsoPumpPlugin(
+    aapsLogger: AAPSLogger,
+    override val rh: ResourceHelper,
+    preferences: Preferences,
+    commandQueue: CommandQueue,
+    notificationManager: NotificationManager,
+    blePreCheck: BlePreCheck,
+    @YpsoBle transport: YpsoBleTransport,
+    sessionStore: SessionStore,
+    keyVault: KeyVault,
+    private val pumpSync: PumpSync,
+    private val uel: UserEntryLogger,
+    private val pumpEnactResultProvider: () -> PumpEnactResult
+) : PumpPluginBase(
+    pluginDescription = PluginDescription()
+        .mainType(PluginType.PUMP)
+        .composeContent { _ -> YpsoComposeContent(rh.gs(R.string.ypsopump), blePreCheck) }
+        .pluginName(TextRef.AndroidRes(R.string.ypsopump))
+        .description(TextRef.AndroidRes(R.string.ypsopump_description)),
+    ownPreferences = YpsoStringNonKey.entries,
+    aapsLogger, rh, preferences, commandQueue, notificationManager
+), Pump {
+
+    private val alerts: YpsoAlerts = object : YpsoAlerts {
+        override fun keyRejected() {
+            notificationManager.post(
+                NotificationId.PUMP_ERROR, rh.gs(R.string.ypsopump_key_rejected), NotificationLevel.URGENT, validMinutes = 0,
+                validityCheck = { driver.problem.value == YpsoProblem.KEY_REJECTED }
+            )
+        }
+
+        override fun bondLost() {
+            notificationManager.post(
+                NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), validMinutes = 0,
+                validityCheck = { driver.problem.value == YpsoProblem.BOND_LOST }
+            )
+        }
+
+        override fun unsupported(reason: String) {
+            notificationManager.post(NotificationId.UNSUPPORTED_FIRMWARE, rh.gs(R.string.ypsopump_unsupported, reason), validMinutes = 0)
+        }
+
+        override fun notReachedOnRemoval() {
+            notificationManager.post(NotificationId.PUMP_UNREACHABLE, rh.gs(R.string.ypsopump_removed_not_reached), NotificationLevel.URGENT, validMinutes = 0)
+        }
+    }
+
+    val driver: YpsoPumpDriver = YpsoPumpDriver(
+        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, pluginScope,
+        elapsed = { System.nanoTime() / 1_000_000 }, wallClock = System::currentTimeMillis
+    )
+
+    override suspend fun onStart() {
+        super.onStart()
+        driver.start(preferences.get(YpsoStringNonKey.Address))
+    }
+
+    override suspend fun onStop() {
+        driver.stop()
+        super.onStop()
+    }
+
+    val identity: YpsoIdentity?
+        get() = YpsoIdentity.of(preferences.get(YpsoStringNonKey.Name), preferences.get(YpsoStringNonKey.Address))
+
+    /** A pump chosen in the wizard and bonded. A different pump than before ends what AAPS counted from that one. */
+    fun pairPump(pump: YpsoIdentity, name: String) {
+        if (pump.address != preferences.get(YpsoStringNonKey.Address)) {
+            driver.forgetPump()
+            pumpSync.connectNewPump(endRunning = true)
+        }
+        preferences.put(YpsoStringNonKey.Address, pump.address)
+        preferences.put(YpsoStringNonKey.Name, name)
+        driver.start(pump.address)
+    }
+
+    fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
+
+    suspend fun verifyOfferedKey(): PumpEnactResult = commandQueue.customCommand(YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key)))
+
+    /**
+     * Tries the pump, then removes it from AAPS whether or not it was reached, on this plugin's scope so that leaving
+     * the screen does not stop it. A pump that was not reached may still be giving its basal, so the user is told.
+     */
+    fun removePump(): Job = driver.remove(
+        reach = { commandQueue.customCommand(YpsoReachForRemoval(rh.gs(R.string.ypsopump_removing))).success }
+    ) { reached ->
+        aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
+        preferences.remove(YpsoStringNonKey.Address)
+        preferences.remove(YpsoStringNonKey.Name)
+        pumpSync.connectNewPump(endRunning = true)
+        uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
+        if (!reached) alerts.notReachedOnRemoval()
+    }
+
+    override fun isConfigured(): Boolean = driver.isConfigured
+    override fun isInitialized(): Boolean = driver.isConfigured && driver.reading.value != null
+    override fun isSuspended(): Boolean = driver.reading.value?.let { !it.delivering } == true
+    override fun isBusy(): Boolean = false
+    override fun isConnected(): Boolean = driver.isConnected
+    override fun isConnecting(): Boolean = driver.isConnecting
+    override fun isHandshakeInProgress(): Boolean = false
+    override fun connect(reason: String) = driver.connect()
+    override fun disconnect(reason: String) = driver.disconnect()
+    override fun stopConnecting() = driver.disconnect()
+
+    override suspend fun getPumpStatus(reason: String) {
+        driver.readStatus()
+    }
+
+    override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
+        is YpsoVerifyKey       -> when (val check = runBlocking { driver.verifyKey() }) {
+            is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
+            KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
+            is KeyCheck.NotChecked -> pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, check.reason))
+        }
+
+        is YpsoReachForRemoval -> pumpEnactResultProvider().success(runBlocking { driver.readStatus() } is StatusRead.Read)
+        else                   -> null
+    }
+
+    private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
+
+    // This driver gives no insulin yet: no delivery command reaches the pump.
+    private fun noDelivery(): PumpEnactResult = pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.ypsopump_no_delivery))
+
+    override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult = noDelivery()
+    override fun stopBolusDelivering() = Unit
+    override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) = noDelivery()
+    override suspend fun setTempBasalPercent(percent: Int, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) = noDelivery()
+    override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = noDelivery()
+    override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
+    override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()
+
+    // The pump takes no basal program over Bluetooth.
+    override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult = noDelivery()
+    override fun isThisProfileSet(profile: PumpProfile): Boolean = false
+
+    override val lastDataTime: StateFlow<Long> = driver.reading.mapState { it?.at ?: 0L }
+    override val lastBolusTime: StateFlow<Long?> = driver.reading.mapState { null }
+    override val lastBolusAmount: StateFlow<PumpInsulin?> = driver.reading.mapState { null }
+    override val baseBasalRate: PumpRate get() = PumpRate(0.0)
+    override val reservoirLevel: StateFlow<PumpInsulin?> =
+        driver.reading.mapState { reading -> (reading?.status?.reservoir as? Reservoir.Level)?.let { PumpInsulin(it.centiUnits / 100.0) } }
+
+    // Chosen: the pump shows 0 to 5 bars, given here as 20 % each.
+    override val batteryLevel: StateFlow<Int?> = driver.reading.mapState { it?.status?.batteryBars?.times(20) }
+
+    override val pumpDescription: PumpDescription = PumpDescription().fillFor(PumpType.YPSOPUMP).apply {
+        tempAbsoluteStep = 0.0
+        supportsTDDs = false
+        needsManualTDDLoad = false
+        isRefillingCapable = false
+    }
+
+    override fun manufacturer(): ManufacturerType = ManufacturerType.Ypsomed
+    override fun model(): PumpType = PumpType.YPSOPUMP
+    override fun serialNumber(): String = identity?.serial ?: ""
+    override val isFakingTempsByExtendedBoluses: Boolean = false
+    override suspend fun loadTDDs(): PumpEnactResult = pumpEnactResultProvider().success(false)
+    override fun canHandleDST(): Boolean = false
+}

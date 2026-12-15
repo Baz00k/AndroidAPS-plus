@@ -1,5 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.metro)
     id("android-module-dependencies")
     id("test-module-dependencies")
     id("jacoco-module-dependencies")
@@ -17,10 +19,15 @@ android {
 
 dependencies {
     api(project(":pump:ypsopump:protocol"))
+    implementation(project(":core:data"))
+    implementation(project(":core:interfaces"))
+    implementation(project(":core:keys"))
+    implementation(project(":core:ui"))
     implementation(project(":core:utils"))
+    // The in-tree emulator, picked by the `emulate_ypsopump` option (YpsoBindings).
+    implementation(project(":pump:ypsopump:emulator"))
 
     testImplementation(project(":shared:tests"))
-    testImplementation(project(":pump:ypsopump:emulator"))
     // The shared Bluetooth transport contract runs on Robolectric, a JUnit 4 runner.
     testImplementation(libs.org.robolectric)
     testRuntimeOnly(libs.org.junit.vintage.engine)
