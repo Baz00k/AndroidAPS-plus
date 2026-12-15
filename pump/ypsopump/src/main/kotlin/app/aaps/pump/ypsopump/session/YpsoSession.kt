@@ -114,9 +114,12 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     /** A rise of the reboot counter was taken and not yet acknowledged. */
     val restartSeen: Boolean get() = synchronized(lock) { stored?.restartSeen == true }
 
-    /** For a caller that has read clock, status and history afresh since the restart. True when it was stored. */
-    fun acknowledgeRestart(): Boolean = synchronized(lock) {
-        val next = stored?.copy(restartSeen = false) ?: return false
+    /**
+     * For a caller that has read clock, status and history afresh while the reboot counter was [rebootCounter]. False
+     * when the pump has restarted again since, or when the acknowledgement was not stored.
+     */
+    fun acknowledgeRestart(rebootCounter: Long): Boolean = synchronized(lock) {
+        val next = stored?.takeIf { it.rebootCounter == rebootCounter }?.copy(restartSeen = false) ?: return false
         if (!store.commit(next)) return false
         stored = next
         true

@@ -267,11 +267,30 @@ class YpsoLinkWriteTest {
         rig.open()
         assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
 
-        assertThat(rig.link.acknowledgeRestart()).isTrue()
+        assertThat(rig.link.acknowledgeRestart(rig.session.rebootCounter!!)).isTrue()
 
         assertThat(rig.store.session!!.restartSeen).isFalse()
         assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isNotEqualTo(EncryptedWrite.PumpRestarted)
         assertThat(wire.characteristics).containsExactly(EVENT_INDEX, TEMP_BASAL_START_STOP).inOrder()
+    }
+
+    @Test
+    fun `an acknowledgement for an earlier restart leaves a later one unacknowledged`() = runTest {
+        val (rig, wire) = wired().let { it.rig to it.wire }
+        rig.emulator.reboot()
+        rig.open()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+        val refreshedFor = rig.session.rebootCounter!!
+        rig.emulator.reboot()
+        rig.open()
+        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+        assertThat(rig.session.rebootCounter).isEqualTo(refreshedFor + 1)
+
+        assertThat(rig.link.acknowledgeRestart(refreshedFor)).isFalse()
+
+        assertThat(rig.store.session!!.restartSeen).isTrue()
+        assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
+        assertThat(wire.sends).isEmpty()
     }
 
     @Test
@@ -282,7 +301,7 @@ class YpsoLinkWriteTest {
         assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
         rig.store.failing = true
 
-        assertThat(rig.link.acknowledgeRestart()).isFalse()
+        assertThat(rig.link.acknowledgeRestart(rig.session.rebootCounter!!)).isFalse()
 
         rig.store.failing = false
         assertThat(rig.session.restartSeen).isTrue()
