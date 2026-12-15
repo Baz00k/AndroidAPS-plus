@@ -22,6 +22,8 @@ import org.junit.jupiter.api.Test
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.verifyNoInteractions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -362,6 +364,33 @@ class YpsoPairWizardViewModelTest {
         assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
         fixture.assertNothingQueued()
     }
+
+    @Test
+    fun `leaving while the key is checked removes the pump this wizard paired, whatever the queued check does later`() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val ran = CompletableDeferred<Unit>()
+        fixture.customCommand = { command ->
+            fixture.scope.async {
+                release.await()
+                if (fixture.plugin.isConfigured()) fixture.connect()
+                fixture.plugin.executeCustomCommand(command)!!.also { ran.complete(Unit) }
+            }.await()
+        }
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+        wizard.submitKey(fixture.pump.key.hex())
+        runCurrent()
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.CHECK)
+
+        wizard.end()
+        release.complete(Unit)
+        withContext(Dispatchers.Default) { withTimeout(10_000) { ran.await() } }
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(fixture.plugin.driver.address).isNull()
+        assertThat(fixture.store.session).isNull()
+    }
 }
+
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }

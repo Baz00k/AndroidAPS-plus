@@ -133,13 +133,14 @@ class YpsoPumpDriver(
         val target = pumpAddress.value ?: return
         val scope = connectScope ?: return
         if (!isConfigured || link.isReady || isConnecting) return
+        val offer = offers
         connecting = scope.launch {
             val result = link.open(target)
-            synchronized(lock) { if (connectScope === scope) opened(result) }
+            synchronized(lock) { if (connectScope === scope) opened(result, offer) }
         }
     }
 
-    private fun opened(result: LinkOpen) {
+    private fun opened(result: LinkOpen, offer: Long) {
         when (result) {
             is LinkOpen.Ready       -> {
                 _firmware.value = result.firmware
@@ -148,7 +149,7 @@ class YpsoPumpDriver(
 
             LinkOpen.NotBonded      -> raise(YpsoProblem.BOND_LOST) { alerts.bondLost() }
             LinkOpen.KeyRejected    -> {
-                dropOfferedKey()
+                if (offers == offer) dropOfferedKey()
                 keyRejected()
             }
 

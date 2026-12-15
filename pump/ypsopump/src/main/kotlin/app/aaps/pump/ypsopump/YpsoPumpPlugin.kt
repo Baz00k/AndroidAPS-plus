@@ -184,6 +184,8 @@ class YpsoPumpPlugin(
         val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key), offer)
         try {
             while (commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
+            if (!isEnabled()) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_not_active_pump))
+            if (driver.offered != offer) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_none_offered))
             val queued = commandQueue.customCommand(command)
             return command.outcome?.let(::keyResult) ?: notChecked(queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) })
         } finally {
@@ -212,10 +214,12 @@ class YpsoPumpPlugin(
             pluginScope.launch {
                 try {
                     val reached = canReach() && reach()
-                    driver.forgetPump()
+                    synchronized(this@YpsoPumpPlugin) {
+                        driver.forgetPump()
+                        preferences.remove(YpsoStringNonKey.Address)
+                        preferences.remove(YpsoStringNonKey.Name)
+                    }
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
-                    preferences.remove(YpsoStringNonKey.Address)
-                    preferences.remove(YpsoStringNonKey.Name)
                     if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
                     uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
                     if (!reached) alerts.notReachedOnRemoval()

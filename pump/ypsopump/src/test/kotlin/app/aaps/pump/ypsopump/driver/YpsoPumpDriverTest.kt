@@ -546,4 +546,28 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.hasKey).isTrue()
         assertThat(phone.driver.problem.value).isNull()
     }
+
+    @Test
+    fun `a connection refused with 140 keeps a key offered after the attempt began`() = runTest {
+        lateinit var phone: Phone
+        val other = Random(9).nextBytes(32)
+        phone = Phone(this) { rig ->
+            object : YpsoBleTransport by rig.emulator {
+                override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
+                    if (characteristic != YpsoCharacteristic.ACCESS_PASSWORD) return rig.emulator.write(characteristic, value)
+                    assertThat(phone.driver.offerKey(other)).isEqualTo(KeyOffer.Pending)
+                    return GattWrite.Status(140)
+                }
+            }
+        }
+        phone.rig.bond()
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+
+        assertThat(phone.connect()).isFalse()
+
+        assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
+        assertThat(phone.driver.offered).isNotNull()
+        assertThat(phone.driver.isConfigured).isTrue()
+    }
 }
