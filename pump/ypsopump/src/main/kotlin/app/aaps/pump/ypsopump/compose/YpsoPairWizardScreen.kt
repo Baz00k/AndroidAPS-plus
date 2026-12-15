@@ -11,7 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +24,7 @@ import app.aaps.core.ui.compose.pump.WizardScreen
 import app.aaps.core.ui.compose.pump.WizardStepLayout
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import java.io.InputStream
 
 @Composable
 fun YpsoPairWizardScreen(viewModel: YpsoPairWizardViewModel, onFinish: () -> Unit, onCancel: () -> Unit) {
@@ -68,17 +69,25 @@ private fun Progress(text: String, onCancel: () -> Unit) {
 
 @Composable
 private fun KeyStep(message: String?, onSubmit: (String) -> Unit, onCancel: () -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
     val resolver = LocalContext.current.contentResolver
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val content = runCatching {
-            resolver.openInputStream(uri)?.use { input -> String(input.readBytes().take(MAX_FILE_BYTES).toByteArray(), Charsets.UTF_8) }
+            resolver.openInputStream(uri)?.use { input -> String(input.readAtMost(MAX_FILE_BYTES), Charsets.UTF_8) }
         }.getOrNull()
         if (content != null) onSubmit(content)
     }
     WizardStepLayout(
-        primaryButton = WizardButton(stringResource(R.string.ypsopump_key_check), { onSubmit(text) }, enabled = text.isNotBlank()),
+        primaryButton = WizardButton(
+            stringResource(R.string.ypsopump_key_check),
+            {
+                val typed = text
+                text = ""
+                onSubmit(typed)
+            },
+            enabled = text.isNotBlank()
+        ),
         secondaryButton = WizardButton(stringResource(app.aaps.core.ui.R.string.cancel), onCancel)
     ) {
         Text(stringResource(R.string.ypsopump_key_title), style = MaterialTheme.typography.bodyLarge)
@@ -96,6 +105,17 @@ private fun KeyStep(message: String?, onSubmit: (String) -> Unit, onCancel: () -
             Text(stringResource(R.string.ypsopump_key_open_file))
         }
     }
+}
+
+internal fun InputStream.readAtMost(limit: Int): ByteArray {
+    val bytes = ByteArray(limit)
+    var filled = 0
+    while (filled < limit) {
+        val read = read(bytes, filled, limit - filled)
+        if (read < 0) break
+        filled += read
+    }
+    return bytes.copyOf(filled)
 }
 
 private const val MAX_FILE_BYTES = 64 * 1024
