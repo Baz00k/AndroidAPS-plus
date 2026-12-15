@@ -18,6 +18,7 @@ are defined under [Evidence](#evidence).
 | `seen` | **Refuses and never adjusts.** A command outside what the pump allows is rejected whole with a code (130, 134, 135), leaving state and history as they were. Nothing is clamped or replaced. The pump's own range is wider than its menu's (temporary basal to 500 %, the menu to 200 %), so a limit in the menu or the vendor app says nothing about the pump's own. | Sends exact values, takes a listed code on the final frame as "nothing happened", and enforces its own limits without counting on the pump's. |
 | `maintainer` | **Delivers only what it is sure of.** With an unknown insulin level it delivers nothing, a rewind leaves it in Stop, and a Stop ends a temporary basal for good. | Reports "not delivering" as a normal state, which the user ends at the pump. |
 | `inferred` | **Carries every value twice.** A message is either GLBs (a value and its complement) or closed by a checksum, inside encryption that already protects the link: the firmware's guard against a corrupted value, independent of the radio. Date and time reads are the exception. | Builds and parses every message through one codec that checks the redundancy, and treats a failed check as not read. |
+| `seen` | **Lets the key holder read its programs, not change them.** Basal programs and the active program can be read and the clock can be set, but every setting value write is refused (8) and the setting keeps its value. | Reads the programs and the active one, and has no way to change them. |
 | `once` | **Obeys one key holder.** The tag proves an order comes from the key holder (138 otherwise), and a new key exchange ends the previous key. | Stops and asks for a new key when a response fails to authenticate. |
 | `maintainer` | **Obeys each order once.** The write counter proves an order is not a replay (139 otherwise): higher than the last accepted is the whole rule. | Keeps one write counter that only rises and is saved before each send. After a 139 its next write uses a higher counter, and it sends no extra write to find the pump's floor. Only a write that moves no insulin is sent again. |
 | `maintainer` | **Counts reboots so that counters can restart.** The counter tail carries the reboot counter. A reboot raises it and resets the write counter, and the read counter restarts at 1: every earlier message is stale. | Takes the reboot counter from a decrypted response before its first write, and treats a change as the rare, deliberate event it is: it reads clock, status and history afresh. |
@@ -27,8 +28,8 @@ are defined under [Evidence](#evidence).
 ## Evidence
 
 Everything observed comes from one pump on firmware V05.00.52 (master and supervisor), with one Samsung phone for
-legacy and one Android 15 phone for this repository's bench session of 2026-12-14 (issue 11; no delivery command,
-each result seen once).
+legacy and one Android 15 phone for this repository's bench sessions (issue 11; no bolus or temporary basal
+command).
 
 In every table the mark is the first column, and each row carries its own mark. A byte-layout
 table has no Mark column: the marked sentence that introduces it gives its mark.
@@ -72,7 +73,7 @@ unless marked.
 | `seen` | `fcbee38b7bc5` | temporary basal start and stop | write |
 | `seen` | `fcbee58b7bc5` | bolus notification | notify, unencrypted; enable with `01 00` to descriptor `00002902-0000-1000-8000-00805f9b34fb` |
 | `seen` | `fcbeb3147bc5`, `fcbeb4147bc5` | setting selector, setting value | |
-| `seen` | `fcbedc3b7bc5`, `fcbedd3b7bc5` | date, time | read |
+| `seen` | `fcbedc3b7bc5`, `fcbedd3b7bc5` | date, time | read and write |
 | `seen` | `fcbecb3b7bc5`, `fcbecc3b7bc5`, `fcbecd3b7bc5` | event history count, index, value | |
 | `seen` | `fcbec83b7bc5`, `fcbec93b7bc5` | alarm history count, index | |
 | `reported` | `fcbeca3b7bc5` | alarm history value | |
@@ -148,8 +149,8 @@ Key lifetime is `unknown`, and the sources disagree:
 | `seen` | Checksum CRC | CRC-32 over it with polynomial `0x04C11DB7`, initial value `0xFFFFFFFF`, MSB first, no final XOR. |
 | `seen` | Checksum output | Append the low 16 bits little-endian. |
 | `seen` | Checksum present | Inside the plaintext, before the counter tail, on system status, bolus status and history values, and on the bolus command. |
-| `seen` | Checksum absent | Temporary basal command, selector writes, setting values, history counts, and date and time reads. |
-| `reported` | Checksum on date and time | The SDK puts one on date and time. For reads that is wrong (the row above); writes were never tried. |
+| `seen` | Checksum absent | Temporary basal command, selector writes, setting values, history counts, and date and time reads and writes. |
+| `seen` | Checksum on date and time | The SDK puts one on date and time; that is wrong here. A clock write with one appended is refused with 138 (see [Pump clock](#pump-clock)). |
 | `seen` | Notification checksum | The last 2 bytes are the checksum of the first 11. |
 | `seen` | GLB (safe variable) | The value as u32 little-endian, then its bitwise complement as u32 little-endian; 8 bytes. |
 
@@ -188,13 +189,14 @@ observed rejection the pump state and event history were unchanged. Names are th
 | Mark | Code | Meaning on this pump |
 |---|---|---|
 | `seen` | 0 | Accepted at the transport. Not proof that the command took effect. |
+| `seen` | 8 `0x08` | Not one of the pump's codes: Bluetooth's own ATT error "insufficient authorization" (`GATT_INSUFFICIENT_AUTHORIZATION`). The answer to every setting value write, in Run and in Stop; the setting kept its value. |
 | `seen` | 130 `0x82` | Value invalid: a temporary basal out of range, with no effect; a standard bolus with its total also in the combination field. |
 | `seen` | 131 `0x83` | Invalid ID: returned as an ATT error on a setting value read. |
 | `seen` | 133 `0x85` | Android's generic GATT error; connection attempts failed with it before authentication. |
 | `seen` | 134 `0x86` | Temporary basal start while one runs; not started. Research's "invalid shared key" is wrong here. |
 | `seen` | 135 `0x87` | Temporary basal start while the pump is in Stop; not started. |
 | `reported` | 136 | Key exchange blocked or busy. |
-| `once` | 138 `0x8A` | Decryption failed: a write with one tag byte flipped. Selector and status were unchanged. |
+| `seen` | 138 `0x8A` | Refused: a write with one tag byte flipped, and a clock write whose tag was intact and whose body had the wrong length (a checksum appended). Selector, status and clock were unchanged. |
 | `daily use` | 139 `0x8B` | Counter error: write counter below the last accepted; equal to it, seen once (see [Write counter](#write-counter)). The SDK's "busy or timeout" is wrong here. |
 | `seen` | 140 `0x8C` | The key is no longer accepted; the status of a read callback. |
 | `reported` | 141 | Reassembly error. |
@@ -203,7 +205,9 @@ observed rejection the pump state and event history were unchanged. Names are th
 | Mark | Subject | Statement |
 |---|---|---|
 | `unknown` | Other results | A code on an earlier frame, a missing callback or an unlisted code has no measured meaning: treat it as an unknown outcome. |
-| `unknown` | 138 | Whether a 138 used up the write counter, which a driver that never reuses a counter need not know. Research says 138 means counter mismatch, the SDK wrong length; neither was tried. |
+| `unknown` | 138 | Whether a 138 used up the write counter, which a driver that never reuses a counter need not know. |
+| `seen` | 138's meaning | The SDK's "wrong length" holds here; research's "counter mismatch" was not tried. |
+| `inferred` | 8 | The pump does not let this key holder write setting values, which is what the error means. |
 | `unknown` | 140 on the password write | Whether 140 also comes there; legacy handles it there. |
 | `inferred` | 139 | The write was not carried out: a replay that took effect would defeat the counter. Checked on selector writes only. |
 | `daily use` | 139 | It comes on any encrypted write, as legacy's notes record. |
@@ -361,10 +365,11 @@ counter), read the selector back for the selected ID, then read the value as an 
 |---|---|---|
 | `once` | Setting selector | Reading a value did not move it, for one setting. |
 | `seen` | Event selector | Reading a value does move it (see [Reading rows](#reading-rows)). |
-| `seen` | Menu program switch | Adds one history row per switch. |
-| `unknown` | Writes | Legacy never wrote a rate or setting 1 (Q1 to Q3). |
-| `reported` | SDK rate write | GLB(ID) to the selector, then GLB(rate in centi-units per hour) to the value. |
-| `reported` | SDK program switch | Writes 3 or 10 to setting 1. |
+| `seen` | Menu program switch | Adds one type 6 row per switch (see [Event types](#event-types)). |
+| `maintainer` | Menu program switch | The menu does not switch programs while a temporary basal runs. |
+| `seen` | Value writes | Selecting a setting returns 0 and reads back its ID, but the encrypted GLB written to the value returns 8 on its final frame (earlier frames 0), in Run and in Stop: 10 to setting 1 while A is active, 3 to setting 1 while it holds 3, and an hourly rate of the inactive program. The setting reads back its old value and no history row is added. |
+| `maintainer` | Value writes | No official vendor app (myLife, CamAPS) can change the basal: switching programs and programming basal is impossible, or needs an authorization that a key holder does not have. |
+| `seen` | SDK's writes | The SDK writes a rate as GLB(ID) to the selector, then GLB(rate in centi-units per hour) to the value, and switches program by writing 3 or 10 to setting 1. On this pump both are refused with 8. |
 
 ## History
 
@@ -410,15 +415,15 @@ finished row's delivered total can still change.
 | `seen` | 9 | temporary basal started | v1 percent, v2 requested minutes |
 | `seen` | 10 | temporary basal ended | v1 percent kept; v2 elapsed whole minutes |
 | `daily use` | 14 | Stop or Run | v1 3 on Stop, 10 on Run |
-| `firmware not stated` | 12 | date set | v1 day, v2 month, v3 year − 2000; keeps the time of day |
-| `firmware not stated` | 13 | time set | hour, minute, second; keeps the date |
+| `seen` | 12 | date set | v1 day, v2 month, v3 year − 2000 of the new date; keeps the time of day |
+| `seen` | 13 | time set | v1 hour, v2 minute, v3 second of the new time; keeps the date |
 | `seen` | 4 | priming finished | |
 | `legacy code` | 4 | priming finished | v1 primed amount, centi-units |
 | `seen` | 16 | rewind finished | |
 | `seen` | 101 | alarm: battery empty | v1 read 65535 or small numbers of unknown meaning |
 | `seen` | 103 | alarm: no cartridge | |
 | `seen` | 104 | alarm: cartridge empty | |
-| `unknown` | 6 | basal program changed | values unknown; never read off the pump (Q15) |
+| `seen` | 6 | basal program changed | v1 the new program, 3 for A, 10 for B; v2 and v3 0 |
 | `unknown` | 23 | daily total | values unknown (Q16) |
 | `unknown` | 29–31 | bolus aborted | values unknown |
 | `unknown` | 32 | temporary basal aborted | values unknown; never observed |
@@ -431,8 +436,11 @@ finished row's delivered total can still change.
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. |
 | `maintainer` | Rejected command | Adds no row: history holds only what the pump carried out. |
 | `daily use` | Rejected command | Seen for rejected temporary basal commands (130, 134, 135). |
+| `seen` | Rejected command | Seen for setting value writes refused with 8 and clock writes refused with 138. |
 | `daily use` | Stop during a temporary basal | First rewrites its row, then appends 14. |
-| `firmware not stated` | Types 12 and 13 | Stamped with the clock they replaced. |
+| `seen` | Types 12 and 13 | Stamped with the clock they replaced: a row written when the date was moved back from the next day carries the next day's date. |
+| `once` | Type 12 | A date write of the date the pump already held added no row. |
+| `once` | Type 23 | After the date was moved one day ahead, a type 23 row with values 0 0 0, stamped on the new date, was in history. |
 | `unknown` | System history rows | Their layout. |
 | `reported` | Other types | 5, 7, 8, 20–34; alarms 100, 102, 105–108; 150: from the SDK's and research's code, which agree and may share one ancestor. |
 | `reported` | SDK document | Differs again (8 temporary basal started, 14 date or time set, 102 occlusion), and is wrong for 8 and 14 here. |
@@ -446,11 +454,12 @@ finished row's delivered total can still change.
 | `legacy code` | Midnight | Date and time are two reads, so a pair taken around midnight can straddle two days. |
 | `firmware not stated` | Local time | Set by hand: no DST change and no time zone; the user sets it to the minute. |
 | `maintainer` | Drift | The pump keeps its own clock, and it drifts: tens of seconds against the phone were seen. |
-| `seen` | Set | Every set writes one change row (types 12 and 13). |
+| `seen` | Set | Every set that changed the clock wrote one change row (types 12 and 13). |
 | `once` | Forward time save | After one on the pump, BLE was unavailable for a while. |
 | `reported` | Vendor app | Refuses to connect when the two clocks differ too much, as legacy issue 307 reports. |
-| `unknown` | Writes | Legacy never sent one (Q4, Q5). |
-| `reported` | SDK writes | The same layouts with a checksum, encrypted. |
+| `seen` | Time write | Encrypted to `fcbedd3b7bc5`: 3 bytes (hour, minute, second), no checksum. It returns 0, and the pump then reads that time with its date unchanged. |
+| `seen` | Date write | Encrypted to `fcbedc3b7bc5`: 4 bytes (year u16 LE, month, day), no checksum. It returns 0, and the pump then reads that date with its time of day unchanged. |
+| `seen` | SDK's writes | The SDK writes the same layouts with a checksum appended; that is wrong here. Such a write returns 138 on its final frame and leaves the clock unchanged. |
 | `reported` | Sequence reset | The clock restarts and no change row is written; none happened in legacy's use. |
 
 ## Reboot
@@ -484,25 +493,14 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 ## Bench questions
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
-values. When one is answered, write the answer into the section it concerns and delete the question. Questions 1, 3,
-15, 24, 27 and 28 change what the pump delivers if the pump accepts them.
-
-To ask on the bench:
-
-| Q | Question | Issue | Note |
-|---|---|---|---|
-| Q1 | Does a write of one hourly rate to the inactive program (setting 38 while A is active) return 0 on its final frame, and which code does it return if not? | 19 | |
-| Q2 | After that write returns 0, does reading setting 38 back return the written value? | 19 | |
-| Q3 | Does writing 10 to setting 1 while A is active make the pump's screen show program B? | 19 | The probe's `program-switch` step reads the newest history rows after its switch over BLE, so the same run shows the row a BLE switch writes. |
-| Q15 | After switching from A to B on the pump's menu, what are the type and values of the newest event row? | 15 | |
-| Q4 | Does a date write to `fcbedc3b7bc5` change the date on the pump's screen, and which type 12 row does it add? | 20 | |
-| Q5 | Does a time write to `fcbedd3b7bc5` change the time on the pump's screen, and which type 13 row does it add? | 20 | |
+values. When one is answered, write the answer into the section it concerns and delete the question. Questions 24,
+27 and 28 change what the pump delivers if the pump accepts them.
 
 Waiting for a later stage:
 
 | Q | Question | Issue | Note |
 |---|---|---|---|
-| Q16 | On a day whose total the pump shows, what are the values of that day's type 23 row? | 21 | Issue 21 builds daily totals only if this is answered. |
+| Q16 | On a day whose total the pump shows, what are the values of that day's type 23 row, and does moving the date forward write one that closes the day? | 21 | Issue 21 builds daily totals only if this is answered. |
 | Q24 | On a bench pump connected to no one, what code does a 30.1 U standard bolus return? | 17 | Issue 17 is the bolus stage. |
 | Q27 | On a bench pump connected to no one and in Stop, what code does a 0.1 U standard bolus return? | 17 | |
 | Q28 | On a bench pump connected to no one, what code does a 0.1 U standard bolus return while a 5 U standard bolus delivers, and what do the two history rows show? | 17 | |
