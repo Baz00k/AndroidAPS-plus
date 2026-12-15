@@ -41,9 +41,9 @@ class FileSessionStore(
         return StoredSession(
             address = fields.getValue(ADDRESS).takeIf { it.isNotEmpty() } ?: return null,
             sealedKey = sealedKey,
-            rebootCounter = fields.getValue(REBOOT).toLongOrNull() ?: return null,
-            readFloor = fields.getValue(READ_FLOOR).toLongOrNull() ?: return null,
-            writeCounter = fields.getValue(WRITE).toLongOrNull() ?: return null,
+            rebootCounter = fields.getValue(REBOOT).toLongOrNull()?.takeIf { it in 0..U32_MAX } ?: return null,
+            readFloor = fields.getValue(READ_FLOOR).toLongOrNull()?.takeIf { it >= 0 } ?: return null,
+            writeCounter = fields.getValue(WRITE).toLongOrNull()?.takeIf { it >= 0 } ?: return null,
             keyRejected = fields.getValue(KEY_REJECTED).toBooleanStrictOrNull() ?: return null
         )
     }
@@ -78,6 +78,7 @@ class FileSessionStore(
         const val READ_FLOOR = "read_floor"
         const val WRITE = "write_counter"
         const val KEY_REJECTED = "key_rejected"
+        const val U32_MAX = 0xFFFF_FFFFL
         val FIELDS = listOf(ADDRESS, SEALED_KEY, REBOOT, READ_FLOOR, WRITE, KEY_REJECTED)
     }
 }

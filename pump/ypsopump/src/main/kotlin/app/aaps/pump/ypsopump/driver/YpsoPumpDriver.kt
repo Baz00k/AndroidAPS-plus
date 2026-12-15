@@ -71,13 +71,14 @@ class YpsoPumpDriver(
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
 
-    // Guards address, pendingKey, connecting, connectScope and every change of problem: they are used from the UI
-    // thread, the command queue's thread and the connect scope.
+    // Guards address, pendingKey, connecting, connectScope, forgets and every change of reading and problem: they are
+    // used from the UI thread, the command queue's thread and the connect scope.
     private val lock = Any()
     private var connectScope: CoroutineScope? = null
     private var connecting: Job? = null
     private var pendingKey: ByteArray? = null
     private var pumpAddress: String? = null
+    private var forgets = 0
 
     val address: String? get() = synchronized(lock) { pumpAddress }
 
@@ -159,18 +160,23 @@ class YpsoPumpDriver(
         raise(YpsoProblem.KEY_REJECTED) { alerts.keyRejected() }
     }
 
+    /** A reading that ends after a [stop] is not kept: it may be of a pump forgotten since. */
     suspend fun readStatus(): StatusRead {
-        if (!hasKey) return StatusRead.NotRead("no usable key")
+        val started = synchronized(lock) { connectScope?.takeIf { hasKey } } ?: return StatusRead.NotRead("no usable key")
         val read = link.readStatus()
-        when (read) {
-            is StatusRead.Read      -> {
-                if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
-                _reading.value = YpsoReading(read.status, wallClock())
-            }
+        val at = wallClock()
+        synchronized(lock) {
+            if (connectScope !== started) return read
+            when (read) {
+                is StatusRead.Read      -> {
+                    if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
+                    _reading.value = YpsoReading(read.status, at)
+                }
 
-            StatusRead.KeyRejected  -> keyRejected()
-            StatusRead.NotConnected,
-            is StatusRead.NotRead   -> Unit
+                StatusRead.KeyRejected  -> keyRejected()
+                StatusRead.NotConnected,
+                is StatusRead.NotRead   -> Unit
+            }
         }
         return read
     }
@@ -197,9 +203,14 @@ class YpsoPumpDriver(
             val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
             Triple(pump, offered, offered.copyOf())
         }
+        val forgetsBefore = synchronized(lock) { forgets }
         val check = link.checkKey(pump, candidate)
         candidate.fill(0)
         synchronized(lock) {
+            if (forgets != forgetsBefore) {
+                if (check is KeyCheck.Verified) session.erase()
+                return KeyCheck.NotChecked("the pump was removed during the check")
+            }
             if (pendingKey === offered) {
                 offered.fill(0)
                 pendingKey = null
@@ -214,6 +225,7 @@ class YpsoPumpDriver(
 
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
     fun forgetPump(): Boolean = synchronized(lock) {
+        forgets++
         disconnect()
         val erased = session.erase()
         stop()

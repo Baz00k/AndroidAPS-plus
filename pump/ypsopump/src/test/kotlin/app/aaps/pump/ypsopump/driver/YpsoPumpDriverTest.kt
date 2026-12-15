@@ -14,6 +14,7 @@ import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.session.FileSessionStore
+import app.aaps.pump.ypsopump.session.KeyVault
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
 import app.aaps.shared.tests.AAPSLoggerTest
@@ -58,6 +59,9 @@ class YpsoPumpDriverTest {
         transport: (Rig) -> YpsoBleTransport = { it.emulator }
     ) {
 
+        /** Runs once, at the next time the driver takes the wall clock. */
+        var atClock: (() -> Unit)? = null
+
         val rig = Rig(test)
         val connects = mutableListOf<String>()
         private val inner = transport(rig)
@@ -73,7 +77,10 @@ class YpsoPumpDriverTest {
 
         fun newDriver() = YpsoPumpDriver(
             transport, YpsoSession(store, vault), alerts, logger, StandardTestDispatcher(test.testScheduler),
-            elapsed = { test.testScheduler.currentTime }, wallClock = { Rig.PHONE_START + test.testScheduler.currentTime }
+            elapsed = { test.testScheduler.currentTime }, wallClock = {
+                atClock?.also { atClock = null }?.invoke()
+                Rig.PHONE_START + test.testScheduler.currentTime
+            }
         )
 
         /** Bonded, started for the pump, its key offered and verified through a link of its own. */
@@ -393,5 +400,44 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.hasKey).isTrue()
         assertThat(phone.connect()).isTrue()
         assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `a status read that ends after the pump was forgotten is not kept`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        phone.atClock = { phone.driver.forgetPump() }
+
+        assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+
+        assertThat(phone.driver.reading.value).isNull()
+    }
+
+    @Test
+    fun `a key check that ends after the pump was forgotten leaves nothing stored`() = runTest {
+        val phone = Phone(this)
+        phone.rig.bond()
+        val store = phone.store as MemorySessionStore
+        var forgotten = false
+        phone.driver = YpsoPumpDriver(
+            phone.transport, YpsoSession(store, object : KeyVault by phone.vault {
+                override fun seal(key: ByteArray): ByteArray? {
+                    if (!forgotten) {
+                        forgotten = true
+                        phone.driver.forgetPump()
+                    }
+                    return phone.vault.seal(key)
+                }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+        )
+        phone.driver.start(phone.rig.address)
+        phone.driver.offerKey(phone.rig.pump.key)
+        phone.connect()
+
+        assertThat(phone.driver.verifyKey()).isInstanceOf(KeyCheck.NotChecked::class.java)
+
+        assertThat(forgotten).isTrue()
+        assertThat(store.session).isNull()
+        assertThat(phone.driver.reading.value).isNull()
     }
 }

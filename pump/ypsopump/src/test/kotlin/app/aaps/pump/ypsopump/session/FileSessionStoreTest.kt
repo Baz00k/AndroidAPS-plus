@@ -115,4 +115,14 @@ class FileSessionStoreTest {
         file.writeText((lines.dropLast(1) + "floor_unknown=false" + lines.last()).joinToString("\n"))
         assertThat(store().load()).isNull()
     }
+
+    @Test
+    fun `a negative counter or a reboot counter above 32 bits is no session`() {
+        for ((name, value) in listOf("reboot_counter" to "-1", "reboot_counter" to "${1L shl 32}", "read_floor" to "-1", "write_counter" to "-1")) {
+            file.writeText(written.replace(Regex("$name=.*"), "$name=$value"))
+            assertThat(store().load()).isNull()
+        }
+        file.writeText(written.replace(Regex("reboot_counter=.*"), "reboot_counter=${(1L shl 32) - 1}"))
+        assertThat(store().load()).isNotNull()
+    }
 }
