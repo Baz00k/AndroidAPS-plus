@@ -158,8 +158,8 @@ Key lifetime is `unknown`, and the sources disagree:
 
 ### Write counter
 
-Every write whose counter was above the last one the pump accepted was accepted; otherwise the final frame returned
-139 [X10]. Whether a jump can be too large is `unknown`. Each case has its own mark:
+The pump accepts any write whose counter is above the last one it accepted, however far above, and returns 139 on
+the final frame otherwise [X10]. What was observed:
 
 | Mark | Write counter | Result | IDs |
 |---|---|---|---|
@@ -173,9 +173,9 @@ Every write whose counter was above the last one the pump accepted was accepted;
 | Mark | Subject | Statement | IDs |
 |---|---|---|---|
 | `once` | Generation 21 | A write at counter 1 in reboot generation 21 returned 139. | |
-| `unknown` | Jump limit | Whether there is one: no source records one, and no larger jump from a known counter was tried. | |
-| `legacy code` | Jump limit | Legacy's final code relies on there being none. | |
-| `legacy code` | No known floor | As after every new key, legacy starts at 0 and, as 139s repeat, doubles its step up to 2^19. | |
+| `maintainer` | Jump limit | None: it is a simple counter. | |
+| `daily use` | Jump limit | Legacy's final code relies on there being none. | |
+| `daily use` | No known floor | As after every new key, legacy starts at 0 and, as 139s repeat, doubles its step up to 2^19. | |
 | `seen` | Floor | Moved past 36 between two of legacy's bench days, by a cause legacy recorded as unknown. A driver cannot assume it knows the floor. | |
 | `unknown` | Floor after a reboot | Whether a reboot resets it. In reboot generation 21 the pump accepted counters 3 to 6. | |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). | |
@@ -236,8 +236,8 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `legacy code` | Empty cartridge | A legacy code comment says an empty cartridge reads the same; nothing else records that. | [S5] |
 | `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. | |
 | `once` | Cartridge out | On 2026-12-14, with the cartridge out by the operator's word, the pump reported a level. | |
-| `maintainer` | Full cartridge | Holds about 175 U. | [S6] |
-| `once` | New cartridge | One newly inserted cartridge, which legacy's note calls a 160 U cartridge, read about 171 U. | [S6] |
+| `maintainer` | Cartridge size | 160 U by specification; about 175 U when filled to the maximum. The same for every pump. | [S6] |
+| `once` | New cartridge | One newly inserted cartridge read 171.29 U. | [S6] |
 | `maintainer` | Reading | Depends on how far the user fills the cartridge and on the calibration after the rewind. | [S6] |
 
 ## Bolus status
@@ -439,7 +439,8 @@ finished row's delivered total can still change.
 | `seen` | Type 9 | Written at the start, before status shows it running. When the temporary basal ends the same row (same sequence, start timestamp) becomes type 10. | |
 | `seen` | Type 10 value 2 | The requested minutes on expiry; fewer after a BLE stop, a menu cancel or a pump Stop; 0 within the first minute. | |
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. | |
-| `daily use` | Rejected command | A rejected temporary basal command (130, 134, 135) adds no row. Rejected boluses were not checked. | |
+| `maintainer` | Rejected command | Adds no row: history holds only what the pump carried out. | |
+| `daily use` | Rejected command | Seen for rejected temporary basal commands (130, 134, 135). | |
 | `daily use` | Stop during a temporary basal | First rewrites its row, then appends 14. | |
 | `firmware not stated` | Types 12 and 13 | Stamped with the clock they replaced. | |
 | `seen` | Types 4 and 16 | Appear on priming and rewind. | |
