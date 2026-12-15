@@ -12,10 +12,10 @@ data class YpsoIdentity(val serial: String, val address: String) {
             return "EC:2A:F0:%02X:%02X:%02X".format(offset ushr 16, (offset ushr 8) and 0xFF, offset and 0xFF)
         }
 
-        /** Null unless [deviceName] is a YpsoPump's and [address] is the one its serial gives. */
+        /** Null unless [deviceName] is a YpsoPump's and [address] is the one its serial gives, in any case. */
         fun of(deviceName: String, address: String): YpsoIdentity? {
             val serial = name.matchEntire(deviceName)?.groupValues?.get(1) ?: return null
-            return YpsoIdentity(serial, address).takeIf { addressFor(serial).equals(address, ignoreCase = true) }
+            return YpsoIdentity(serial, addressFor(serial)).takeIf { it.address.equals(address, ignoreCase = true) }
         }
 
         val DEVICE_NAME = name

@@ -23,6 +23,13 @@ class YpsoKeyImportTest {
     }
 
     @Test
+    fun `a session file for the paired pump is accepted when the pump's address was given in lower case`() {
+        val lowerCase = YpsoIdentity.of("YpsoPump_10123456", "ec:2a:f0:01:e2:40")!!
+        assertThat(lowerCase).isEqualTo(paired)
+        assertThat(YpsoKeyImport.parse(file(), lowerCase)).isInstanceOf(KeyImport.Candidate::class.java)
+    }
+
+    @Test
     fun `64 hex characters are a key for the paired pump`() {
         val read = YpsoKeyImport.parse("  $keyHex\n", paired) as KeyImport.Candidate
         assertThat(read.key).isEqualTo(keyHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
