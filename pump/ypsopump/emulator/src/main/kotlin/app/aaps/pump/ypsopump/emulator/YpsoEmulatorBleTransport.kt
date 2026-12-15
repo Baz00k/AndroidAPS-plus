@@ -208,11 +208,24 @@ class YpsoEmulatorBleTransport(
     override val scanner: BleScanner = object : BleScanner {
         private val found = MutableSharedFlow<ScannedDevice>(extraBufferCapacity = SCAN_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         override val scannedDevices: SharedFlow<ScannedDevice> = found
+        private var advertising: Job? = null
+
+        @Synchronized
         override fun startScan() {
-            if (!outOfRange && synchronized(lock) { current == null }) found.tryEmit(ScannedDevice(pump.name, pump.address, rssi = SCAN_RSSI))
+            advertising?.cancel()
+            advertising = scope.launch {
+                while (true) {
+                    if (!outOfRange && synchronized(lock) { current == null }) found.tryEmit(ScannedDevice(pump.name, pump.address, rssi = SCAN_RSSI))
+                    delay(SCAN_INTERVAL_MILLIS)
+                }
+            }
         }
 
-        override fun stopScan() = Unit
+        @Synchronized
+        override fun stopScan() {
+            advertising?.cancel()
+            advertising = null
+        }
     }
 
     override val gatt: BleGatt = object : BleGatt {
@@ -329,6 +342,7 @@ class YpsoEmulatorBleTransport(
         private const val CONNECTION_TIMEOUT = 8
         private const val SCAN_BUFFER = 64
         private const val SCAN_RSSI = -50
+        private const val SCAN_INTERVAL_MILLIS = 1_000L
         private val ADDRESS = Regex("""[0-9A-F]{2}(:[0-9A-F]{2}){5}""")
     }
 }
