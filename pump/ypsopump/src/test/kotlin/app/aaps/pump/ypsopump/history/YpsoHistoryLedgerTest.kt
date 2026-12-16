@@ -100,6 +100,14 @@ class YpsoHistoryLedgerTest {
             error("the pump never got there")
         }
 
+        fun handleAll() {
+            while (true) {
+                val page = ledger.unhandled(serial)
+                if (page.isEmpty()) return
+                page.forEach { assertThat(ledger.markHandled(it.key, it.revision, RowHandling.IGNORED)).isTrue() }
+            }
+        }
+
         fun stopAndRun(times: Int) = repeat(times) {
             assertThat(rig.pump.suspendOnPump(true)).isTrue()
             assertThat(rig.pump.suspendOnPump(false)).isTrue()
@@ -561,9 +569,29 @@ class YpsoHistoryLedgerTest {
         repeat(30) {
             bench.stopAndRun(5)
             bench.drain()
-            assertThat(bench.ledger.rowCount(bench.serial)).isAtMost(keep + 1)
+            bench.handleAll()
         }
+        bench.cycle()
         assertThat(bench.ledger.rowCount(bench.serial)).isEqualTo(keep + 1)
+    }
+
+    @Test
+    fun `a row waiting for its import is kept however far the cursor has passed it`() = runTest {
+        val keep = 5
+        val bench = bench(keep = keep)
+        bench.cycle()
+        bench.bolus(1.0)
+        val waiting = bench.drain().new().single()
+        repeat(3) {
+            bench.stopAndRun(5)
+            bench.drain().new().forEach { assertThat(bench.ledger.markHandled(it.key, it.revision, RowHandling.IGNORED)).isTrue() }
+        }
+
+        assertThat(bench.ledger.unhandled(bench.serial)).containsExactly(waiting)
+        assertThat(bench.ledger.markHandled(waiting.key, waiting.revision, RowHandling.IMPORTED)).isTrue()
+        bench.stopAndRun(1)
+        bench.drain()
+        assertThat(bench.ledger.storedRow(waiting.key)).isNull()
     }
 
     @Test
@@ -574,6 +602,7 @@ class YpsoHistoryLedgerTest {
             bench.cycle()
             bench.stopAndRun(5)
             bench.drain()
+            bench.handleAll()
             val pump = bench.ledger.pumpState(bench.serial)!!
             bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
         }
