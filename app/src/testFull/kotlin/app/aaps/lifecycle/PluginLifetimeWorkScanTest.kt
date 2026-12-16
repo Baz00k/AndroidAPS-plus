@@ -304,6 +304,12 @@ class PluginLifetimeWorkScanTest {
                 "with selector writes only. SAFE to abandon: a cancel only loses the answer, the command still runs once and " +
                 "keeps nothing once the driver is stopped or the key changed."
         ),
+        "YpsoPumpPlugin.kt#queueStatusRead" to Site(
+            1,
+            "commandQueue.readStatus(), queued by a temporary basal command whose answer was lost, on the queue's own " +
+                "thread, which cannot await it. A status read, no dosing; the next status and history reads decide what " +
+                "the pump runs. SAFE to abandon: a cancel only loses the answer, the read still runs once."
+        ),
         "YpsoPumpPlugin.kt#removePump" to Site(
             1,
             "customCommand(YpsoReachForRemoval), a status read, no dosing; then, whatever the answer, it erases the " +
