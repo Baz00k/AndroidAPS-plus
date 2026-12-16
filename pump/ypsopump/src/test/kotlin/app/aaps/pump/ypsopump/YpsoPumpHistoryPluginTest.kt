@@ -49,10 +49,13 @@ import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.random.Random
 
 /**
- * The plugin's history command on the emulator in real time with fast frames, its ledger on a Room database in a file.
+ * The plugin's history command on the emulator, with the phone's and the pump's time virtual and the frames instant, its
+ * ledger on a Room database in a file.
  * The command queue keeps a queued [YpsoReadHistory] waiting, as the real one does until the status command has ended;
  * the test then runs it as the queue would.
  */
@@ -62,9 +65,10 @@ class YpsoPumpHistoryPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pump = YpsoPumpEmulator(random = Random(31))
-    private val other = YpsoPumpEmulator(random = Random(32))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    @Volatile private var phone = START
+    private val pump = YpsoPumpEmulator(clock = { phone }, random = Random(31))
+    private val other = YpsoPumpEmulator(clock = { phone }, random = Random(32))
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     private val stored = mutableMapOf<String, String>()
     private val preferences: Preferences = mock {
         on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
@@ -92,7 +96,7 @@ class YpsoPumpHistoryPluginTest {
     }
     @Volatile private var historyRunning = false
     private val notificationManager: NotificationManager = mock()
-    private val aaps = FakeAaps()
+    private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
@@ -101,6 +105,7 @@ class YpsoPumpHistoryPluginTest {
     )
 
     init {
+        plugin.now = { phone }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
@@ -133,11 +138,15 @@ class YpsoPumpHistoryPluginTest {
         command.outcome!!
     }
 
-    private fun bolusOnPump(units: Double): Long = runBlocking {
-        val at = System.currentTimeMillis()
+    /** A standard bolus on the pump's menu, the phone's time moved on by seconds until it ended; the time it began. */
+    private fun bolusOnPump(units: Double): Long {
+        val at = phone
         assertThat(pump.bolusOnPump(units)).isTrue()
-        withTimeout(30_000) { while (pump.state(linkUp = true).bolusRunning) delay(50) }
-        at
+        repeat(MAX_BOLUS_SECONDS) {
+            if (!pump.state(linkUp = true).bolusRunning) return at
+            phone += 1_000
+        }
+        error("the bolus never ended")
     }
 
     @Test
@@ -276,5 +285,7 @@ class YpsoPumpHistoryPluginTest {
     private companion object {
 
         const val FILE = "ypso_history_plugin_test.db"
+        const val MAX_BOLUS_SECONDS = 60
+        val START: Long = LocalDateTime.of(2026, 12, 15, 6, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 }
