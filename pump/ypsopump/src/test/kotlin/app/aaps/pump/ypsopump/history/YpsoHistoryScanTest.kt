@@ -475,6 +475,18 @@ class YpsoHistoryScanTest {
     }
 
     @Test
+    fun `a cursor whose row is not in the ring ends the walk at the first older row`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 3000, walkMillis = Long.MAX_VALUE, deadlineMillis = Long.MAX_VALUE))
+        val ring = bench.ring(600)
+        val above = (0 until ring.lastIndex).first { ring[it].sequence - ring[it + 1].sequence > 1 }
+
+        val read = bench.scan(ScanFrom.Cursor(ring[above].sequence - 1)).read()
+
+        assertThat(read.rows).isEqualTo(ring.take(above + 1))
+        assertThat(read.end).isEqualTo(ScanEnd.CursorMissing(ring[above + 1]))
+    }
+
+    @Test
     fun `a cursor newer than the newest row is reported as missing with no rows`() = runTest {
         val bench = bench()
         val newest = bench.ring(1).single()
@@ -486,13 +498,13 @@ class YpsoHistoryScanTest {
     }
 
     @Test
-    fun `one scan of n rows costs n plus 9 session commits, and the whole ring reads to its end`() = runTest {
+    fun `one scan of n rows costs n plus 8 session commits, and the whole ring reads to its end`() = runTest {
         val bench = bench(ScanLimits(maxRows = 3000, walkMillis = Long.MAX_VALUE, deadlineMillis = Long.MAX_VALUE))
         val ring = bench.ring(31)
 
         var commits = bench.rig.store.commits
         bench.scan(ScanFrom.Cursor(ring[30].sequence)).read()
-        assertThat(bench.rig.store.commits - commits).isEqualTo(30 + 9)
+        assertThat(bench.rig.store.commits - commits).isEqualTo(30 + 8)
 
         commits = bench.rig.store.commits
         val start = testScheduler.currentTime
@@ -500,7 +512,7 @@ class YpsoHistoryScanTest {
         val took = testScheduler.currentTime - start
         assertThat(whole.rows).hasSize(3000)
         assertThat(whole.end).isEqualTo(ScanEnd.CursorMissing(null))
-        assertThat(bench.rig.store.commits - commits).isEqualTo(3000 + 8)
+        assertThat(bench.rig.store.commits - commits).isEqualTo(3000 + 7)
         assertThat(took).isGreaterThan(3000 * 4 * YpsoEmulatorBleTransport.FRAME_MILLIS)
     }
 
@@ -509,8 +521,8 @@ class YpsoHistoryScanTest {
         const val BOLUS_DONE = 2
         const val UNLISTED_STATUS = 0x0E
 
-        /** A read in each phase but the last: the first count, a row, the clock, the last count. */
-        val STEPS = listOf(EVENT_COUNT to 1, EVENT_VALUE to 6, SYSTEM_DATE to 1, SYSTEM_TIME to 1, EVENT_COUNT to 2)
+        /** A read in each phase but the last: the count, a row, the clock. */
+        val STEPS = listOf(EVENT_COUNT to 1, EVENT_VALUE to 6, SYSTEM_DATE to 1, SYSTEM_TIME to 1)
 
         /** The last read of a scan to the 21st row: the newest row again. */
         val LAST_READ = EVENT_VALUE to 22

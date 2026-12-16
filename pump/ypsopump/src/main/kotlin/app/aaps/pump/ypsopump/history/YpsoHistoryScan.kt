@@ -58,7 +58,7 @@ sealed interface ScanEnd {
 sealed interface HistoryScan {
 
     /**
-     * Count and [head] read the same before and after the rows and the clock. [rows] are newest first and every one is
+     * [head] read the same before and after the rows and the clock, so no row was added meanwhile. [rows] are newest first and every one is
      * newer than the cursor. They are contiguous in the ring, except after a [ScanFrom.Resume]: there the rows newer
      * than the earlier head come first, then those below the resume point.
      */
@@ -146,7 +146,6 @@ class YpsoHistoryScanner(
             } catch (failed: ClockFailed) {
                 return HistoryScan.ClockNotRead(failed.reason)
             }
-            if (readCount() != count) return HistoryScan.Unsettled("the count changed during the scan")
             select(0)
             val after = next(0) ?: return HistoryScan.Unsettled("the newest row no longer decodes")
             if (!sameRow(after, head)) return HistoryScan.Unsettled("the newest row changed during the scan")
