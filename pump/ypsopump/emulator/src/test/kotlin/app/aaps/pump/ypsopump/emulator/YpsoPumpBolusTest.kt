@@ -362,6 +362,43 @@ class YpsoPumpBolusTest {
     }
 
     @Test
+    fun `square and combination boluses on the pump's menu run in the slow block and finish their rows in place`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.listen()
+        assertThat(phone.pump.squareBolusOnPump(1.0, 30)).isTrue()
+        val square = phone.newestRow()
+        assertThat(YpsoHistory.classify(square).ok()).isEqualTo(HistoryEvent.BolusRunning(RunningBolusKind.EXTENDED))
+        assertThat(phone.pump.combinationBolusOnPump(1.0, 0.4, 15)).isFalse()
+        delay(30 * 60_000L + 1_000)
+        assertThat(YpsoHistory.classify(phone.rows(1).single()).ok()).isEqualTo(HistoryEvent.ExtendedBolusDone(100, 30))
+
+        assertThat(phone.pump.combinationBolusOnPump(1.0, 0.4, 15)).isTrue()
+        val combination = phone.newestRow()
+        assertThat(YpsoHistory.classify(combination).ok()).isEqualTo(HistoryEvent.BolusRunning(RunningBolusKind.COMBINATION))
+        delay(15 * 60_000L + 1_000)
+        val done = phone.newestRow()
+        assertThat(done.sequence).isEqualTo(combination.sequence)
+        assertThat(done.pumpSeconds).isEqualTo(combination.pumpSeconds)
+        assertThat(YpsoHistory.classify(done).ok()).isEqualTo(HistoryEvent.CombinationBolusDone(100, 40, 15))
+        assertThat(phone.notifications).isEmpty()
+    }
+
+    @Test
+    fun `the menu takes a slow bolus only on its steps and with the immediate part below the total`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.pump.squareBolusOnPump(1.0, 20)).isFalse()
+        assertThat(phone.pump.squareBolusOnPump(1.05, 30)).isFalse()
+        assertThat(phone.pump.squareBolusOnPump(1.0, 735)).isFalse()
+        assertThat(phone.pump.combinationBolusOnPump(1.0, 1.0, 30)).isFalse()
+        assertThat(phone.pump.combinationBolusOnPump(1.0, 0.45, 30)).isFalse()
+        phone.transport.suspendOnPump(true)
+        assertThat(phone.pump.squareBolusOnPump(1.0, 30)).isFalse()
+        assertThat(phone.transport.state().extendedBolus).isNull()
+    }
+
+    @Test
     fun `a pump Stop ends a running bolus with what it gave`() = runTest {
         val phone = Phone(this)
         phone.connect()
