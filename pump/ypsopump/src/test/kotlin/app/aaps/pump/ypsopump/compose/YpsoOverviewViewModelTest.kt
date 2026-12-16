@@ -12,11 +12,8 @@ import app.aaps.pump.ypsopump.link.YpsoLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
@@ -68,6 +65,16 @@ class YpsoOverviewViewModelTest {
 
     private fun YpsoOverviewViewModel.row(label: Int) = uiState.value.infoRows.map { it as PumpInfoRow }.single { it.label == fixture.rh.gs(label) }
 
+    /** The driver publishes from its own threads and the screen may be rebuilt on them, so a change is waited for. */
+    private fun TestScope.await(what: String, shown: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (!shown()) {
+            check(System.nanoTime() < deadline) { "the screen never showed $what" }
+            Thread.sleep(5)
+            runCurrent()
+        }
+    }
+
     @Test
     fun `the screen with no pump says that none is paired`() = runTest {
         val overview = overview()
@@ -95,7 +102,7 @@ class YpsoOverviewViewModelTest {
     fun `the firmware of the last connection is shown`() = runTest {
         val overview = overview()
         fixture.pairWithKey()
-        runCurrent()
+        await("the firmware") { fixture.rh.gs(CoreUiR.string.firmware) in overview.labels() }
 
         assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.SUPPORTED_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
     }
@@ -107,10 +114,7 @@ class YpsoOverviewViewModelTest {
         fixture.plugin.disconnect("test")
         notBonded = true
         fixture.plugin.connect("test")
-        withContext(Dispatchers.Default) {
-            withTimeout(5_000) { while (fixture.plugin.driver.problem.value == null) delay(10) }
-        }
-        runCurrent()
+        await("the bond row") { fixture.rh.gs(R.string.ypsopump_bond) in overview.labels() }
 
         assertThat(overview.row(R.string.ypsopump_bond).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_bond_lost_here))
         assertThat(overview.labels()).doesNotContain(fixture.rh.gs(R.string.ypsopump_bond_again))
@@ -126,7 +130,7 @@ class YpsoOverviewViewModelTest {
         assertThat(overview.labels()).doesNotContain(fixture.rh.gs(CoreUiR.string.firmware))
 
         runBlocking { fixture.connect() }
-        runCurrent()
+        await("the firmware") { fixture.rh.gs(CoreUiR.string.firmware) in overview.labels() }
 
         assertThat(fixture.plugin.driver.reading.value).isNull()
         assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.SUPPORTED_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
@@ -149,7 +153,7 @@ class YpsoOverviewViewModelTest {
         assertThat(overview.actions()).isEmpty()
         answer.complete(FakeResult().success(true))
         runBlocking { removal.join() }
-        runCurrent()
+        await("the removal's end") { overview.uiState.value.statusBanner?.text == fixture.rh.gs(R.string.ypsopump_no_pump) }
         assertThat(overview.uiState.value.statusBanner?.text).isEqualTo(fixture.rh.gs(R.string.ypsopump_no_pump))
         assertThat(overview.actions()).containsExactly(fixture.rh.gs(CoreUiR.string.pump_pair))
     }
@@ -159,7 +163,7 @@ class YpsoOverviewViewModelTest {
         val overview = overview()
         fixture.pairWithKey()
         runBlocking { fixture.plugin.getPumpStatus("test") }
-        runCurrent()
+        await("the battery") { fixture.rh.gs(CoreUiR.string.battery_label) in overview.labels() }
 
         assertThat(fixture.plugin.driver.reading.value!!.status.tempBasalMinutesRemaining.toInt()).isEqualTo(0)
         assertThat(overview.labels().last()).isEqualTo(fixture.rh.gs(CoreUiR.string.battery_label))
