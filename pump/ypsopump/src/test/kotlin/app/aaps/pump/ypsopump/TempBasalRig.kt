@@ -3,6 +3,7 @@ package app.aaps.pump.ypsopump
 import android.content.Context
 import androidx.room.Room
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
@@ -83,8 +84,9 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
                 else                                    -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
             }
         }
-        onBlocking { readStatus(any()) } doSuspendableAnswer {
-            synchronized(queued) { queued += STATUS }
+        // AAPS queues this read 6 s of real time after the plugin starts, at no fixed point of the virtual time.
+        onBlocking { readStatus(any()) } doSuspendableAnswer { call ->
+            if (call.arguments[0] != rh.gs(InterfacesStrings.pump_driver_changed)) synchronized(queued) { queued += STATUS }
             awaitCancellation()
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
