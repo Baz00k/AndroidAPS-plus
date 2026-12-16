@@ -75,7 +75,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -468,12 +467,11 @@ class YpsoPumpPlugin(
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
             is ProfileCheck.Differs       -> differsText(check.program, check.hours)
-            is ProfileCheck.ClockOff      -> rh.gs(R.string.ypsopump_basal_clock_off, abs(check.minutesAhead))
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
     }
 
-    /** Set only while a schedule read from the pump is confirmed, has the profile's rates, and runs by a clock near the phone's. */
+    /** Set only while a schedule read from the pump is confirmed and has the profile's rates at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = check(profile) == ProfileCheck.Set
 
     private fun check(profile: PumpProfile): ProfileCheck {

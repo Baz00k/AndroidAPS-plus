@@ -8,7 +8,6 @@
     <string name="ypsopump_basal_differs">The YpsoPump runs basal program %1$s, whose rates differ from the AAPS profile at %2$s by the pump\'s clock. The pump takes no basal program over Bluetooth: set these hourly rates on the pump\'s menu, or switch AAPS to a profile with the pump\'s rates. Until they agree, AAPS does not treat its profile as set.</string>
     <string name="ypsopump_basal_not_read">The YpsoPump\'s basal program has not been read yet. It is read when the pump is next reached.</string>
     <string name="ypsopump_basal_not_confirmed">The YpsoPump\'s basal program may have changed since it was read. It is read again when the pump is next reached.</string>
-    <string name="ypsopump_basal_clock_off">The YpsoPump\'s basal rates match the profile, but the pump clock is %1$d min off the phone\'s, so it gives them at other hours. Set the pump\'s clock on its menu.</string>
     <string name="ypsopump_key_rejected">YpsoPump rejected its key. Nothing is sent to it until you import a new key in the YpsoPump screen.</string>
     <string name="ypsopump_bond_lost">The phone lost its Bluetooth bond with the YpsoPump. Check that the pump is on and near the phone, then tap Bond again in the YpsoPump screen; the key is kept. If you no longer use this pump, unpair it there.</string>
     <string name="ypsopump_bond_lost_here">Lost. Check that the pump is on and near the phone, then tap Bond again; the key is kept. If you no longer use this pump, tap Unpair.</string>
