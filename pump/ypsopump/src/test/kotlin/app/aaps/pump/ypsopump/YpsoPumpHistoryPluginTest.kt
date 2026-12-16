@@ -25,8 +25,10 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -49,10 +51,13 @@ import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlin.random.Random
 
 /**
- * The plugin's history command on the emulator in real time with fast frames, its ledger on a Room database in a file.
+ * The plugin's history command on the emulator, with the phone's and the pump's time virtual and the frames instant, its
+ * ledger on a Room database in a file.
  * The command queue keeps a queued [YpsoReadHistory] waiting, as the real one does until the status command has ended;
  * the test then runs it as the queue would.
  */
@@ -62,9 +67,10 @@ class YpsoPumpHistoryPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pump = YpsoPumpEmulator(random = Random(31))
-    private val other = YpsoPumpEmulator(random = Random(32))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    @Volatile private var phone = START
+    private val pump = YpsoPumpEmulator(clock = { phone }, random = Random(31))
+    private val other = YpsoPumpEmulator(clock = { phone }, random = Random(32))
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     private val stored = mutableMapOf<String, String>()
     private val preferences: Preferences = mock {
         on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
@@ -88,11 +94,12 @@ class YpsoPumpHistoryPluginTest {
             }
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { synchronized(queued) { queued.isNotEmpty() } }
-        on { isCustomCommandRunning(anyOrNull()) } doAnswer { historyRunning }
+        on { isCustomCommandRunning(anyOrNull()) } doAnswer { runningCheck?.invoke() ?: historyRunning }
     }
     @Volatile private var historyRunning = false
+    @Volatile private var runningCheck: (() -> Boolean)? = null
     private val notificationManager: NotificationManager = mock()
-    private val aaps = FakeAaps()
+    private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
@@ -101,6 +108,7 @@ class YpsoPumpHistoryPluginTest {
     )
 
     init {
+        plugin.now = { phone }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
@@ -133,11 +141,15 @@ class YpsoPumpHistoryPluginTest {
         command.outcome!!
     }
 
-    private fun bolusOnPump(units: Double): Long = runBlocking {
-        val at = System.currentTimeMillis()
+    /** A standard bolus on the pump's menu, the phone's time moved on by seconds until it ended; the time it began. */
+    private fun bolusOnPump(units: Double): Long {
+        val at = phone
         assertThat(pump.bolusOnPump(units)).isTrue()
-        withTimeout(30_000) { while (pump.state(linkUp = true).bolusRunning) delay(50) }
-        at
+        repeat(MAX_BOLUS_SECONDS) {
+            if (!pump.state(linkUp = true).bolusRunning) return at
+            phone += 1_000
+        }
+        error("the bolus never ended")
     }
 
     @Test
@@ -246,6 +258,81 @@ class YpsoPumpHistoryPluginTest {
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
     }
 
+    /**
+     * [command] starts on the queue's thread right after the first check found no history read running, and is held at
+     * its first record for AAPS until the pump has been forgotten and the plugin either checks the queue again or tells
+     * AAPS of a new pump: the latest it can be let go in either order.
+     */
+    private inner class ReadStartingBehindTheCheck(command: YpsoReadHistory) {
+
+        private val held = CompletableDeferred<Unit>()
+        private val forgotten = CompletableDeferred<Unit>()
+        private var checks = 0
+        lateinit var read: Job
+
+        init {
+            aaps.beforeCall = {
+                held.complete(Unit)
+                forgotten.await()
+            }
+            aaps.afterNewPump = { forgotten.complete(Unit) }
+            runningCheck = {
+                if (checks++ == 0) {
+                    historyRunning = true
+                    read = scope.launch {
+                        try {
+                            plugin.executeCustomCommand(command)
+                        } finally {
+                            historyRunning = false
+                        }
+                    }
+                    runBlocking { withTimeout(30_000) { held.await() } }
+                    false
+                } else {
+                    if (plugin.identity?.serial != pump.serial) forgotten.complete(Unit)
+                    historyRunning
+                }
+            }
+        }
+    }
+
+    private fun queuedHistoryRead(): YpsoReadHistory = runBlocking {
+        plugin.getPumpStatus("test")
+        synchronized(queued) { queued.removeAt(0).also { check(queued.isEmpty()) } }
+    }
+
+    @Test
+    fun `a history read that starts as a removal passes its wait leaves AAPS with no record of the removed pump after the change`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
+
+        plugin.removePump().join()
+        late.read.join()
+
+        assertThat(plugin.identity).isNull()
+        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
+        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
+        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
+    }
+
+    @Test
+    fun `a history read that starts as a pairing in place of the pump passes its wait leaves AAPS with no record of the replaced pump after the change`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
+
+        assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue()
+        late.read.join()
+
+        assertThat(plugin.identity?.serial).isEqualTo(other.serial)
+        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
+        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
+        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
+    }
+
     @Test
     fun `a pump paired in place of another takes the other's history along`() {
         pair()
@@ -276,5 +363,7 @@ class YpsoPumpHistoryPluginTest {
     private companion object {
 
         const val FILE = "ypso_history_plugin_test.db"
+        const val MAX_BOLUS_SECONDS = 60
+        val START: Long = LocalDateTime.of(2026, 12, 15, 6, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 }
