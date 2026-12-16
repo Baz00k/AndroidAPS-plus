@@ -197,7 +197,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         )
     }
 
-    /** Keeps [keepBelowCursor] rows below the cursor, and as many of the earlier generations. */
+    /** Keeps [keepBelowCursor] rows below the cursor, as many of the earlier generations, and every row still waiting for its import. */
     private fun prune(pump: LedgerPumpEntity) {
         dao.firstPrunableBelowCursor(pump.serial, pump.generation, pump.cursor, keepBelowCursor)?.let { dao.pruneGenerationFrom(pump.serial, it.generation, it.sequence) }
         dao.firstPrunableOlder(pump.serial, pump.generation, keepBelowCursor)?.let {
