@@ -76,8 +76,9 @@ class YpsoBasal(
     private var triedUnder: Long? = null
     private var failures = 0
     private var failedAt = 0L
-    private var recheckOf: Pair<BasalProgram, List<Int>>? = null
+    private var recheckOf: Triple<BasalProgram, List<Int>, List<Int>>? = null
     private var rechecks = 0
+    private var recheckedAt = 0L
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
@@ -89,6 +90,7 @@ class YpsoBasal(
         failures = 0
         recheckOf = null
         rechecks = 0
+        recheckedAt = 0
         want()
     }
 
@@ -140,21 +142,27 @@ class YpsoBasal(
     }
 
     /**
-     * Asked by a profile request while the confirmed schedule differs from the profile: the user may have typed the
-     * rates on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done.
-     * The count starts again when a read gives other rates or another program than the one before.
+     * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
+     * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. The
+     * count starts again when a read gives other rates or another program than the one before, and when another
+     * profile is asked for, as either says the user is at work on the basal.
      */
-    fun recheckDue(): Boolean = synchronized(lock) {
+    fun recheckDue(profile: List<Pair<Int, Double>>): Boolean = synchronized(lock) {
         val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return false
-        val content = confirmed.program to confirmed.rates
+        val asked = (hourly(profile) as? Hourly.Rates)?.centi ?: return false
+        val content = Triple(confirmed.program, confirmed.rates, asked)
         if (content != recheckOf) {
             recheckOf = content
             rechecks = 0
         }
-        if (now() - confirmed.readAt < waitBefore(rechecks)) return false
+        if (now() - maxOf(confirmed.readAt, recheckedAt) < waitBefore(rechecks)) return false
         rechecks++
+        recheckedAt = now()
         true
     }
+
+    /** No read could be tried, for want of a key: what is held is no longer confirmed, and a read stays wanted. */
+    fun notTried() = synchronized(lock) { doubt() }
 
     /**
      * Rows of the pump's history seen for the first time, and the clock read with them. A row a later scan reads again
@@ -265,10 +273,11 @@ class YpsoBasal(
 
         /**
          * Chosen: the intervals at which a failed read is retried, and a schedule that differs from the profile is read
-         * again, each counted from the last read. The first ones come at AAPS's 5-minute keepalive, later ones at most
-         * hourly, so a state left alone costs at most about one read an hour.
+         * again, each counted from the last read. The first three come at AAPS's 5-minute keepalive, while the user is
+         * most likely at the pump's menu and AAPS sounds its alarm at every request; later ones at most hourly, so a
+         * state left alone costs at most about one read an hour.
          */
-        val READ_AGAIN_MINUTES = listOf(5L, 10L, 20L, 40L, 60L)
+        val READ_AGAIN_MINUTES = listOf(5L, 5L, 5L, 10L, 20L, 40L, 60L)
 
         /** Chosen: keepalive runs about every 5 minutes, and a read ends some seconds after the request that queued it. */
         const val READ_AGAIN_SLACK_MILLIS = 60_000L

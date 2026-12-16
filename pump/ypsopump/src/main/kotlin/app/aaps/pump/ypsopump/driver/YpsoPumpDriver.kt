@@ -321,7 +321,7 @@ class YpsoPumpDriver(
     suspend fun readSchedule(): ScheduleRead {
         val started = synchronized(lock) {
             val scope = connectScope ?: return ScheduleRead.NotRead("the driver is stopped")
-            if (!hasKey) return ScheduleRead.NotRead("no usable key").also { basal.finished(it, basal.begin()) }
+            if (!hasKey) return ScheduleRead.NotRead("no usable key").also { basal.notTried() }
             ScheduleStart(scope, session.keyGeneration, basal.begin())
         }
         val read = try {

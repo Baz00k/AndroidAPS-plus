@@ -394,11 +394,11 @@ class YpsoPumpPlugin(
     override fun disconnect(reason: String) = driver.disconnect()
     override fun stopConnecting() = driver.disconnect()
 
-    override suspend fun getPumpStatus(reason: String) = readStatus()
-
-    private suspend fun readStatus() {
-        if (driver.readStatus() is StatusRead.Read) queueHistoryRead()
+    override suspend fun getPumpStatus(reason: String) {
+        readStatus()
     }
+
+    private suspend fun readStatus(): Boolean = (driver.readStatus() is StatusRead.Read).also { if (it) queueHistoryRead() }
 
     /** Queued before the status read ends, so the read runs next; it is not awaited, as this runs on the queue. */
     private fun queueHistoryRead() {
@@ -408,15 +408,20 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Queued, not awaited, when the driver wants a schedule read, or [recheck] says one is due, and has a key to read
-     * it with. Called by the commands after which a read is due, by the start, and by a profile switch AAPS asks for,
-     * which AAPS repeats while the profile is not set. A recheck is counted only when it is queued.
+     * Queued, not awaited, when the driver wants a schedule read and has a key to read it with. Called by the commands
+     * after which a read is due, and by the start.
      */
-    private fun queueScheduleRead(recheck: Boolean = false) {
-        if (identity == null || !driver.hasKey || commandQueue.isCustomCommandInQueue(YpsoReadSchedule::class)) return
-        if (!driver.basal.wanted && !(recheck && driver.basal.recheckDue())) return
+    private fun queueScheduleRead() {
+        if (identity == null || !driver.hasKey || !driver.basal.wanted || commandQueue.isCustomCommandInQueue(YpsoReadSchedule::class)) return
         val command = YpsoReadSchedule(rh.gs(R.string.ypsopump_reading_basal))
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
+    }
+
+    private suspend fun readSchedule(): ScheduleRead {
+        val outcome = if (identity == null) ScheduleRead.NotRead("no pump") else driver.readSchedule()
+        if (outcome is ScheduleRead.Read) history.checkClock(outcome.schedule.clock)
+        asked?.let { mismatch.review(driver.basal.check(it)) }
+        return outcome
     }
 
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
@@ -438,12 +443,11 @@ class YpsoPumpPlugin(
             pumpEnactResultProvider().success(outcome is HistoryOutcome.Read).comment(outcome.toString())
         }
 
+        // A read the profile request made in the meantime leaves this one nothing to read.
         is YpsoReadSchedule    -> {
-            val outcome = if (identity == null) ScheduleRead.NotRead("no pump") else runBlocking { driver.readSchedule() }
+            val outcome = if (driver.basal.wanted) runBlocking { readSchedule() } else null
             customCommand.outcome = outcome
-            if (outcome is ScheduleRead.Read) history.checkClock(outcome.schedule.clock)
-            asked?.let { mismatch.review(driver.basal.check(it)) }
-            pumpEnactResultProvider().success(outcome is ScheduleRead.Read).comment(outcome.toString())
+            pumpEnactResultProvider().success(outcome == null || outcome is ScheduleRead.Read).comment(outcome?.toString() ?: "not wanted")
         }
 
         else                   -> null
@@ -471,13 +475,13 @@ class YpsoPumpPlugin(
     /**
      * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
      * the pump runs the profile, and otherwise says why not. AAPS asks again about every 5 minutes while the profile is
-     * not set, and reads no status then, so each such request reads status, which queues the history read.
+     * not set, and reads no status then, so each such request reads status, which queues the history read. A schedule
+     * read that is wanted, or due because the schedule differs, is made here, so that the answer is of the pump as it is
+     * now: a profile switched to after its rates were typed on the pump is then set at the first request.
      */
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
-        if (check(profile) != ProfileCheck.Set) readStatus()
-        val check = check(profile)
-        queueScheduleRead(recheck = check is ProfileCheck.Differs)
-        val reason = when (check) {
+        if (look(profile) != ProfileCheck.Set && readStatus() && scheduleReadDue(profile)) readSchedule()
+        val reason = when (val check = check(profile)) {
             ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
@@ -486,6 +490,13 @@ class YpsoPumpPlugin(
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
+    }
+
+    private fun scheduleReadDue(profile: PumpProfile): Boolean = when (look(profile)) {
+        ProfileCheck.NotRead, ProfileCheck.NotConfirmed -> driver.basal.wanted
+        is ProfileCheck.Differs                         -> driver.basal.recheckDue(basalOf(profile))
+        ProfileCheck.Set, is ProfileCheck.ClockOff,
+        is ProfileCheck.Unfit                           -> false
     }
 
     private fun unfitText(reason: UnfitProfile): String = when (reason) {
@@ -498,12 +509,20 @@ class YpsoPumpPlugin(
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
     /** Set only while a schedule read from the pump is confirmed, has the profile's rates, and runs by a clock near the phone's. */
-    override fun isThisProfileSet(profile: PumpProfile): Boolean = check(profile) == ProfileCheck.Set
+    override fun isThisProfileSet(profile: PumpProfile): Boolean = look(profile) == ProfileCheck.Set
 
-    private fun check(profile: PumpProfile): ProfileCheck {
-        val rates = profile.getBasalValues().map { it.timeAsSeconds to it.value }
+    private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }
+
+    private fun check(profile: PumpProfile): ProfileCheck = look(profile).also(mismatch::review)
+
+    /**
+     * The check without the mismatch alert. A schedule that differs may be about to be read again, so only the answer
+     * to a request and a schedule read raise that alert; any other result takes it back here as well.
+     */
+    private fun look(profile: PumpProfile): ProfileCheck {
+        val rates = basalOf(profile)
         asked = rates
-        return driver.basal.check(rates).also(mismatch::review)
+        return driver.basal.check(rates).also { if (it !is ProfileCheck.Differs) mismatch.review(it) }
     }
 
     override fun deliveredBasal(): List<Profile.ProfileValue>? =

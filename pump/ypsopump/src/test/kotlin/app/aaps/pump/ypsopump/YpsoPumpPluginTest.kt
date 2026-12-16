@@ -199,12 +199,12 @@ class YpsoPumpPluginTest {
         )
         plugin.stopBolusDelivering()
         assertThat(pump.state(linkUp = true).commands).isEqualTo(commands)
+        assertThat(synchronized(writes) { writes.toList() }).isEmpty()
         val profileAnswer = plugin.setNewBasalProfile(profile())
 
-        assertThat((results + profileAnswer).map { it.success }).containsExactly(false, false, false, false, false, false, false)
+        assertThat(results.map { it.success }).containsExactly(false, false, false, false, false, false)
         assertThat((results + profileAnswer).map { it.enacted }).containsExactly(false, false, false, false, false, false, false)
-        assertThat(synchronized(writes) { writes.toList() }).isEmpty()
-        assertThat(pump.state(linkUp = true).commands).isEqualTo(commands + 1)
+        assertThat(synchronized(writes) { writes.toSet() }).containsExactly(YpsoCharacteristic.SETTING_ID)
         assertThat(pump.state(linkUp = true).boluses).isEmpty()
         assertThat(pump.state(linkUp = true).tempBasal).isNull()
     }

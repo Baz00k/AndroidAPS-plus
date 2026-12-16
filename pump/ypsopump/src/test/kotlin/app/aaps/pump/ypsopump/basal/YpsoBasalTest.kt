@@ -33,6 +33,9 @@ class YpsoBasalTest {
 
     private fun profile(rates: List<Int>) = rates.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 }
 
+    /** A profile no schedule of these tests has. */
+    private val asked = profile(List(24) { 300 })
+
     private fun status(basal: Long, percent: Long = 100, mode: PumpMode = PumpMode.RUNNING, reservoir: Reservoir = Reservoir.Level(10_000)) =
         SystemStatus(mode, reservoir, 3, basal, percent, if (percent == 100L) 0 else 30)
 
@@ -142,9 +145,9 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `failed reads in a row are retried at 5, 10, 20, 40 and then every 60 minutes, and a read that succeeds starts them again`() {
+    fun `failed reads in a row are retried at 5, 5, 5, 10, 20, 40 and then every 60 minutes, and a read that succeeds starts them again`() {
         val waits = mutableListOf<Int>()
-        repeat(7) {
+        repeat(9) {
             basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
             var waited = 0
             while (!basal.wanted) {
@@ -153,7 +156,7 @@ class YpsoBasalTest {
             }
             waits += waited
         }
-        assertThat(waits).containsExactly(4, 9, 19, 39, 59, 59, 59).inOrder()
+        assertThat(waits).containsExactly(4, 4, 4, 9, 19, 39, 59, 59, 59).inOrder()
         read()
         basal.finished(ScheduleRead.NotRead("refused"), basal.begin())
         minutes(4.0)
@@ -221,62 +224,102 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `while the schedule differs a read again is due at 5, 10, 20, 40 and then every 60 minutes after the last read`() {
+    fun `while the schedule differs a read again is due at 5, 5, 5, 10, 20, 40 and then every 60 minutes after the last read`() {
         read()
         val gaps = mutableListOf<Int>()
-        repeat(7) {
+        repeat(9) {
             var waited = 0
-            while (!basal.recheckDue()) {
+            while (!basal.recheckDue(asked)) {
                 minutes(1.0)
                 waited++
             }
             gaps += waited
             read()
         }
-        assertThat(gaps).containsExactly(4, 9, 19, 39, 59, 59, 59).inOrder()
+        assertThat(gaps).containsExactly(4, 4, 4, 9, 19, 39, 59, 59, 59).inOrder()
     }
 
     @Test
     fun `a read again is counted once when due, and asking again does not make it due`() {
         read()
         minutes(4.0)
-        assertThat(basal.recheckDue()).isTrue()
-        repeat(100) { assertThat(basal.recheckDue()).isFalse() }
+        assertThat(basal.recheckDue(asked)).isTrue()
+        repeat(100) { assertThat(basal.recheckDue(asked)).isFalse() }
         read()
-        minutes(8.9)
-        assertThat(basal.recheckDue()).isFalse()
+        minutes(3.9)
+        assertThat(basal.recheckDue(asked)).isFalse()
         minutes(0.1)
-        assertThat(basal.recheckDue()).isTrue()
+        assertThat(basal.recheckDue(asked)).isTrue()
     }
 
     @Test
     fun `the intervals start again when a read gives other rates or another program, and not when it gives the same`() {
         read()
-        repeat(4) {
+        repeat(6) {
             minutes(60.0)
-            assertThat(basal.recheckDue()).isTrue()
+            assertThat(basal.recheckDue(asked)).isTrue()
             read()
         }
         minutes(19.0)
-        assertThat(basal.recheckDue()).isFalse()
+        assertThat(basal.recheckDue(asked)).isFalse()
+        repeat(3) {
+            read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate })
+            minutes(4.0)
+            assertThat(basal.recheckDue(asked)).isTrue()
+        }
         read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate })
         minutes(4.0)
-        assertThat(basal.recheckDue()).isTrue()
-        read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate })
-        minutes(4.0)
-        assertThat(basal.recheckDue()).isFalse()
+        assertThat(basal.recheckDue(asked)).isFalse()
         read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate }, program = BasalProgram.B)
         minutes(4.0)
-        assertThat(basal.recheckDue()).isTrue()
+        assertThat(basal.recheckDue(asked)).isTrue()
+    }
+
+    @Test
+    fun `the intervals start again when another profile is asked for, and not when the same is asked again`() {
+        read()
+        repeat(6) {
+            minutes(60.0)
+            assertThat(basal.recheckDue(asked)).isTrue()
+            read()
+        }
+        minutes(19.0)
+        assertThat(basal.recheckDue(profile(List(24) { 300 }))).isFalse()
+        assertThat(basal.recheckDue(profile(List(24) { 301 }))).isTrue()
+        read()
+        minutes(3.9)
+        assertThat(basal.recheckDue(profile(List(24) { 301 }))).isFalse()
+        minutes(0.1)
+        assertThat(basal.recheckDue(profile(List(24) { 301 }))).isTrue()
+    }
+
+    @Test
+    fun `a profile the pump cannot hold is never due for a read again`() {
+        read()
+        minutes(120.0)
+        assertThat(basal.recheckDue(listOf(0 to 1.0, 1800 to 2.0))).isFalse()
+        assertThat(basal.recheckDue(asked)).isTrue()
+    }
+
+    @Test
+    fun `a read not tried for want of a key leaves the schedule unconfirmed and a read wanted at once, unlike one that failed`() {
+        read()
+        basal.notTried()
+        assertThat(basal.schedule?.confirmed).isFalse()
+        assertThat(basal.wanted).isTrue()
+        read()
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        assertThat(basal.schedule?.confirmed).isFalse()
+        assertThat(basal.wanted).isFalse()
     }
 
     @Test
     fun `nothing confirmed is never due for a read again`() {
-        assertThat(basal.recheckDue()).isFalse()
+        assertThat(basal.recheckDue(asked)).isFalse()
         read()
         basal.scanned(listOf(row(6)), clock())
         minutes(120.0)
-        assertThat(basal.recheckDue()).isFalse()
+        assertThat(basal.recheckDue(asked)).isFalse()
     }
 
     @Test
@@ -359,7 +402,7 @@ class YpsoBasalTest {
         read()
         repeat(5) {
             minutes(60.0)
-            assertThat(basal.recheckDue()).isTrue()
+            assertThat(basal.recheckDue(asked)).isTrue()
             read()
         }
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
@@ -370,7 +413,7 @@ class YpsoBasalTest {
         assertThat(basal.wanted).isTrue()
         read()
         minutes(4.0)
-        assertThat(basal.recheckDue()).isTrue()
+        assertThat(basal.recheckDue(asked)).isTrue()
     }
 
     private class Alerts : YpsoBasalAlerts {
