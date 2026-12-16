@@ -83,6 +83,7 @@ class YpsoPumpHistoryPluginTest {
                     awaitCancellation()
                 }
 
+                is YpsoReadSchedule -> FakeResult().success(true)
                 else               -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
             }
         }
