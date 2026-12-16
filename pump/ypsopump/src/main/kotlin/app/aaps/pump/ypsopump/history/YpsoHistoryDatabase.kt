@@ -103,8 +103,8 @@ internal object LedgerSql {
         "SELECT generation, sequence FROM ypso_history_rows WHERE serial = :serial AND generation < :generation " +
             "ORDER BY generation DESC, sequence DESC LIMIT 1 OFFSET :keep"
     const val PRUNE_GENERATION_FROM =
-        "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence <= :sequence"
-    const val PRUNE_GENERATIONS_BELOW = "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation < :generation"
+        "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence <= :sequence AND pending = 0"
+    const val PRUNE_GENERATIONS_BELOW = "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation < :generation AND pending = 0"
     const val NEXT_OF_TYPE =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type = :type ORDER BY sequence LIMIT 1"
     const val FORGET_ROWS = "DELETE FROM ypso_history_rows WHERE serial = :serial"
