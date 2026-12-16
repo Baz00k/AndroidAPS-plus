@@ -41,9 +41,9 @@ data class Recorded(val new: List<LedgerRow>, val changed: List<LedgerRow>, val 
  * The driver's account of the pump's event history, between [YpsoHistoryScanner] and the imports.
  *
  * The cursor is the newest row at or below which no row can change any more; every scan reads the rows above it again.
- * Running rows are rewritten into finished rows, and a finished bolus row's delivered total can still change, so a row
- * holds the cursor until [settled]: for a bounded time, also when the pump never finishes it. A row without a time cannot
- * be imported and holds nothing.
+ * The pump rewrites a running row into a finished one the moment the delivery ends, and a finished row is final. So only
+ * a running row holds the cursor, until [settled]: for a bounded time, also when the pump never finishes it. A row
+ * without a time cannot be imported and holds nothing.
  *
  * Each call is one transaction. A row is reported by [record] once when first seen and once per rewrite; one whose
  * import was cut short stays in [unhandled] until [markHandled]. The table keeps the rows above each pump's cursor, which
@@ -210,7 +210,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         /** The rows above the cursor are all in the ring. */
         private const val ROWS_ABOVE_LIMIT = YpsoLimits.EVENT_RING_SIZE
 
-        /** Chosen, not measured: how long after a bolus ends its delivered total is taken to have stopped changing. */
+        /** Chosen: how long past the latest end it could have a running row that the pump never rewrote still holds the cursor. */
         const val SETTLE_MILLIS = 60 * 60_000L
 
         /** The longest a delivery can run: a temporary basal of 1440 minutes. */
@@ -234,10 +234,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             val holds = when (row.type) {
                 TEMP_BASAL_STARTED -> row.value2 * 60_000L
                 in RUNNING         -> LONGEST_RUN_MILLIS
-                2          -> 0L
-                3          -> row.value2 * 60_000L
-                18         -> row.value3 * 60_000L
-                else       -> return true
+                else               -> return true
             }
             return now >= time + holds + SETTLE_MILLIS
         }

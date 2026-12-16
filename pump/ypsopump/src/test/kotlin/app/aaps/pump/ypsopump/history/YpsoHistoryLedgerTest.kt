@@ -198,20 +198,17 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `a finished bolus holds the cursor for the settling hour, then the cursor passes it`() = runTest {
+    fun `a running bolus holds the cursor, and the cursor passes it at the scan that reads it finished`() = runTest {
         val bench = bench()
         val anchor = (bench.cycle().next as ScanFrom.Cursor).sequence
-        bench.bolus(1.0)
-        val bolus = bench.cycle().new.single()
+        assertThat(bench.rig.pump.bolusOnPump(10.0)).isTrue()
+        val running = bench.cycle().new.single()
         assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(anchor))
 
-        delay(YpsoHistoryLedger.SETTLE_MILLIS - 60_000L)
+        bench.awaitPump { !it.bolusRunning }
         bench.cycle()
-        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(anchor))
 
-        delay(61_000L)
-        bench.cycle()
-        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(bolus.key.sequence))
+        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(running.key.sequence))
     }
 
     @Test
@@ -436,13 +433,11 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `a settled row at the cursor whose delivered total the pump changed comes out as changed`() = runTest {
+    fun `a finished row at the cursor that reads differently comes out as changed`() = runTest {
         val bench = bench()
         bench.cycle()
         bench.bolus(1.0)
         val bolus = bench.cycle().new.single()
-        delay(YpsoHistoryLedger.SETTLE_MILLIS + 60_000L)
-        bench.cycle()
         assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(bolus.key.sequence))
         val stored = bench.ledger.storedRow(bolus.key)!!
         bench.database.ledgerDao().update(listOf(stored.copy(value1 = 90)))
