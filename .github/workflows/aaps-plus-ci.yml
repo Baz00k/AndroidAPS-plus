@@ -69,9 +69,14 @@ jobs:
           EOF
       # The same task set as upstream's unit-tests.yml.
       - name: Unit tests
-        run: >-
-          ./gradlew --console=plain --continue
-          testFullDebugUnitTest testDebugUnitTest jvmTest testAndroidHostTest :desktop:shell:test
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain --continue \
+            testFullDebugUnitTest testDebugUnitTest jvmTest testAndroidHostTest :desktop:shell:test \
+            2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+      - name: Check that every module with unit tests ran them
+        if: ${{ !cancelled() }}
+        run: .github/scripts/check-every-module-tested.sh "$RUNNER_TEMP/unit-tests.log"
       - name: Upload test reports
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
