@@ -125,6 +125,7 @@ class YpsoHistorySync(
 
     private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long): HistoryOutcome {
         val statusUnder = pump.statusRebootCounter
+        importer.register(serial, began)
         var from = ledger.next(serial)
         var scan = pump.scan(from)
         var scans = 1
@@ -187,7 +188,7 @@ class YpsoHistorySync(
                 accountedAt = now()
                 board.drop(HistoryProblem.NOT_READ)
                 board.drop(HistoryProblem.NOT_READ_AFTER_RESTART)
-            } else if (began - accountedAt!! > STALE_MILLIS) board.raise(HistoryProblem.NOT_READ)
+            } else if (began - (accountedAt ?: began) > STALE_MILLIS) board.raise(HistoryProblem.NOT_READ)
         }
         board.flush()
     }

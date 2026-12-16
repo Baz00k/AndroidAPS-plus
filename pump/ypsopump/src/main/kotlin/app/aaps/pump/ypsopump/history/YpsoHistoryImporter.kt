@@ -38,6 +38,14 @@ class YpsoHistoryImporter(
     private val primingNote: String
 ) {
 
+    /**
+     * AAPS takes a pump's records only from a minute before the first one it is given. It is given one before history
+     * is read, so that no row a read brings is older than that: the end of a temporary basal at [now], which ends none.
+     */
+    suspend fun register(serial: String, now: Long) {
+        if (!pumpSync.verifyPumpIdentification(PumpType.YPSOPUMP, serial)) pumpSync.syncStopTemporaryBasalWithPumpId(now, now, PumpType.YPSOPUMP, serial)
+    }
+
     /** Every row is something the user did on the pump's menu: this driver sends no dose yet. */
     suspend fun import(serial: String, row: LedgerRow): RowImport {
         val type = row.row.type

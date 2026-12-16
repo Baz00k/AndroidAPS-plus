@@ -19,7 +19,8 @@ import org.mockito.kotlin.mock
 /**
  * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
- * Records placed before [registeredFrom] are not taken, as for a pump registered after them.
+ * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
+ * first record registers the pump, and records are taken from a minute before it.
  */
 class FakeAaps : PumpSync {
 
@@ -32,7 +33,8 @@ class FakeAaps : PumpSync {
     val basals = linkedMapOf<Long, Basal>()
     val extended = linkedMapOf<Long, Extended>()
     val events = mutableListOf<Event>()
-    @Volatile var registeredFrom = Long.MIN_VALUE
+    @Volatile var registeredFrom: Long? = Long.MIN_VALUE
+    @Volatile var now: () -> Long = System::currentTimeMillis
     @Volatile var calls = 0
     @Volatile var throwing: Exception? = null
 
@@ -49,7 +51,7 @@ class FakeAaps : PumpSync {
         calls++
         beforeCall()
         throwing?.let { throw it }
-        return timestamp >= registeredFrom
+        return timestamp >= (registeredFrom ?: (now() - REGISTERED_BACK_MILLIS).also { registeredFrom = it })
     }
 
     /** The user removes the bolus in AAPS. */
@@ -149,8 +151,11 @@ class FakeAaps : PumpSync {
         }
     }
 
-    override fun connectNewPump(endRunning: Boolean) = Unit
-    override fun verifyPumpIdentification(type: PumpType, serialNumber: String): Boolean = true
+    override fun connectNewPump(endRunning: Boolean) {
+        registeredFrom = null
+    }
+
+    override fun verifyPumpIdentification(type: PumpType, serialNumber: String): Boolean = registeredFrom != null
     override suspend fun expectedPumpState(): PumpSync.PumpState = unexpected()
     override suspend fun addBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
@@ -169,4 +174,9 @@ class FakeAaps : PumpSync {
     override suspend fun isProfileRunning(time: Long): Boolean = unexpected()
 
     private fun unexpected(): Nothing = error("the import does not make this call")
+
+    private companion object {
+
+        const val REGISTERED_BACK_MILLIS = 60_000L
+    }
 }

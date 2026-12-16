@@ -73,6 +73,23 @@ class YpsoHistoryImportTest {
     }
 
     @Test
+    fun `a bolus given on a pump just paired is imported, however long after it its history is read`() = runTest {
+        val phone = phone()
+        phone.aaps.connectNewPump()
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(0, true))
+        delay(20 * 60_000L)
+        val at = phone.bolus(1.5)
+        delay(10 * 60_000L)
+
+        phone.read()
+
+        val bolus = phone.aaps.boluses.values.single()
+        assertThat(bolus.amount).isEqualTo(1.5)
+        assertNear("bolus time", bolus.timestamp, at)
+        assertThat(phone.alerts.posted).isEmpty()
+    }
+
+    @Test
     fun `aSuspendOnThePumpIsRecorded - a Stop is a zero temporary basal of type PUMP_SUSPEND and Run ends it`() = runTest {
         val phone = anchored()
         val stoppedAt = phone.now()

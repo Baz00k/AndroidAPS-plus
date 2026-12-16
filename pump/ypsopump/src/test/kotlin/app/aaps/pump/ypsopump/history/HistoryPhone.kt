@@ -69,7 +69,7 @@ class HistoryPhone(
     val store = MemorySessionStore()
     private val vault = TestVault()
     val alerts = RecordingHistoryAlerts()
-    val aaps = FakeAaps()
+    val aaps = FakeAaps().also { it.now = ::now }
     private val databases = mutableListOf<YpsoHistoryDatabase>()
     var database = open()
     var ledger = YpsoHistoryLedger(database)
