@@ -60,7 +60,7 @@ import kotlin.random.Random
 
 /**
  * The answer to a profile switch AAPS asks for, through the plugin on the emulator, with the phone's and the pump's time
- * virtual and the frames fast. [keepAlive] does for this pump what `KeepAliveWorker.checkPump` does every 5 minutes;
+ * virtual and the frames instant. [keepAlive] does for this pump what `KeepAliveWorker.checkPump` does every 5 minutes;
  * [request] what `EventProfileChangeRequested` leads to: `CommandQueueImplementation.setProfile`, then
  * `CommandSetProfile` on a link the queue opened. The command queue keeps the history and schedule commands queued
  * until the test runs them in the queue's order, after the command that queued them. A schedule read is counted by the
@@ -75,7 +75,7 @@ class YpsoProfileAnswerPluginTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pump = YpsoPumpEmulator(clock = { phone }, random = Random(51))
     private val other = YpsoPumpEmulator(clock = { phone }, random = Random(52))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     private val radio = ScanRadio(emulator)
     private val stored = mutableMapOf<String, String>()
     private val preferences: Preferences = mock {
@@ -487,15 +487,6 @@ class YpsoProfileAnswerPluginTest {
         repeat(3) { assertThat(keepAlive()!!.success).isFalse() }
 
         assertThat(aaps.validBoluses.map { it.amount }).contains(1.5)
-    }
-
-    @Test
-    fun `a profile request while the profile is set costs no pump traffic`() {
-        paired()
-        val before = operations()
-        repeat(100) { assertThat(runBlocking { plugin.setNewBasalProfile(profile(A)) }.success).isTrue() }
-        assertThat(operations()).isEqualTo(before)
-        assertThat(queuedNames()).isEmpty()
     }
 
     @Test

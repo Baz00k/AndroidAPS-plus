@@ -36,6 +36,7 @@ import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.objects.extensions.singleBlock
 import app.aaps.core.objects.extensions.singleTargetBlock
+import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.di.BaseTestApp
 import app.aaps.di.EmulatedOptions
 import app.aaps.di.testGraphs
@@ -241,8 +242,12 @@ class PumpScenario(private val pump: PumpUnderTest) {
 
     // ---- Steps ------------------------------------------------------------------------------
 
-    /** Pairs the pump, and then sends it the profile, as the keep alive worker does when a pump lacks it. */
+    /**
+     * Pairs the pump, and then sends it the profile, as the keep alive worker does when a pump lacks it. A pump that takes
+     * no profile is first programmed on its own menu with the basal of the profile, see [programBasalOnPumpIfItTakesNone].
+     */
     fun pair() {
+        programBasalOnPumpIfItTakesNone()
         pump.pair(this)
         testGraphs.rxBus.send(EventProfileChangeRequested())
         // A profile write can take longer than the default wait: a Diaconn G8 waits 30 s after it, as a Carelevo does.
@@ -264,6 +269,7 @@ class PumpScenario(private val pump: PumpUnderTest) {
      */
     fun switchProfile(percentage: Int) {
         storeProfileSwitch(percentage)
+        programBasalOnPumpIfItTakesNone()
         testGraphs.rxBus.send(EventProfileChangeRequested())
         // A driver may take a new profile only some time after the one before (Carelevo: 30 s), or the answer of the
         // pump may be lost: the keep alive worker then asks again, as here, until AAPS and the pump give the new basal.
@@ -316,6 +322,22 @@ class PumpScenario(private val pump: PumpUnderTest) {
             )
         }
         checkNotNull(switch) { "The profile switch to $percentage % was refused" }
+    }
+
+    /**
+     * A pump that takes no basal profile from AAPS gives the basal the user programmed on it, and its driver only checks
+     * that it matches the profile. So the user programs the basal of the requested profile on the pump, hour by hour, each
+     * rate at the nearest the pump can hold.
+     */
+    private fun programBasalOnPumpIfItTakesNone() {
+        if (takesBasalProfile) return
+        val requested = checkNotNull(runBlocking { testGraphs.profileFunction.getRequestedProfile() }) { "No profile switch is requested" }
+        val profile = ProfileSealed.PS(requested, activePlugin = null)
+        val step = pumpDescription.basalStep
+        val rates = (0 until HOURS_PER_DAY).map { hour ->
+            profile.getBasalTimeFromMidnight(hour * SECONDS_PER_HOUR).let { if (step > 0.0) (it / step).roundToLong() * step else it }
+        }
+        check(control.programBasalOnPump(rates)) { "${pump.pluginName} takes no basal profile, and its emulator cannot program $rates on the pump" }
     }
 
     /**
@@ -462,6 +484,9 @@ class PumpScenario(private val pump: PumpUnderTest) {
 
     /** The pump can give an extended bolus, see [extendedBolus]. */
     val canGiveExtendedBolus: Boolean get() = pumpDescription.isExtendedBolusCapable
+
+    /** The pump takes its basal profile from AAPS. One that does not gives the basal programmed on it. */
+    val takesBasalProfile: Boolean get() = pumpDescription.isSetBasalProfileCapable
 
     /** The pump keeps daily totals that AAPS reads, see [readTdds]. */
     val canReadTdds: Boolean get() = pumpDescription.supportsTDDs
