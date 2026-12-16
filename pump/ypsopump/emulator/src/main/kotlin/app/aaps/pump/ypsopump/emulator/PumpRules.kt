@@ -236,13 +236,18 @@ internal class PumpRules(private val d: PumpData) {
         val other = if (d.activeProgram == BasalProgram.A) BasalProgram.B else BasalProgram.A
         when {
             rates.contentEquals(d.program(d.activeProgram))               -> Unit
-            rates.contentEquals(d.program(other)) && d.tempBasal == null -> {
-                d.activeProgram = other
-                append(at, PROGRAM_CHANGED, other.wire.toInt())
-            }
-
+            rates.contentEquals(d.program(other)) && d.tempBasal == null -> switchProgram(at, other)
             else                                                         -> rates.copyInto(d.program(d.activeProgram))
         }
+    }
+
+    /** False while a temporary basal runs. A switch to the program already active writes nothing. */
+    fun switchProgram(at: Long, program: BasalProgram): Boolean {
+        if (d.tempBasal != null) return false
+        if (program == d.activeProgram) return true
+        d.activeProgram = program
+        append(at, PROGRAM_CHANGED, program.wire.toInt())
+        return true
     }
 
     fun systemStatus(at: Long): ByteArray {
