@@ -1093,21 +1093,28 @@ class YpsoTempBasalPluginTest {
     @Test
     fun `a day of the loop changing the temporary basal at every run costs the same on each day`() {
         rig.ready()
-        fun loopRun(run: Int) {
+        fun loopRun(run: Int): String {
             val runStart = rig.phone
+            val reads = rig.radio.reads.toMap()
+            val writes = rig.radio.writes.toMap()
             assertThat(rig.percent(if (run % 2 == 0) 120 else 80, 30, enforceNew = false).success).isTrue()
-            rig.runQueue()
+            val queue = rig.runQueue()
             rig.phone = runStart + 5 * 60_000L
+            fun changed(now: Map<*, Int>, before: Map<*, Int>) = now.mapValues { it.value - (before[it.key] ?: 0) }.filterValues { it != 0 }
+            return "queue $queue reads ${changed(rig.radio.reads, reads)} writes ${changed(rig.radio.writes, writes)}"
         }
         loopRun(RUNS_PER_DAY - 1)
+        val runs = mutableListOf<List<String>>()
         val days = (1..3).map {
             val ops = rig.operations()
             val wall = System.nanoTime()
-            repeat(RUNS_PER_DAY) { run -> loopRun(run) }
+            runs += List(RUNS_PER_DAY) { run -> loopRun(run) }
             Day(rig.operations() - ops, (System.nanoTime() - wall) / 1_000_000, rig.ledger.tempBasalAttempts.count(rig.serial), rig.ledger.rowCount(rig.serial))
         }
         println("YpsoPump temporary basal days: $days")
-        assertThat(days.map { it.operations }.distinct()).hasSize(1)
+        val differing = (0 until RUNS_PER_DAY).filter { run -> runs.map { it[run] }.distinct().size > 1 }
+            .joinToString("\n") { run -> "run $run of each day: ${runs.map { it[run] }}" }
+        assertWithMessage(differing).that(days.map { it.operations }.distinct()).hasSize(1)
         assertThat(days.map { it.attempts }).containsExactly(0, 0, 0)
     }
 
