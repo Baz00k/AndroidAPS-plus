@@ -18,7 +18,7 @@ data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val 
 
 enum class LedgerNote {
 
-    /** The ledger anchored at the scan's newest row: no row at or below it is importable. */
+    /** The ledger anchored at the scan's newest row: no row below it is importable, nor the row itself unless it still runs. */
     ANCHORED,
 
     /** The ring is no longer the one stored. Rows the ledger had not read yet are lost to it. */
@@ -42,7 +42,8 @@ data class Recorded(val new: List<LedgerRow>, val changed: List<LedgerRow>, val 
  *
  * The cursor is the newest row at or below which no row can change any more; every scan reads the rows above it again.
  * Running rows are rewritten into finished rows, and a finished bolus row's delivered total can still change, so a row
- * holds the cursor until [settled]. A row without a time cannot be imported and holds nothing.
+ * holds the cursor until [settled]: for a bounded time, also when the pump never finishes it. A row without a time cannot
+ * be imported and holds nothing.
  *
  * Each call is one transaction. A row is reported by [record] once when first seen and once per rewrite; one whose
  * import was cut short stays in [unhandled] until [markHandled]. The table keeps the rows above each pump's cursor, which
@@ -110,11 +111,13 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         private fun anchor(generation: Int, vararg notes: LedgerNote): Recorded {
             val head = scan.head
             val placed = HistoryPlacing.place(listOf(head), HistoryPlacing.offsetOf(scan.clock), null, notAfter).single()
-            dao.insert(listOf(entity(head, generation, placed, importable = false)))
+            val row = entity(head, generation, placed, importable = head.type in RUNNING)
+            dao.insert(listOf(row))
             val anchored = LedgerPumpEntity(serial, generation, head.sequence, null, null, null, null)
             dao.savePump(anchored)
             prune(anchored)
-            return Recorded(emptyList(), emptyList(), nextOf(anchored), notes.toSet())
+            val new = listOfNotNull(row.takeIf { it.importable }?.toLedgerRow())
+            return Recorded(new, emptyList(), nextOf(anchored), notes.toSet() + timeUnknown(new))
         }
 
         /** [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the stored one. */
@@ -145,8 +148,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
             val new = inserted.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
             val changed = updated.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
-            val timeUnknown = (new + changed).any { it.time == null }
-            return Recorded(new, changed, nextOf(next), notes.toSet() + if (timeUnknown) setOf(LedgerNote.TIME_UNKNOWN) else emptySet())
+            return Recorded(new, changed, nextOf(next), notes.toSet() + timeUnknown(new + changed))
         }
 
         /** After a resume, the rows below the earlier head go on from the row the earlier scan stopped at. */
@@ -214,25 +216,24 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         /** The longest a delivery can run: a temporary basal of 1440 minutes. */
         const val LONGEST_RUN_MILLIS = YpsoLimits.HISTORY_MAX_MINUTES * 60_000L
 
-        private val RUNNING = setOf(1, 9, 17, 19)
+        private const val TEMP_BASAL_STARTED = 9
+        private val RUNNING = setOf(1, TEMP_BASAL_STARTED, 17, 19)
 
-        private fun family(type: Int): Int = when (type) {
-            19, 2  -> 2
-            1, 3   -> 3
-            17, 18 -> 18
-            9, 10  -> 10
-            else   -> type
-        }
-
-        /** The pump rewrites a row in place only into its own family, keeping its sequence and timestamp. */
+        /**
+         * The pump rewrites a row in place, keeping its sequence and timestamp. The type is not compared: a rewrite into a
+         * type not known here would otherwise pass for another ring, and rows not read yet would be dropped.
+         */
         private fun sameRow(stored: LedgerRowEntity, row: HistoryRow): Boolean =
-            stored.sequence == row.sequence && stored.pumpSeconds == row.pumpSeconds && family(stored.type) == family(row.type)
+            stored.sequence == row.sequence && stored.pumpSeconds == row.pumpSeconds
+
+        private fun timeUnknown(rows: List<LedgerRow>): Set<LedgerNote> = if (rows.any { it.time == null }) setOf(LedgerNote.TIME_UNKNOWN) else emptySet()
 
         /** Whether the pump can no longer rewrite [row] at phone time [now]. */
         internal fun settled(row: LedgerRowEntity, now: Long): Boolean {
             val time = row.placedAt ?: return true
             val holds = when (row.type) {
-                in RUNNING -> LONGEST_RUN_MILLIS
+                TEMP_BASAL_STARTED -> row.value2 * 60_000L
+                in RUNNING         -> LONGEST_RUN_MILLIS
                 2          -> 0L
                 3          -> row.value2 * 60_000L
                 18         -> row.value3 * 60_000L

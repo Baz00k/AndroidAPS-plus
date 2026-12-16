@@ -391,16 +391,48 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `a cursor's row rewritten within its family is the same row`() = runTest {
+    fun `a bolus running at the first scan comes out then, and as changed when it has ended`() = runTest {
         val bench = bench()
         assertThat(bench.rig.pump.bolusOnPump(10.0)).isTrue()
         val anchored = bench.cycle()
+        assertThat(anchored.notes).containsExactly(LedgerNote.ANCHORED)
+        assertThat(anchored.new.map { it.event() }).containsExactly(HistoryEvent.BolusRunning(app.aaps.pump.ypsopump.protocol.RunningBolusKind.STANDARD))
         bench.awaitPump { !it.bolusRunning }
 
         val after = bench.cycle()
 
         assertThat(after.notes).isEmpty()
         assertThat(after.next).isEqualTo(anchored.next)
+        assertThat(after.new).isEmpty()
+        assertThat(after.changed.map { it.key to it.event() }).containsExactly(anchored.new.single().key to HistoryEvent.StandardBolusDone(1000))
+    }
+
+    @Test
+    fun `a row rewritten into a type outside its family is a change, not another ring`() = runTest {
+        val bench = bench()
+        bench.cycle()
+        assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
+        val held = bench.cycle().new.single()
+        val stored = bench.ledger.storedRow(held.key)!!
+        bench.database.ledgerDao().update(listOf(stored.copy(type = 2, value1 = 100)))
+
+        val recorded = bench.cycle()
+
+        assertThat(recorded.notes).isEmpty()
+        assertThat(recorded.changed.map { it.key to it.event() }).containsExactly(held.key to HistoryEvent.TempBasalStarted(150, 30))
+    }
+
+    @Test
+    fun `a temporary basal row the pump never finishes holds the cursor for its minutes and the settling hour`() {
+        val row = LedgerRowEntity(
+            serial = "1", generation = 1, sequence = 5, pumpSeconds = 0, type = 9, value1 = 150, value2 = 30, value3 = 0,
+            placedAt = 1_000_000L, offsetMillis = 0, importable = true, revision = 0, handledRevision = null, handling = null, pending = true, firstSeenAt = 0
+        )
+        val end = 1_000_000L + 30 * 60_000L + YpsoHistoryLedger.SETTLE_MILLIS
+
+        assertThat(YpsoHistoryLedger.settled(row, end - 1)).isFalse()
+        assertThat(YpsoHistoryLedger.settled(row, end)).isTrue()
+        assertThat(YpsoHistoryLedger.settled(row.copy(type = 19), end)).isFalse()
     }
 
     @Test
@@ -456,7 +488,7 @@ class YpsoHistoryLedgerTest {
         assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
         val held = bench.cycle().new.single()
         val stored = bench.ledger.storedRow(held.key)!!
-        bench.database.ledgerDao().update(listOf(stored.copy(type = 2, value1 = 100)))
+        bench.database.ledgerDao().update(listOf(stored.copy(pumpSeconds = stored.pumpSeconds - 3600)))
 
         val renewed = bench.cycle()
 
