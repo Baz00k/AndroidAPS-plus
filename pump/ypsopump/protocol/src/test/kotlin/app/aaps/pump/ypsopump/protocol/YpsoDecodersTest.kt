@@ -81,7 +81,9 @@ class YpsoDecodersTest {
         assertThat(YpsoHistory.classify(row(101, 65535)).ok()).isEqualTo(HistoryEvent.Alarm(HistoryAlarm.BATTERY_EMPTY))
         assertThat(YpsoHistory.classify(row(103)).ok()).isEqualTo(HistoryEvent.Alarm(HistoryAlarm.NO_CARTRIDGE))
         assertThat(YpsoHistory.classify(row(104)).ok()).isEqualTo(HistoryEvent.Alarm(HistoryAlarm.CARTRIDGE_EMPTY))
-        listOf(row(6), row(23), row(29), row(32), row(8), row(102), row(150), row(14, 7)).forEach {
+        assertThat(YpsoHistory.classify(row(6, 3)).ok()).isEqualTo(HistoryEvent.ProgramChanged(BasalProgram.A))
+        assertThat(YpsoHistory.classify(row(6, 10)).ok()).isEqualTo(HistoryEvent.ProgramChanged(BasalProgram.B))
+        listOf(row(6, 4), row(6, 3, 1), row(6, 10, 0, 1), row(23), row(29), row(32), row(8), row(102), row(150), row(14, 7)).forEach {
             assertThat(YpsoHistory.classify(it)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
         }
         assertThat(YpsoHistory.classify(row(12, 30, 2, 26))).isInstanceOf(YpsoDecoding.Malformed::class.java)

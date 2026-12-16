@@ -42,6 +42,7 @@ sealed interface HistoryEvent {
     data object PrimingFinished : HistoryEvent
     data object RewindFinished : HistoryEvent
     data class Alarm(val alarm: HistoryAlarm) : HistoryEvent
+    data class ProgramChanged(val program: BasalProgram) : HistoryEvent
 }
 
 object YpsoHistory {
@@ -79,6 +80,9 @@ object YpsoHistory {
             12   -> if (2000 + value3 !in YpsoLimits.PUMP_YEARS) YpsoDecoding.NotUnderstood("date set to year ${2000 + value3}")
             else calendar("date set to $value1.$value2.${2000 + value3}") { HistoryEvent.DateSet(LocalDate.of(2000 + value3, value2, value1)) }
             13   -> calendar("time set to $value1:$value2:$value3") { HistoryEvent.TimeSet(LocalTime.of(value1, value2, value3)) }
+            6    -> BasalProgram.entries.firstOrNull { it.wire == value1.toLong() }?.takeIf { value2 == 0 && value3 == 0 }
+                ?.let { ok(HistoryEvent.ProgramChanged(it)) } ?: YpsoDecoding.NotUnderstood("type 6 with values $value1 $value2 $value3")
+
             4    -> ok(HistoryEvent.PrimingFinished)
             16   -> ok(HistoryEvent.RewindFinished)
             101  -> ok(HistoryEvent.Alarm(HistoryAlarm.BATTERY_EMPTY))
