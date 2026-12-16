@@ -306,20 +306,19 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a pump clock off by more than five minutes keeps the profile from being set, and the rate is the pump's hour's`() {
+    fun `a pump clock off by more than five minutes is told to the user, the profile is set by the pump's hours, and the rate is the pump's hour's`() {
         val drift = 3 * 3_600_000L
         assertThat(pump.driftClock(drift)).isTrue()
         pair()
         runQueue()
 
-        assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
+        assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
         val hour = pumpHour(drift)
         assertThat(hour).isNotEqualTo(pumpHour())
         assertThat(plugin.baseBasalRate.cU).isEqualTo(A[hour] / 100.0)
         verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), eq(NotificationLevel.NORMAL), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         verifyMismatch(0)
-        val refused = runBlocking { plugin.setNewBasalProfile(profile(A)) }
-        assertThat(refused.comment).isEqualTo("${R.string.ypsopump_basal_clock_off} 180")
+        assertThat(runBlocking { plugin.setNewBasalProfile(profile(A)) }.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
     }
 
     @Test

@@ -87,7 +87,7 @@ class HistoryPhone(
 
     private fun newDriver() = YpsoPumpDriver(
         rig.transport, YpsoSession(store, vault), RecordingAlerts(), rig.logger, StandardTestDispatcher(test.testScheduler),
-        elapsed = { test.testScheduler.currentTime }, wallClock = ::now, scanLimits = limits, zone = { ZoneOffset.UTC }
+        elapsed = { test.testScheduler.currentTime }, wallClock = ::now, scanLimits = limits
     )
 
     fun close() = databases.forEach { it.close() }

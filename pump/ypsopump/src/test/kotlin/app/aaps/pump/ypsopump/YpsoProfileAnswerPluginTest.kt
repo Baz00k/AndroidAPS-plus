@@ -26,7 +26,7 @@ import app.aaps.pump.ypsopump.history.ScanRadio
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.BasalProgram
-import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_ID
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
@@ -201,9 +201,9 @@ class YpsoProfileAnswerPluginTest {
     /** A profile switch AAPS sets: the pump is asked unless it runs the profile and an effective switch was made from it. */
     private fun request(): PumpEnactResult = runBlocking {
         if (!plugin.isConnected()) connect()
-        val settings = radio.readsOf(SETTING_ID)
+        val settings = radio.readsOf(SETTING_VALUE)
         plugin.setNewBasalProfile(requested).also {
-            if (radio.readsOf(SETTING_ID) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
+            if (radio.readsOf(SETTING_VALUE) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
             if (it.success) effective = requested
             runQueue()
         }
@@ -263,10 +263,10 @@ class YpsoProfileAnswerPluginTest {
         val answer = runBlocking { plugin.setNewBasalProfile(requested) }
 
         assertThat(answer.success).isTrue()
-        assertThat(radio.readsOf(SETTING_ID)).isEqualTo(SETTINGS_PER_READ)
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
         assertThat(queuedNames()).containsExactly("YpsoReadSchedule", "YpsoReadHistory").inOrder()
         runQueue()
-        assertThat(radio.readsOf(SETTING_ID)).isEqualTo(SETTINGS_PER_READ)
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
         assertThat(scheduleReads).isEmpty()
     }
 
@@ -291,8 +291,8 @@ class YpsoProfileAnswerPluginTest {
         runBlocking { plugin.getPumpStatus("test") }
         plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
         val schedule = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-        val base = radio.readsOf(SETTING_ID)
-        radio.afterRead = { c, n -> if (c == SETTING_ID && n == base + 3) emulator.breakLink() }
+        val base = radio.readsOf(SETTING_VALUE)
+        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) emulator.breakLink() }
         plugin.executeCustomCommand(schedule)
         radio.afterRead = { _, _ -> }
         assertThat(schedule.outcome).isInstanceOf(ScheduleRead.AnswerLost::class.java)
@@ -383,9 +383,18 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a profile with a rate off the pump's step is refused with that reason, not rounded`() {
-        val answer = refused(values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 9) 0.004 else 0.0 }))
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_profile_off_the_step} 0.954")
+    fun `a profile at 90 percent, with rates between the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
+        paired()
+        val nearest = A.map { Math.round(it * 0.9).toInt() }
+        repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
+        minutes(20)
+        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 * 0.9 })
+
+        val answer = keepAlive()!!
+
+        assertThat(answer.success).isTrue()
+        assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
+        assertThat(nearest).isNotEqualTo(A.map { it * 0.9 })
     }
 
     // A mismatch over time.
@@ -451,25 +460,20 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a clock more than the tolerance off, then set right on the pump, is found by the status read of a request, with no schedule read`() {
+    fun `a pump clock that is off leaves the profile set and is told once, and the warning is taken back when the clock is set right on the pump`() {
         assertThat(pump.driftClock(10 * 60_000L)).isTrue()
         paired()
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
-        val before = operations()
-        repeat(DAY_TICKS) { assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_clock_off} 10") }
-        println("clock off: pump operations in a day ${operations() - before}")
-        assertThat(scheduleReads).isEmpty()
+        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        repeat(DAY_TICKS) { assertThat(keepAlive()).isNull() }
+        verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+        verify(notificationManager, never()).dismiss(NotificationId.PUMP_WARNING)
 
         assertThat(pump.setClockOnPump(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(phone), ZoneId.systemDefault()))).isTrue()
-        val statusBefore = radio.readsOf(SYSTEM_STATUS)
-        assertThat(keepAlive()!!.success).isFalse()
-        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(statusBefore + 1)
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        repeat(5) { assertThat(keepAlive()).isNull() }
 
-        effective = null
-        assertThat(keepAlive()!!.success).isTrue()
-        assertThat(scheduleReads).isEmpty()
         verify(notificationManager).dismiss(NotificationId.PUMP_WARNING)
+        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        assertThat(scheduleReads).isEmpty()
     }
 
     @Test
@@ -613,12 +617,12 @@ class YpsoProfileAnswerPluginTest {
         requested = differing()
         emulator.reboot()
         runBlocking { connect() }
-        val settings = radio.readsOf(SETTING_ID)
+        val settings = radio.readsOf(SETTING_VALUE)
 
         val answers = listOf(runBlocking { plugin.setNewBasalProfile(requested) }, runBlocking { plugin.setNewBasalProfile(requested) })
 
         assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A 05:00", "${R.string.ypsopump_basal_differs} A 05:00")
-        assertThat(radio.readsOf(SETTING_ID) - settings).isEqualTo(SETTINGS_PER_READ)
+        assertThat(radio.readsOf(SETTING_VALUE) - settings).isEqualTo(SETTINGS_PER_READ)
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
 
@@ -626,11 +630,11 @@ class YpsoProfileAnswerPluginTest {
 
     /** Runs [during] once the request's schedule read has had its third setting, of 26. */
     private fun requestWhileReadingSchedule(during: suspend () -> Unit): PumpEnactResult {
-        val base = radio.readsOf(SETTING_ID)
-        radio.afterRead = { c, n -> if (c == SETTING_ID && n == base + 3) during() }
+        val base = radio.readsOf(SETTING_VALUE)
+        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) during() }
         return runBlocking { plugin.setNewBasalProfile(requested) }.also {
             radio.afterRead = { _, _ -> }
-            assertThat(radio.readsOf(SETTING_ID)).isAtLeast(base + 3)
+            assertThat(radio.readsOf(SETTING_VALUE)).isAtLeast(base + 3)
         }
     }
 
@@ -692,14 +696,14 @@ class YpsoProfileAnswerPluginTest {
         dueForARead()
         emulator.breakLink()
         runBlocking { withTimeout(5_000) { while (plugin.isConnected()) delay(10) } }
-        val settings = radio.readsOf(SETTING_ID)
+        val settings = radio.readsOf(SETTING_VALUE)
 
         repeat(3) { assertThat(runBlocking { plugin.setNewBasalProfile(requested) }.success).isFalse() }
-        assertThat(radio.readsOf(SETTING_ID)).isEqualTo(settings)
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(settings)
 
         runBlocking { connect() }
         runBlocking { plugin.setNewBasalProfile(requested) }
-        assertThat(radio.readsOf(SETTING_ID)).isEqualTo(settings + SETTINGS_PER_READ)
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(settings + SETTINGS_PER_READ)
     }
 
     @Test

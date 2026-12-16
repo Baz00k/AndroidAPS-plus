@@ -82,8 +82,7 @@ class YpsoPumpDriver(
     private val connectContext: CoroutineContext,
     private val elapsed: () -> Long,
     private val wallClock: () -> Long,
-    scanLimits: ScanLimits = ScanLimits(),
-    zone: () -> ZoneId = ZoneId::systemDefault
+    scanLimits: ScanLimits = ScanLimits()
 ) {
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
@@ -91,7 +90,7 @@ class YpsoPumpDriver(
     private val scheduleReader = YpsoScheduleReader(link, session, wallClock)
 
     /** The pump's basal schedule as read from it since [start]. */
-    val basal = YpsoBasal({ session.rebootCounter }, zone, wallClock)
+    val basal = YpsoBasal({ session.rebootCounter }, wallClock)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.

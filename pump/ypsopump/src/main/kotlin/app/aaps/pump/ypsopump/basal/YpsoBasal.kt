@@ -1,7 +1,6 @@
 package app.aaps.pump.ypsopump.basal
 
 import app.aaps.pump.ypsopump.history.PumpClockReading
-import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.PumpMode
@@ -9,15 +8,16 @@ import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import java.time.Duration
-import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import kotlin.math.abs
 
 /** The schedule the driver holds. [confirmed]: read whole, and nothing since shows that the pump changed it. */
 data class HeldSchedule(val schedule: PumpSchedule, val confirmed: Boolean)
 
-/** Whether the pump runs an AAPS profile, and if not, why the driver cannot say so. */
+/**
+ * Whether the pump runs an AAPS profile, and if not, why the driver cannot say so. The pump gives its rates by its own
+ * clock, so the hours compared are the pump's: a pump clock that is off is told to the user and changes nothing here.
+ */
 sealed interface ProfileCheck {
 
     data object Set : ProfileCheck
@@ -30,9 +30,6 @@ sealed interface ProfileCheck {
 
     /** The pump's [program] gives other rates than the profile in [hours] of its clock. */
     data class Differs(val program: BasalProgram, val hours: List<Int>) : ProfileCheck
-
-    /** The rates agree, but the pump gives them by a clock [minutesAhead] of the phone's, or behind when negative. */
-    data class ClockOff(val minutesAhead: Long) : ProfileCheck
 
     /** The profile asks for a basal the pump cannot hold, so no schedule read from it can match. */
     data class Unfit(val reason: UnfitProfile) : ProfileCheck
@@ -49,9 +46,6 @@ sealed interface UnfitProfile {
 
     /** Rates below 0 or above the highest the driver reads from the pump. */
     data class OutOfRange(val rates: List<Double>) : UnfitProfile
-
-    /** Rates that are not whole centi-units per hour, the unit the pump holds its rates in. */
-    data class OffTheStep(val rates: List<Double>) : UnfitProfile
 }
 
 /**
@@ -60,11 +54,7 @@ sealed interface UnfitProfile {
  * restarted, history shows a program change, or a status read shows a rate the held schedule does not explain. A read
  * that failed, and a schedule that differs from the profile, are read again at the growing intervals of [waitBefore].
  */
-class YpsoBasal(
-    private val rebootCounter: () -> Long?,
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
-    private val now: () -> Long = System::currentTimeMillis
-) {
+class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> Long = System::currentTimeMillis) {
 
     private val lock = Any()
     private var held: HeldSchedule? = null
@@ -76,7 +66,7 @@ class YpsoBasal(
     private var triedUnder: Long? = null
     private var failures = 0
     private var failedAt = 0L
-    private var recheckOf: Triple<BasalProgram, List<Int>, List<Int>>? = null
+    private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
     private var rechecks = 0
     private var recheckedAt = 0L
 
@@ -232,33 +222,28 @@ class YpsoBasal(
         }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
-        val differs = (0 until YpsoScheduleReader.HOURS).filter { now.schedule.rates[it] != asked[it] }
+        val differs = (0 until YpsoScheduleReader.HOURS).filter { abs(now.schedule.rates[it] - asked[it]) > NEAREST_CENTI }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
-        val reading = clock ?: return ProfileCheck.NotConfirmed
-        val ahead = Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(reading.phoneMillis), zone()), reading.pumpWallClock).toMillis()
-        if (abs(ahead) > YpsoHistorySync.CLOCK_OFF_MILLIS) return ProfileCheck.ClockOff(Math.round(ahead / 60_000.0))
         ProfileCheck.Set
     }
 
     private sealed interface Hourly {
 
-        class Rates(val centi: List<Int>) : Hourly
+        class Rates(val centi: List<Double>) : Hourly
 
         class Unfit(val reason: UnfitProfile) : Hourly
     }
 
-    /** The profile as the pump would hold it: one rate per hour in whole centi-units per hour, or why it cannot. */
+    /** The profile's rate for each of the pump's hours, in centi-units per hour, or why the pump cannot hold it. */
     private fun hourly(profile: List<Pair<Int, Double>>): Hourly {
         val values = profile.sortedBy { it.first }
         if (values.firstOrNull()?.first != 0) return Hourly.Unfit(UnfitProfile.NotFromMidnight)
         val offHour = values.zipWithNext().filter { (before, block) -> block.first % HOUR_SECONDS != 0 && abs(block.second - before.second) > REPRESENTATION_SLACK }
         if (offHour.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheHour(offHour.map { it.second.first }))
         val rates = values.map { it.second }.distinct()
-        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + CENTI * REPRESENTATION_SLACK }
+        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + NEAREST_CENTI }
         if (outOfRange.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OutOfRange(outOfRange))
-        val offStep = rates.filter { abs(it * CENTI - Math.round(it * CENTI)) > CENTI * REPRESENTATION_SLACK }
-        if (offStep.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheStep(offStep))
-        return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> Math.round(values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI).toInt() })
+        return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI })
     }
 
     companion object {
@@ -270,6 +255,12 @@ class YpsoBasal(
 
         /** What a double adds to a rate typed in U/h: 0.35 is 35.00000000000001 centi-units. Far below the pump's step. */
         const val REPRESENTATION_SLACK = 1e-6
+
+        /**
+         * Half of the pump's step of one centi-unit per hour: a profile rate matches the pump rate nearest to it. A
+         * percentage of a profile seldom lands on the step, and the user can only type the nearest rate on the pump.
+         */
+        const val NEAREST_CENTI = 0.5 + CENTI * REPRESENTATION_SLACK
 
         /**
          * Chosen: the intervals at which a failed read is retried, and a schedule that differs from the profile is read
@@ -309,15 +300,15 @@ class MismatchBoard(private val alerts: YpsoBasalAlerts) {
 
     @Synchronized fun review(check: ProfileCheck) {
         when (check) {
-            is ProfileCheck.Differs                                        -> if (check != shown) {
+            is ProfileCheck.Differs                -> if (check != shown) {
                 alerts.differs(check.program, check.hours)
                 shown = check
             }
 
-            ProfileCheck.Set, ProfileCheck.NotRead, is ProfileCheck.ClockOff,
-            is ProfileCheck.Unfit                                          -> reset()
+            ProfileCheck.Set, ProfileCheck.NotRead,
+            is ProfileCheck.Unfit                  -> reset()
 
-            ProfileCheck.NotConfirmed                                      -> Unit
+            ProfileCheck.NotConfirmed              -> Unit
         }
     }
 
