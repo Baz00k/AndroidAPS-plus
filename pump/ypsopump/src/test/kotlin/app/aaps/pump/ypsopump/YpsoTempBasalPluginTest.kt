@@ -4,6 +4,7 @@ import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
+import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
@@ -124,15 +125,27 @@ class YpsoTempBasalPluginTest {
         rig.checkTempBasal()
     }
 
-    // The interlocks: nothing is sent, and the result says why.
+    // The interlocks: no increase is sent, and the result says why; a reduction is sent all the same.
 
     private fun refusedWithNothingSent(text: Int, percent: Int = 150) {
         val writes = tempBasalWrites()
+        val records = rig.records().map { it.toString() }
         val result = rig.percent(percent, 60)
         assertWithMessage(result.comment).that(result.success).isFalse()
         result.saysThat(text)
         assertThat(tempBasalWrites()).isEqualTo(writes)
-        assertThat(rig.records()).isEmpty()
+        assertThat(rig.records().map { it.toString() }).isEqualTo(records)
+    }
+
+    /** 0 % and then 50 % are sent and recorded, as a reduction is whatever AAPS may miss. */
+    private fun reductionsSent() {
+        for (percent in listOf(0, 50)) {
+            val result = rig.percent(percent, 30)
+            assertWithMessage("$percent %: ${result.comment}").that(result.success).isTrue()
+            assertThat(running()!!.percent).isEqualTo(percent)
+            assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(percent.toDouble())
+            rig.minutes(1)
+        }
     }
 
     @Test
@@ -142,6 +155,13 @@ class YpsoTempBasalPluginTest {
         assertThat(rig.plugin.driver.basal.schedule).isNull()
         refusedWithNothingSent(R.string.ypsopump_tbr_schedule_not_confirmed)
         assertThat(rig.absolute(1.5, 60).comment).startsWith("${R.string.ypsopump_tbr_schedule_not_confirmed}")
+        assertThat(rig.absolute(0.5, 60).comment).startsWith("${R.string.ypsopump_tbr_schedule_not_confirmed}")
+        reductionsSent()
+        val zero = rig.absolute(0.0, 30)
+        assertWithMessage(zero.comment).that(zero.success).isTrue()
+        assertThat(zero.percent).isEqualTo(0)
+        assertThat(running()!!.percent).isEqualTo(0)
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(0.0)
     }
 
     @Test
@@ -153,6 +173,9 @@ class YpsoTempBasalPluginTest {
         assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.mapIndexed { hour, rate -> if (hour == 6) 0 else rate }))).isTrue()
         refusedWithNothingSent(R.string.ypsopump_tbr_no_base_rate)
         assertThat(rig.absolute(0.5, 60).comment).startsWith("${R.string.ypsopump_tbr_no_base_rate}")
+        reductionsSent()
+        assertThat(rig.absolute(0.0, 30).success).isTrue()
+        assertThat(running()!!.percent).isEqualTo(0)
     }
 
     @Test
@@ -160,6 +183,9 @@ class YpsoTempBasalPluginTest {
         rig.ready()
         assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
         refusedWithNothingSent(R.string.ypsopump_tbr_profile_not_set)
+        reductionsSent()
+        assertThat(rig.cancel().success).isTrue()
+        rig.runQueue()
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         rig.runQueue()
@@ -178,6 +204,7 @@ class YpsoTempBasalPluginTest {
 
         refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
         assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
+        reductionsSent()
         rig.runQueue()
         assertThat(rig.percent(150, 60).success).isTrue()
     }
@@ -189,6 +216,7 @@ class YpsoTempBasalPluginTest {
         rig.status()
         rig.radio.afterRead = { _, _ -> }
         refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
+        reductionsSent()
     }
 
     @Test
@@ -197,17 +225,19 @@ class YpsoTempBasalPluginTest {
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         rig.status()
         refusedWithNothingSent(R.string.ypsopump_tbr_bolus_running)
-        rig.minutes(31)
+        reductionsSent()
+        rig.minutes(29)
         rig.status()
         assertThat(rig.percent(150, 60).success).isTrue()
     }
 
     @Test
-    fun `no start while the pump is in Stop`() {
+    fun `no start while the pump is in Stop, a reduction neither`() {
         rig.ready()
         pump.suspendOnPump(true)
         rig.status()
         refusedWithNothingSent(R.string.ypsopump_tbr_pump_stopped)
+        refusedWithNothingSent(R.string.ypsopump_tbr_pump_stopped, percent = 0)
     }
 
     @Test
@@ -218,6 +248,7 @@ class YpsoTempBasalPluginTest {
         assertThat(pump.suspendOnPump(false)).isTrue()
         rig.status()
         refusedWithNothingSent(R.string.ypsopump_tbr_no_insulin)
+        refusedWithNothingSent(R.string.ypsopump_tbr_no_insulin, percent = 50)
     }
 
     @Test
@@ -225,6 +256,101 @@ class YpsoTempBasalPluginTest {
         rig.ready()
         rig.emulator.reboot()
         refusedWithNothingSent(R.string.ypsopump_tbr_restart)
+        refusedWithNothingSent(R.string.ypsopump_tbr_restart, percent = 0)
+    }
+
+    /** The AAPS profile differs from the pump's basal, so an increase is refused. */
+    private fun profileNotSet() = assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
+
+    @Test
+    fun `a refused increase stops a running 150 percent, and the result says so`() {
+        rig.ready()
+        started(150)
+        rig.minutes(10)
+        profileNotSet()
+        val writes = tempBasalWrites()
+
+        val result = rig.percent(200, 30)
+
+        assertThat(result.success).isFalse()
+        result.saysThat(R.string.ypsopump_tbr_profile_not_set)
+        assertThat(result.comment).contains("${R.string.ypsopump_tbr_increase_stopped}")
+        assertThat(tempBasalWrites()).isEqualTo(writes + 1)
+        assertThat(running()).isNull()
+        rig.checkTempBasal()
+        rig.runQueue()
+        rig.checkTempBasal()
+        assertThat(rig.records().single().duration).isIn(Range.closedOpen(10 * 60_000L, 11 * 60_000L))
+    }
+
+    @Test
+    fun `a refused increase leaves a running 50 percent and a running 0 percent`() {
+        rig.ready()
+        profileNotSet()
+        for (percent in listOf(50, 0)) {
+            assertThat(rig.percent(percent, 60).success).isTrue()
+            rig.runQueue()
+            rig.minutes(5)
+            val writes = tempBasalWrites()
+
+            val result = rig.percent(200, 30)
+
+            assertThat(result.success).isFalse()
+            result.saysThat(R.string.ypsopump_tbr_profile_not_set)
+            assertThat(result.comment).doesNotContain("${R.string.ypsopump_tbr_increase_stopped}")
+            assertThat(tempBasalWrites()).isEqualTo(writes)
+            assertThat(running()!!.percent).isEqualTo(percent)
+            rig.checkTempBasal()
+        }
+    }
+
+    @Test
+    fun `a 150 percent the loop would keep is stopped while an increase is refused`() {
+        rig.ready()
+        started(150, 60)
+        rig.minutes(10)
+        profileNotSet()
+
+        val result = rig.percent(150, 30, enforceNew = false)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).contains("${R.string.ypsopump_tbr_increase_stopped}")
+        assertThat(running()).isNull()
+        rig.runQueue()
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `the loop asking for an increase at every run under an interlock stops the running one once and then sends nothing`() {
+        rig.ready()
+        started(150)
+        profileNotSet()
+        val writes = tempBasalWrites()
+        repeat(5) {
+            rig.minutes(5)
+            assertThat(rig.percent(200, 30, enforceNew = false).success).isFalse()
+            rig.runQueue()
+        }
+        assertThat(tempBasalWrites()).isEqualTo(writes + 1)
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `a refused increase whose stop has an unknown outcome queues a status read`() {
+        rig.ready()
+        started(150)
+        rig.minutes(5)
+        profileNotSet()
+        rig.radio.answerWrite = { if (it == TEMP_BASAL_START_STOP) GattWrite.Status(139) else null }
+
+        val result = rig.percent(200, 30)
+
+        rig.radio.answerWrite = { null }
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).contains("${R.string.ypsopump_tbr_stop_unknown}")
+        assertThat(rig.queuedNames()).contains("Status")
+        rig.runQueue()
+        rig.checkTempBasal()
     }
 
     @Test
@@ -518,8 +644,8 @@ class YpsoTempBasalPluginTest {
         rig.runQueue()
         val records = rig.records()
         assertThat(records.map { it.rate }).containsExactly(150.0, 70.0, 150.0).inOrder()
-        assertThat(records[0].duration).isEqualTo(10 * 60_000L)
-        assertThat(records[1].duration).isEqualTo(3 * 60_000L)
+        assertWithMessage("150 % cancelled on the menu in its eleventh minute: that minute's end").that(records[0].duration).isEqualTo(11 * 60_000L + 1_000L)
+        assertWithMessage("70 % stopped by the driver: the stop's send").that(records[1].duration).isEqualTo(3 * 60_000L)
         assertThat(records.zipWithNext().all { (a, b) -> a.end <= b.timestamp }).isTrue()
         rig.checkTempBasal()
     }
@@ -537,6 +663,79 @@ class YpsoTempBasalPluginTest {
         assertThat(record.duration).isGreaterThan(0L)
         assertThat(record.duration).isAtMost(60_000L)
         assertThat(rig.aaps.allBasals).hasSize(1)
+    }
+
+    @Test
+    fun `a request for 100 percent when the pump runs none ends the record AAPS still has, before any history read`() {
+        rig.ready()
+        started(150, 60)
+        rig.minutes(5)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.minutes(1)
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
+        val writes = tempBasalWrites()
+
+        val result = rig.percent(100, 30)
+
+        assertThat(result.success).isTrue()
+        assertThat(result.enacted).isFalse()
+        assertThat(tempBasalWrites()).isEqualTo(writes)
+        rig.checkTempBasal("right after the command")
+    }
+
+    // Where only a bound of the end is known, AAPS is left counting more insulin than the pump gave, never less.
+
+    /** Started by the driver, cancelled on the menu [cancelAfter] later, and its row read 10 s after that. */
+    private fun cancelledOnTheMenu(percent: Int, cancelAfter: Long): FakeAaps.Basal {
+        started(percent, 60)
+        rig.phone += cancelAfter
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.seconds(10)
+        rig.status()
+        rig.checkTempBasal()
+        return rig.records().last()
+    }
+
+    @Test
+    fun `below 100 percent a menu cancel ends the record at the start of its row's minute, and in the first minute as briefly as AAPS takes`() {
+        rig.ready()
+        assertThat(cancelledOnTheMenu(50, 30_000L).duration).isEqualTo(1L)
+        rig.minutes(5)
+        assertThat(cancelledOnTheMenu(0, 2 * 60_000L + 30_000L).duration).isEqualTo(2 * 60_000L)
+    }
+
+    @Test
+    fun `above 100 percent a menu cancel ends the record at the end of its row's minute, or at a status read inside it that showed none`() {
+        rig.ready()
+        started(150, 60)
+        rig.minutes(2)
+        rig.seconds(30)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.seconds(10)
+        val readAt = rig.phone
+        rig.status()
+        assertWithMessage("the status read inside the row's minute").that(rig.records().single().end).isEqualTo(readAt)
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `a confirmed stop ends one above 100 percent at its answer and one below at its send`() {
+        rig.ready()
+        for (percent in listOf(150, 50)) {
+            started(percent, 60)
+            rig.minutes(5)
+            var sentAt = 0L
+            rig.radio.afterWrite = { c, _ -> if (c == TEMP_BASAL_START_STOP) { sentAt = rig.phone; rig.phone += ANSWER_MILLIS } }
+
+            assertThat(rig.cancel().success).isTrue()
+
+            rig.radio.afterWrite = { _, _ -> }
+            val expected = if (percent > 100) sentAt + ANSWER_MILLIS else sentAt
+            assertWithMessage("$percent %").that(rig.records().last().end).isEqualTo(expected)
+            rig.runQueue()
+            assertWithMessage("$percent %, its row read").that(rig.records().last().end).isEqualTo(expected)
+            rig.minutes(5)
+        }
     }
 
     @Test
@@ -601,7 +800,9 @@ class YpsoTempBasalPluginTest {
         pump.suspendOnPump(false)
         rig.minutes(1)
         rig.status()
-        assertThat(rig.records().single().duration).isEqualTo(10 * 60_000L)
+        val stop = rig.aaps.validBasals.single { it.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND }
+        assertWithMessage("it ends at the Stop").that(rig.records().single().end).isEqualTo(stop.timestamp)
+        assertThat(rig.records().single().duration).isIn(Range.closed(10 * 60_000L, 10 * 60_000L + 1_000L))
         assertThat(rig.aaps.basalAt(rig.phone)).isNull()
         rig.checkTempBasal()
     }
@@ -695,8 +896,12 @@ class YpsoTempBasalPluginTest {
         assertThat(result.success).isFalse()
         result.saysThat(R.string.ypsopump_tbr_not_started)
         rig.runQueue()
-        assertWithMessage("its row ended in its first minute: one minute").that(rig.records().single().duration).isEqualTo(60_000L)
-        rig.minutes(1)
+        assertWithMessage("150 % that ended in its first minute: the minute's end, as the check came within status lag")
+            .that(rig.records().single().duration).isEqualTo(61_000L)
+        rig.seconds(5)
+        val readAt = rig.phone
+        rig.status()
+        assertWithMessage("the next status read that shows none ends it").that(rig.records().single().end).isEqualTo(readAt)
         rig.checkTempBasal()
     }
 
@@ -719,6 +924,7 @@ class YpsoTempBasalPluginTest {
     @Test
     fun `the rest recorded after a pump switch ends when the pump ends the temporary basal`() {
         rig.ready()
+        val startedAt = rig.phone
         started(150, 60)
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         rig.aaps.connectNewPump(endRunning = true)
@@ -727,6 +933,8 @@ class YpsoTempBasalPluginTest {
         rig.runQueue()
         rig.status()
         rig.checkTempBasal("after the switch")
+        assertWithMessage("150 %: the rest ends no earlier than the pump's own end, and within a minute of it")
+            .that(rig.records().last().end).isIn(Range.closed(startedAt + 60 * 60_000L, startedAt + 61 * 60_000L + 1_000L))
 
         rig.minutes(10)
         assertThat(pump.cancelTempBasalOnPump()).isTrue()
@@ -868,28 +1076,38 @@ class YpsoTempBasalPluginTest {
         measure("refused") { rig.percent(150, 14) }
         rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))
         measure("refused by an interlock") { rig.percent(150, 30) }
+        measure("reduction under an interlock, none running") { rig.percent(50, 30) }
+        measure("reduction under an interlock, replacing") { rig.percent(0, 30) }
+        measure("increase refused, 0 % left running") { rig.percent(150, 30) }
+        rig.plugin.isThisProfileSet(rig.profile())
+        measure("start of 150 %, replacing 0 %") { rig.percent(150, 30) }
+        rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))
+        measure("increase refused, 150 % stopped") { rig.percent(200, 30) }
         assertThat(counts).containsExactly(
-            "start, none running", 3, "replace", 5, "kept", 1, "cancel", 2, "refused", 0, "refused by an interlock", 1
+            "start, none running", 3, "replace", 5, "kept", 1, "cancel", 2, "refused", 0, "refused by an interlock", 1,
+            "reduction under an interlock, none running", 3, "reduction under an interlock, replacing", 5,
+            "increase refused, 0 % left running", 1, "start of 150 %, replacing 0 %", 5, "increase refused, 150 % stopped", 3
         )
     }
 
     @Test
-    fun `a day of the loop changing the temporary basal at every run costs the same on the second day as on the first`() {
+    fun `a day of the loop changing the temporary basal at every run costs the same on each day`() {
         rig.ready()
+        fun loopRun(run: Int) {
+            val runStart = rig.phone
+            assertThat(rig.percent(if (run % 2 == 0) 120 else 80, 30, enforceNew = false).success).isTrue()
+            rig.runQueue()
+            rig.phone = runStart + 5 * 60_000L
+        }
+        loopRun(RUNS_PER_DAY - 1)
         val days = (1..3).map {
             val ops = rig.operations()
             val wall = System.nanoTime()
-            repeat(RUNS_PER_DAY) { run ->
-                val runStart = rig.phone
-                assertThat(rig.percent(if (run % 2 == 0) 120 else 80, 30, enforceNew = false).success).isTrue()
-                rig.runQueue()
-                rig.phone = runStart + 5 * 60_000L
-            }
+            repeat(RUNS_PER_DAY) { run -> loopRun(run) }
             Day(rig.operations() - ops, (System.nanoTime() - wall) / 1_000_000, rig.ledger.tempBasalAttempts.count(rig.serial), rig.ledger.rowCount(rig.serial))
         }
         println("YpsoPump temporary basal days: $days")
-        assertThat(days[1].operations).isAtMost(days[0].operations)
-        assertThat(days[2].operations).isEqualTo(days[1].operations)
+        assertThat(days.map { it.operations }.distinct()).hasSize(1)
         assertThat(days.map { it.attempts }).containsExactly(0, 0, 0)
     }
 
@@ -900,6 +1118,9 @@ class YpsoTempBasalPluginTest {
         const val FILE = "ypso_temp_basal_plugin_test.db"
         val RATES = List(24) { hour -> if (hour == 6) 100 else if (hour == 7) 120 else 80 }
         const val STEP_MILLIS = 1_000L
+
+        /** The time a stop's answer takes to come back, moved on by the radio so that send and answer differ. */
+        const val ANSWER_MILLIS = 300L
         const val RUNS_PER_DAY = 288
     }
 }

@@ -84,10 +84,6 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     /** The oldest row of [type] newer than [key] in its generation. */
     fun nextOfType(key: RowKey, type: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, type)?.toLedgerRow()
 
-    /** The newest row of [type] in the generation the ledger holds now. */
-    fun newestOfType(serial: String, type: Int): LedgerRow? =
-        dao.pump(serial)?.let { pump -> dao.newestOfType(serial, pump.generation, type)?.toLedgerRow() }
-
     /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
     fun forget(serial: String) {
         database.runInTransaction {

@@ -84,8 +84,7 @@ class YpsoTempBasalScenarioTest {
     @Test
     fun `a temp basal cancel whose answer is lost is known after a status read`() {
         rig.ready()
-        assertThat(step { rig.absolute(TEMP, TEMP_MINUTES) }.success).isTrue()
-        rig.checkTempBasal()
+        startedAsTheScenarioDoes()
         assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
 
         val result = rig.cancel()
@@ -93,26 +92,39 @@ class YpsoTempBasalScenarioTest {
         assertWithMessage("the fault fired: the answer was lost, and the pump ended it").that(result.comment).startsWith("${R.string.ypsopump_tbr_stop_unknown}")
         assertThat(rig.pump.state(linkUp = false).tempBasal).isNull()
         assertThat(result.success).isFalse()
-        rig.runQueue()
+        rig.seconds(LOST_ANSWER_SECONDS)
+        assertThat(rig.runQueue()).containsExactly("Status", "YpsoReadHistory").inOrder()
         rig.status()
-        rig.checkTempBasal()
+        rig.checkTempBasal("right after the scenario's status read and its history read")
     }
 
     @Test
     fun `a temp basal cancel whose check is lost too is known after a status read`() {
         rig.ready()
-        assertThat(step { rig.absolute(TEMP, TEMP_MINUTES) }.success).isTrue()
-        rig.checkTempBasal()
+        startedAsTheScenarioDoes()
         assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
         assertThat(rig.emulator.loseAnswer(EmulatedCommand.STATUS)).isTrue()
 
         rig.cancel()
         assertWithMessage("the pump ended the temp basal").that(rig.pump.state(linkUp = false).tempBasal).isNull()
         assertThat(rig.records().single().end).isGreaterThan(rig.phone)
+        rig.seconds(LOST_ANSWER_SECONDS)
         val first = rig.runQueue()
-        assertWithMessage("the fault fired: the first status read got no answer and queued nothing").that(first).containsExactly("Status")
-        assertThat(rig.records().single().end).isGreaterThan(rig.phone)
+        assertWithMessage("the fault fired: the driver's status read got no answer and queued nothing").that(first).containsExactly("Status")
+        rig.seconds(LOST_ANSWER_SECONDS)
         rig.status()
+        rig.status()
+        rig.checkTempBasal("right after the scenario's two status reads and their history reads")
+    }
+
+    /**
+     * The scenario's temp basal and the history read it queues, as the shared scenario runs them through the queue: the
+     * next step follows within seconds, not minutes, so a record given a whole minute would still run at its check.
+     */
+    private fun startedAsTheScenarioDoes() {
+        assertThat(rig.absolute(TEMP, TEMP_MINUTES).success).isTrue()
+        rig.runQueue()
+        rig.seconds(HISTORY_READ_SECONDS)
         rig.checkTempBasal()
     }
 
@@ -182,6 +194,10 @@ class YpsoTempBasalScenarioTest {
         const val LOW = 0.25
         const val LOOP_MINUTES = 30
         const val TEMP_MINUTES = 30
+
+        /** As on an Android emulator through the queue: a history read after a command, and a lost answer's wait. */
+        const val HISTORY_READ_SECONDS = 4
+        const val LOST_ANSWER_SECONDS = 8
 
         /** One status read, and a history read with nothing new: the scan's clock reads and a few rows. */
         const val MAX_OPERATIONS_PER_STATUS_READ = 20

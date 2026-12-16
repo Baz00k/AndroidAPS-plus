@@ -187,11 +187,12 @@ class YpsoHistoryImportTest {
         assertNear("start", basal.timestamp, at)
 
         delay(10 * 60_000L + 30_000L)
+        val stoppedAt = phone.now()
         assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
         phone.read()
 
         assertThat(phone.aaps.basals.values.first()).isSameInstanceAs(basal)
-        assertThat(basal.duration).isEqualTo(10 * 60_000L)
+        assertNear("ended at the Stop", basal.timestamp + basal.duration, stoppedAt)
         assertThat(phone.aaps.basals.values.map { it.type }).containsExactly(PumpSync.TemporaryBasalType.NORMAL, PumpSync.TemporaryBasalType.PUMP_SUSPEND).inOrder()
 
         assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()

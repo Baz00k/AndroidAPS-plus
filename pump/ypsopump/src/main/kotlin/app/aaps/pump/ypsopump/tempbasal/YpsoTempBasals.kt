@@ -64,7 +64,11 @@ sealed interface TempBasalOutcome {
     /** A status read after the stop showed none running. [sent]: false when there was nothing to stop or nothing could be sent. */
     data class Stopped(val sent: Boolean) : TempBasalOutcome
 
-    data class Refused(val refusal: Refusal) : TempBasalOutcome
+    /**
+     * [stoppedRunning]: how the stop of a temporary basal above 100 % that ran when an increase was refused ended, or
+     * null when none ran.
+     */
+    data class Refused(val refusal: Refusal, val stoppedRunning: TempBasalOutcome? = null) : TempBasalOutcome
 
     /** Status could not be read before anything was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
@@ -127,6 +131,7 @@ class YpsoTempBasals(
     }
 
     suspend fun setAbsolute(absolute: Double, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
+        if (absolute == 0.0) return setPercent(0, minutes, enforceNew, type)
         val hour = driver.basal.pumpHour(now())
         val rate = hour?.let(driver.basal::confirmedRate)
         val percent = percentOf(absolute)
@@ -147,12 +152,16 @@ class YpsoTempBasals(
         val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
         if (percent == NO_CHANGE) {
             if (running) return stop(pump, start)
-            records.endedAt(pump, now(), startedBefore = now() - TempBasalRecords.STATUS_SETTLE_MARGIN_MILLIS)
+            records.noneAt(pump, now())
             return TempBasalOutcome.Stopped(sent = false)
+        }
+        undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
+        if (percent > NO_CHANGE) increaseRefusal()?.let { refusal ->
+            val stopped = if (running && status.tempBasalPercent > NO_CHANGE) stop(pump, start) else null
+            return TempBasalOutcome.Refused(refusal, stopped)
         }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
             return TempBasalOutcome.Kept(percent, status.tempBasalMinutesRemaining.toInt())
-        refusal(status)?.let { return TempBasalOutcome.Refused(it) }
         if (running) {
             when (val stopped = stop(pump, start)) {
                 is TempBasalOutcome.Stopped -> Unit
@@ -169,17 +178,23 @@ class YpsoTempBasals(
         return stop(pump, start)
     }
 
+    /** What keeps any start from being sent or from meaning anything, a reduction included. */
+    private fun undeliverable(status: SystemStatus): Refusal? = when {
+        driver.restartSeen                                                        -> Refusal.RestartNotAcknowledged
+        status.mode != PumpMode.RUNNING                                           -> Refusal.PumpStopped
+        (status.reservoir as? Reservoir.Level)?.let { it.centiUnits > 0 } != true -> Refusal.NoInsulin
+        else                                                                      -> null
+    }
+
     /**
-     * Chosen: a pump clock that is off refuses nothing. The percent is of the pump's own rate at the pump's own hour, so
-     * the pump gives what was asked; AAPS counts it by the phone's hour, off only near an hour's change, as for basal.
+     * What keeps an increase from being sent: AAPS may miss insulin the pump gives, or count a percent against other
+     * rates. None of it keeps a reduction from being sent. Chosen: a pump clock that is off refuses nothing; the percent
+     * is of the pump's own rate at its own hour, and AAPS counts it by the phone's hour, off only near an hour's change.
      */
-    private fun refusal(status: SystemStatus): Refusal? {
+    private fun increaseRefusal(): Refusal? {
         val hour = driver.basal.pumpHour(now())
         val rate = hour?.let(driver.basal::confirmedRate)
         return when {
-            driver.restartSeen                                                -> Refusal.RestartNotAcknowledged
-            status.mode != PumpMode.RUNNING                                   -> Refusal.PumpStopped
-            (status.reservoir as? Reservoir.Level)?.let { it.centiUnits > 0 } != true -> Refusal.NoInsulin
             rate == null                                                      -> Refusal.ScheduleNotConfirmed
             rate == 0                                                         -> Refusal.NoBaseRate
             checks.profileCheck != ProfileCheck.Set                           -> Refusal.ProfileNotSet(checks.profileCheck)
@@ -192,6 +207,7 @@ class YpsoTempBasals(
     private suspend fun stop(pump: String, start: CommandStart): TempBasalOutcome {
         val sentAt = now()
         val written = driver.writeTempBasal(start, YpsoCommands.stopTempBasal())
+        val answeredAt = now()
         if (written is EncryptedWrite.Unknown || written == EncryptedWrite.KeyRejected) return TempBasalOutcome.StopUnknown(written.toString())
         val sent = written == EncryptedWrite.Accepted
         if (sent) pause(STATUS_SETTLE_MILLIS)
@@ -200,8 +216,7 @@ class YpsoTempBasals(
         val status = (check as? StatusRead.Read)?.status
             ?: return if (sent) TempBasalOutcome.StopUnknown("check: $check") else TempBasalOutcome.NotStopped("$written; check: $check")
         if (status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)) return TempBasalOutcome.NotStopped(if (sent) "the pump still runs ${status.tempBasalPercent} %" else written.toString())
-        if (sent) records.endedAt(pump, sentAt)
-        else records.endedAt(pump, now(), startedBefore = now() - TempBasalRecords.STATUS_SETTLE_MARGIN_MILLIS)
+        if (sent) records.stopped(pump, sentAt, answeredAt) else records.noneAt(pump, now())
         aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal stopped; sent: $written")
         return TempBasalOutcome.Stopped(sent)
     }

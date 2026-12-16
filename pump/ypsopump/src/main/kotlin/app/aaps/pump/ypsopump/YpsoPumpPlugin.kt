@@ -229,7 +229,7 @@ class YpsoPumpPlugin(
     private suspend fun settleTempBasal(serial: String) {
         val reading = driver.reading.value ?: return
         if (identity?.serial != serial) return
-        tempBasalRecords.settle(serial, reading.status, reading.at, now())
+        tempBasalRecords.settle(serial, reading.status, reading.at)
     }
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
@@ -522,7 +522,8 @@ class YpsoPumpPlugin(
     override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = tempBasalResult(tempBasals.cancel())
 
     private fun tempBasalResult(outcome: TempBasalOutcome): PumpEnactResult {
-        if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown) queueStatusRead()
+        val stopped = (outcome as? TempBasalOutcome.Refused)?.stoppedRunning
+        if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown || stopped is TempBasalOutcome.StopUnknown) queueStatusRead()
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         val stoppedFirst = rh.gs(R.string.ypsopump_tbr_stopped_first)
         return when (outcome) {
@@ -533,7 +534,7 @@ class YpsoPumpPlugin(
                 .comment(rh.gs(R.string.ypsopump_tbr_kept, outcome.percent, outcome.remainingMinutes))
 
             is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
-            is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
+            is TempBasalOutcome.Refused      -> result.comment(listOfNotNull(refusalText(outcome.refusal), stopped?.let(::stopText)).joinToString(" "))
             is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read, outcome.reason))
             is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
             is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_start_unknown, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
@@ -541,6 +542,14 @@ class YpsoPumpPlugin(
             is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown, outcome.reason))
             TempBasalOutcome.Abandoned       -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
         }
+    }
+
+    /** How the stop of a temporary basal above 100 % ended, when an increase was refused while it ran. */
+    private fun stopText(stop: TempBasalOutcome): String = when (stop) {
+        is TempBasalOutcome.Stopped     -> rh.gs(R.string.ypsopump_tbr_increase_stopped)
+        is TempBasalOutcome.NotStopped  -> rh.gs(R.string.ypsopump_tbr_not_stopped, stop.reason)
+        is TempBasalOutcome.StopUnknown -> rh.gs(R.string.ypsopump_tbr_stop_unknown, stop.reason)
+        else                            -> rh.gs(R.string.ypsopump_tbr_abandoned)
     }
 
     private fun refusalText(refusal: Refusal): String = when (refusal) {

@@ -46,7 +46,7 @@ import java.time.ZoneId
 import kotlin.random.Random
 
 /**
- * The plugin on the emulator with the phone's and the pump's time virtual and the frames fast, for the temporary basal
+ * The plugin on the emulator with the phone's and the pump's time virtual and the frames instant, for the temporary basal
  * commands. The command queue is a stand-in: it runs a temporary basal command on the link it opened, and keeps what
  * the commands queue (history, schedule and status reads) until [runQueue] runs them in order, as the queue would.
  * The plugin's waits move the virtual time. [rates] is program A, the pump's active program, in centi-units per hour.
@@ -58,7 +58,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     @Volatile var phone = start
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val pump = YpsoPumpEmulator(clock = { phone }, random = Random(seed))
-    val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     val radio = ScanRadio(emulator)
     private val stored = mutableMapOf<String, String>()
     private val preferences: Preferences = mock {
