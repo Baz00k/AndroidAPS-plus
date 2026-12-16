@@ -65,7 +65,7 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
         const val PERCENT = 100.0
         const val HOURS_PER_DAY = 24
 
-        /** A status read and a schedule read of 81 operations, with room. */
+        /** A status read and a schedule read, with room. */
         const val PROFILE_TIMEOUT = 120_000L
     }
 }

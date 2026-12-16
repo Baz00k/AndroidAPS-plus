@@ -99,7 +99,7 @@ class YpsoPumpUnderTest : PumpUnderTest {
 
     private companion object {
 
-        /** The key check runs on the queue, after the schedule read a start may have queued: 81 reads. */
+        /** The key check runs on the queue, after the schedule read a start may have queued. */
         const val PAIR_TIMEOUT = 90_000L
 
         /** The removal tries the pump first, and out of range waits until the queue gives up on the link. */
