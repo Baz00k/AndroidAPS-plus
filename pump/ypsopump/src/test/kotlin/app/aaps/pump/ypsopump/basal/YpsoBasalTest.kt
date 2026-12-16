@@ -58,13 +58,18 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a profile matches only the pump's own rates, and a rate off the pump's step is refused, not rounded to the nearest`() {
+    fun `a profile rate matches the pump rate nearest to it, and no other`() {
         read()
+        fun off(by: Double) = basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) by else 0.0 })
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
         assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to (rate - 30) / 100.0 + 0.1 + 0.2 })).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) 0.004 else 0.0 }))
-            .isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheStep(listOf(A[4] / 100.0 + 0.004))))
-        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) 0.01 else 0.0 })).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
+        assertThat(off(0.004)).isEqualTo(ProfileCheck.Set)
+        assertThat(off(-0.004)).isEqualTo(ProfileCheck.Set)
+        assertThat(off(0.005)).isEqualTo(ProfileCheck.Set)
+        assertThat(off(-0.005)).isEqualTo(ProfileCheck.Set)
+        assertThat(off(0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
+        assertThat(off(-0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
+        assertThat(off(0.01)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
     }
 
     @Test

@@ -500,7 +500,6 @@ class YpsoPumpPlugin(
         UnfitProfile.NotFromMidnight   -> rh.gs(R.string.ypsopump_profile_not_from_midnight)
         is UnfitProfile.OffTheHour     -> rh.gs(R.string.ypsopump_profile_off_the_hour, reason.secondsOfDay.joinToString(", ") { "%02d:%02d".format(it / 3600, it / 60 % 60) })
         is UnfitProfile.OutOfRange     -> rh.gs(R.string.ypsopump_profile_out_of_range, rates(reason.rates))
-        is UnfitProfile.OffTheStep     -> rh.gs(R.string.ypsopump_profile_off_the_step, rates(reason.rates))
     }
 
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }

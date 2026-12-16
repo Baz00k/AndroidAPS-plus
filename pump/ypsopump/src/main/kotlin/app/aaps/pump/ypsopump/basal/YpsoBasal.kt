@@ -46,9 +46,6 @@ sealed interface UnfitProfile {
 
     /** Rates below 0 or above the highest the driver reads from the pump. */
     data class OutOfRange(val rates: List<Double>) : UnfitProfile
-
-    /** Rates that are not whole centi-units per hour, the unit the pump holds its rates in. */
-    data class OffTheStep(val rates: List<Double>) : UnfitProfile
 }
 
 /**
@@ -69,7 +66,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     private var triedUnder: Long? = null
     private var failures = 0
     private var failedAt = 0L
-    private var recheckOf: Triple<BasalProgram, List<Int>, List<Int>>? = null
+    private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
     private var rechecks = 0
     private var recheckedAt = 0L
 
@@ -225,30 +222,28 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
-        val differs = (0 until YpsoScheduleReader.HOURS).filter { now.schedule.rates[it] != asked[it] }
+        val differs = (0 until YpsoScheduleReader.HOURS).filter { abs(now.schedule.rates[it] - asked[it]) > NEAREST_CENTI }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
         ProfileCheck.Set
     }
 
     private sealed interface Hourly {
 
-        class Rates(val centi: List<Int>) : Hourly
+        class Rates(val centi: List<Double>) : Hourly
 
         class Unfit(val reason: UnfitProfile) : Hourly
     }
 
-    /** The profile as the pump would hold it: one rate per hour in whole centi-units per hour, or why it cannot. */
+    /** The profile's rate for each of the pump's hours, in centi-units per hour, or why the pump cannot hold it. */
     private fun hourly(profile: List<Pair<Int, Double>>): Hourly {
         val values = profile.sortedBy { it.first }
         if (values.firstOrNull()?.first != 0) return Hourly.Unfit(UnfitProfile.NotFromMidnight)
         val offHour = values.zipWithNext().filter { (before, block) -> block.first % HOUR_SECONDS != 0 && abs(block.second - before.second) > REPRESENTATION_SLACK }
         if (offHour.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheHour(offHour.map { it.second.first }))
         val rates = values.map { it.second }.distinct()
-        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + CENTI * REPRESENTATION_SLACK }
+        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + NEAREST_CENTI }
         if (outOfRange.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OutOfRange(outOfRange))
-        val offStep = rates.filter { abs(it * CENTI - Math.round(it * CENTI)) > CENTI * REPRESENTATION_SLACK }
-        if (offStep.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheStep(offStep))
-        return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> Math.round(values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI).toInt() })
+        return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI })
     }
 
     companion object {
@@ -260,6 +255,12 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
 
         /** What a double adds to a rate typed in U/h: 0.35 is 35.00000000000001 centi-units. Far below the pump's step. */
         const val REPRESENTATION_SLACK = 1e-6
+
+        /**
+         * Half of the pump's step of one centi-unit per hour: a profile rate matches the pump rate nearest to it. A
+         * percentage of a profile seldom lands on the step, and the user can only type the nearest rate on the pump.
+         */
+        const val NEAREST_CENTI = 0.5 + CENTI * REPRESENTATION_SLACK
 
         /**
          * Chosen: the intervals at which a failed read is retried, and a schedule that differs from the profile is read

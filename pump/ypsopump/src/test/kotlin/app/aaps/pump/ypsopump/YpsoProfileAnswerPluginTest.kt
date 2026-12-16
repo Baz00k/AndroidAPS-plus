@@ -383,9 +383,18 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a profile with a rate off the pump's step is refused with that reason, not rounded`() {
-        val answer = refused(values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 9) 0.004 else 0.0 }))
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_profile_off_the_step} 0.954")
+    fun `a profile at 90 percent, with rates between the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
+        paired()
+        val nearest = A.map { Math.round(it * 0.9).toInt() }
+        repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
+        minutes(20)
+        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 * 0.9 })
+
+        val answer = keepAlive()!!
+
+        assertThat(answer.success).isTrue()
+        assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
+        assertThat(nearest).isNotEqualTo(A.map { it * 0.9 })
     }
 
     // A mismatch over time.
