@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.history
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -15,14 +16,19 @@ import androidx.room.Update
 import androidx.room.Upsert
 
 /** The driver's own memory of the pump's event history: every row seen, what was done with it, and where to read next. */
-@Database(entities = [LedgerRowEntity::class, LedgerPumpEntity::class], exportSchema = true, version = YpsoHistoryDatabase.VERSION)
+@Database(
+    entities = [LedgerRowEntity::class, LedgerPumpEntity::class],
+    exportSchema = true,
+    version = YpsoHistoryDatabase.VERSION,
+    autoMigrations = [AutoMigration(from = 1, to = 2)]
+)
 abstract class YpsoHistoryDatabase : RoomDatabase() {
 
     internal abstract fun ledgerDao(): LedgerDao
 
     companion object {
 
-        const val VERSION = 1
+        const val VERSION = 2
 
         fun build(context: Context): YpsoHistoryDatabase =
             Room.databaseBuilder(context.applicationContext, YpsoHistoryDatabase::class.java, "ypsopump_history.db").build()
@@ -34,7 +40,8 @@ abstract class YpsoHistoryDatabase : RoomDatabase() {
  *
  * [offsetMillis] is the phone time minus the pump wall clock in force for this row and the rows below it, so that a
  * later scan can go on placing below it. [pending] is [importable] and [revision] not yet handled, kept as a column so
- * that the rows waiting for an import are found by index.
+ * that the rows waiting for an import are found by index. [importedType] is the type the row had when it was last
+ * imported, so that a rewrite into another meaning is seen.
  */
 @Entity(
     tableName = "ypso_history_rows",
@@ -57,7 +64,8 @@ internal data class LedgerRowEntity(
     val handledRevision: Int?,
     val handling: RowHandling?,
     val pending: Boolean,
-    val firstSeenAt: Long
+    val firstSeenAt: Long,
+    val importedType: Int? = null
 )
 
 /** Per pump: the generation, the cursor and, while a backlog is read, where the next scan resumes. */
@@ -84,7 +92,8 @@ internal object LedgerSql {
     const val ROWS_ABOVE =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above ORDER BY sequence LIMIT :limit"
     const val MARK_HANDLED =
-        "UPDATE ypso_history_rows SET handledRevision = :revision, handling = :handling, pending = 0 " +
+        "UPDATE ypso_history_rows SET handledRevision = :revision, handling = :handling, pending = 0, " +
+            "importedType = CASE WHEN :handling = 'IMPORTED' THEN type ELSE importedType END " +
             "WHERE serial = :serial AND generation = :generation AND sequence = :sequence AND revision = :revision AND importable = 1"
     const val PENDING = "SELECT * FROM ypso_history_rows WHERE serial = :serial AND pending = 1 ORDER BY generation, sequence LIMIT :limit"
     const val FIRST_PRUNABLE_BELOW_CURSOR =
@@ -96,6 +105,10 @@ internal object LedgerSql {
     const val PRUNE_GENERATION_FROM =
         "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence <= :sequence"
     const val PRUNE_GENERATIONS_BELOW = "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation < :generation"
+    const val NEXT_OF_TYPE =
+        "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type = :type ORDER BY sequence LIMIT 1"
+    const val FORGET_ROWS = "DELETE FROM ypso_history_rows WHERE serial = :serial"
+    const val FORGET_PUMP = "DELETE FROM ypso_history_pumps WHERE serial = :serial"
 }
 
 @Dao
@@ -139,6 +152,15 @@ internal interface LedgerDao {
 
     @Query(LedgerSql.PRUNE_GENERATIONS_BELOW)
     fun pruneGenerationsBelow(serial: String, generation: Int): Int
+
+    @Query(LedgerSql.NEXT_OF_TYPE)
+    fun nextOfType(serial: String, generation: Int, above: Long, type: Int): LedgerRowEntity?
+
+    @Query(LedgerSql.FORGET_ROWS)
+    fun forgetRows(serial: String): Int
+
+    @Query(LedgerSql.FORGET_PUMP)
+    fun forgetPump(serial: String): Int
 
     /** Reads every row of [serial]: for tests only. */
     @Query("SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial")
