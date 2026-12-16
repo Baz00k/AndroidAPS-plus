@@ -82,6 +82,7 @@ allprojects {
     }
 
     apply<JacocoPlugin>()
+    apply(plugin = "aaps-plus-test-checks")
 
     // Robolectric loads classes through its own sandbox classloader and rewrites their bytecode, so
     // the JaCoCo agent sees classes with no source location and skips them. Without this the tests
