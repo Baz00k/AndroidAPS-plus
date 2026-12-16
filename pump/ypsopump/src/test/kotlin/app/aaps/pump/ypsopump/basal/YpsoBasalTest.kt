@@ -16,7 +16,7 @@ class YpsoBasalTest {
 
     private var reboot: Long? = 7L
     private var phone = at(6)
-    private val basal = YpsoBasal({ reboot }, { ZoneOffset.UTC }, { phone })
+    private val basal = YpsoBasal({ reboot }, { phone })
 
     /** Phone time of 2026-12-15 [hour]:[minute]:[second] UTC. */
     private fun at(hour: Int, minute: Int = 30, second: Int = 0): Long = LocalDateTime.of(2026, 12, 15, hour, minute, second).toInstant(ZoneOffset.UTC).toEpochMilli()
@@ -96,24 +96,22 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a pump clock more than five minutes off keeps an equal profile from being set`() {
-        read(pumpAhead = 5 * 60_000L)
+    fun `a pump clock that is off leaves an equal profile set, as the pump gives the rates by its own hours`() {
+        read(pumpAhead = 3 * 3_600_000L)
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
-        read(pumpAhead = 5 * 60_000L + 1_000)
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.ClockOff(5))
         read(pumpAhead = -7 * 60_000L)
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.ClockOff(-7))
+        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
     }
 
     @Test
-    fun `the newest clock reading counts, whether a history scan or a schedule read took it`() {
+    fun `the newest clock reading gives the pump's hour, whether a history scan or a schedule read took it`() {
         read(phone = at(6))
         basal.scanned(emptyList(), clock(pumpAhead = 3_600_000L, phone = at(7)))
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.ClockOff(60))
+        assertThat(basal.pumpHour(at(7))).isEqualTo(8)
         basal.scanned(emptyList(), clock(pumpAhead = 0, phone = at(5)))
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.ClockOff(60))
+        assertThat(basal.pumpHour(at(7))).isEqualTo(8)
         read(phone = at(8))
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.pumpHour(at(8))).isEqualTo(8)
     }
 
     @Test
@@ -446,14 +444,12 @@ class YpsoBasalTest {
         board.review(ProfileCheck.Set)
         assertThat(alerts.taken).isEqualTo(1)
         board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
-        board.review(ProfileCheck.ClockOff(9))
-        board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
         board.review(ProfileCheck.NotRead)
-        assertThat(alerts.taken).isEqualTo(3)
-        assertThat(alerts.posted).hasSize(4)
+        assertThat(alerts.taken).isEqualTo(2)
+        assertThat(alerts.posted).hasSize(3)
         board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
         board.review(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
-        assertThat(alerts.taken).isEqualTo(4)
+        assertThat(alerts.taken).isEqualTo(3)
     }
 
     private companion object {

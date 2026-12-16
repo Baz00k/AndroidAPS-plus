@@ -78,7 +78,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
-import kotlin.math.abs
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -486,7 +485,6 @@ class YpsoPumpPlugin(
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
             is ProfileCheck.Differs       -> differsText(check.program, check.hours)
-            is ProfileCheck.ClockOff      -> rh.gs(R.string.ypsopump_basal_clock_off, abs(check.minutesAhead))
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
@@ -495,8 +493,7 @@ class YpsoPumpPlugin(
     private fun scheduleReadDue(profile: PumpProfile): Boolean = when (look(profile)) {
         ProfileCheck.NotRead, ProfileCheck.NotConfirmed -> driver.basal.wanted
         is ProfileCheck.Differs                         -> driver.basal.recheckDue(basalOf(profile))
-        ProfileCheck.Set, is ProfileCheck.ClockOff,
-        is ProfileCheck.Unfit                           -> false
+        ProfileCheck.Set, is ProfileCheck.Unfit         -> false
     }
 
     private fun unfitText(reason: UnfitProfile): String = when (reason) {
@@ -508,7 +505,7 @@ class YpsoPumpPlugin(
 
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
-    /** Set only while a schedule read from the pump is confirmed, has the profile's rates, and runs by a clock near the phone's. */
+    /** Set only while a schedule read from the pump is confirmed and has the profile's rates at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = look(profile) == ProfileCheck.Set
 
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }

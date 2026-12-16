@@ -62,7 +62,7 @@ class YpsoScheduleReadTest {
     private fun profile(rates: List<Int>): List<Pair<Int, Double>> = rates.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 }
 
     @Test
-    fun `a full read gives the active program, its rates and the pump clock in 81 operations, the same every time`() = runTest {
+    fun `a full read gives the active program, its rates and the pump clock in 55 operations, the same every time`() = runTest {
         val phone = phone()
         val ops = mutableListOf<Int>()
         val durations = mutableListOf<Long>()
@@ -80,9 +80,10 @@ class YpsoScheduleReadTest {
             delay(3_600_000L)
         }
         println("schedule read: operations $ops, virtual ms $durations")
-        assertThat(ops.drop(1).toSet()).containsExactly(81)
-        assertThat(ops.first()).isAtLeast(81)
-        assertThat(phone.radio!!.readsOf(SETTING_ID)).isEqualTo(260)
+        assertThat(ops.drop(1).toSet()).containsExactly(55)
+        assertThat(ops.first()).isAtLeast(55)
+        assertThat(phone.radio!!.readsOf(SETTING_ID)).isEqualTo(0)
+        assertThat(phone.radio!!.writesOf(SETTING_ID)).isAtLeast(260)
         assertThat(phone.radioReads).isEqualTo(260)
         assertThat(phone.radio!!.readsOf(SYSTEM_DATE)).isEqualTo(20)
         assertThat(phone.radio!!.readsOf(SYSTEM_TIME)).isEqualTo(10)
@@ -168,8 +169,8 @@ class YpsoScheduleReadTest {
     fun `a pump restart during a read ends it as a lost answer, and one after it leaves the schedule unconfirmed until read again`() = runTest {
         val phone = phone()
         phone.schedule()
-        val base = phone.radio!!.readsOf(SETTING_ID)
-        phone.radio!!.afterRead = { c, n -> if (c == SETTING_ID && n == base + 4) phone.rig.emulator.reboot() }
+        val base = phone.radio!!.readsOf(SETTING_VALUE)
+        phone.radio!!.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 4) phone.rig.emulator.reboot() }
         assertThat(phone.schedule()).isInstanceOf(ScheduleRead.AnswerLost::class.java)
 
         phone.radio!!.afterRead = { _, _ -> }
@@ -283,7 +284,7 @@ class YpsoScheduleReadTest {
     fun `a program change row and a clock change row read again above a held cursor trigger nothing more`() = runTest {
         val phone = phone()
         assertThat(phone.read()).isInstanceOf(HistoryOutcome.Read::class.java)
-        phone.bolus(0.5)
+        assertThat(phone.rig.pump.squareBolusOnPump(2.0, 120)).isTrue()
         assertThat(phone.rig.pump.setClockOnPump(LocalDateTime.ofEpochSecond(phone.now() / 1000 + 30, 0, ZoneOffset.UTC))).isTrue()
         assertThat(phone.rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
         phone.read()
@@ -300,7 +301,7 @@ class YpsoScheduleReadTest {
     }
 
     @Test
-    fun `a pump clock off by more than five minutes keeps the profile from being set, and the rate follows the pump's hour`() = runTest {
+    fun `with the pump clock off the profile is set by the pump's hours, and the rate follows the pump's hour`() = runTest {
         val phone = phone()
         assertThat(phone.rig.pump.driftClock(4 * 60_000L)).isTrue()
         phone.schedule()
@@ -309,7 +310,7 @@ class YpsoScheduleReadTest {
         assertThat(phone.rig.pump.driftClock(3 * 3_600_000L)).isTrue()
         phone.schedule()
 
-        assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.ClockOff(184))
+        assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
         val pumpHour = phone.driver.basal.pumpHour(phone.now())!!
         assertThat(pumpHour).isEqualTo(phone.pumpHour(184 * 60_000L))
         assertThat(pumpHour).isNotEqualTo(LocalDateTime.ofEpochSecond(phone.now() / 1000, 0, ZoneOffset.UTC).hour)
@@ -360,15 +361,6 @@ class YpsoScheduleReadTest {
     }
 
     @Test
-    fun `a selector that reads back another setting is not read past`() = runTest {
-        val phone = phone()
-        val base = phone.radio!!.readsOf(SETTING_ID)
-        phone.radio!!.rewrite = { c, n, _ -> if (c == SETTING_ID && n == base + 2) (app.aaps.pump.ypsopump.protocol.YpsoSafeVariable.encode(99) as app.aaps.pump.ypsopump.protocol.YpsoEncoding.Ok).value else null }
-
-        assertThat(phone.schedule()).isEqualTo(ScheduleRead.NotRead("the setting selector read back 99, not 14"))
-    }
-
-    @Test
     fun `a read whose answer does not come is an answer lost`() = runTest {
         val phone = phone()
         phone.schedule()
@@ -382,8 +374,8 @@ class YpsoScheduleReadTest {
     @Test
     fun `a key rejected on a read during a schedule read ends it as not read`() = runTest {
         val phone = phone()
-        val base = phone.radio!!.readsOf(SETTING_ID)
-        phone.radio!!.afterRead = { c, n -> if (c == SETTING_ID && n == base + 3) phone.rig.pump.expireKey() }
+        val base = phone.radio!!.readsOf(SETTING_VALUE)
+        phone.radio!!.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) phone.rig.pump.expireKey() }
 
         assertThat(phone.schedule()).isEqualTo(ScheduleRead.NotRead("the pump rejected the key"))
     }

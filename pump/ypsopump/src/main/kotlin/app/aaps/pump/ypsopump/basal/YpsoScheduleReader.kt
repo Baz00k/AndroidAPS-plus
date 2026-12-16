@@ -43,7 +43,7 @@ sealed interface ScheduleRead {
 
 /**
  * Reads the active program, its 24 hourly rates and the pump clock, then the active program again, over [link] with
- * selector writes and reads only. A setting is read only after the selector reads back its id.
+ * selector writes and reads only. A setting is read only after the pump accepted the write that selects it.
  */
 class YpsoScheduleReader(
     private val link: YpsoLink,
@@ -95,8 +95,6 @@ class YpsoScheduleReader(
                 EncryptedWrite.KeyRejected  -> stop(ScheduleRead.NotRead("the pump rejected the key"))
                 else                        -> stop(failed("selecting setting $id: $written"))
             }
-            val selected = decoded(body(YpsoCharacteristic.SETTING_ID), "selector", YpsoSettings::decodeSelectedId)
-            if (selected != id.toLong()) stop(ScheduleRead.NotRead("the setting selector read back $selected, not $id"))
             return body(YpsoCharacteristic.SETTING_VALUE)
         }
 

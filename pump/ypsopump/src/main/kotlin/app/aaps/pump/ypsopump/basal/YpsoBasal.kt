@@ -1,7 +1,6 @@
 package app.aaps.pump.ypsopump.basal
 
 import app.aaps.pump.ypsopump.history.PumpClockReading
-import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.PumpMode
@@ -9,15 +8,16 @@ import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import java.time.Duration
-import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import kotlin.math.abs
 
 /** The schedule the driver holds. [confirmed]: read whole, and nothing since shows that the pump changed it. */
 data class HeldSchedule(val schedule: PumpSchedule, val confirmed: Boolean)
 
-/** Whether the pump runs an AAPS profile, and if not, why the driver cannot say so. */
+/**
+ * Whether the pump runs an AAPS profile, and if not, why the driver cannot say so. The pump gives its rates by its own
+ * clock, so the hours compared are the pump's: a pump clock that is off is told to the user and changes nothing here.
+ */
 sealed interface ProfileCheck {
 
     data object Set : ProfileCheck
@@ -30,9 +30,6 @@ sealed interface ProfileCheck {
 
     /** The pump's [program] gives other rates than the profile in [hours] of its clock. */
     data class Differs(val program: BasalProgram, val hours: List<Int>) : ProfileCheck
-
-    /** The rates agree, but the pump gives them by a clock [minutesAhead] of the phone's, or behind when negative. */
-    data class ClockOff(val minutesAhead: Long) : ProfileCheck
 
     /** The profile asks for a basal the pump cannot hold, so no schedule read from it can match. */
     data class Unfit(val reason: UnfitProfile) : ProfileCheck
@@ -60,11 +57,7 @@ sealed interface UnfitProfile {
  * restarted, history shows a program change, or a status read shows a rate the held schedule does not explain. A read
  * that failed, and a schedule that differs from the profile, are read again at the growing intervals of [waitBefore].
  */
-class YpsoBasal(
-    private val rebootCounter: () -> Long?,
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
-    private val now: () -> Long = System::currentTimeMillis
-) {
+class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> Long = System::currentTimeMillis) {
 
     private val lock = Any()
     private var held: HeldSchedule? = null
@@ -234,9 +227,6 @@ class YpsoBasal(
         if (!now.confirmed) return ProfileCheck.NotConfirmed
         val differs = (0 until YpsoScheduleReader.HOURS).filter { now.schedule.rates[it] != asked[it] }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
-        val reading = clock ?: return ProfileCheck.NotConfirmed
-        val ahead = Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(reading.phoneMillis), zone()), reading.pumpWallClock).toMillis()
-        if (abs(ahead) > YpsoHistorySync.CLOCK_OFF_MILLIS) return ProfileCheck.ClockOff(Math.round(ahead / 60_000.0))
         ProfileCheck.Set
     }
 
@@ -309,15 +299,15 @@ class MismatchBoard(private val alerts: YpsoBasalAlerts) {
 
     @Synchronized fun review(check: ProfileCheck) {
         when (check) {
-            is ProfileCheck.Differs                                        -> if (check != shown) {
+            is ProfileCheck.Differs                -> if (check != shown) {
                 alerts.differs(check.program, check.hours)
                 shown = check
             }
 
-            ProfileCheck.Set, ProfileCheck.NotRead, is ProfileCheck.ClockOff,
-            is ProfileCheck.Unfit                                          -> reset()
+            ProfileCheck.Set, ProfileCheck.NotRead,
+            is ProfileCheck.Unfit                  -> reset()
 
-            ProfileCheck.NotConfirmed                                      -> Unit
+            ProfileCheck.NotConfirmed              -> Unit
         }
     }
 
