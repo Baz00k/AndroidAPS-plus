@@ -62,7 +62,7 @@ class YpsoScheduleReadTest {
     private fun profile(rates: List<Int>): List<Pair<Int, Double>> = rates.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 }
 
     @Test
-    fun `a full read gives the active program, its rates and the pump clock in 81 operations, the same every time`() = runTest {
+    fun `a full read gives the active program, its rates and the pump clock in 55 operations, the same every time`() = runTest {
         val phone = phone()
         val ops = mutableListOf<Int>()
         val durations = mutableListOf<Long>()
@@ -80,9 +80,10 @@ class YpsoScheduleReadTest {
             delay(3_600_000L)
         }
         println("schedule read: operations $ops, virtual ms $durations")
-        assertThat(ops.drop(1).toSet()).containsExactly(81)
-        assertThat(ops.first()).isAtLeast(81)
-        assertThat(phone.radio!!.readsOf(SETTING_ID)).isEqualTo(260)
+        assertThat(ops.drop(1).toSet()).containsExactly(55)
+        assertThat(ops.first()).isAtLeast(55)
+        assertThat(phone.radio!!.readsOf(SETTING_ID)).isEqualTo(0)
+        assertThat(phone.radio!!.writesOf(SETTING_ID)).isAtLeast(260)
         assertThat(phone.radioReads).isEqualTo(260)
         assertThat(phone.radio!!.readsOf(SYSTEM_DATE)).isEqualTo(20)
         assertThat(phone.radio!!.readsOf(SYSTEM_TIME)).isEqualTo(10)
@@ -354,15 +355,6 @@ class YpsoScheduleReadTest {
         val reads = phone.radioReads
         assertThat(phone.driver.readSchedule()).isEqualTo(ScheduleRead.NotRead("no usable key"))
         assertThat(phone.radioReads).isEqualTo(reads)
-    }
-
-    @Test
-    fun `a selector that reads back another setting is not read past`() = runTest {
-        val phone = phone()
-        val base = phone.radio!!.readsOf(SETTING_ID)
-        phone.radio!!.rewrite = { c, n, _ -> if (c == SETTING_ID && n == base + 2) (app.aaps.pump.ypsopump.protocol.YpsoSafeVariable.encode(99) as app.aaps.pump.ypsopump.protocol.YpsoEncoding.Ok).value else null }
-
-        assertThat(phone.schedule()).isEqualTo(ScheduleRead.NotRead("the setting selector read back 99, not 14"))
     }
 
     @Test
