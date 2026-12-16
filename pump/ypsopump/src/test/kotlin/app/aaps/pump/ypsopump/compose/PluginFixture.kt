@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -44,8 +45,7 @@ import kotlin.random.Random
  */
 class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it }) {
 
-    private val job = SupervisorJob()
-    val scope = CoroutineScope(job + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val pump = YpsoPumpEmulator(random = Random(21))
     val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
     val transport = wrap(emulator)
@@ -66,7 +66,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, job + Dispatchers.IO, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), { FakeResult() }
+        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 
@@ -96,9 +96,9 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
 
     fun close() = scope.cancel()
 
-    /** Stops the plugin, then cancels and joins what the emulator and the driver's connections started. */
+    /** Stops the plugin, then cancels and joins what the emulator started. */
     suspend fun stop() {
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        job.cancelAndJoin()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 }

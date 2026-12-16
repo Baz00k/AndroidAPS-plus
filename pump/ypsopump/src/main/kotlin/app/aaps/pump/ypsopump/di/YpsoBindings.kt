@@ -20,9 +20,7 @@ import dev.zacsweers.metro.ContributesTo
 import dev.zacsweers.metro.Provides
 import dev.zacsweers.metro.Qualifier
 import dev.zacsweers.metro.SingleIn
-import kotlinx.coroutines.Dispatchers
 import java.io.File
-import kotlin.coroutines.CoroutineContext
 
 @Qualifier
 annotation class YpsoBle
@@ -48,10 +46,6 @@ object YpsoBindings {
         } else {
             YpsoUnreachableTransport()
         }
-
-    @Provides
-    @YpsoBle
-    fun provideConnectContext(): CoroutineContext = Dispatchers.IO
 
     @Provides
     @SingleIn(AppScope::class)

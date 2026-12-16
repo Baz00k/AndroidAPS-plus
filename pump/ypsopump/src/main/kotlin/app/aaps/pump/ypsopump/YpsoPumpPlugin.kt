@@ -52,6 +52,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.IntKey
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +60,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.coroutines.CoroutineContext
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -91,7 +91,6 @@ class YpsoPumpPlugin(
     notificationManager: NotificationManager,
     blePreCheck: BlePreCheck,
     @param:YpsoBle private val transport: YpsoBleTransport,
-    @param:YpsoBle connectContext: CoroutineContext,
     private val sessionStore: SessionStore,
     keyVault: KeyVault,
     private val pumpSync: PumpSync,
@@ -132,7 +131,7 @@ class YpsoPumpPlugin(
     }
 
     val driver: YpsoPumpDriver = YpsoPumpDriver(
-        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, connectContext,
+        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
         elapsed = { System.nanoTime() / 1_000_000 }, wallClock = System::currentTimeMillis
     )
 
