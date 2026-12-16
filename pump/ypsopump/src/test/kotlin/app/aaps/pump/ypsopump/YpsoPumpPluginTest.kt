@@ -3,6 +3,7 @@ package app.aaps.pump.ypsopump
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.plugin.EnforcedState
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
@@ -24,6 +25,7 @@ import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.checkOfferedKey
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.session.SessionStore
@@ -119,7 +121,11 @@ class YpsoPumpPluginTest {
     private val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { invocation ->
             val command = invocation.arguments[0] as CustomCommand
-            if (command is YpsoReachForRemoval) reach(command) else keyCheck(command)
+            when (command) {
+                is YpsoReadHistory     -> FakeResult().success(true)
+                is YpsoReachForRemoval -> reach(command)
+                else                   -> keyCheck(command)
+            }
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { keyCheckQueued }
     }
@@ -136,7 +142,7 @@ class YpsoPumpPluginTest {
     }
     private val plugin = YpsoPumpPlugin(
         app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, hookedStore, TestVault(), pumpSync, uel, { FakeResult() }
+        transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger>(), mock<PersistenceLayer>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
