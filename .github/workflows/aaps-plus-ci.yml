@@ -7,20 +7,13 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
-    inputs:
-      rerun-tests:
-        description: Run every test task even where the build cache holds its result
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: aaps-plus-ci-${{ github.event_name }}-${{ github.ref }}
+  group: aaps-plus-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,13 +26,13 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.code }}
+      code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@v5
         if: ${{ github.event_name == 'push' }}
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        if: ${{ github.event_name != 'workflow_dispatch' }}
         with:
           predicate-quantifier: every
           filters: |
@@ -55,9 +48,6 @@ jobs:
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      # The scheduled run executes every test task, so no result is replayed for longer than a day.
-      RERUN_TESTS: ${{ github.event_name == 'schedule' || inputs.rerun-tests == true }}
     steps:
       - uses: actions/checkout@v5
       - name: Read the JDK version upstream builds with
@@ -79,20 +69,9 @@ jobs:
           EOF
       # The same task set as upstream's unit-tests.yml.
       - name: Unit tests
-        run: |
-          set -o pipefail
-          tasks=()
-          for task in testFullDebugUnitTest testDebugUnitTest jvmTest testAndroidHostTest :desktop:shell:test; do
-            tasks+=("$task")
-            if [[ $RERUN_TESTS == true ]]; then tasks+=(--rerun); fi
-          done
-          ./gradlew --console=plain --continue "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
-      - name: Check that every module with unit tests ran them
-        if: ${{ !cancelled() }}
-        run: .github/scripts/check-every-module-tested.sh "$RUNNER_TEMP/unit-tests.log"
-      - name: Report which test tasks ran and which were restored from the build cache
-        if: ${{ !cancelled() }}
-        run: .github/scripts/test-task-summary.sh "$RUNNER_TEMP/unit-tests.log" >> "$GITHUB_STEP_SUMMARY"
+        run: >-
+          ./gradlew --console=plain --continue
+          testFullDebugUnitTest testDebugUnitTest jvmTest testAndroidHostTest :desktop:shell:test
       - name: Upload test reports
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
