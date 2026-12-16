@@ -15,7 +15,8 @@ import java.time.ZoneOffset
 class YpsoBasalTest {
 
     private var reboot: Long? = 7L
-    private val basal = YpsoBasal({ reboot }, { ZoneOffset.UTC })
+    private var phone = at(6)
+    private val basal = YpsoBasal({ reboot }, { ZoneOffset.UTC }, { phone })
 
     /** Phone time of 2026-12-15 [hour]:[minute]:[second] UTC. */
     private fun at(hour: Int, minute: Int = 30, second: Int = 0): Long = LocalDateTime.of(2026, 12, 15, hour, minute, second).toInstant(ZoneOffset.UTC).toEpochMilli()
@@ -23,8 +24,12 @@ class YpsoBasalTest {
     private fun clock(pumpAhead: Long = 0, phone: Long = at(6)) =
         PumpClockReading(LocalDateTime.ofEpochSecond(Math.floorDiv(phone + pumpAhead, 1000L), ((phone + pumpAhead) % 1000).toInt() * 1_000_000, ZoneOffset.UTC), phone, 50)
 
-    private fun read(rates: List<Int> = A, program: BasalProgram = BasalProgram.A, pumpAhead: Long = 0, phone: Long = at(6)) =
+    private fun read(rates: List<Int> = A, program: BasalProgram = BasalProgram.A, pumpAhead: Long = 0, phone: Long = this.phone) =
         basal.finished(ScheduleRead.Read(PumpSchedule(program, rates, phone, reboot!!, clock(pumpAhead, phone))), basal.begin())
+
+    private fun minutes(minutes: Double) {
+        phone += (minutes * 60_000).toLong()
+    }
 
     private fun profile(rates: List<Int>) = rates.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 }
 
@@ -50,20 +55,41 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a profile rate within half a pump step matches, a rate further off does not`() {
+    fun `a profile matches only the pump's own rates, and a rate off the pump's step is refused, not rounded to the nearest`() {
         read()
-        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + 0.005 })).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 - 0.005 })).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + 0.006 })).isInstanceOf(ProfileCheck.Differs::class.java)
+        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to (rate - 30) / 100.0 + 0.1 + 0.2 })).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) 0.004 else 0.0 }))
+            .isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheStep(listOf(A[4] / 100.0 + 0.004))))
+        assertThat(basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) 0.01 else 0.0 })).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
     }
 
     @Test
-    fun `a profile block that starts within an hour is compared with that hour`() {
+    fun `a profile whose rate changes off the full hour, or that does not start at 00 00, cannot be held`() {
         read(List(24) { 100 })
-        assertThat(basal.check(listOf(0 to 1.0, 5 * 3600 + 1800 to 1.2, 6 * 3600 to 1.0))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(5)))
-        assertThat(basal.check(listOf(0 to 1.0, 23 * 3600 + 1800 to 0.9))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(23)))
-        assertThat(basal.check(listOf(3600 to 1.0))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(0)))
-        assertThat(basal.check(emptyList())).isEqualTo(ProfileCheck.Differs(BasalProgram.A, (0 until 24).toList()))
+        assertThat(basal.check(listOf(0 to 1.0, 5 * 3600 + 1800 to 1.2, 6 * 3600 to 1.0))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(5 * 3600 + 1800))))
+        assertThat(basal.check(listOf(0 to 1.0, 23 * 3600 + 1800 to 0.9))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(23 * 3600 + 1800))))
+        assertThat(basal.check(listOf(3600 to 1.0))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
+        assertThat(basal.check(emptyList())).isEqualTo(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
+        assertThat(basal.check(listOf(0 to 1.0, 1800 to 1.0, 7200 to 1.0))).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.check(listOf(0 to 1.0, 7200 to 1.2))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, (2 until 24).toList()))
+    }
+
+    @Test
+    fun `a profile outside 0 to 40 U per hour cannot be held, and 0 and 40 can`() {
+        read(List(24) { if (it < 12) 0 else 4000 })
+        assertThat(basal.check(listOf(0 to 0.0, 12 * 3600 to 40.0))).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.check(listOf(0 to 0.0, 12 * 3600 to 40.01))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OutOfRange(listOf(40.01))))
+        assertThat(basal.check(listOf(0 to -0.01, 12 * 3600 to 40.0))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OutOfRange(listOf(-0.01))))
+    }
+
+    @Test
+    fun `a profile the pump cannot hold is refused for that reason, whatever is held`() {
+        val unfit = listOf(0 to 1.0, 1800 to 1.2)
+        assertThat(basal.check(unfit)).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(1800))))
+        read()
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        assertThat(basal.check(unfit)).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(1800))))
     }
 
     @Test
@@ -95,20 +121,53 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a read that does not complete keeps the schedule held before, unconfirmed and wanted`() {
-        read()
-        val held = basal.schedule!!.schedule
+    fun `a read that does not complete keeps the schedule held before, unconfirmed, and is retried after the first interval`() {
         listOf(ScheduleRead.ChangedDuringRead("switched"), ScheduleRead.AnswerLost("lost"), ScheduleRead.NotRead("refused")).forEach { failed ->
             read()
+            val held = basal.schedule!!.schedule
             basal.finished(failed, basal.begin())
             assertThat(basal.schedule).isEqualTo(HeldSchedule(held, confirmed = false))
             assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
             assertThat(basal.confirmedRate(3)).isNull()
+            assertThat(basal.wanted).isFalse()
+            minutes(3.9)
+            assertThat(basal.wanted).isFalse()
+            minutes(0.1)
             assertThat(basal.wanted).isTrue()
         }
         read()
         basal.finished(ScheduleRead.Abandoned, basal.begin())
         assertThat(basal.schedule?.confirmed).isTrue()
+        assertThat(basal.wanted).isFalse()
+    }
+
+    @Test
+    fun `failed reads in a row are retried at 5, 10, 20, 40 and then every 60 minutes, and a read that succeeds starts them again`() {
+        val waits = mutableListOf<Int>()
+        repeat(7) {
+            basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+            var waited = 0
+            while (!basal.wanted) {
+                minutes(1.0)
+                waited++
+            }
+            waits += waited
+        }
+        assertThat(waits).containsExactly(4, 9, 19, 39, 59, 59, 59).inOrder()
+        read()
+        basal.finished(ScheduleRead.NotRead("refused"), basal.begin())
+        minutes(4.0)
+        assertThat(basal.wanted).isTrue()
+    }
+
+    @Test
+    fun `a failed read before any was read is retried at the intervals too`() {
+        assertThat(basal.wanted).isTrue()
+        basal.finished(ScheduleRead.NotRead("refused"), basal.begin())
+        assertThat(basal.wanted).isFalse()
+        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotRead)
+        minutes(4.0)
+        assertThat(basal.wanted).isTrue()
     }
 
     @Test
@@ -133,17 +192,25 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a program change row unconfirms and wants a read, a clock change row wants one, other rows neither`() {
+    fun `a read that fails after a restart is retried at the intervals, and another restart wants one at once`() {
         read()
-        basal.scanned(listOf(row(2), row(9), row(14), row(23)), clock())
+        reboot = 8
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
         assertThat(basal.wanted).isFalse()
-        basal.scanned(listOf(row(2), row(13)), clock())
+        minutes(4.0)
         assertThat(basal.wanted).isTrue()
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        assertThat(basal.wanted).isFalse()
+        reboot = 9
+        assertThat(basal.wanted).isTrue()
+    }
+
+    @Test
+    fun `a program change row unconfirms and wants a read, a clock change row and other rows neither`() {
+        read()
+        basal.scanned(listOf(row(2), row(9), row(12), row(13), row(14), row(23)), clock())
+        assertThat(basal.wanted).isFalse()
         assertThat(basal.schedule?.confirmed).isTrue()
-        read()
-        basal.scanned(listOf(row(12)), clock())
-        assertThat(basal.wanted).isTrue()
-        read()
         basal.scanned(listOf(row(6)), clock())
         assertThat(basal.wanted).isTrue()
         assertThat(basal.schedule?.confirmed).isFalse()
@@ -151,6 +218,65 @@ class YpsoBasalTest {
         basal.scanned(emptyList(), clock(), rowsLost = true)
         assertThat(basal.wanted).isTrue()
         assertThat(basal.schedule?.confirmed).isFalse()
+    }
+
+    @Test
+    fun `while the schedule differs a read again is due at 5, 10, 20, 40 and then every 60 minutes after the last read`() {
+        read()
+        val gaps = mutableListOf<Int>()
+        repeat(7) {
+            var waited = 0
+            while (!basal.recheckDue()) {
+                minutes(1.0)
+                waited++
+            }
+            gaps += waited
+            read()
+        }
+        assertThat(gaps).containsExactly(4, 9, 19, 39, 59, 59, 59).inOrder()
+    }
+
+    @Test
+    fun `a read again is counted once when due, and asking again does not make it due`() {
+        read()
+        minutes(4.0)
+        assertThat(basal.recheckDue()).isTrue()
+        repeat(100) { assertThat(basal.recheckDue()).isFalse() }
+        read()
+        minutes(8.9)
+        assertThat(basal.recheckDue()).isFalse()
+        minutes(0.1)
+        assertThat(basal.recheckDue()).isTrue()
+    }
+
+    @Test
+    fun `the intervals start again when a read gives other rates or another program, and not when it gives the same`() {
+        read()
+        repeat(4) {
+            minutes(60.0)
+            assertThat(basal.recheckDue()).isTrue()
+            read()
+        }
+        minutes(19.0)
+        assertThat(basal.recheckDue()).isFalse()
+        read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate })
+        minutes(4.0)
+        assertThat(basal.recheckDue()).isTrue()
+        read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate })
+        minutes(4.0)
+        assertThat(basal.recheckDue()).isFalse()
+        read(A.mapIndexed { hour, rate -> if (hour == 3) rate + 1 else rate }, program = BasalProgram.B)
+        minutes(4.0)
+        assertThat(basal.recheckDue()).isTrue()
+    }
+
+    @Test
+    fun `nothing confirmed is never due for a read again`() {
+        assertThat(basal.recheckDue()).isFalse()
+        read()
+        basal.scanned(listOf(row(6)), clock())
+        minutes(120.0)
+        assertThat(basal.recheckDue()).isFalse()
     }
 
     @Test
@@ -227,6 +353,26 @@ class YpsoBasalTest {
         assertThat(basal.wanted).isTrue()
     }
 
+    @Test
+    fun `a reset forgets failed reads and reads again`() {
+        repeat(5) { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
+        read()
+        repeat(5) {
+            minutes(60.0)
+            assertThat(basal.recheckDue()).isTrue()
+            read()
+        }
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        basal.reset()
+        basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
+        minutes(4.0)
+        assertThat(basal.wanted).isTrue()
+        read()
+        minutes(4.0)
+        assertThat(basal.recheckDue()).isTrue()
+    }
+
     private class Alerts : YpsoBasalAlerts {
 
         val posted = mutableListOf<List<Int>>()
@@ -262,6 +408,9 @@ class YpsoBasalTest {
         board.review(ProfileCheck.NotRead)
         assertThat(alerts.taken).isEqualTo(3)
         assertThat(alerts.posted).hasSize(4)
+        board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
+        board.review(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
+        assertThat(alerts.taken).isEqualTo(4)
     }
 
     private companion object {

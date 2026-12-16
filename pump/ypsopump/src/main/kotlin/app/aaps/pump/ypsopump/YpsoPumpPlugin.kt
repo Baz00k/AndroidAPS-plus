@@ -36,6 +36,7 @@ import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.ypsopump.basal.MismatchBoard
 import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
+import app.aaps.pump.ypsopump.basal.UnfitProfile
 import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
@@ -75,6 +76,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.math.MathContext
 import kotlin.math.abs
 
 /**
@@ -162,9 +165,12 @@ class YpsoPumpPlugin(
         }
     }
 
+    /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
+    internal var now: () -> Long = System::currentTimeMillis
+
     val driver: YpsoPumpDriver = YpsoPumpDriver(
         transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
-        elapsed = { System.nanoTime() / 1_000_000 }, wallClock = System::currentTimeMillis
+        elapsed = { System.nanoTime() / 1_000_000 }, wallClock = { now() }
     )
 
     private val historyAlerts: YpsoHistoryAlerts = object : YpsoHistoryAlerts {
@@ -195,7 +201,7 @@ class YpsoPumpPlugin(
 
     private val history = YpsoHistorySync(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
-        now = System::currentTimeMillis
+        now = { now() }
     )
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
@@ -388,7 +394,9 @@ class YpsoPumpPlugin(
     override fun disconnect(reason: String) = driver.disconnect()
     override fun stopConnecting() = driver.disconnect()
 
-    override suspend fun getPumpStatus(reason: String) {
+    override suspend fun getPumpStatus(reason: String) = readStatus()
+
+    private suspend fun readStatus() {
         if (driver.readStatus() is StatusRead.Read) queueHistoryRead()
     }
 
@@ -400,12 +408,13 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Queued, not awaited, when the driver wants a schedule read and has a key to read it with. Called by the commands
-     * after which a read is due, by the start, and by a profile switch AAPS asks for, which AAPS repeats while the
-     * profile is not set.
+     * Queued, not awaited, when the driver wants a schedule read, or [recheck] says one is due, and has a key to read
+     * it with. Called by the commands after which a read is due, by the start, and by a profile switch AAPS asks for,
+     * which AAPS repeats while the profile is not set. A recheck is counted only when it is queued.
      */
-    private fun queueScheduleRead() {
-        if (identity == null || !driver.hasKey || !driver.basal.wanted || commandQueue.isCustomCommandInQueue(YpsoReadSchedule::class)) return
+    private fun queueScheduleRead(recheck: Boolean = false) {
+        if (identity == null || !driver.hasKey || commandQueue.isCustomCommandInQueue(YpsoReadSchedule::class)) return
+        if (!driver.basal.wanted && !(recheck && driver.basal.recheckDue())) return
         val command = YpsoReadSchedule(rh.gs(R.string.ypsopump_reading_basal))
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
     }
@@ -459,19 +468,34 @@ class YpsoPumpPlugin(
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
     override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()
 
-    /** The pump takes no basal program over Bluetooth: this says why the profile is not set, and reads the pump's again if one is due. */
+    /**
+     * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
+     * the pump runs the profile, and otherwise says why not. AAPS asks again about every 5 minutes while the profile is
+     * not set, and reads no status then, so each such request reads status, which queues the history read.
+     */
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
+        if (check(profile) != ProfileCheck.Set) readStatus()
         val check = check(profile)
-        queueScheduleRead()
+        queueScheduleRead(recheck = check is ProfileCheck.Differs)
         val reason = when (check) {
-            ProfileCheck.Set              -> rh.gs(R.string.ypsopump_no_basal_program)
+            ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
             is ProfileCheck.Differs       -> differsText(check.program, check.hours)
             is ProfileCheck.ClockOff      -> rh.gs(R.string.ypsopump_basal_clock_off, abs(check.minutesAhead))
+            is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
     }
+
+    private fun unfitText(reason: UnfitProfile): String = when (reason) {
+        UnfitProfile.NotFromMidnight   -> rh.gs(R.string.ypsopump_profile_not_from_midnight)
+        is UnfitProfile.OffTheHour     -> rh.gs(R.string.ypsopump_profile_off_the_hour, reason.secondsOfDay.joinToString(", ") { "%02d:%02d".format(it / 3600, it / 60 % 60) })
+        is UnfitProfile.OutOfRange     -> rh.gs(R.string.ypsopump_profile_out_of_range, rates(reason.rates))
+        is UnfitProfile.OffTheStep     -> rh.gs(R.string.ypsopump_profile_off_the_step, rates(reason.rates))
+    }
+
+    private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
     /** Set only while a schedule read from the pump is confirmed, has the profile's rates, and runs by a clock near the phone's. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = check(profile) == ProfileCheck.Set
@@ -490,7 +514,7 @@ class YpsoPumpPlugin(
     override val lastBolusAmount: StateFlow<PumpInsulin?> = driver.reading.mapState { null }
     /** The confirmed schedule's rate at the pump's hour; 0, on which AAPS does not loop, while none is confirmed. */
     override val baseBasalRate: PumpRate
-        get() = PumpRate(driver.basal.pumpHour(System.currentTimeMillis())?.let(driver.basal::confirmedRate)?.div(100.0) ?: 0.0)
+        get() = PumpRate(driver.basal.pumpHour(now())?.let(driver.basal::confirmedRate)?.div(100.0) ?: 0.0)
     override val reservoirLevel: StateFlow<PumpInsulin?> =
         driver.reading.mapState { reading -> (reading?.status?.reservoir as? Reservoir.Level)?.let { PumpInsulin(it.centiUnits / 100.0) } }
 
@@ -499,6 +523,7 @@ class YpsoPumpPlugin(
 
     override val pumpDescription: PumpDescription = PumpDescription().fillFor(PumpType.YPSOPUMP).apply {
         tempAbsoluteStep = 0.0
+        isSetBasalProfileCapable = false
         supportsTDDs = false
         needsManualTDDLoad = false
         isRefillingCapable = false

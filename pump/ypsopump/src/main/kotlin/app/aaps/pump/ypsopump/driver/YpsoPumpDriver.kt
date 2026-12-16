@@ -91,7 +91,7 @@ class YpsoPumpDriver(
     private val scheduleReader = YpsoScheduleReader(link, session, wallClock)
 
     /** The pump's basal schedule as read from it since [start]. */
-    val basal = YpsoBasal({ session.rebootCounter }, zone)
+    val basal = YpsoBasal({ session.rebootCounter }, zone, wallClock)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.

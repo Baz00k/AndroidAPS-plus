@@ -239,7 +239,7 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a pump restart, a clock change on the pump and a rate the schedule cannot explain each queue one schedule read`() {
+    fun `a pump restart and a rate the schedule cannot explain each queue one schedule read, and a clock change on the pump none`() {
         paired()
         val hour = pumpHour()
         assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 3.0)).isTrue()
@@ -249,7 +249,6 @@ class YpsoPumpSchedulePluginTest {
         assertThat(status()).containsExactly("YpsoReadHistory")
 
         assertThat(pump.setClockOnPump(LocalDateTime.now().plusSeconds(40))).isTrue()
-        assertThat(status()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(status()).containsExactly("YpsoReadHistory")
 
         emulator.reboot()
@@ -297,7 +296,7 @@ class YpsoPumpSchedulePluginTest {
         assertThat(plugin.deliveredBasal()).isNull()
         assertThat(queuedNames()).isEmpty()
         assertThat(runBlocking { plugin.setNewBasalProfile(profile(B)) }.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).isEmpty()
     }
 
     @Test
@@ -318,7 +317,7 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a profile switch AAPS asks for queues a read only while one is wanted, and never two`() {
+    fun `a profile switch AAPS asks for queues a read only while one is wanted, and never two, and succeeds once the pump runs it`() {
         pair()
         runBlocking {
             val first = plugin.setNewBasalProfile(profile(A))
@@ -326,14 +325,19 @@ class YpsoPumpSchedulePluginTest {
             assertThat(first.success).isFalse()
             assertThat(first.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
         }
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).containsExactly("YpsoReadSchedule", "YpsoReadHistory").inOrder()
         runQueue()
 
         runBlocking {
-            assertThat(plugin.setNewBasalProfile(profile(B)).comment).startsWith("${R.string.ypsopump_basal_differs} A")
-            assertThat(plugin.setNewBasalProfile(profile(A)).comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
+            val differs = plugin.setNewBasalProfile(profile(B))
+            assertThat(differs.success).isFalse()
+            assertThat(differs.comment).startsWith("${R.string.ypsopump_basal_differs} A")
+            val set = plugin.setNewBasalProfile(profile(A))
+            assertThat(set.success).isTrue()
+            assertThat(set.enacted).isFalse()
+            assertThat(set.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
         }
-        assertThat(queuedNames()).isEmpty()
+        assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
 
     @Test
