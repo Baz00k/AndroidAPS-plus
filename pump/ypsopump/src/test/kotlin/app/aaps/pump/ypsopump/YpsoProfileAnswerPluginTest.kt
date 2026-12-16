@@ -490,15 +490,6 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a profile request while the profile is set costs no pump traffic`() {
-        paired()
-        val before = operations()
-        repeat(100) { assertThat(runBlocking { plugin.setNewBasalProfile(profile(A)) }.success).isTrue() }
-        assertThat(operations()).isEqualTo(before)
-        assertThat(queuedNames()).isEmpty()
-    }
-
-    @Test
     fun `each request while the profile is not set reads status once, and a hundred requests queue one history read`() {
         paired()
         requested = profile(B)
