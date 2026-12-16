@@ -1,0 +1,268 @@
+package app.aaps.pump.ypsopump.driver
+
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.link.KeyCheck
+import app.aaps.pump.ypsopump.link.LinkOpen
+import app.aaps.pump.ypsopump.link.StatusRead
+import app.aaps.pump.ypsopump.link.YpsoLink
+import app.aaps.pump.ypsopump.protocol.FirmwareVersion
+import app.aaps.pump.ypsopump.protocol.PumpMode
+import app.aaps.pump.ypsopump.protocol.Reservoir
+import app.aaps.pump.ypsopump.protocol.SystemStatus
+import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import app.aaps.pump.ypsopump.session.YpsoSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+
+/** What the user is told, as a notification. */
+interface YpsoAlerts {
+
+    fun keyRejected()
+
+    fun bondLost()
+
+    fun unsupported(reason: String)
+
+    fun notReachedOnRemoval()
+}
+
+/** A status read and the phone time it was taken. */
+class YpsoReading(val status: SystemStatus, val at: Long) {
+
+    /** The pump gives no insulin in Stop, at 0 U, nor while it does not know its insulin level. */
+    val delivering: Boolean get() = status.mode == PumpMode.RUNNING && (status.reservoir as? Reservoir.Level)?.let { it.centiUnits > 0 } == true
+}
+
+enum class YpsoProblem { BOND_LOST, KEY_REJECTED, UNSUPPORTED }
+
+sealed interface KeyOffer {
+
+    data object Pending : KeyOffer
+
+    data object NoPump : KeyOffer
+
+    /** The key the pump rejected; only a different one clears that. */
+    data object RejectedKey : KeyOffer
+
+    data object AlreadyInstalled : KeyOffer
+}
+
+/**
+ * The YpsoPump as AAPS sees it between command queue calls: which pump, whether its key works, and the last status
+ * read. Holds nothing it did not load from storage or read from the pump since [start]. Connecting runs on a scope
+ * of its own, created by [start] and cancelled by [stop].
+ */
+class YpsoPumpDriver(
+    transport: YpsoBleTransport,
+    private val session: YpsoSession,
+    private val alerts: YpsoAlerts,
+    private val aapsLogger: AAPSLogger,
+    private val connectContext: CoroutineContext,
+    private val elapsed: () -> Long,
+    private val wallClock: () -> Long
+) {
+
+    private val link = YpsoLink(transport, session, aapsLogger, elapsed)
+
+    // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
+    // used from the UI thread, the command queue's thread and the connect scope.
+    private val lock = Any()
+    private var connectScope: CoroutineScope? = null
+    private var connecting: Job? = null
+    private var pendingKey: ByteArray? = null
+    private val pumpAddress = MutableStateFlow<String?>(null)
+    private var forgets = 0
+    private var offers = 0L
+
+    val address: String? get() = pumpAddress.value
+
+    /** The pump this driver was started for. */
+    val paired: StateFlow<String?> = pumpAddress.asStateFlow()
+
+    private val _firmware = MutableStateFlow<FirmwareVersion?>(null)
+
+    /** As read at the last connection since [start]. */
+    val firmware: StateFlow<FirmwareVersion?> = _firmware.asStateFlow()
+
+    private val _reading = MutableStateFlow<YpsoReading?>(null)
+    val reading: StateFlow<YpsoReading?> = _reading.asStateFlow()
+
+    private val _problem = MutableStateFlow<YpsoProblem?>(null)
+    val problem: StateFlow<YpsoProblem?> = _problem.asStateFlow()
+
+    fun start(pumpAddress: String?) = synchronized(lock) {
+        stop()
+        val pump = pumpAddress?.takeIf { it.isNotEmpty() } ?: return
+        connectScope = CoroutineScope(SupervisorJob() + connectContext)
+        session.load(pump)
+        if (session.keyRejected) _problem.value = YpsoProblem.KEY_REJECTED
+        this.pumpAddress.value = pump
+    }
+
+    fun stop() = synchronized(lock) {
+        connectScope?.cancel()
+        connectScope = null
+        connecting = null
+        link.close()
+        session.forget()
+        dropOfferedKey()
+        pumpAddress.value = null
+        _firmware.value = null
+        _reading.value = null
+        _problem.value = null
+    }
+
+    /** A pump whose key the pump rejected is not configured: nothing is tried until a different key is verified. */
+    val isConfigured: Boolean get() = synchronized(lock) { pumpAddress.value != null && (pendingKey != null || hasKey) }
+
+    val hasKey: Boolean get() = session.hasKey && !session.keyRejected
+
+    val isConnected: Boolean get() = link.isReady
+
+    val isConnecting: Boolean get() = synchronized(lock) { connecting?.isActive == true }
+
+    fun connect() = synchronized(lock) {
+        val target = pumpAddress.value ?: return
+        val scope = connectScope ?: return
+        if (!isConfigured || link.isReady || isConnecting) return
+        val offer = offers
+        connecting = scope.launch {
+            val result = link.open(target)
+            synchronized(lock) { if (connectScope === scope) opened(result, offer) }
+        }
+    }
+
+    private fun opened(result: LinkOpen, offer: Long) {
+        when (result) {
+            is LinkOpen.Ready       -> {
+                _firmware.value = result.firmware
+                if (_problem.value != YpsoProblem.KEY_REJECTED) _problem.value = null
+            }
+
+            LinkOpen.NotBonded      -> raise(YpsoProblem.BOND_LOST) { alerts.bondLost() }
+            LinkOpen.KeyRejected    -> {
+                if (offers == offer) dropOfferedKey()
+                keyRejected()
+            }
+
+            is LinkOpen.Unsupported -> raise(YpsoProblem.UNSUPPORTED) { alerts.unsupported(result.reason) }
+            is LinkOpen.Failed      -> Unit
+        }
+    }
+
+    private inline fun raise(problem: YpsoProblem, alert: () -> Unit) = synchronized(lock) {
+        if (_problem.value != problem) alert()
+        _problem.value = problem
+    }
+
+    fun disconnect() {
+        synchronized(lock) {
+            connecting?.cancel()
+            connecting = null
+        }
+        link.close()
+    }
+
+    private fun keyRejected() {
+        raise(YpsoProblem.KEY_REJECTED) { alerts.keyRejected() }
+    }
+
+    /** A reading that ends after a [stop] is not kept: it may be of a pump forgotten since. */
+    suspend fun readStatus(): StatusRead {
+        val started = synchronized(lock) { connectScope?.takeIf { hasKey } } ?: return StatusRead.NotRead("no usable key")
+        val read = link.readStatus()
+        val at = wallClock()
+        synchronized(lock) {
+            if (connectScope !== started) return read
+            when (read) {
+                is StatusRead.Read      -> {
+                    if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
+                    _reading.value = YpsoReading(read.status, at)
+                }
+
+                StatusRead.KeyRejected  -> keyRejected()
+                StatusRead.NotConnected,
+                is StatusRead.NotRead   -> Unit
+            }
+        }
+        return read
+    }
+
+    /** Holds [candidate] for [verifyKey]. A key is offered for the paired pump only. */
+    fun offerKey(candidate: ByteArray): KeyOffer = synchronized(lock) {
+        val pump = pumpAddress.value ?: return KeyOffer.NoPump
+        if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
+        if (session.isKey(candidate) && !session.keyRejected) return KeyOffer.AlreadyInstalled
+        dropOfferedKey()
+        pendingKey = candidate.copyOf()
+        offers++
+        KeyOffer.Pending
+    }
+
+    /** Names the key offered now, for [verifyKey] and [dropOfferedKey]; null when none is. */
+    val offered: Long? get() = synchronized(lock) { offers.takeIf { pendingKey != null } }
+
+    /** Drops the offered key if it is still the one [offer] names. */
+    fun dropOfferedKey(offer: Long) = synchronized(lock) {
+        if (offers == offer) dropOfferedKey()
+    }
+
+    private fun dropOfferedKey() {
+        pendingKey?.fill(0)
+        pendingKey = null
+    }
+
+    /**
+     * Run by the command queue on a link it opened, for the key [offer] names and no other. The key is installed only
+     * when the pump answered under it. A check that ends after a [stop] leaves no key in memory.
+     */
+    suspend fun verifyKey(offer: Long): KeyCheck {
+        val start = synchronized(lock) {
+            val pump = pumpAddress.value ?: return KeyCheck.NotChecked("no pump")
+            val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
+            if (offers != offer) return KeyCheck.NotChecked("another key was offered since")
+            CheckStart(pump, offered, offered.copyOf(), connectScope, forgets)
+        }
+        val check = try {
+            link.checkKey(start.pump, start.candidate)
+        } finally {
+            start.candidate.fill(0)
+        }
+        synchronized(lock) {
+            if (forgets != start.forgets) {
+                if (check is KeyCheck.Verified) session.erase()
+                return KeyCheck.NotChecked("the pump was removed during the check")
+            }
+            if (pendingKey === start.offered) dropOfferedKey()
+            if (connectScope !== start.scope) {
+                if (connectScope == null) session.forget()
+                else if (check is KeyCheck.Verified && pumpAddress.value == start.pump && hasKey && _problem.value == YpsoProblem.KEY_REJECTED) _problem.value = null
+                return check
+            }
+            if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {
+                _problem.value = null
+                _reading.value = YpsoReading(check.status, wallClock())
+            }
+        }
+        return check
+    }
+
+    /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
+    fun forgetPump(): Boolean = synchronized(lock) {
+        forgets++
+        disconnect()
+        val erased = session.erase()
+        stop()
+        erased
+    }
+}
+
+private class CheckStart(val pump: String, val offered: ByteArray, val candidate: ByteArray, val scope: CoroutineScope?, val forgets: Int)
