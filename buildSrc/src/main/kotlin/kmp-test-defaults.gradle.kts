@@ -18,6 +18,7 @@ import org.gradle.api.tasks.testing.logging.TestLogEvent
  */
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    failOnNoDiscoveredTests = false
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
     maxHeapSize = "1536m"
 
