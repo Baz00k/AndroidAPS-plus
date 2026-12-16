@@ -73,4 +73,26 @@
     <string name="ypsopump_clock_ahead">The YpsoPump\'s clock is %1$d minutes ahead of the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time. Set the clock on the pump.</string>
     <string name="ypsopump_clock_behind">The YpsoPump\'s clock is %1$d minutes behind the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time. Set the clock on the pump.</string>
     <string name="ypsopump_priming_finished">YpsoPump: priming finished</string>
+    <string name="ypsopump_tbr_check_status">CHECK YPSOPUMP TEMPORARY BASAL</string>
+    <string name="ypsopump_tbr_started">The pump runs %1$d %% for %2$d min.</string>
+    <string name="ypsopump_tbr_kept">The pump already runs %1$d %%, %2$d min left; nothing was sent.</string>
+    <string name="ypsopump_tbr_stopped">The pump runs no temporary basal and gives its own basal.</string>
+    <string name="ypsopump_tbr_not_read">The pump\'s status could not be read; nothing was sent. %1$s</string>
+    <string name="ypsopump_tbr_not_started">The pump did not start the temporary basal: %1$s</string>
+    <string name="ypsopump_tbr_start_unknown">The pump\'s answer was lost, so it may run the temporary basal. AAPS counts it only once the pump\'s history shows it. %1$s</string>
+    <string name="ypsopump_tbr_stopped_first">The temporary basal that ran was ended first: the pump gives its own basal.</string>
+    <string name="ypsopump_tbr_not_stopped">The pump still runs its temporary basal: %1$s</string>
+    <string name="ypsopump_tbr_stop_unknown">The pump\'s answer was lost, so it may still run its temporary basal. AAPS keeps counting it until a status read shows otherwise. %1$s</string>
+    <string name="ypsopump_tbr_abandoned">The pump was removed or the driver stopped during the command; nothing more was done.</string>
+    <string name="ypsopump_tbr_out_of_range">The pump takes 0 to 500 %% for 15 to 1440 min, not %1$d %% for %2$d min.</string>
+    <string name="ypsopump_tbr_above_limit">That rate is %1$d %% of the pump\'s basal at this hour; the pump takes at most 500 %%.</string>
+    <string name="ypsopump_tbr_no_pump">No YpsoPump with a usable key.</string>
+    <string name="ypsopump_tbr_schedule_not_confirmed">The pump\'s basal schedule is not read and confirmed, so a percent of it is not known. Nothing was sent.</string>
+    <string name="ypsopump_tbr_no_base_rate">The pump\'s basal rate is 0 at this hour. Nothing was sent.</string>
+    <string name="ypsopump_tbr_profile_not_set">The AAPS profile is not the pump\'s basal, so AAPS would count the temporary basal wrongly. Nothing was sent.</string>
+    <string name="ypsopump_tbr_history_incomplete">The pump\'s history is not yet read in full. Nothing was sent; it is read next.</string>
+    <string name="ypsopump_tbr_bolus_running">An extended or combination bolus runs on the pump. Nothing was sent until it ends.</string>
+    <string name="ypsopump_tbr_pump_stopped">The pump is in Stop. Nothing was sent.</string>
+    <string name="ypsopump_tbr_no_insulin">The pump does not know its insulin level or is empty, and gives nothing. Nothing was sent.</string>
+    <string name="ypsopump_tbr_restart">The pump restarted and its history has not been read since. Nothing was sent.</string>
 </resources>
