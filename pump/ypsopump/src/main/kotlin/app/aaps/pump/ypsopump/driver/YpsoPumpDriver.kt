@@ -2,6 +2,9 @@ package app.aaps.pump.ypsopump.driver
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.basal.ScheduleRead
+import app.aaps.pump.ypsopump.basal.YpsoBasal
+import app.aaps.pump.ypsopump.basal.YpsoScheduleReader
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryPump
 import app.aaps.pump.ypsopump.history.HistoryScan
@@ -19,6 +22,7 @@ import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.YpsoSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 import kotlin.coroutines.CoroutineContext
 
 /** What the user is told, as a notification. */
@@ -75,11 +80,16 @@ class YpsoPumpDriver(
     private val connectContext: CoroutineContext,
     private val elapsed: () -> Long,
     private val wallClock: () -> Long,
-    scanLimits: ScanLimits = ScanLimits()
+    scanLimits: ScanLimits = ScanLimits(),
+    zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
     private val scanner = YpsoHistoryScanner(link, session, wallClock, scanLimits)
+    private val scheduleReader = YpsoScheduleReader(link, session, wallClock)
+
+    /** The pump's basal schedule as read from it since [start]. */
+    val basal = YpsoBasal({ session.rebootCounter }, zone)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.
@@ -126,6 +136,7 @@ class YpsoPumpDriver(
         dropOfferedKey()
         pumpAddress.value = null
         statusRebootCounter = null
+        basal.reset()
         _firmware.value = null
         _reading.value = null
         _problem.value = null
@@ -198,6 +209,7 @@ class YpsoPumpDriver(
                     if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
                     _reading.value = YpsoReading(read.status, at)
                     statusRebootCounter = session.rebootCounter
+                    basal.statusRead(read.status, at)
                 }
 
                 StatusRead.KeyRejected  -> keyRejected()
@@ -278,7 +290,9 @@ class YpsoPumpDriver(
             session.keyGeneration
         }
         return sync.read(serial, object : HistoryPump {
-            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from)
+            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from).also { scan ->
+                if (scan is HistoryScan.Read) whileCurrent { basal.scanned(scan.rows, scan.clock) }
+            }
 
             override val current: Boolean get() = synchronized(lock) { isCurrent(began) }
 
@@ -295,6 +309,35 @@ class YpsoPumpDriver(
         })
     }
 
+    /**
+     * Run by the command queue on a link it opened. What it finds is kept only while the key it began with is still
+     * the one in use, or was rejected by the pump during the read; a read that does not end in [ScheduleRead.Read]
+     * leaves the schedule held before, no longer confirmed.
+     */
+    suspend fun readSchedule(): ScheduleRead {
+        val started = synchronized(lock) {
+            val scope = connectScope ?: return ScheduleRead.NotRead("the driver is stopped")
+            if (!hasKey) return ScheduleRead.NotRead("no usable key").also { basal.finished(it, basal.begin()) }
+            ScheduleStart(scope, session.keyGeneration, basal.begin())
+        }
+        val read = try {
+            scheduleReader.read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.PUMP, "YpsoPump schedule read failed", e)
+            ScheduleRead.NotRead("failed: ${e.javaClass.simpleName}")
+        }
+        synchronized(lock) {
+            val rejected = connectScope === started.scope && session.keyRejected
+            if (!isCurrent(started.keyGeneration) && !rejected) return ScheduleRead.Abandoned
+            if (rejected) keyRejected()
+            basal.finished(read, started.trigger)
+        }
+        aapsLogger.info(LTag.PUMP, "YpsoPump schedule read: $read")
+        return read
+    }
+
     private fun isCurrent(keyGeneration: Long): Boolean = session.keyGeneration == keyGeneration
 
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
@@ -306,5 +349,7 @@ class YpsoPumpDriver(
         erased
     }
 }
+
+private class ScheduleStart(val scope: CoroutineScope, val keyGeneration: Long, val trigger: Long)
 
 private class CheckStart(val pump: String, val offered: ByteArray, val candidate: ByteArray, val scope: CoroutineScope?, val forgets: Int)

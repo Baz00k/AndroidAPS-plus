@@ -193,7 +193,8 @@ class YpsoHistorySync(
         board.flush()
     }
 
-    private fun checkClock(clock: PumpClockReading) {
+    /** Also given the clock a schedule read took, so that one alert stands for the pump clock. */
+    internal fun checkClock(clock: PumpClockReading) {
         val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(clock.phoneMillis), zone())
         val ahead = Duration.between(phone, clock.pumpWallClock).toMillis()
         val off = abs(ahead) > CLOCK_OFF_MILLIS
