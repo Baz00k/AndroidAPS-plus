@@ -1,0 +1,262 @@
+package app.aaps.pump.ypsopump.history
+
+import app.aaps.pump.ypsopump.protocol.HistoryRow
+import app.aaps.pump.ypsopump.protocol.YpsoLimits
+
+/** What the importer did with a row. */
+enum class RowHandling { IMPORTED, IGNORED }
+
+/** A row's identity. The pump has no generation: the ledger raises it when the ring is no longer the one it stored. */
+data class RowKey(val serial: String, val generation: Int, val sequence: Long)
+
+/**
+ * A row as the ledger holds it. [row]'s ring index is 0: a stored row has no place in the ring. [time] is the phone
+ * time the row happened at, or null when it cannot be established; it never moves once set. [revision] rises each time
+ * the pump rewrites the row.
+ */
+data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val revision: Int)
+
+enum class LedgerNote {
+
+    /** The ledger anchored at the scan's newest row: no row at or below it is importable. */
+    ANCHORED,
+
+    /** The ring is no longer the one stored. Rows the ledger had not read yet are lost to it. */
+    GENERATION_CHANGED,
+
+    /** The scan did not start where [YpsoHistoryLedger.next] said: nothing was recorded. */
+    STALE,
+
+    /** A row below the recorded ones does not decode. The cursor stays above it until it does. */
+    UNREADABLE,
+
+    /** A new or changed row has no time. */
+    TIME_UNKNOWN
+}
+
+/** Rows first seen and rows rewritten since the last call, oldest first, and where the next scan starts. */
+data class Recorded(val new: List<LedgerRow>, val changed: List<LedgerRow>, val next: ScanFrom, val notes: Set<LedgerNote>)
+
+/**
+ * The driver's account of the pump's event history, between [YpsoHistoryScanner] and the imports.
+ *
+ * The cursor is the newest row at or below which no row can change any more; every scan reads the rows above it again.
+ * Running rows are rewritten into finished rows, and a finished bolus row's delivered total can still change, so a row
+ * holds the cursor until [settled]. A row without a time cannot be imported and holds nothing.
+ *
+ * Each call is one transaction. A row is reported by [record] once when first seen and once per rewrite; one whose
+ * import was cut short stays in [unhandled] until [markHandled]. The table keeps the rows above each pump's cursor, which
+ * the ring bounds, [keepBelowCursor] rows below it, and as many of its earlier generations.
+ */
+class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDatabase, private val keepBelowCursor: Int) {
+
+    constructor(database: YpsoHistoryDatabase) : this(database, KEEP_BELOW_CURSOR)
+
+    private val dao = database.ledgerDao()
+
+    fun next(serial: String): ScanFrom = nextOf(dao.pump(serial))
+
+    fun record(serial: String, from: ScanFrom, scan: HistoryScan): Recorded = database.runInTransaction<Recorded> {
+        val pump = dao.pump(serial)
+        if (from != nextOf(pump)) return@runInTransaction Recorded(emptyList(), emptyList(), nextOf(pump), setOf(LedgerNote.STALE))
+        when (scan) {
+            is HistoryScan.Read       -> Recording(serial, pump, from, scan).run()
+            is HistoryScan.ResumeLost -> {
+                val restarted = pump?.withoutResume()
+                restarted?.let(dao::savePump)
+                Recorded(emptyList(), emptyList(), nextOf(restarted), emptySet())
+            }
+
+            else                      -> Recorded(emptyList(), emptyList(), nextOf(pump), emptySet())
+        }
+    }
+
+    /** False when [revision] is no longer the row's: the pump rewrote it since, and [record] reported it again. */
+    fun markHandled(key: RowKey, revision: Int, handling: RowHandling): Boolean =
+        dao.markHandled(key.serial, key.generation, key.sequence, revision, handling) == 1
+
+    /** Importable rows whose current revision is not handled, oldest first. */
+    fun unhandled(serial: String, limit: Int = UNHANDLED_PAGE): List<LedgerRow> = dao.pending(serial, limit).map { it.toLedgerRow() }
+
+    private inner class Recording(private val serial: String, private val pump: LedgerPumpEntity?, private val from: ScanFrom, private val scan: HistoryScan.Read) {
+
+        private val now = scan.clock.phoneMillis
+        private val notAfter = HistoryPlacing.notAfter(scan.clock)
+
+        fun run(): Recorded {
+            if (pump == null) return anchor(generation = 1, LedgerNote.ANCHORED)
+            return when (val end = scan.end) {
+                ScanEnd.Anchored          -> stale()
+                is ScanEnd.CursorMissing  -> renew()
+                is ScanEnd.ReachedCursor  -> {
+                    if (dao.row(serial, pump.generation, pump.cursor) == null) renew()
+                    else merge(scan.rows + end.row, pump.withoutResume(), advance = true)
+                }
+
+                is ScanEnd.Backlog        -> merge(
+                    scan.rows,
+                    pump.copy(resumeCursor = end.resume.cursor, resumeHead = end.resume.headSequence, resumeRow = end.resume.rowSequence, resumeIndex = end.resume.ringIndex),
+                    advance = false
+                )
+
+                is ScanEnd.Unreadable     -> merge(scan.rows, pump.withoutResume(), advance = false, LedgerNote.UNREADABLE)
+            }
+        }
+
+        private fun stale() = Recorded(emptyList(), emptyList(), nextOf(pump), setOf(LedgerNote.STALE))
+
+        private fun renew(): Recorded = anchor(pump!!.generation + 1, LedgerNote.ANCHORED, LedgerNote.GENERATION_CHANGED)
+
+        private fun anchor(generation: Int, vararg notes: LedgerNote): Recorded {
+            val head = scan.head
+            val placed = HistoryPlacing.place(listOf(head), HistoryPlacing.offsetOf(scan.clock), null, notAfter).single()
+            dao.insert(listOf(entity(head, generation, placed, importable = false)))
+            val anchored = LedgerPumpEntity(serial, generation, head.sequence, null, null, null, null)
+            dao.savePump(anchored)
+            prune(anchored)
+            return Recorded(emptyList(), emptyList(), nextOf(anchored), notes.toSet())
+        }
+
+        /** [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the stored one. */
+        private fun merge(rows: List<HistoryRow>, saved: LedgerPumpEntity, advance: Boolean, vararg notes: LedgerNote): Recorded {
+            val generation = saved.generation
+            val placements = placements(rows)
+            val stored = if (rows.isEmpty()) emptyMap()
+            else dao.rowsBetween(serial, generation, rows.minOf { it.sequence }, rows.maxOf { it.sequence }).associateBy { it.sequence }
+            if (rows.any { row -> stored[row.sequence]?.let { !sameRow(it, row) } == true }) return renew()
+
+            val inserted = ArrayList<LedgerRowEntity>()
+            val updated = ArrayList<LedgerRowEntity>()
+            rows.zip(placements).forEach { (row, placed) ->
+                val old = stored[row.sequence]
+                when {
+                    old == null                                 -> inserted += entity(row, generation, placed, importable = true)
+                    content(old) != content(row)                -> updated += rewritten(old, row, placed)
+                    old.placedAt == null && placed.time != null -> updated += rewritten(old, row, placed)
+                }
+            }
+            dao.insert(inserted)
+            dao.update(updated)
+
+            val cursor = if (advance) advanceCursor(saved) else saved.cursor
+            val next = saved.copy(cursor = cursor)
+            dao.savePump(next)
+            prune(next)
+
+            val new = inserted.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
+            val changed = updated.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
+            val timeUnknown = (new + changed).any { it.time == null }
+            return Recorded(new, changed, nextOf(next), notes.toSet() + if (timeUnknown) setOf(LedgerNote.TIME_UNKNOWN) else emptySet())
+        }
+
+        /** After a resume, the rows below the earlier head go on from the row the earlier scan stopped at. */
+        private fun placements(rows: List<HistoryRow>): List<Placement> {
+            val clockOffset = HistoryPlacing.offsetOf(scan.clock)
+            val point = (from as? ScanFrom.Resume)?.point ?: return HistoryPlacing.place(rows, clockOffset, null, notAfter)
+            val (above, below) = rows.partition { it.sequence > point.headSequence }
+            val resumed = dao.row(serial, pump!!.generation, point.rowSequence)
+            return HistoryPlacing.place(above, clockOffset, null, notAfter) +
+                HistoryPlacing.place(below, resumed?.offsetMillis, resumed?.placedAt, notAfter)
+        }
+
+        private fun advanceCursor(pump: LedgerPumpEntity): Long {
+            var cursor = pump.cursor
+            for (row in dao.rowsAbove(serial, pump.generation, pump.cursor, ROWS_ABOVE_LIMIT)) {
+                if (!settled(row, now)) break
+                cursor = row.sequence
+            }
+            return cursor
+        }
+
+        private fun entity(row: HistoryRow, generation: Int, placed: Placement, importable: Boolean) = LedgerRowEntity(
+            serial = serial, generation = generation, sequence = row.sequence,
+            pumpSeconds = row.pumpSeconds, type = row.type, value1 = row.value1, value2 = row.value2, value3 = row.value3,
+            placedAt = placed.time, offsetMillis = placed.offset,
+            importable = importable, revision = 0, handledRevision = null, handling = null, pending = importable,
+            firstSeenAt = now
+        )
+
+        private fun rewritten(old: LedgerRowEntity, row: HistoryRow, placed: Placement) = old.copy(
+            type = row.type, value1 = row.value1, value2 = row.value2, value3 = row.value3,
+            placedAt = old.placedAt ?: placed.time, offsetMillis = old.offsetMillis ?: placed.offset,
+            revision = old.revision + 1, pending = old.importable
+        )
+    }
+
+    /** Keeps [keepBelowCursor] rows below the cursor, and as many of the earlier generations. */
+    private fun prune(pump: LedgerPumpEntity) {
+        dao.firstPrunableBelowCursor(pump.serial, pump.generation, pump.cursor, keepBelowCursor)?.let { dao.pruneGenerationFrom(pump.serial, it.generation, it.sequence) }
+        dao.firstPrunableOlder(pump.serial, pump.generation, keepBelowCursor)?.let {
+            dao.pruneGenerationsBelow(pump.serial, it.generation)
+            dao.pruneGenerationFrom(pump.serial, it.generation, it.sequence)
+        }
+    }
+
+    internal fun rowCount(serial: String): Int = dao.count(serial)
+
+    internal fun pumpState(serial: String): LedgerPumpEntity? = dao.pump(serial)
+
+    internal fun storedRow(key: RowKey): LedgerRowEntity? = dao.row(key.serial, key.generation, key.sequence)
+
+    internal companion object {
+
+        /** Room for the rows below the cursor, which the scans no longer read, to stay visible for a few days. */
+        const val KEEP_BELOW_CURSOR = 1_000
+
+        const val UNHANDLED_PAGE = 100
+
+        /** The rows above the cursor are all in the ring. */
+        private const val ROWS_ABOVE_LIMIT = YpsoLimits.EVENT_RING_SIZE
+
+        /** Chosen, not measured: how long after a bolus ends its delivered total is taken to have stopped changing. */
+        const val SETTLE_MILLIS = 60 * 60_000L
+
+        /** The longest a delivery can run: a temporary basal of 1440 minutes. */
+        const val LONGEST_RUN_MILLIS = YpsoLimits.HISTORY_MAX_MINUTES * 60_000L
+
+        private val RUNNING = setOf(1, 9, 17, 19)
+
+        private fun family(type: Int): Int = when (type) {
+            19, 2  -> 2
+            1, 3   -> 3
+            17, 18 -> 18
+            9, 10  -> 10
+            else   -> type
+        }
+
+        /** The pump rewrites a row in place only into its own family, keeping its sequence and timestamp. */
+        private fun sameRow(stored: LedgerRowEntity, row: HistoryRow): Boolean =
+            stored.sequence == row.sequence && stored.pumpSeconds == row.pumpSeconds && family(stored.type) == family(row.type)
+
+        /** Whether the pump can no longer rewrite [row] at phone time [now]. */
+        internal fun settled(row: LedgerRowEntity, now: Long): Boolean {
+            val time = row.placedAt ?: return true
+            val holds = when (row.type) {
+                in RUNNING -> LONGEST_RUN_MILLIS
+                2          -> 0L
+                3          -> row.value2 * 60_000L
+                18         -> row.value3 * 60_000L
+                else       -> return true
+            }
+            return now >= time + holds + SETTLE_MILLIS
+        }
+
+        private fun content(row: LedgerRowEntity) = listOf(row.type, row.value1, row.value2, row.value3)
+        private fun content(row: HistoryRow) = listOf(row.type, row.value1, row.value2, row.value3)
+
+        private fun LedgerPumpEntity.withoutResume() = copy(resumeCursor = null, resumeHead = null, resumeRow = null, resumeIndex = null)
+
+        private fun nextOf(pump: LedgerPumpEntity?): ScanFrom = when {
+            pump == null              -> ScanFrom.Newest
+            pump.resumeCursor != null -> ScanFrom.Resume(ResumePoint(pump.resumeCursor, pump.resumeHead!!, pump.resumeRow!!, pump.resumeIndex!!))
+            else                      -> ScanFrom.Cursor(pump.cursor)
+        }
+
+        private fun LedgerRowEntity.toLedgerRow() = LedgerRow(
+            RowKey(serial, generation, sequence),
+            HistoryRow(pumpSeconds, type, value1, value2, value3, sequence, ringIndex = 0),
+            placedAt,
+            revision
+        )
+    }
+}

@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.metro)
     id("android-module-dependencies")
@@ -17,6 +18,11 @@ android {
     }
 }
 
+ksp {
+    arg("room.incremental", "true")
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     api(project(":pump:ypsopump:protocol"))
     implementation(project(":core:data"))
@@ -26,6 +32,9 @@ dependencies {
     implementation(project(":core:utils"))
     // The in-tree emulator, picked by the `emulate_ypsopump` option (YpsoBindings).
     implementation(project(":pump:ypsopump:emulator"))
+
+    implementation(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
 
     testImplementation(project(":shared:tests"))
     testImplementation(project(":pump:ypsopump:emulator"))
