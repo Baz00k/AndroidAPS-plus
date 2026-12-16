@@ -58,7 +58,7 @@ sealed interface KeyOffer {
 /**
  * The YpsoPump as AAPS sees it between command queue calls: which pump, whether its key works, and the last status
  * read. Holds nothing it did not load from storage or read from the pump since [start]. Connecting runs on a scope
- * of its own, created by [start] and cancelled by [stop].
+ * of its own, created by [start] and cancelled by [stop], and a child of the job in `connectContext` when it has one.
  */
 class YpsoPumpDriver(
     transport: YpsoBleTransport,
@@ -101,7 +101,7 @@ class YpsoPumpDriver(
     fun start(pumpAddress: String?) = synchronized(lock) {
         stop()
         val pump = pumpAddress?.takeIf { it.isNotEmpty() } ?: return
-        connectScope = CoroutineScope(SupervisorJob() + connectContext)
+        connectScope = CoroutineScope(connectContext + SupervisorJob(connectContext[Job]))
         session.load(pump)
         if (session.keyRejected) _problem.value = YpsoProblem.KEY_REJECTED
         this.pumpAddress.value = pump
