@@ -8,6 +8,8 @@ import app.aaps.pump.ypsopump.basal.YpsoScheduleReader
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryPump
 import app.aaps.pump.ypsopump.history.HistoryScan
+import app.aaps.pump.ypsopump.history.PumpClockReading
+import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.ScanLimits
 import app.aaps.pump.ypsopump.history.YpsoHistoryScanner
@@ -290,8 +292,10 @@ class YpsoPumpDriver(
             session.keyGeneration
         }
         return sync.read(serial, object : HistoryPump {
-            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from).also { scan ->
-                if (scan is HistoryScan.Read) whileCurrent { basal.scanned(scan.rows, scan.clock) }
+            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from)
+
+            override fun recorded(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean) {
+                whileCurrent { basal.scanned(newRows, clock, rowsLost) }
             }
 
             override val current: Boolean get() = synchronized(lock) { isCurrent(began) }

@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.history
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.protocol.HistoryRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.time.Duration
@@ -61,6 +62,9 @@ interface HistoryPump {
     fun <T> whileCurrent(block: () -> T): T?
 
     val linkUp: Boolean
+
+    /** Rows of a recorded scan that the ledger did not hold before, and the clock read with them. */
+    fun recorded(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean)
 
     val restartSeen: Boolean
 
@@ -147,6 +151,7 @@ class YpsoHistorySync(
         }
         val recorded = pump.whileCurrent { ledger.record(serial, from, scan) } ?: return HistoryOutcome.Abandoned
         if (LedgerNote.STALE in recorded.notes) return HistoryOutcome.NotRead("stale scan")
+        pump.recorded(recorded.new.map { it.row }, scan.clock, LedgerNote.GENERATION_CHANGED in recorded.notes)
         if (pump.restartSeen && statusUnder != null) pump.acknowledgeRestart(statusUnder)
         checkClock(scan.clock)
         if (LedgerNote.GENERATION_CHANGED in recorded.notes) board.event(HistoryProblem.GENERATION_CHANGED)

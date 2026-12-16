@@ -147,6 +147,10 @@ class YpsoBasalTest {
         basal.scanned(listOf(row(6)), clock())
         assertThat(basal.wanted).isTrue()
         assertThat(basal.schedule?.confirmed).isFalse()
+        read()
+        basal.scanned(emptyList(), clock(), rowsLost = true)
+        assertThat(basal.wanted).isTrue()
+        assertThat(basal.schedule?.confirmed).isFalse()
     }
 
     @Test
@@ -196,7 +200,7 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a read that gives back the same schedule is not repeated for the same hour, and is for another hour or schedule`() {
+    fun `a read that gives back the same schedule is not repeated for the same rate in the same hour, and is for another rate, hour or schedule`() {
         read()
         basal.statusRead(status(999), at(9))
         assertThat(basal.wanted).isTrue()
@@ -204,6 +208,9 @@ class YpsoBasalTest {
         basal.statusRead(status(999), at(9, 45))
         assertThat(basal.wanted).isFalse()
         assertThat(basal.schedule?.confirmed).isTrue()
+        basal.statusRead(status(998), at(9, 50))
+        assertThat(basal.wanted).isTrue()
+        read()
         basal.statusRead(status(999), at(10))
         assertThat(basal.wanted).isTrue()
         read(A.map { it + 1 })

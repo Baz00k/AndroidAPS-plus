@@ -6,6 +6,7 @@ import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BasalProgram
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_ID
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
@@ -273,6 +274,26 @@ class YpsoScheduleReadTest {
         phone.read()
         assertThat(phone.driver.basal.wanted).isTrue()
         assertThat(phone.driver.basal.schedule?.confirmed).isFalse()
+    }
+
+    @Test
+    fun `a program change row and a clock change row read again above a held cursor trigger nothing more`() = runTest {
+        val phone = phone()
+        assertThat(phone.read()).isInstanceOf(HistoryOutcome.Read::class.java)
+        phone.bolus(0.5)
+        assertThat(phone.rig.pump.setClockOnPump(LocalDateTime.ofEpochSecond(phone.now() / 1000 + 30, 0, ZoneOffset.UTC))).isTrue()
+        assertThat(phone.rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        phone.read()
+        assertThat(phone.driver.basal.wanted).isTrue()
+        phone.schedule()
+        assertThat(phone.driver.basal.wanted).isFalse()
+
+        val rowsReadBefore = phone.radio!!.reads[EVENT_VALUE] ?: 0
+        phone.read()
+
+        assertThat((phone.radio!!.reads[EVENT_VALUE] ?: 0) - rowsReadBefore).isAtLeast(5)
+        assertThat(phone.driver.basal.wanted).isFalse()
+        assertThat(phone.driver.basal.schedule?.confirmed).isTrue()
     }
 
     @Test

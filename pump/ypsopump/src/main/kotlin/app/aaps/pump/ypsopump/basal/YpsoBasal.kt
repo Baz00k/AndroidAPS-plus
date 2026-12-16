@@ -48,14 +48,14 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val zone: () -> 
     private var triggers = 0L
     private var wantedFlag = true
     private var doubted: Pair<BasalProgram, List<Int>>? = null
-    private val doubtedHours = mutableSetOf<Int>()
+    private val unexplained = mutableSetOf<Triple<Int, Long, Long>>()
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
         held = null
         clock = null
         doubted = null
-        doubtedHours.clear()
+        unexplained.clear()
         want()
     }
 
@@ -97,12 +97,15 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val zone: () -> 
         }
     }
 
-    /** Rows newly read from the pump's history, and the clock read with them. */
-    fun scanned(rows: List<HistoryRow>, clock: PumpClockReading) = synchronized(lock) {
+    /**
+     * Rows of the pump's history seen for the first time, and the clock read with them. A row a later scan reads again
+     * says nothing new. [rowsLost]: the pump wrote rows that were never read, a program change perhaps among them.
+     */
+    fun scanned(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean = false) = synchronized(lock) {
         seen(clock)
         when {
-            rows.any { it.type == PROGRAM_CHANGED }               -> doubt()
-            rows.any { it.type == DATE_SET || it.type == TIME_SET } -> want()
+            rowsLost || newRows.any { it.type == PROGRAM_CHANGED }    -> doubt()
+            newRows.any { it.type == DATE_SET || it.type == TIME_SET } -> want()
         }
     }
 
@@ -112,8 +115,8 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val zone: () -> 
 
     /**
      * A status read at phone time [at]. A rate the confirmed schedule cannot explain at the pump's hour doubts the
-     * schedule and wants a read, once for each hour of each schedule: a read that gives back the same schedule is not
-     * repeated for the same hour.
+     * schedule and wants a read. A read that gives back the same schedule is not repeated for the same rate and
+     * percent in the same hour; another rate in that hour is new, and doubts again.
      */
     fun statusRead(status: SystemStatus, at: Long) = synchronized(lock) {
         val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return
@@ -124,9 +127,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val zone: () -> 
         val content = confirmed.program to confirmed.rates
         if (doubted != content) {
             doubted = content
-            doubtedHours.clear()
+            unexplained.clear()
         }
-        if (doubtedHours.add(wall.hour)) doubt()
+        if (unexplained.add(Triple(wall.hour, status.tempBasalPercent, status.basalCentiUnitsPerHour))) doubt()
     }
 
     /** The pump gives the scheduled rate scaled by the temporary percent, rounded to whole centi-units by a rule not recorded. */
