@@ -227,6 +227,36 @@ class YpsoHistoryScanTest {
     }
 
     @Test
+    fun `a resume point with a scan's worth of new rows above it is reported lost, and a scan from its cursor works`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 4))
+        val ring = bench.ring(10)
+        val cursor = ring[9].sequence
+        val backlog = bench.scan(ScanFrom.Cursor(cursor)).read().end as ScanEnd.Backlog
+        repeat(2) {
+            assertThat(bench.rig.pump.suspendOnPump(true)).isTrue()
+            assertThat(bench.rig.pump.suspendOnPump(false)).isTrue()
+        }
+        val added = bench.ring(4)
+
+        assertThat(bench.scan(ScanFrom.Resume(backlog.resume))).isInstanceOf(HistoryScan.ResumeLost::class.java)
+
+        val again = bench.scan(ScanFrom.Cursor(backlog.resume.cursor)).read()
+        assertThat(again.rows).isEqualTo(added)
+        assertThat(again.end).isInstanceOf(ScanEnd.Backlog::class.java)
+    }
+
+    @Test
+    fun `a resume point whose head is newer than the pump's newest row is reported lost`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 4))
+        val ring = bench.ring(10)
+        val backlog = bench.scan(ScanFrom.Cursor(ring[9].sequence)).read().end as ScanEnd.Backlog
+
+        val scan = bench.scan(ScanFrom.Resume(backlog.resume.copy(headSequence = ring[0].sequence + 100)))
+
+        assertThat(scan).isInstanceOf(HistoryScan.ResumeLost::class.java)
+    }
+
+    @Test
     fun `the walk stops at its time budget and reports the backlog`() = runTest {
         val bench = bench(ScanLimits(walkMillis = 3_000))
         val ring = bench.ring(61)

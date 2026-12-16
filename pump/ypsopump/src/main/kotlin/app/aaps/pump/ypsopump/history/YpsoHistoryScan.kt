@@ -74,6 +74,9 @@ sealed interface HistoryScan {
     /** The ring changed during the scan, or the selector could not be held: nothing read is complete. */
     data class Unsettled(val reason: String) : HistoryScan
 
+    /** The resume point cannot be found from the newest row any more: the next scan starts from its cursor again. */
+    data class ResumeLost(val reason: String) : HistoryScan
+
     /** No clock read, so no row is returned. The link is left as the clock read left it. */
     data class ClockNotRead(val reason: String) : HistoryScan
 
@@ -165,11 +168,11 @@ class YpsoHistoryScanner(
             while (newer.sequence > point.headSequence) {
                 rows += newer
                 index++
-                if (index >= count || rows.size >= limits.maxRows) stop(HistoryScan.Unsettled("the earlier head was not found within the budget"))
+                if (index >= count || rows.size >= limits.maxRows) stop(HistoryScan.ResumeLost("the earlier head was not found within the budget"))
                 newer = next(index) ?: stop(HistoryScan.Unsettled("a row above the earlier head does not decode"))
                 if (newer.sequence >= rows.last().sequence) stop(HistoryScan.Unsettled("a row was added during the scan"))
             }
-            if (newer.sequence != point.headSequence) stop(HistoryScan.Unsettled("the earlier head is no longer in the ring"))
+            if (newer.sequence != point.headSequence) stop(HistoryScan.ResumeLost("the earlier head is no longer in the ring"))
             val resumeAt = point.ringIndex + index
             if (resumeAt >= count) return ScanEnd.CursorMissing(null)
             select(resumeAt)
