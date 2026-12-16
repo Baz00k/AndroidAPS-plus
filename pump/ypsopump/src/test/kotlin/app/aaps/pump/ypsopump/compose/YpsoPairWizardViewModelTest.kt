@@ -292,6 +292,33 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
+    fun `leaving the pair wizard after choosing the pump that is already paired with its key keeps the pump and the key`() = runTest {
+        fixture.pairWithKey()
+        fixture.plugin.disconnect("test")
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+        wizard.submitKey(fixture.pump.key.hex())
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_already_installed))
+
+        wizard.end()
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isEqualTo(fixture.pump.address)
+        assertThat(fixture.plugin.driver.hasKey).isTrue()
+        assertThat(fixture.store.session).isNotNull()
+    }
+
+    @Test
+    fun `a wizard cleared at the key step removes the pump it paired`() = runTest {
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+
+        YpsoPairWizardViewModel::class.java.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(wizard)
+
+        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
+        assertThat(fixture.plugin.driver.address).isNull()
+    }
+
+    @Test
     fun `beginning another mode after this wizard paired a pump without a key removes it`() = runTest {
         val wizard = wizard()
         pairToKeyStep(wizard)

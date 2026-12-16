@@ -656,6 +656,78 @@ class YpsoPumpPluginTest {
     }
 
     @Test
+    fun `undoing a pairing leaves a pump with a stored key alone`() = runBlocking {
+        pair()
+
+        plugin.abandonPairing(identity)
+
+        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
+        assertThat(store.session).isNotNull()
+        assertThat(plugin.driver.hasKey).isTrue()
+    }
+
+    @Test
+    fun `undoing a pairing while a removal runs leaves the removal to finish`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        val answer = CompletableDeferred<PumpEnactResult>()
+        val reaching = CompletableDeferred<Unit>()
+        reach = {
+            reaching.complete(Unit)
+            answer.await()
+        }
+        val removal = plugin.removePump()
+        withTimeout(5_000) { reaching.await() }
+
+        plugin.abandonPairing(identity)
+
+        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
+        answer.complete(FakeResult().success(false))
+        removal.join()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
+    }
+
+    @Test
+    fun `a removal with no pump stored tries no pump`() = runBlocking {
+        var reaches = 0
+        reach = {
+            reaches++
+            runByThisPump(it)
+        }
+
+        plugin.removePump().join()
+
+        assertThat(reaches).isEqualTo(0)
+    }
+
+    @Test
+    fun `a key check refused because YpsoPump is not the selected pump drops the offered key`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(pump.key)
+        deselectBeforeStop()
+
+        assertThat(plugin.verifyOfferedKey().success).isFalse()
+
+        assertThat(plugin.isConfigured()).isFalse()
+        assertThat(plugin.driver.offered).isNull()
+    }
+
+    @Test
+    fun `a key check asked for while YpsoPump is not the selected pump does not wait for an earlier one`() = runBlocking {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(pump.key)
+        keyCheckQueued = true
+        deselectBeforeStop()
+
+        val result = withTimeout(2_000) { plugin.verifyOfferedKey() }
+
+        assertThat(result.success).isFalse()
+        assertThat(plugin.driver.offered).isNull()
+    }
+
+    @Test
     fun `a key check with no key offered says that no key is waiting`() = runBlocking {
         whenever(rh.gs(R.string.ypsopump_key_none_offered)).thenReturn("no key waiting")
         emulator.adapter.createBond(pump.address)

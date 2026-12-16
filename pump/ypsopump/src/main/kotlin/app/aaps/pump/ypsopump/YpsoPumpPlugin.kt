@@ -176,16 +176,17 @@ class YpsoPumpPlugin(
 
     /**
      * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
-     * at a time. A key whose check ends without having run, the caller cancelled included, is dropped.
+     * at a time. Nothing is queued, or waited for, while this is not the active pump. A key whose check ends without
+     * having run, the caller cancelled included, is dropped.
      */
     suspend fun verifyOfferedKey(): PumpEnactResult {
-        if (!isEnabled()) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_not_active_pump))
-        val offer = driver.offered ?: return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_none_offered))
+        val offer = driver.offered
+            ?: return result(false, if (isEnabled()) R.string.ypsopump_key_none_offered else R.string.ypsopump_not_active_pump)
         val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key), offer)
         try {
-            while (commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
-            if (!isEnabled()) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_not_active_pump))
-            if (driver.offered != offer) return pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_none_offered))
+            while (isEnabled() && commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
+            if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
+            if (driver.offered != offer) return result(false, R.string.ypsopump_key_none_offered)
             val queued = commandQueue.customCommand(command)
             return command.outcome?.let(::keyResult) ?: notChecked(queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) })
         } finally {
@@ -249,10 +250,11 @@ class YpsoPumpPlugin(
     /**
      * Undoes a pairing the wizard made for [pump] and left before its key was verified. Nothing was sent to the pump
      * under a key, so it is neither tried nor reported as unreached. What AAPS counted from a pump it replaced ended
-     * at pairing and stays ended.
+     * at pairing and stays ended. A pump that has a stored key is left alone: the wizard can be run again for a pump
+     * that already works.
      */
     fun abandonPairing(pump: YpsoIdentity) = synchronized(this) {
-        if (removal?.isActive == true || preferences.get(YpsoStringNonKey.Address) != pump.address) return
+        if (removal?.isActive == true || preferences.get(YpsoStringNonKey.Address) != pump.address || storesKey()) return
         driver.forgetPump()
         preferences.remove(YpsoStringNonKey.Address)
         preferences.remove(YpsoStringNonKey.Name)
