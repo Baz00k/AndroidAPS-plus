@@ -39,9 +39,6 @@ sealed interface Refusal {
     /** The AAPS profile is not the pump's: AAPS would count a percent against other rates than the pump gives. */
     data class ProfileNotSet(val check: ProfileCheck?) : Refusal
 
-    /** The last history read did not bring every row into AAPS. */
-    data object HistoryIncomplete : Refusal
-
     /** A square or combination bolus runs on the pump, which AAPS learns of only when it ends. */
     data object BolusRunning : Refusal
 
@@ -97,9 +94,6 @@ interface StartChecks {
 
     /** The check of the profile AAPS last asked about, or null when it asked about none since the start. */
     val profileCheck: ProfileCheck?
-
-    /** See [app.aaps.pump.ypsopump.history.YpsoHistorySync.accounted]. */
-    val historyAccounted: Boolean
 
     val bolusRunning: Boolean
 }
@@ -219,7 +213,6 @@ class YpsoTempBasals(
             rate == 0                                                         -> Refusal.NoBaseRate
             clockOff                                                          -> Refusal.ClockOff
             checks.profileCheck != ProfileCheck.Set                           -> Refusal.ProfileNotSet(checks.profileCheck)
-            !checks.historyAccounted                                          -> Refusal.HistoryIncomplete
             checks.bolusRunning                                               -> Refusal.BolusRunning
             else                                                              -> null
         }

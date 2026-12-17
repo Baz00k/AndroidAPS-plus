@@ -91,7 +91,6 @@
     <string name="ypsopump_tbr_schedule_not_confirmed">The pump\'s basal schedule is not read and confirmed, so a percent of it is not known. It was not sent.</string>
     <string name="ypsopump_tbr_no_base_rate">The pump\'s basal rate is 0 at this hour. It was not sent.</string>
     <string name="ypsopump_tbr_profile_not_set">The AAPS profile is not the pump\'s basal, so AAPS would count an increase wrongly. It was not sent.</string>
-    <string name="ypsopump_tbr_history_incomplete">The pump\'s history is not yet read in full, so AAPS may miss insulin. No increase is sent until it is; it is read next.</string>
     <string name="ypsopump_tbr_bolus_running">An extended or combination bolus runs on the pump, which AAPS counts only when it ends. No increase is sent until then.</string>
     <string name="ypsopump_tbr_pump_stopped">The pump is in Stop. Nothing was sent.</string>
     <string name="ypsopump_tbr_no_insulin">The pump does not know its insulin level or is empty, and gives nothing. Nothing was sent.</string>
