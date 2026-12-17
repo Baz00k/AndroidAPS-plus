@@ -1,36 +1,31 @@
 # AAPS+
 
-AAPS+ is [AAPS](https://github.com/nightscout/AndroidAPS) plus a short stack of commits, rebased onto each upstream
-release. Its version names end in `-plus`.
+AAPS+ is [AAPS](https://github.com/nightscout/AndroidAPS) with a few extras. It follows every AAPS release, and
+everything not listed below works exactly as in AAPS.
 
-What the stack adds:
+## What's extra
 
-- **YpsoPump driver, in development.** It pairs, reads status and history, checks the AAPS profile against the pump's
-  basal schedule, and sets temporary basals. It cannot bolus. It has not passed upstream's pump driver acceptance
-  criteria. Do not use it for therapy.
+- **YpsoPump support (in development).** It can connect to the pump, read its status and history, and set temporary
+  basals. It can't bolus yet. Don't use it for therapy.
 
-Everything else is upstream AAPS. For setup, usage and help, use AAPS's documentation and community:
+## Installing
 
-* Wiki: https://wiki.aaps.app
-* Discord: https://discord.gg/4fQUWHZ4Mw
+AAPS+ installs over AAPS and keeps your settings and history. On your phone it shows up as **AAPS+**.
 
-## Installing over AAPS
+- Export your settings before you install it.
+- Always update in place. Uninstalling, or going back to an older version, can erase your settings and history.
 
-AAPS+ has the same application id as AAPS, so it installs over AAPS and keeps its settings and records.
+For setup and everyday use, follow the [AAPS documentation](https://wiki.aaps.app). The AAPS community is on
+[Discord](https://discord.gg/4fQUWHZ4Mw).
 
-- Export your settings first.
-- Update in place. Uninstalling, or going back to a build of an older AAPS version, can erase your therapy settings
-  and records.
-- On the phone it is labelled **AAPS+**, and its icon has a plus badge.
+## Found a problem?
 
-## Reporting problems
-
-- If the problem also happens on stock AAPS, report it to upstream as usual.
-- If it happens only on AAPS+, open an issue here: https://github.com/Baz00k/AndroidAPS-plus/issues
+If it also happens in AAPS, [report it to AAPS](https://github.com/nightscout/AndroidAPS/issues). If it only happens in AAPS+,
+[open an issue here](https://github.com/Baz00k/AndroidAPS-plus/issues).
 
 ## Supporting AAPS
 
-AAPS+ is built on the work of the AAPS developers. Donations go to them:
+AAPS+ wouldn't exist without the AAPS developers. If you'd like to donate, please support them:
 
 <img src="https://cdn.iconscout.com/icon/free/png-256/bitcoin-384-920569.png" srcset="https://cdn.iconscout.com/icon/free/png-512/bitcoin-384-920569.png 2x" alt="Bitcoin Icon" width="100">
 
