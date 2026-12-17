@@ -20,7 +20,7 @@ import org.mockito.kotlin.mock
  * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
  * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
- * first record registers the pump, and records are taken from a minute before it.
+ * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
  */
 class FakeAaps : PumpSync {
 
@@ -34,6 +34,15 @@ class FakeAaps : PumpSync {
     val extended = linkedMapOf<Long, Extended>()
     val events = mutableListOf<Event>()
     @Volatile var registeredFrom: Long? = Long.MIN_VALUE
+
+    /** The serial the pump was registered under since the last [connectNewPump], or null for any. */
+    @Volatile var registeredSerial: String? = null
+
+    /** Each record call by its serial, and [NEW_PUMP] for each [connectNewPump], in order. */
+    val journal = mutableListOf<String>()
+
+    /** Runs after [connectNewPump] has been carried out. */
+    @Volatile var afterNewPump: () -> Unit = {}
     @Volatile var now: () -> Long = System::currentTimeMillis
     @Volatile var calls = 0
     @Volatile var throwing: Exception? = null
@@ -47,11 +56,16 @@ class FakeAaps : PumpSync {
     /** Thrown after a bolus is stored, as by a process that dies before the driver learns of it. */
     @Volatile var afterBolus: Exception? = null
 
-    private suspend fun take(timestamp: Long): Boolean {
+    private suspend fun take(timestamp: Long, serial: String): Boolean {
         calls++
         beforeCall()
         throwing?.let { throw it }
-        return timestamp >= (registeredFrom ?: (now() - REGISTERED_BACK_MILLIS).also { registeredFrom = it })
+        synchronized(journal) { journal += serial }
+        val from = registeredFrom ?: (now() - REGISTERED_BACK_MILLIS).also {
+            registeredFrom = it
+            registeredSerial = serial
+        }
+        return registeredSerial.let { it == null || it == serial } && timestamp >= from
     }
 
     /** The user removes the bolus in AAPS. */
@@ -62,7 +76,7 @@ class FakeAaps : PumpSync {
     val validBoluses: List<Bolus> @Synchronized get() = boluses.values.filter { it.valid }
 
     override suspend fun syncBolusWithPumpId(timestamp: Long, amount: PumpInsulin, type: BS.Type?, pumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean {
-        if (!take(timestamp)) return false
+        if (!take(timestamp, pumpSerial)) return false
         boluses[pumpId]?.let {
             it.timestamp = timestamp
             it.amount = amount.cU
@@ -78,7 +92,7 @@ class FakeAaps : PumpSync {
     override suspend fun syncTemporaryBasalWithPumpId(
         timestamp: Long, rate: PumpRate, duration: Long, isAbsolute: Boolean, type: PumpSync.TemporaryBasalType?, pumpId: Long, pumpType: PumpType, pumpSerial: String
     ): Boolean {
-        if (!take(timestamp)) return false
+        if (!take(timestamp, pumpSerial)) return false
         require(duration > 0) { "AAPS keeps no temporary basal without a duration" }
         basals[pumpId]?.let {
             it.timestamp = timestamp
@@ -97,7 +111,7 @@ class FakeAaps : PumpSync {
     }
 
     override suspend fun syncStopTemporaryBasalWithPumpId(timestamp: Long, endPumpId: Long, pumpType: PumpType, pumpSerial: String, ignorePumpIds: Boolean): Boolean {
-        if (!take(timestamp)) return false
+        if (!take(timestamp, pumpSerial)) return false
         if (basals.values.any { it.endId == endPumpId }) return false
         val running = basals.values.firstOrNull { timestamp >= it.timestamp && timestamp < it.timestamp + it.duration } ?: return false
         running.duration = (timestamp - running.timestamp).coerceAtLeast(1L)
@@ -108,7 +122,7 @@ class FakeAaps : PumpSync {
     override suspend fun syncExtendedBolusWithPumpId(
         timestamp: Long, rate: PumpRate, duration: Long, isEmulatingTB: Boolean, pumpId: Long, pumpType: PumpType, pumpSerial: String
     ): Boolean {
-        if (!take(timestamp)) return false
+        if (!take(timestamp, pumpSerial)) return false
         require(duration > 0) { "AAPS keeps no extended bolus without a duration" }
         extended[pumpId]?.let {
             if (it.endId == null) {
@@ -124,7 +138,7 @@ class FakeAaps : PumpSync {
     }
 
     override suspend fun insertTherapyEventIfNewWithTimestamp(timestamp: Long, type: TE.Type, note: String?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean {
-        if (!take(timestamp)) return false
+        if (!take(timestamp, pumpSerial)) return false
         if (events.any { it.timestamp == timestamp && it.type == type }) return false
         events += Event(timestamp, type, note, pumpId)
         created += "event" to pumpId
@@ -153,9 +167,16 @@ class FakeAaps : PumpSync {
 
     override fun connectNewPump(endRunning: Boolean) {
         registeredFrom = null
+        registeredSerial = null
+        synchronized(journal) { journal += NEW_PUMP }
+        afterNewPump()
     }
 
-    override fun verifyPumpIdentification(type: PumpType, serialNumber: String): Boolean = registeredFrom != null
+    override fun verifyPumpIdentification(type: PumpType, serialNumber: String): Boolean =
+        registeredFrom != null && registeredSerial.let { it == null || it == serialNumber }
+
+    /** Serials of the record calls made since the last [connectNewPump]. */
+    fun serialsSinceNewPump(): List<String> = synchronized(journal) { journal.takeLastWhile { it != NEW_PUMP } }
     override suspend fun expectedPumpState(): PumpSync.PumpState = unexpected()
     override suspend fun addBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
@@ -175,8 +196,9 @@ class FakeAaps : PumpSync {
 
     private fun unexpected(): Nothing = error("the import does not make this call")
 
-    private companion object {
+    companion object {
 
-        const val REGISTERED_BACK_MILLIS = 60_000L
+        const val NEW_PUMP = "connectNewPump"
+        private const val REGISTERED_BACK_MILLIS = 60_000L
     }
 }
