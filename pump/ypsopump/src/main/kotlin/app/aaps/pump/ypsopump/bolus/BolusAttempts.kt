@@ -134,12 +134,12 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     /**
      * The attempt a standard bolus row of [key] placed at [rowTime] is the row of: the one seen under its sequence, else
-     * the oldest not seen under any, sent within [BIND_WINDOW_MILLIS] of it and of at least [atLeastCentiUnits]. Either
-     * way the row is newer than the attempt's baseline.
+     * the oldest not seen under any, of at least [atLeastCentiUnits], sent at most [ROW_BEFORE_MILLIS] after the row's
+     * time and at most [ROW_AFTER_MILLIS] before it. Either way the row is newer than the attempt's baseline.
      */
     fun bindable(key: RowKey, rowTime: Long, atLeastCentiUnits: Int): BolusAttempt? =
         (dao.withSequence(key.serial, key.generation, key.sequence)
-            ?: dao.bindable(key.serial, key.generation, key.sequence, rowTime - BIND_WINDOW_MILLIS, rowTime + BIND_WINDOW_MILLIS, atLeastCentiUnits))
+            ?: dao.bindable(key.serial, key.generation, key.sequence, rowTime - ROW_AFTER_MILLIS, rowTime + ROW_BEFORE_MILLIS, atLeastCentiUnits))
             ?.toAttempt()
 
     fun forget(serial: String) {
@@ -151,12 +151,11 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     companion object {
 
-        /**
-         * Chosen, as for temporary basals: how far a history row's time may lie from the time its bolus was sent and
-         * still be its row. A bolus given on the pump's menu within it may take the record of the driver's; the total
-         * stays the same.
-         */
-        const val BIND_WINDOW_MILLIS = 2 * 60_000L
+        /** Chosen, as for temporary basals: how long after its bolus was sent a row may be placed and still be its row. */
+        const val ROW_AFTER_MILLIS = 2 * 60_000L
+
+        /** Chosen with margin: whole-second stamps and the clock read's span place a row at most a few seconds early. */
+        const val ROW_BEFORE_MILLIS = 10_000L
 
         /** Chosen: an attempt whose row has not come in two days will not come; the record keeps what it holds. */
         const val KEEP_MILLIS = 2 * 24 * 3_600_000L

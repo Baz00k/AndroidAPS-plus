@@ -105,6 +105,19 @@ class BolusRecordsTest {
     }
 
     @Test
+    fun `a row placed half a minute before an attempt was sent is not its row`() = runTest {
+        val phone = anchored()
+        phone.bolus(1.0)
+        delay(30_000)
+        val id = phone.sent(1.0)
+
+        phone.read()
+
+        assertThat(phone.record(id).amount).isEqualTo(0.0)
+        assertThat(phone.aaps.validBoluses.single { it.temporaryId == null }.amount).isEqualTo(1.0)
+    }
+
+    @Test
     fun `a bolus recorded at the time of one that waits is not sent, and the one that waits keeps its row`() = runTest {
         val phone = anchored()
         val at = phone.now()
