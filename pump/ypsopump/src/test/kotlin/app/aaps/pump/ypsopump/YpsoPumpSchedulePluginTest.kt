@@ -350,57 +350,41 @@ class YpsoPumpSchedulePluginTest {
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
 
-    @Test
-    fun `a schedule read during which the plugin stops keeps nothing and tells nothing`() {
+    /** A schedule read after a program switch on the pump, with [during] run at its fifth setting; it ends abandoned and keeps nothing. */
+    private fun scheduleReadAbandonedBy(before: () -> Unit = {}, during: suspend () -> Unit) {
         paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        runBlocking { plugin.getPumpStatus("test") }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
+        val command = queuedAfterProgramSwitch()
+        before()
         val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 5) plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
+        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 5) during() }
 
-        val command = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
         plugin.executeCustomCommand(command)
 
         assertThat(command.outcome).isEqualTo(ScheduleRead.Abandoned)
         assertThat(plugin.driver.basal.schedule).isNull()
+    }
+
+    @Test
+    fun `a schedule read during which the plugin stops keeps nothing and tells nothing`() {
+        scheduleReadAbandonedBy { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
+
         assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
         verifyMismatch(0)
     }
 
     @Test
     fun `a schedule read during which the pump is removed keeps nothing`() {
-        paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        runBlocking { plugin.getPumpStatus("test") }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
-        val base = radio.readsOf(SETTING_VALUE)
-        emulator.adapter.removeBond(pump.address)
         var removal: kotlinx.coroutines.Job? = null
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 5) removal = plugin.removePump().also { it.join() } }
 
-        val command = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-        plugin.executeCustomCommand(command)
+        scheduleReadAbandonedBy(before = { emulator.adapter.removeBond(pump.address) }) { removal = plugin.removePump().also { it.join() } }
+
         assertThat(removal).isNotNull()
-
-        assertThat(command.outcome).isEqualTo(ScheduleRead.Abandoned)
-        assertThat(plugin.driver.basal.schedule).isNull()
     }
 
     @Test
     fun `a schedule read during which another pump is paired keeps nothing of the first`() {
-        paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        runBlocking { plugin.getPumpStatus("test") }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
-        val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 5) assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
+        scheduleReadAbandonedBy { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
 
-        val command = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-        plugin.executeCustomCommand(command)
-
-        assertThat(command.outcome).isEqualTo(ScheduleRead.Abandoned)
-        assertThat(plugin.driver.basal.schedule).isNull()
         assertThat(plugin.identity?.serial).isEqualTo(other.serial)
     }
 

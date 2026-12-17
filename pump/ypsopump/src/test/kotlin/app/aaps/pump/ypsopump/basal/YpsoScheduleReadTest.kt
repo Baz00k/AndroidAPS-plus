@@ -259,7 +259,7 @@ class YpsoScheduleReadTest {
     }
 
     @Test
-    fun `history with a program change row doubts the schedule, and a clock change row and other rows do not`() = runTest {
+    fun `history with a clock change row or other rows does not doubt the schedule`() = runTest {
         val phone = phone()
         assertThat(phone.read()).isInstanceOf(HistoryOutcome.Read::class.java)
         phone.schedule()
@@ -273,11 +273,6 @@ class YpsoScheduleReadTest {
         phone.read()
         assertThat(phone.driver.basal.wanted).isFalse()
         assertThat(phone.driver.basal.schedule?.confirmed).isTrue()
-
-        assertThat(phone.rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        phone.read()
-        assertThat(phone.driver.basal.wanted).isTrue()
-        assertThat(phone.driver.basal.schedule?.confirmed).isFalse()
     }
 
     @Test

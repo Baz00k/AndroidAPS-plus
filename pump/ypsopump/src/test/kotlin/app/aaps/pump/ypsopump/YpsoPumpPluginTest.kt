@@ -38,6 +38,7 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +65,7 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
+import java.lang.management.ManagementFactory
 import kotlin.random.Random
 
 class FakeResult : PumpEnactResult {
@@ -439,9 +441,9 @@ class YpsoPumpPluginTest {
         val removal = plugin.removePump()
         withTimeout(5_000) { reaching.await() }
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
-        val pairing = launch(Dispatchers.Default) { plugin.pairPump(other, "YpsoPump_10000001") }
-        delay(100)
+        val pairing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
         assertThat(pairing.isActive).isTrue()
+        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
 
         answer.complete(FakeResult().success(true))
         removal.join()
@@ -486,8 +488,8 @@ class YpsoPumpPluginTest {
         val removal = plugin.removePump()
         withTimeout(5_000) { reaching.await() }
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
-        val pairing = async(Dispatchers.Default) { plugin.pairPump(other, "YpsoPump_10000001") }
-        delay(100)
+        val pairing = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
+        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         answer.complete(FakeResult().success(true))
@@ -567,8 +569,7 @@ class YpsoPumpPluginTest {
         plugin.offerKey(pump.key)
         connect()
 
-        val second = async(Dispatchers.Default) { plugin.verifyOfferedKey() }
-        delay(300)
+        val second = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
         assertThat(second.isActive).isTrue()
         release.complete(FakeResult().success(false))
         first.join()
@@ -794,6 +795,16 @@ class YpsoPumpPluginTest {
         assertThat(store.session).isNull()
     }
 
+    private fun awaitAThreadBlockedOnALockHeldHere() {
+        val threads = ManagementFactory.getThreadMXBean()
+        val here = Thread.currentThread().id
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (threads.getThreadInfo(threads.allThreadIds).none { it?.lockOwnerId == here }) {
+            check(System.nanoTime() < deadline) { "no thread came to a lock held here" }
+            Thread.yield()
+        }
+    }
+
     @Test
     fun `a start that comes while a removal erases the pump does not bring the pump back`() = runBlocking {
         pair()
@@ -802,7 +813,7 @@ class YpsoPumpPluginTest {
         onCommit = { session ->
             if (session == null && starter == null) {
                 starter = Thread { plugin.setPluginEnabledBlocking(PluginType.PUMP, true) }.also { it.start() }
-                Thread.sleep(300)
+                awaitAThreadBlockedOnALockHeldHere()
             }
         }
 
@@ -819,8 +830,7 @@ class YpsoPumpPluginTest {
         plugin.pairPump(identity, pump.name)
         plugin.offerKey(pump.key)
         keyCheckQueued = true
-        val check = async(Dispatchers.Default) { plugin.verifyOfferedKey() }
-        delay(300)
+        val check = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
         deselectBeforeStop()
         keyCheckQueued = false
@@ -837,8 +847,7 @@ class YpsoPumpPluginTest {
         plugin.pairPump(identity, pump.name)
         plugin.offerKey(pump.key)
         keyCheckQueued = true
-        val check = async(Dispatchers.Default) { plugin.verifyOfferedKey() }
-        delay(300)
+        val check = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
         plugin.abandonPairing(identity)
         keyCheckQueued = false
@@ -854,8 +863,7 @@ class YpsoPumpPluginTest {
         plugin.pairPump(identity, pump.name)
         plugin.offerKey(pump.key)
         keyCheckQueued = true
-        val check = launch(Dispatchers.Default) { plugin.verifyOfferedKey() }
-        delay(300)
+        val check = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
         check.cancelAndJoin()
         keyCheckQueued = false
@@ -876,8 +884,7 @@ class YpsoPumpPluginTest {
         val removal = plugin.removePump()
         withTimeout(5_000) { reaching.await() }
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
-        val pairing = launch(Dispatchers.Default) { plugin.pairPump(other, "YpsoPump_10000001") }
-        delay(100)
+        val pairing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
 
         pairing.cancelAndJoin()
         answer.complete(FakeResult().success(true))
