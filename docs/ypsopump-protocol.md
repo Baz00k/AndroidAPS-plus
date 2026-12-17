@@ -411,8 +411,7 @@ little-endian; alarm rows share the layout.
 
 ### Event types
 
-`daily use` Running rows become finished rows in place, keeping sequence and timestamp: 1 → 3, 19 → 2, 17 → 18; a
-finished row's delivered total can still change.
+`daily use` Running rows become finished rows in place, keeping sequence and timestamp: 1 → 3, 19 → 2, 17 → 18.
 
 | Mark | Type | Event | Values |
 |---|---|---|---|
@@ -514,4 +513,6 @@ Waiting for a later stage:
 | Q28 | On a bench pump connected to no one, what code does a 0.1 U standard bolus return while a 5 U standard bolus delivers, and what do the two history rows show? | 17 | |
 | Q29 | On a bench pump connected to no one, what code does a standard bolus larger than the level return, and what do status and history show afterwards? | 17 | |
 | Q30 | On a bench pump connected to no one and at 0 U, what does system status read, and what codes do a 0.1 U standard bolus and a temporary basal start return? | 17 | |
+| Q31 | On a bench pump connected to no one, what code does a cancel of the fast block return when it is sent just after a standard bolus finished, and does history show anything for it? | 17 | The stop of a bolus can arrive after the bolus ended. |
+| Q32 | On a bench pump connected to no one, what are values 1 to 3 of the running row (type 1 and type 17) while a square and a combination bolus deliver: the programmed amount and minutes, or what was delivered so far? | 18 | The driver takes the programmed values from the bolus status and does not use the running row's values. |
 | Q26 | After a storage-mode reboot, does setting the date and time add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
