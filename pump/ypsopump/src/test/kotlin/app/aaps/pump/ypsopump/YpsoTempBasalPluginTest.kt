@@ -8,7 +8,10 @@ import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
+import app.aaps.core.interfaces.queue.Command
+import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.YpsoProblem
+import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.ScanFrom
@@ -23,7 +26,13 @@ import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +44,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.math.abs
+import kotlin.random.Random
 
 /**
  * Temporary basal commands through the plugin on the emulator, with the phone's and the pump's time virtual: refusals,
@@ -1081,6 +1091,77 @@ class YpsoTempBasalPluginTest {
         assertThat(result.success).isFalse()
         assertThat(tempBasalWrites()).isEqualTo(writes)
         assertThat(running()).isNull()
+    }
+
+    /**
+     * A start for the pump begins on the queue's thread right after the checks before the pump is forgotten found no
+     * command running, and is held at its first record for AAPS until the pump has been forgotten and the plugin either
+     * checks again for a temporary basal command or tells AAPS of a new pump: the latest it can be let go in either order.
+     */
+    private inner class StartBehindTheCheck {
+
+        private val scope = CoroutineScope(Dispatchers.Default)
+        private val held = CompletableDeferred<Unit>()
+        private val forgotten = CompletableDeferred<Unit>()
+        @Volatile private var startRunning = false
+        private var checks = 0
+        lateinit var start: Job
+
+        init {
+            rig.aaps.beforeCall = {
+                rig.aaps.beforeCall = {}
+                held.complete(Unit)
+                forgotten.await()
+            }
+            rig.aaps.afterNewPump = { forgotten.complete(Unit) }
+            rig.running = { kind ->
+                if (checks++ == 0) {
+                    startRunning = true
+                    start = scope.launch {
+                        try {
+                            rig.percent(150, 30)
+                        } finally {
+                            startRunning = false
+                        }
+                    }
+                    runBlocking { withTimeout(30_000) { held.await() } }
+                    false
+                } else {
+                    val afterForgetting = kind == Command.CommandType.TEMPBASAL && rig.plugin.identity?.serial != rig.serial
+                    if (afterForgetting) forgotten.complete(Unit)
+                    afterForgetting && startRunning
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a start that passes its last check as a removal begins leaves AAPS with no record of the removed pump after the change`() = runBlocking<Unit> {
+        rig.ready()
+        val late = StartBehindTheCheck()
+
+        rig.plugin.removePump().join()
+        late.start.join()
+
+        assertThat(rig.plugin.identity).isNull()
+        assertThat(rig.aaps.journal).contains(FakeAaps.NEW_PUMP)
+        assertThat(rig.aaps.registeredSerial).isNotEqualTo(rig.serial)
+        assertThat(rig.aaps.serialsSinceNewPump()).doesNotContain(rig.serial)
+    }
+
+    @Test
+    fun `a start that passes its last check as another pump is paired leaves AAPS with no record of the replaced pump after the change`() = runBlocking<Unit> {
+        rig.ready()
+        val other = YpsoPumpEmulator(clock = { rig.phone }, random = Random(7))
+        val late = StartBehindTheCheck()
+
+        assertThat(rig.plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue()
+        late.start.join()
+
+        assertThat(rig.plugin.identity?.serial).isEqualTo(other.serial)
+        assertThat(rig.aaps.journal).contains(FakeAaps.NEW_PUMP)
+        assertThat(rig.aaps.registeredSerial).isNotEqualTo(rig.serial)
+        assertThat(rig.aaps.serialsSinceNewPump()).doesNotContain(rig.serial)
     }
 
     /** 140, the key no longer accepted, as the radio answers in the pump's place. */

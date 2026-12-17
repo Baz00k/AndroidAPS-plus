@@ -28,6 +28,7 @@ import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.defs.fillFor
 import app.aaps.core.interfaces.pump.mapState
+import app.aaps.core.interfaces.queue.Command
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
@@ -269,13 +270,13 @@ class YpsoPumpPlugin(
      * returned, while this is not the active pump: what AAPS counted then belongs to another pump.
      */
     suspend fun pairPump(pump: YpsoIdentity, name: String): Boolean {
-        awaitHistoryRead()
+        awaitRecordingCommand()
         while (true) {
             when (val paired = synchronized(this) { removal?.takeIf { it.isActive }?.let(Paired::AfterRemoval) ?: pairNow(pump, name) }) {
                 is Paired.AfterRemoval -> paired.removal.join()
                 Paired.NotActive       -> return false
                 is Paired.Forgotten    -> {
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     paired.serial?.let { withContext(Dispatchers.IO) { ledger.forget(it) } }
                     history.reset()
                 }
@@ -297,7 +298,7 @@ class YpsoPumpPlugin(
         data object Done : Paired
     }
 
-    /** A pump paired before is forgotten in a step of its own, so that a history read for it can end before AAPS is told of a new pump. */
+    /** A pump paired before is forgotten in a step of its own, so that a command for it can end before AAPS is told of a new pump. */
     private fun pairNow(pump: YpsoIdentity, name: String): Paired {
         if (!isEnabled()) return Paired.NotActive
         val before = preferences.get(YpsoStringNonKey.Address)
@@ -313,7 +314,7 @@ class YpsoPumpPlugin(
         return Paired.Done
     }
 
-    /** Forgets the paired pump and returns its serial, if known. A history read that began for it is no longer current. */
+    /** Forgets the paired pump and returns its serial, if known. A command that began for it is no longer current. */
     private fun forgetPump(): String? = synchronized(this) {
         identity?.serial.also {
             driver.forgetPump()
@@ -323,11 +324,12 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Waits while a history read runs. Called once the pump is forgotten, no read for it can start any more, so what a
-     * running one imports comes before AAPS is told of a new pump. The queue tells no other caller when a command ends.
+     * Waits while a history read or a temporary basal command runs. Called once the pump is forgotten, no command for it
+     * can start any more, so what a running one records comes before AAPS is told of a new pump. The queue tells no
+     * other caller when a command ends.
      */
-    private suspend fun awaitHistoryRead() {
-        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
+    private suspend fun awaitRecordingCommand() {
+        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class) || commandQueue.isRunning(Command.CommandType.TEMPBASAL)) delay(QUEUE_POLL_MILLIS)
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
@@ -373,9 +375,9 @@ class YpsoPumpPlugin(
             pluginScope.launch {
                 try {
                     val reached = canReach() && reach()
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     val serial = forgetPump()
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     serial?.let(ledger::forget)
                     history.reset()
                     mismatch.reset()

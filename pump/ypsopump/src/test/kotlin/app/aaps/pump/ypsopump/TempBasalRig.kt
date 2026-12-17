@@ -90,8 +90,12 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
             awaitCancellation()
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
-        on { isCustomCommandRunning(anyOrNull()) } doAnswer { false }
+        on { isCustomCommandRunning(anyOrNull()) } doAnswer { call -> running(call.arguments[0]) }
+        on { isRunning(any()) } doAnswer { call -> running(call.arguments[0]) }
     }
+
+    /** What the queue answers when asked whether a custom command of a class, or a command of a type, runs now. */
+    @Volatile var running: (Any) -> Boolean = { false }
     val notificationManager: NotificationManager = mock()
     val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
