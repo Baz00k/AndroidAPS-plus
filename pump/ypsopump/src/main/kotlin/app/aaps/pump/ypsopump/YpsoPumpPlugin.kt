@@ -567,6 +567,7 @@ class YpsoPumpPlugin(
         Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
         Refusal.NoInsulin                -> rh.gs(R.string.ypsopump_tbr_no_insulin)
         Refusal.RestartNotAcknowledged   -> rh.gs(R.string.ypsopump_tbr_restart)
+        Refusal.ClockOff                 -> rh.gs(R.string.ypsopump_tbr_clock_off)
     }
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
     override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()

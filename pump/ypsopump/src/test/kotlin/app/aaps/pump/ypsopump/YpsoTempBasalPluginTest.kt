@@ -14,6 +14,7 @@ import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryPhone
+import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.BasalProgram
@@ -40,6 +41,7 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.mockingDetails
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -47,7 +49,10 @@ import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.sign
 import kotlin.random.Random
 
 /**
@@ -429,10 +434,10 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `with the pump clock half an hour ahead, an absolute rate is a percent of the rate at the pump's hour, not the phone's`() {
+    fun `with the pump clock 4 minutes ahead past a full hour, an absolute rate is a percent of the rate at the pump's hour, not the phone's`() {
         rig.ready()
-        rig.minutes(40)
-        assertThat(pump.driftClock(30 * 60_000L)).isTrue()
+        rig.minutes(57)
+        assertThat(pump.driftClock(4 * 60_000L)).isTrue()
         rig.status()
         assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
 
@@ -442,6 +447,114 @@ class YpsoTempBasalPluginTest {
         assertThat(running()!!.percent).isEqualTo(200)
         rig.runQueue()
         assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(200.0)
+    }
+
+    // The pump's clock.
+
+    /** The pump's clock [offset] further from the phone's, read by a status read and the history read it queues. */
+    private fun drift(offset: Long) {
+        assertThat(pump.driftClock(offset)).isTrue()
+        rig.status()
+    }
+
+    private fun clockAlerts(): Int = mockingDetails(rig.notificationManager).invocations.count {
+        it.method.name == "post" && it.arguments[0] == NotificationId.PUMP_WARNING
+    }
+
+    @Test
+    fun `an increase is refused while the pump clock is more than 5 minutes ahead or behind, as its alert says, and sent again once it reads right`() {
+        rig.ready()
+        rig.minutes(20)
+        for (sign in listOf(1L, -1L)) {
+            drift(sign * 6 * 60_000L)
+            assertThat(clockAlerts()).isEqualTo(if (sign > 0) 1 else 2)
+            refusedWithNothingSent(R.string.ypsopump_tbr_clock_off)
+            assertThat(rig.absolute(1.5, 60).comment).startsWith("${R.string.ypsopump_tbr_clock_off}")
+            reductionsSent()
+            assertThat(rig.cancel().success).isTrue()
+            assertThat(running()).isNull()
+            rig.runQueue()
+            rig.checkTempBasal("$sign")
+
+            drift(-sign * 6 * 60_000L)
+            started(150, 30)
+            ended()
+        }
+    }
+
+    @Test
+    fun `a pump clock exactly 5 minutes ahead or behind is not off, and a millisecond more is`() {
+        rig.ready()
+        rig.minutes(20)
+        for (ahead in listOf(5 * 60_000L, -5 * 60_000L)) {
+            rig.seconds(1)
+            pumpClockRead(ahead)
+            started(150, 30)
+            ended()
+
+            rig.seconds(1)
+            pumpClockRead(ahead + ahead.sign)
+            refusedWithNothingSent(R.string.ypsopump_tbr_clock_off)
+            rig.runQueue()
+        }
+    }
+
+    /** A clock reading [ahead] of the phone's at the phone's time now, as a history or schedule read gives one. */
+    private fun pumpClockRead(ahead: Long) {
+        val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(rig.phone), ZoneId.systemDefault())
+        rig.plugin.driver.basal.scanned(emptyList(), PumpClockReading(phone.plusNanos(ahead * 1_000_000), rig.phone, 0))
+    }
+
+    @Test
+    fun `a running 150 percent is stopped when the pump clock is found off, by a percent or an absolute request, and 50 and 0 percent are left`() {
+        rig.ready()
+        rig.minutes(20)
+        for (percent in listOf(150, 50, 0)) {
+            started(percent)
+            rig.minutes(5)
+            drift(6 * 60_000L)
+
+            val stops = if (percent > 100) 1 else 0
+            val writes = tempBasalWrites()
+            val result = rig.percent(200, 30)
+            assertThat(result.success).isFalse()
+            result.saysThat(R.string.ypsopump_tbr_clock_off)
+            assertThat(tempBasalWrites()).isEqualTo(writes + stops)
+            rig.runQueue()
+            rig.checkTempBasal("$percent %")
+
+            drift(-6 * 60_000L)
+            started(percent)
+            rig.minutes(5)
+            drift(-6 * 60_000L)
+            refusedAbsolute(percent, 1.5, R.string.ypsopump_tbr_clock_off)
+            rig.runQueue()
+
+            drift(6 * 60_000L)
+            ended()
+        }
+    }
+
+    @Test
+    fun `a change of the phone's zone off by an hour refuses an increase at once, before the next clock reading, and raises the alert at it`() {
+        rig.ready()
+        rig.minutes(20)
+        val zone = TimeZone.getDefault()
+        val offset = zone.getOffset(rig.phone)
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(ZoneOffset.ofTotalSeconds(offset / 1000 + 3600)))
+            val result = rig.percent(150, 30)
+            assertThat(result.success).isFalse()
+            result.saysThat(R.string.ypsopump_tbr_clock_off)
+            assertThat(clockAlerts()).isEqualTo(0)
+            rig.runQueue()
+            assertThat(clockAlerts()).isEqualTo(1)
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+        rig.minutes(5)
+        rig.status()
+        started(150, 30)
     }
 
     @Test

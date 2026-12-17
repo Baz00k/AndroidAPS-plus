@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.driver.CommandStart
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.PumpMode
@@ -14,6 +15,7 @@ import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /** Why a temporary basal was not sent. Nothing went to the pump. */
@@ -50,6 +52,9 @@ sealed interface Refusal {
 
     /** The pump restarted and its history has not been read since. */
     data object RestartNotAcknowledged : Refusal
+
+    /** The pump's clock differs from the phone's by more than [YpsoHistorySync.CLOCK_OFF_MILLIS], as its alert says. */
+    data object ClockOff : Refusal
 }
 
 /** How a temporary basal command ended, as the pump reported it on the link. */
@@ -116,7 +121,8 @@ class YpsoTempBasals(
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
-    private val pause: suspend (Long) -> Unit
+    private val pause: suspend (Long) -> Unit,
+    private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
     /**
@@ -210,15 +216,19 @@ class YpsoTempBasals(
 
     /**
      * What keeps an increase from being sent: AAPS may miss insulin the pump gives, or count a percent against other
-     * rates. None of it keeps a reduction from being sent. Chosen: a pump clock that is off refuses nothing; the percent
-     * is of the pump's own rate at its own hour, and AAPS counts it by the phone's hour, off only near an hour's change.
+     * rates. None of it keeps a reduction from being sent. The percent is of the pump's rate at the pump's hour and
+     * AAPS counts it by the phone's hour: with the clocks off, the two hours differ for that much of every hour.
+     * The clock is compared as the alert compares it, carried to now and in the phone's zone now.
      */
     private fun increaseRefusal(): Refusal? {
-        val hour = driver.basal.pumpHour(now())
-        val rate = hour?.let(driver.basal::confirmedRate)
+        val at = now()
+        val wall = driver.basal.pumpWallClock(at)
+        val rate = wall?.hour?.let(driver.basal::confirmedRate)
+        val clockOff = wall != null && YpsoHistorySync.isClockOff(YpsoHistorySync.clockAheadMillis(wall, at, zone()))
         return when {
             rate == null                                                      -> Refusal.ScheduleNotConfirmed
             rate == 0                                                         -> Refusal.NoBaseRate
+            clockOff                                                          -> Refusal.ClockOff
             checks.profileCheck != ProfileCheck.Set                           -> Refusal.ProfileNotSet(checks.profileCheck)
             !checks.historyAccounted                                          -> Refusal.HistoryIncomplete
             checks.bolusRunning                                               -> Refusal.BolusRunning

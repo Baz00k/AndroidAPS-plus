@@ -96,5 +96,6 @@
     <string name="ypsopump_tbr_bolus_running">An extended or combination bolus runs on the pump, which AAPS counts only when it ends. No increase is sent until then.</string>
     <string name="ypsopump_tbr_pump_stopped">The pump is in Stop. Nothing was sent.</string>
     <string name="ypsopump_tbr_no_insulin">The pump does not know its insulin level or is empty, and gives nothing. Nothing was sent.</string>
+    <string name="ypsopump_tbr_clock_off">The pump\'s clock differs from the phone\'s by more than 5 minutes, so AAPS would count an increase against the wrong hour. No increase is sent until the clock on the pump is set.</string>
     <string name="ypsopump_tbr_restart">The pump restarted and its history has not been read since. Nothing was sent.</string>
 </resources>

@@ -229,9 +229,8 @@ class YpsoHistorySync(
 
     /** Also given the clock a schedule read took, so that one alert stands for the pump clock. */
     internal fun checkClock(clock: PumpClockReading) {
-        val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(clock.phoneMillis), zone())
-        val ahead = Duration.between(phone, clock.pumpWallClock).toMillis()
-        val off = abs(ahead) > CLOCK_OFF_MILLIS
+        val ahead = clockAheadMillis(clock.pumpWallClock, clock.phoneMillis, zone())
+        val off = isClockOff(ahead)
         synchronized(lock) {
             if (off && !clockOff) alerts.pumpClockOff(Math.round(ahead / 60_000.0))
             if (!off && clockOff) alerts.pumpClockRight()
@@ -259,6 +258,12 @@ class YpsoHistorySync(
 
         /** Chosen, as the legacy driver's alert: a few minutes is what "off" means to the user. */
         const val CLOCK_OFF_MILLIS = 5 * 60_000L
+
+        /** How far [pumpWallClock] is ahead of the phone's wall clock at [phoneMillis] in [zone]; behind when negative. */
+        fun clockAheadMillis(pumpWallClock: LocalDateTime, phoneMillis: Long, zone: ZoneId): Long =
+            Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(phoneMillis), zone), pumpWallClock).toMillis()
+
+        fun isClockOff(aheadMillis: Long): Boolean = abs(aheadMillis) > CLOCK_OFF_MILLIS
 
         private val SLOW_BOLUS_RUNNING = setOf(1, 17)
     }
