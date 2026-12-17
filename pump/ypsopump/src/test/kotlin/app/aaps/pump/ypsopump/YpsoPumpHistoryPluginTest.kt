@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -222,16 +223,22 @@ class YpsoPumpHistoryPluginTest {
         assertThat(aaps.boluses.values.map { it.amount }).containsExactly(1.0)
     }
 
+    /** A history read runs from now on; each time the queue is asked whether one runs is sent. Asked twice, the asker is in its wait. */
+    private fun runningAsked(): Channel<Unit> {
+        historyRunning = true
+        return Channel<Unit>(Channel.UNLIMITED).also { asked -> runningCheck = { asked.trySend(Unit); historyRunning } }
+    }
+
     @Test
     fun `a removal waits for a running history read, and takes back what the history said`() = runBlocking<Unit> {
         pair()
         statusAndHistory()
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
-        historyRunning = true
+        val asked = runningAsked()
 
         val removal = plugin.removePump()
-        delay(500)
+        withTimeout(5_000) { repeat(2) { asked.receive() } }
         assertThat(plugin.identity).isNotNull()
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
 
@@ -247,10 +254,10 @@ class YpsoPumpHistoryPluginTest {
     fun `a pairing in place of the pump waits for its running history read`() = runBlocking<Unit> {
         pair()
         statusAndHistory()
-        historyRunning = true
+        val asked = runningAsked()
 
         val pairing = launch(Dispatchers.Default) { plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name) }
-        delay(500)
+        withTimeout(5_000) { repeat(2) { asked.receive() } }
         assertThat(plugin.identity?.serial).isEqualTo(pump.serial)
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
 
