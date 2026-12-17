@@ -715,6 +715,7 @@ class YpsoHistoryLedgerTest {
             }
             assertWithMessage(sql).that(plan).isNotEmpty()
             plan.forEach { assertWithMessage(sql).that(it).doesNotContain("SCAN") }
+            if (sql == LedgerSql.PENDING) assertWithMessage(sql).that(plan.joinToString()).contains("index_ypso_history_rows_serial_pending_generation_sequence")
         }
     }
 
