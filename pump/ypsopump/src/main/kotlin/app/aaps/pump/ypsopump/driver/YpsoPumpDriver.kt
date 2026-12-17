@@ -286,12 +286,15 @@ class YpsoPumpDriver(
      * a [stop], and so a [forgetPump], or a change of key during the read ends it without recording anything more.
      */
     suspend fun readHistory(serial: String, sync: YpsoHistorySync): HistoryOutcome {
-        val began = synchronized(lock) {
-            if (connectScope == null || !hasKey) return HistoryOutcome.NotRead("no usable key")
-            session.keyGeneration
+        val (began, scope) = synchronized(lock) {
+            val scope = connectScope
+            if (scope == null || !hasKey) return HistoryOutcome.NotRead("no usable key")
+            session.keyGeneration to scope
         }
         return sync.read(serial, object : HistoryPump {
-            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from)
+            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from).also {
+                if (it == HistoryScan.KeyRejected) synchronized(lock) { if (connectScope === scope) keyRejected() }
+            }
 
             override fun recorded(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean) {
                 whileCurrent { basal.scanned(newRows, clock, rowsLost) }

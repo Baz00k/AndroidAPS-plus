@@ -21,6 +21,7 @@ import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.ScanFrom
+import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.shared.tests.AAPSLoggerTest
@@ -237,6 +238,7 @@ class YpsoPumpHistoryPluginTest {
         historyRunning = false
         removal.join()
         assertThat(plugin.identity).isNull()
+        assertThat(stored).doesNotContainKey(YpsoStringNonKey.Name.key)
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }
@@ -334,8 +336,10 @@ class YpsoPumpHistoryPluginTest {
     }
 
     @Test
-    fun `a pump paired in place of another takes the other's history along`() {
+    fun `a pump paired in place of another takes the other's history along, and what it told the user`() {
         pair()
+        statusAndHistory()
+        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
 
@@ -343,6 +347,7 @@ class YpsoPumpHistoryPluginTest {
 
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }
 
     @Test
