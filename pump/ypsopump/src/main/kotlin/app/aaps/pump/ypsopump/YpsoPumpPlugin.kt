@@ -236,6 +236,7 @@ class YpsoPumpPlugin(
         readHistory = { serial, fastIdle -> driver.readHistory(serial, history, fastIdle).also { queueScheduleRead() } },
         queueHistoryRead = { queueHistoryRead() },
         progress = { bolusProgressData.updateProgress(it) },
+        stopPressed = { bolusProgressData.isStopPressed },
         serial = { identity?.serial },
         aapsLogger = aapsLogger, now = { now() }, elapsed = { elapsed() }, pause = { pause(it) }
     )
@@ -543,22 +544,27 @@ class YpsoPumpPlugin(
     override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult =
         bolusResult(boluses.deliver(detailedBolusInfo.insulin, detailedBolusInfo.bolusType))
 
-    override fun stopBolusDelivering() = Unit
+    /** Called by core off the queue's thread while [deliverTreatment] runs: the running command sends the stop. */
+    override fun stopBolusDelivering() = boluses.stop()
 
     private fun bolusResult(outcome: BolusOutcome): PumpEnactResult {
         if (outcome is BolusOutcome.Unknown) queueStatusRead(R.string.ypsopump_bolus_check_status)
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         return when (outcome) {
-            is BolusOutcome.Given    -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, insulin(outcome.centiUnits)))
-            is BolusOutcome.Partly   -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
+            is BolusOutcome.Given          -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, insulin(outcome.centiUnits)))
+            is BolusOutcome.Partly         -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
                 .comment(rh.gs(R.string.ypsopump_bolus_partly, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
 
-            is BolusOutcome.NotGiven -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given, outcome.reason))
-            is BolusOutcome.Unknown  -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits), outcome.reason))
-            is BolusOutcome.Refused  -> result.comment(bolusRefusalText(outcome.refusal))
-            is BolusOutcome.NotRead  -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read, outcome.reason))
-            BolusOutcome.NotRecorded -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
-            BolusOutcome.Abandoned   -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
+            is BolusOutcome.Stopped        -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
+                .comment(rh.gs(R.string.ypsopump_bolus_stopped, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
+
+            BolusOutcome.StoppedBeforeSent -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_stopped_before_sent))
+            is BolusOutcome.NotGiven       -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given, outcome.reason))
+            is BolusOutcome.Unknown        -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits), outcome.reason))
+            is BolusOutcome.Refused        -> result.comment(bolusRefusalText(outcome.refusal))
+            is BolusOutcome.NotRead        -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read, outcome.reason))
+            BolusOutcome.NotRecorded       -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
+            BolusOutcome.Abandoned         -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
         }
     }
 

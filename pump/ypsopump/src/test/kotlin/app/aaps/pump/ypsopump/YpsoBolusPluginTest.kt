@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.Command
@@ -22,6 +23,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,6 +67,25 @@ class YpsoBolusPluginTest {
     private fun TempBasalRig.newestRowId(): Long = ledger.newest(serial)!!.pumpId
 
     private fun PumpEnactResult.saysThat(text: Int) = assertWithMessage(comment).that(comment).startsWith("$text")
+
+    /** Stop as core presses it: the progress first, then the driver. */
+    private fun TempBasalRig.pressStop() {
+        progress.stopPressed()
+        plugin.stopBolusDelivering()
+    }
+
+    /** Stop pressed, from another thread, while the command pauses after the pump has given [units]. */
+    private fun TempBasalRig.stopInPauseAt(units: Double) {
+        var pressed = false
+        plugin.pause = { millis ->
+            if (!pressed && progress.state.value!!.delivered.cU >= units) {
+                pressed = true
+                pressStop()
+                yield()
+            }
+            phone += millis
+        }
+    }
 
     @Test
     fun `an odd amount reaches the pump as asked and gives one record bound to its row, with success`() {
@@ -490,6 +511,109 @@ class YpsoBolusPluginTest {
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
         assertThat(rig.record().pumpId).isNotNull()
         assertThat(rig.waiting()).isEqualTo(0)
+    }
+
+    @Test
+    fun `a stop during a bolus stops the pump at once, and AAPS counts the part it gave, with success`() {
+        rig.ready()
+        rig.stopInPauseAt(2.0)
+
+        val result = rig.bolus(5.0)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(result.bolusDelivered).isEqualTo(2.0)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped} 2.0 5.0")
+        assertThat(rig.given()).containsExactly(2.0)
+        assertThat(rig.bolusWrites()).isEqualTo(2)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+    }
+
+    @Test
+    fun `a stop whose answer is lost is not sent again, and the queued read counts the part the pump gave`() {
+        rig.ready()
+        assertThat(rig.emulator.loseAnswer(EmulatedCommand.BOLUS_STOP)).isTrue()
+        rig.stopInPauseAt(2.0)
+
+        val result = rig.bolus(5.0)
+
+        result.saysThat(R.string.ypsopump_bolus_unknown)
+        assertThat(result.comment).contains("stop: ")
+        assertThat(rig.queuedNames()).containsExactly("Status")
+        rig.seconds(5)
+        rig.runQueue()
+        assertThat(rig.bolusWrites()).isEqualTo(2)
+        assertThat(rig.given()).containsExactly(2.0)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+    }
+
+    @Test
+    fun `a stop that never reaches the pump leaves the bolus counted in full`() {
+        rig.ready()
+        assertThat(rig.emulator.loseCommand(EmulatedCommand.BOLUS_STOP)).isTrue()
+        rig.stopInPauseAt(2.0)
+
+        val result = rig.bolus(5.0)
+
+        result.saysThat(R.string.ypsopump_bolus_unknown)
+        assertThat(rig.queuedNames()).containsExactly("Status")
+        rig.seconds(5)
+        rig.runQueue()
+        assertThat(rig.bolusWrites()).isEqualTo(2)
+        assertThat(rig.given()).containsExactly(5.0)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(5.0)
+    }
+
+    /** Core marks the stop before it calls the driver, which can come before the command began, or while it reads. */
+    @Test
+    fun `a stop asked for before the write sends nothing and leaves AAPS no record`() {
+        rig.ready()
+        val preWrite = rig.radio.readsOf(BOLUS_STATUS) + 1
+        rig.radio.afterRead = { c, n -> if (c == BOLUS_STATUS && n == preWrite) rig.plugin.stopBolusDelivering() }
+        val whileReading = rig.bolus(1.0)
+        rig.radio.afterRead = { _, _ -> }
+        val beforeCommand = rig.command {
+            rig.progress.start(1.0, isSMB = false)
+            rig.progress.stopPressed()
+            deliverTreatment(DetailedBolusInfo().apply { insulin = 1.0 })
+        }
+
+        for (result in listOf(whileReading, beforeCommand)) {
+            assertThat(result.success).isFalse()
+            assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped_before_sent}")
+        }
+        assertThat(rig.bolusWrites()).isEqualTo(0)
+        assertThat(rig.aaps.boluses).isEmpty()
+    }
+
+    @Test
+    fun `a stop asked for when no bolus runs, or during an earlier bolus, leaves the next bolus whole`() {
+        rig.ready()
+        rig.plugin.stopBolusDelivering()
+        assertWithMessage("after a stop with no bolus").that(rig.bolus(1.0).bolusDelivered).isEqualTo(1.0)
+        rig.stopInPauseAt(1.0)
+        rig.bolus(3.0)
+        rig.seconds(5)
+
+        val result = rig.bolus(2.0)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(result.bolusDelivered).isEqualTo(2.0)
+        assertThat(rig.given()).containsExactly(1.0, 1.0, 2.0).inOrder()
+    }
+
+    /** It cannot be cancelled before the status shows it, so the command reads at its shortest pause until it does. */
+    @Test
+    fun `a stop before the pump's status shows the bolus stops it once it shows`() {
+        rig.ready()
+        val firstFollow = rig.radio.readsOf(BOLUS_STATUS) + 2
+        rig.radio.rewrite = { c, n, body -> if (c == BOLUS_STATUS && n == firstFollow) YpsoChecksum.append(ByteArray(FAST_BLOCK) + body.copyOfRange(FAST_BLOCK, body.size - YpsoChecksum.SIZE)) else null }
+        rig.radio.afterRead = { c, n -> if (c == BOLUS_STATUS && n == firstFollow) rig.pressStop() }
+
+        val result = rig.bolus(3.0)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(result.bolusDelivered).isEqualTo(0.25)
+        assertThat(rig.given()).containsExactly(0.25)
     }
 
     @Test
