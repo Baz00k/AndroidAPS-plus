@@ -597,7 +597,7 @@ class YpsoBolusPluginTest {
             assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped_before_sent}")
         }
         assertThat(rig.bolusWrites()).isEqualTo(0)
-        assertThat(rig.aaps.boluses).isEmpty()
+        assertThat(rig.aaps.allBoluses).isEmpty()
     }
 
     @Test
