@@ -2,6 +2,13 @@ package app.aaps.pump.ypsopump.driver
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.history.HistoryOutcome
+import app.aaps.pump.ypsopump.history.HistoryPump
+import app.aaps.pump.ypsopump.history.HistoryScan
+import app.aaps.pump.ypsopump.history.ScanFrom
+import app.aaps.pump.ypsopump.history.ScanLimits
+import app.aaps.pump.ypsopump.history.YpsoHistoryScanner
+import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
@@ -67,10 +74,12 @@ class YpsoPumpDriver(
     private val aapsLogger: AAPSLogger,
     private val connectContext: CoroutineContext,
     private val elapsed: () -> Long,
-    private val wallClock: () -> Long
+    private val wallClock: () -> Long,
+    scanLimits: ScanLimits = ScanLimits()
 ) {
 
     private val link = YpsoLink(transport, session, aapsLogger, elapsed)
+    private val scanner = YpsoHistoryScanner(link, session, wallClock, scanLimits)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.
@@ -81,6 +90,7 @@ class YpsoPumpDriver(
     private val pumpAddress = MutableStateFlow<String?>(null)
     private var forgets = 0
     private var offers = 0L
+    private var statusRebootCounter: Long? = null
 
     val address: String? get() = pumpAddress.value
 
@@ -115,6 +125,7 @@ class YpsoPumpDriver(
         session.forget()
         dropOfferedKey()
         pumpAddress.value = null
+        statusRebootCounter = null
         _firmware.value = null
         _reading.value = null
         _problem.value = null
@@ -186,6 +197,7 @@ class YpsoPumpDriver(
                 is StatusRead.Read      -> {
                     if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
                     _reading.value = YpsoReading(read.status, at)
+                    statusRebootCounter = session.rebootCounter
                 }
 
                 StatusRead.KeyRejected  -> keyRejected()
@@ -250,10 +262,43 @@ class YpsoPumpDriver(
             if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {
                 _problem.value = null
                 _reading.value = YpsoReading(check.status, wallClock())
+                statusRebootCounter = session.rebootCounter
             }
         }
         return check
     }
+
+    /**
+     * Run by the command queue on a link it opened. What [sync] records and imports is bound to the key it began with:
+     * a [stop], and so a [forgetPump], or a change of key during the read ends it without recording anything more.
+     */
+    suspend fun readHistory(serial: String, sync: YpsoHistorySync): HistoryOutcome {
+        val (began, scope) = synchronized(lock) {
+            val scope = connectScope
+            if (scope == null || !hasKey) return HistoryOutcome.NotRead("no usable key")
+            session.keyGeneration to scope
+        }
+        return sync.read(serial, object : HistoryPump {
+            override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from).also {
+                if (it == HistoryScan.KeyRejected) synchronized(lock) { if (connectScope === scope) keyRejected() }
+            }
+
+            override val current: Boolean get() = synchronized(lock) { isCurrent(began) }
+
+            override fun <T> whileCurrent(block: () -> T): T? = synchronized(lock) { if (isCurrent(began)) block() else null }
+
+            override val linkUp: Boolean get() = link.isReady
+
+            override val restartSeen: Boolean get() = session.restartSeen
+
+            override val statusRebootCounter: Long? get() = synchronized(lock) { this@YpsoPumpDriver.statusRebootCounter.takeIf { isCurrent(began) } }
+
+            override suspend fun acknowledgeRestart(rebootCounter: Long): Boolean =
+                current && link.acknowledgeRestart(rebootCounter).also { if (it) aapsLogger.info(LTag.PUMP, "YpsoPump restart $rebootCounter acknowledged") }
+        })
+    }
+
+    private fun isCurrent(keyGeneration: Long): Boolean = session.keyGeneration == keyGeneration
 
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
     fun forgetPump(): Boolean = synchronized(lock) {

@@ -1,0 +1,279 @@
+package app.aaps.pump.ypsopump
+
+import androidx.room.Room
+import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.AlarmSound
+import app.aaps.core.interfaces.notifications.NotificationAction
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.queue.CustomCommand
+import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.keys.interfaces.NonPreferenceKey
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.StringNonPreferenceKey
+import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
+import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
+import app.aaps.pump.ypsopump.history.FakeAaps
+import app.aaps.pump.ypsopump.history.HistoryOutcome
+import app.aaps.pump.ypsopump.history.ScanFrom
+import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
+import app.aaps.shared.tests.AAPSLoggerTest
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argThat
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import kotlin.random.Random
+
+/**
+ * The plugin's history command on the emulator in real time with fast frames, its ledger on a Room database in a file.
+ * The command queue keeps a queued [YpsoReadHistory] waiting, as the real one does until the status command has ended;
+ * the test then runs it as the queue would.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class YpsoPumpHistoryPluginTest {
+
+    private val context = RuntimeEnvironment.getApplication()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val pump = YpsoPumpEmulator(random = Random(31))
+    private val other = YpsoPumpEmulator(random = Random(32))
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    private val stored = mutableMapOf<String, String>()
+    private val preferences: Preferences = mock {
+        on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
+        on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
+        on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
+    }
+    private val rh: ResourceHelper = mock(defaultAnswer = { call ->
+        if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
+    })
+    private val queued = mutableListOf<YpsoReadHistory>()
+    private val commandQueue: CommandQueue = mock {
+        onBlocking { customCommand(any()) } doSuspendableAnswer { call ->
+            when (val command = call.arguments[0] as CustomCommand) {
+                is YpsoReadHistory -> {
+                    synchronized(queued) { queued += command }
+                    awaitCancellation()
+                }
+
+                else               -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
+            }
+        }
+        on { isCustomCommandInQueue(anyOrNull()) } doAnswer { synchronized(queued) { queued.isNotEmpty() } }
+        on { isCustomCommandRunning(anyOrNull()) } doAnswer { historyRunning }
+    }
+    @Volatile private var historyRunning = false
+    private val notificationManager: NotificationManager = mock()
+    private val aaps = FakeAaps()
+    private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
+    private val ledger = YpsoHistoryLedger(database)
+    private val plugin = YpsoPumpPlugin(
+        AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
+        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, { FakeResult() }
+    )
+
+    init {
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+    }
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        database.close()
+        context.deleteDatabase(FILE)
+    }
+
+    private fun pair(with: YpsoPumpEmulator = pump) = runBlocking {
+        emulator.adapter.createBond(with.address)
+        assertThat(plugin.pairPump(YpsoIdentity(with.serial, with.address), with.name)).isTrue()
+        plugin.offerKey(with.key)
+        connect()
+        assertThat(plugin.verifyOfferedKey().success).isTrue()
+    }
+
+    private suspend fun connect() {
+        plugin.connect("test")
+        withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
+    }
+
+    /** The status command, and the history command it queued, run as the queue runs them. */
+    private fun statusAndHistory(): HistoryOutcome = runBlocking {
+        if (!plugin.isConnected()) connect()
+        plugin.getPumpStatus("test")
+        val command = synchronized(queued) { queued.removeAt(0).also { check(queued.isEmpty()) } }
+        assertThat(plugin.executeCustomCommand(command)!!.success).isEqualTo(command.outcome is HistoryOutcome.Read)
+        command.outcome!!
+    }
+
+    private fun bolusOnPump(units: Double): Long = runBlocking {
+        val at = System.currentTimeMillis()
+        assertThat(pump.bolusOnPump(units)).isTrue()
+        withTimeout(30_000) { while (pump.state(linkUp = true).bolusRunning) delay(50) }
+        at
+    }
+
+    @Test
+    fun `a status read queues one history read before it ends, and none while one is queued`() = runBlocking<Unit> {
+        pair()
+        plugin.getPumpStatus("test")
+        assertThat(synchronized(queued) { queued.size }).isEqualTo(1)
+
+        plugin.getPumpStatus("test")
+        assertThat(synchronized(queued) { queued.size }).isEqualTo(1)
+        verify(commandQueue, times(1)).customCommand(argThat { this is YpsoReadHistory })
+    }
+
+    @Test
+    fun `a status read that did not reach the pump queues no history read`() = runBlocking<Unit> {
+        pair()
+        plugin.disconnect("test")
+        withTimeout(5_000) { while (plugin.isConnected()) delay(10) }
+
+        plugin.getPumpStatus("test")
+
+        assertThat(synchronized(queued) { queued.size }).isEqualTo(0)
+    }
+
+    @Test
+    fun `the queued command imports a bolus given on the pump, once, at its time`() {
+        pair()
+        assertThat(statusAndHistory()).isInstanceOf(HistoryOutcome.Read::class.java)
+        val at = bolusOnPump(1.5)
+
+        statusAndHistory()
+        statusAndHistory()
+
+        val bolus = aaps.boluses.values.single()
+        assertThat(bolus.amount).isEqualTo(1.5)
+        assertThat(bolus.timestamp - at).isIn(-1_000L..1_000L)
+        assertThat(bolus.serial).isEqualTo(pump.serial)
+    }
+
+    @Test
+    fun `a square bolus running on the pump and a pump clock off reach the user as notifications`() {
+        pair()
+        statusAndHistory()
+        assertThat(pump.driftClock(10 * 60_000L)).isTrue()
+        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
+
+        statusAndHistory()
+
+        verify(notificationManager).post(eq(NotificationId.PUMP_SYNC_ERROR), any<String>(), eq(NotificationLevel.IMPORTANT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+        verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), eq(NotificationLevel.NORMAL), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+    }
+
+    @Test
+    fun `a removed pump takes its history along, and paired again it anchors afresh and imports nothing older`() {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        statusAndHistory()
+        assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
+        bolusOnPump(2.0)
+
+        runBlocking { plugin.removePump().join() }
+        assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
+        assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+
+        pair()
+        statusAndHistory()
+        statusAndHistory()
+        assertThat(aaps.boluses.values.map { it.amount }).containsExactly(1.0)
+    }
+
+    @Test
+    fun `a removal waits for a running history read, and takes back what the history said`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
+        statusAndHistory()
+        historyRunning = true
+
+        val removal = plugin.removePump()
+        delay(500)
+        assertThat(plugin.identity).isNotNull()
+        assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
+
+        historyRunning = false
+        removal.join()
+        assertThat(plugin.identity).isNull()
+        assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
+        verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
+    }
+
+    @Test
+    fun `a pairing in place of the pump waits for its running history read`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        historyRunning = true
+
+        val pairing = launch(Dispatchers.Default) { plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name) }
+        delay(500)
+        assertThat(plugin.identity?.serial).isEqualTo(pump.serial)
+        assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
+
+        historyRunning = false
+        pairing.join()
+        assertThat(plugin.identity?.serial).isEqualTo(other.serial)
+        assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
+    }
+
+    @Test
+    fun `a pump paired in place of another takes the other's history along`() {
+        pair()
+        statusAndHistory()
+        assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
+
+        runBlocking { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
+
+        assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
+        assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+    }
+
+    @Test
+    fun `a history read queued before the plugin stopped reads nothing`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        plugin.getPumpStatus("test")
+        val command = synchronized(queued) { queued.removeAt(0) }
+
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
+
+        assertThat(command.outcome).isInstanceOf(HistoryOutcome.NotRead::class.java)
+        assertThat(aaps.boluses).isEmpty()
+    }
+
+    private companion object {
+
+        const val FILE = "ypso_history_plugin_test.db"
+    }
+}

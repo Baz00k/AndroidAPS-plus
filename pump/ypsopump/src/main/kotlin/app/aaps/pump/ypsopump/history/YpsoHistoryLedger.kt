@@ -12,9 +12,10 @@ data class RowKey(val serial: String, val generation: Int, val sequence: Long)
 /**
  * A row as the ledger holds it. [row]'s ring index is 0: a stored row has no place in the ring. [time] is the phone
  * time the row happened at, or null when it cannot be established; it never moves once set. [revision] rises each time
- * the pump rewrites the row.
+ * the pump rewrites the row. [importedType] is the row's type when a revision of it was last marked
+ * [RowHandling.IMPORTED], or null when none was.
  */
-data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val revision: Int)
+data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val revision: Int, val importedType: Int? = null)
 
 enum class LedgerNote {
 
@@ -81,6 +82,17 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     /** False when [revision] is no longer the row's: the pump rewrote it since, and [record] reported it again. */
     fun markHandled(key: RowKey, revision: Int, handling: RowHandling): Boolean =
         dao.markHandled(key.serial, key.generation, key.sequence, revision, handling) == 1
+
+    /** The oldest row of [type] newer than [key] in its generation. */
+    fun nextOfType(key: RowKey, type: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, type)?.toLedgerRow()
+
+    /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
+    fun forget(serial: String) {
+        database.runInTransaction {
+            dao.forgetRows(serial)
+            dao.forgetPump(serial)
+        }
+    }
 
     /** Importable rows whose current revision is not handled, oldest first. */
     fun unhandled(serial: String, limit: Int = UNHANDLED_PAGE): List<LedgerRow> = dao.pending(serial, limit).map { it.toLedgerRow() }
@@ -275,7 +287,8 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             RowKey(serial, generation, sequence),
             HistoryRow(pumpSeconds, type, value1, value2, value3, sequence, ringIndex = 0),
             placedAt,
-            revision
+            revision,
+            importedType
         )
     }
 }
