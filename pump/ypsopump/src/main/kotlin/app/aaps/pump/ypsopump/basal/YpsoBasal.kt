@@ -6,6 +6,7 @@ import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
+import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import java.time.Duration
 import java.time.LocalDateTime
 import kotlin.math.abs
@@ -29,15 +30,31 @@ sealed interface ProfileCheck {
 
     /** The pump's [program] gives other rates than the profile in [hours] of its clock. */
     data class Differs(val program: BasalProgram, val hours: List<Int>) : ProfileCheck
+
+    /** The profile asks for a basal the pump cannot hold, so no schedule read from it can match. */
+    data class Unfit(val reason: UnfitProfile) : ProfileCheck
+}
+
+/** Why the pump cannot hold a profile's basal. Rates are in U/h of the pump's insulin. */
+sealed interface UnfitProfile {
+
+    /** The first block does not start at 00:00. */
+    data object NotFromMidnight : UnfitProfile
+
+    /** The rate changes at these seconds of the day, which are not full hours. */
+    data class OffTheHour(val secondsOfDay: List<Int>) : UnfitProfile
+
+    /** Rates below 0 or above the highest the driver reads from the pump. */
+    data class OutOfRange(val rates: List<Double>) : UnfitProfile
 }
 
 /**
  * The basal schedule read from the pump, in pump units, and the pump clock it runs by. Nothing here is taken from the
  * AAPS profile, which is only compared with it. A schedule read is [wanted] from the start, and again when the pump
- * restarted, history shows a program change or a clock change, or a status read shows a rate the held schedule does not
- * explain.
+ * restarted, history shows a program change, or a status read shows a rate the held schedule does not explain. A read
+ * that failed, and a schedule that differs from the profile, are read again at the growing intervals of [waitBefore].
  */
-class YpsoBasal(private val rebootCounter: () -> Long?) {
+class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> Long = System::currentTimeMillis) {
 
     private val lock = Any()
     private var held: HeldSchedule? = null
@@ -46,6 +63,14 @@ class YpsoBasal(private val rebootCounter: () -> Long?) {
     private var wantedFlag = true
     private var doubted: Pair<BasalProgram, List<Int>>? = null
     private val unexplained = mutableSetOf<Triple<Int, Long, Long>>()
+    private var triedUnder: Long? = null
+    private var failures = 0
+    private var failedAt = 0L
+    private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
+    private var rechecks = 0
+    private var recheckedAt = 0L
+    private var lastAsked: List<Double>? = null
+    private var askedAt = 0L
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
@@ -53,6 +78,11 @@ class YpsoBasal(private val rebootCounter: () -> Long?) {
         clock = null
         doubted = null
         unexplained.clear()
+        triedUnder = null
+        failures = 0
+        recheckOf = null
+        rechecks = 0
+        recheckedAt = 0
         want()
     }
 
@@ -63,7 +93,11 @@ class YpsoBasal(private val rebootCounter: () -> Long?) {
 
     private fun restartedSince(held: HeldSchedule): Boolean = held.schedule.rebootCounter != rebootCounter()
 
-    val wanted: Boolean get() = synchronized(lock) { wantedFlag || held?.let(::restartedSince) == true }
+    /** A restart wants one read; a read that fails after it is retried as any failed read is. */
+    val wanted: Boolean
+        get() = synchronized(lock) {
+            wantedFlag || (held?.let(::restartedSince) == true && triedUnder != rebootCounter()) || (failures > 0 && now() - failedAt >= waitBefore(failures - 1))
+        }
 
     fun want() = synchronized(lock) {
         triggers++
@@ -84,25 +118,55 @@ class YpsoBasal(private val rebootCounter: () -> Long?) {
                 held = HeldSchedule(read.schedule, confirmed = true)
                 seen(read.schedule.clock)
                 if (triggers == began) wantedFlag = false
+                triedUnder = read.schedule.rebootCounter
+                failures = 0
             }
 
             ScheduleRead.Abandoned  -> Unit
             else                    -> {
                 held = held?.copy(confirmed = false)
-                wantedFlag = true
+                if (triggers == began) wantedFlag = false
+                triedUnder = rebootCounter()
+                failures++
+                failedAt = now()
             }
         }
     }
 
     /**
+     * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
+     * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. A
+     * profile asked for since the last read is due at once. The count starts again when a read gives other rates or
+     * another program than the one before, and when another profile is asked for, as either says the user is at work
+     * on the basal.
+     */
+    fun recheckDue(profile: List<Pair<Int, Double>>): Boolean = synchronized(lock) {
+        val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return false
+        val asked = (hourly(profile) as? Hourly.Rates)?.centi ?: return false
+        val content = Triple(confirmed.program, confirmed.rates, asked)
+        if (content != recheckOf) {
+            recheckOf = content
+            rechecks = 0
+        }
+        val since = maxOf(confirmed.readAt, recheckedAt)
+        if (since >= askedAt && now() - since < waitBefore(rechecks)) return false
+        rechecks++
+        recheckedAt = now()
+        true
+    }
+
+    /** No read could be tried, for want of a key: what is held is no longer confirmed, and a read stays wanted. */
+    fun notTried() = synchronized(lock) { doubt() }
+
+    /**
      * Rows of the pump's history seen for the first time, and the clock read with them. A row a later scan reads again
-     * says nothing new. [rowsLost]: the pump wrote rows that were never read, a program change perhaps among them.
+     * says nothing new. [rowsLost]: the pump wrote rows that were never read, a program change perhaps among them. A
+     * clock change on the pump wants no read: [clock] is read after it, and the rates stay what they were.
      */
     fun scanned(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean = false) = synchronized(lock) {
         seen(clock)
         when {
-            rowsLost || newRows.any { it.type == PROGRAM_CHANGED }    -> doubt()
-            newRows.any { it.type == DATE_SET || it.type == TIME_SET } -> want()
+            rowsLost || newRows.any { it.type == PROGRAM_CHANGED } -> doubt()
         }
     }
 
@@ -156,34 +220,69 @@ class YpsoBasal(private val rebootCounter: () -> Long?) {
 
     /** [profile] is the profile's rates in U/h of the pump's insulin, as seconds from midnight and rate. */
     fun check(profile: List<Pair<Int, Double>>): ProfileCheck = synchronized(lock) {
+        val asked = when (val hourly = hourly(profile)) {
+            is Hourly.Rates -> hourly.centi
+            is Hourly.Unfit -> return ProfileCheck.Unfit(hourly.reason)
+        }
+        if (asked != lastAsked) {
+            lastAsked = asked
+            askedAt = now()
+        }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
-        val differs = differingHours(now.schedule.rates, profile)
+        val differs = (0 until YpsoScheduleReader.HOURS).filter { abs(now.schedule.rates[it] - asked[it]) > NEAREST_CENTI }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
         ProfileCheck.Set
     }
 
-    private fun differingHours(rates: List<Int>, profile: List<Pair<Int, Double>>): List<Int> {
+    private sealed interface Hourly {
+
+        class Rates(val centi: List<Double>) : Hourly
+
+        class Unfit(val reason: UnfitProfile) : Hourly
+    }
+
+    /** The profile's rate for each of the pump's hours, in centi-units per hour, or why the pump cannot hold it. */
+    private fun hourly(profile: List<Pair<Int, Double>>): Hourly {
         val values = profile.sortedBy { it.first }
-        return (0 until YpsoScheduleReader.HOURS).filter { hour ->
-            val from = hour * HOUR_SECONDS
-            val to = from + HOUR_SECONDS
-            val covering = values.filterIndexed { i, (start, _) -> start < to && (values.getOrNull(i + 1)?.first ?: DAY_SECONDS) > from }
-            covering.isEmpty() || covering.any { (_, rate) -> abs(rate - rates[hour] / 100.0) > RATE_TOLERANCE }
-        }
+        if (values.firstOrNull()?.first != 0) return Hourly.Unfit(UnfitProfile.NotFromMidnight)
+        val offHour = values.zipWithNext().filter { (before, block) -> block.first % HOUR_SECONDS != 0 && abs(block.second - before.second) > REPRESENTATION_SLACK }
+        if (offHour.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheHour(offHour.map { it.second.first }))
+        val rates = values.map { it.second }.distinct()
+        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + NEAREST_CENTI }
+        if (outOfRange.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OutOfRange(outOfRange))
+        return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI })
     }
 
     companion object {
 
         private const val PROGRAM_CHANGED = 6
-        private const val DATE_SET = 12
-        private const val TIME_SET = 13
         private const val HOUR_SECONDS = 3600
-        private const val DAY_SECONDS = 24 * HOUR_SECONDS
         private const val HOUR_MILLIS = HOUR_SECONDS * 1000L
+        private const val CENTI = 100.0
 
-        /** Chosen: half the pump's 0.01 U/h step, so a profile rate the pump cannot hold matches the pump rate nearest it. */
-        const val RATE_TOLERANCE = 0.005 + 1e-9
+        /** What a double adds to a rate typed in U/h: 0.35 is 35.00000000000001 centi-units. Far below the pump's step. */
+        const val REPRESENTATION_SLACK = 1e-6
+
+        /**
+         * Half of the pump's step of one centi-unit per hour: a profile rate matches the pump rate nearest to it. A
+         * percentage of a profile seldom lands on the step, and the user can only type the nearest rate on the pump.
+         */
+        const val NEAREST_CENTI = 0.5 + CENTI * REPRESENTATION_SLACK
+
+        /**
+         * Chosen: the intervals at which a failed read is retried, and a schedule that differs from the profile is read
+         * again, each counted from the last read. The first three come at AAPS's 5-minute keepalive, while the user is
+         * most likely at the pump's menu and AAPS sounds its alarm at every request; later ones at most hourly, so a
+         * state left alone costs at most about one read an hour.
+         */
+        val READ_AGAIN_MINUTES = listOf(5L, 5L, 5L, 10L, 20L, 40L, 60L)
+
+        /** Chosen: keepalive runs about every 5 minutes, and a read ends some seconds after the request that queued it. */
+        const val READ_AGAIN_SLACK_MILLIS = 60_000L
+
+        /** How long after the last read the [n]th read again, counted from 0, waits. */
+        fun waitBefore(n: Int): Long = READ_AGAIN_MINUTES[minOf(n, READ_AGAIN_MINUTES.size - 1)] * 60_000L - READ_AGAIN_SLACK_MILLIS
 
         /**
          * Chosen: a status read this close to a full hour of the pump's clock may be of either hour. It covers the
@@ -214,7 +313,9 @@ class MismatchBoard(private val alerts: YpsoBasalAlerts) {
                 shown = check
             }
 
-            ProfileCheck.Set, ProfileCheck.NotRead -> reset()
+            ProfileCheck.Set, ProfileCheck.NotRead,
+            is ProfileCheck.Unfit                  -> reset()
+
             ProfileCheck.NotConfirmed              -> Unit
         }
     }

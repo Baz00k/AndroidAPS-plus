@@ -11,6 +11,7 @@ import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
@@ -170,6 +171,9 @@ class YpsoPumpSchedulePluginTest {
         assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
 
+    /** A profile switch AAPS asks for, which tells a mismatch; the history read it queues is left out. */
+    private fun ask(rates: List<Int>): PumpEnactResult = runBlocking { plugin.setNewBasalProfile(profile(rates)) }.also { synchronized(queued) { queued.clear() } }
+
     private fun verifyMismatch(times: Int) =
         verify(notificationManager, times(times)).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), eq(NotificationLevel.IMPORTANT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
 
@@ -239,7 +243,7 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a pump restart, a clock change on the pump and a rate the schedule cannot explain each queue one schedule read`() {
+    fun `a pump restart and a rate the schedule cannot explain each queue one schedule read, and a clock change on the pump none`() {
         paired()
         val hour = pumpHour()
         assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 3.0)).isTrue()
@@ -249,7 +253,6 @@ class YpsoPumpSchedulePluginTest {
         assertThat(status()).containsExactly("YpsoReadHistory")
 
         assertThat(pump.setClockOnPump(LocalDateTime.now().plusSeconds(40))).isTrue()
-        assertThat(status()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(status()).containsExactly("YpsoReadHistory")
 
         emulator.reboot()
@@ -263,6 +266,8 @@ class YpsoPumpSchedulePluginTest {
         paired()
         val other = A.mapIndexed { hour, rate -> if (hour == 4) rate + 10 else rate }
         repeat(3) { assertThat(plugin.isThisProfileSet(profile(other))).isFalse() }
+        verifyMismatch(0)
+        repeat(3) { assertThat(ask(other).success).isFalse() }
         verifyMismatch(1)
         verify(notificationManager).post(eq(NotificationId.PUMP_SETTINGS_FAILED), eq("${R.string.ypsopump_basal_differs} A 04:00"), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         verify(notificationManager, never()).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
@@ -297,7 +302,7 @@ class YpsoPumpSchedulePluginTest {
         assertThat(plugin.deliveredBasal()).isNull()
         assertThat(queuedNames()).isEmpty()
         assertThat(runBlocking { plugin.setNewBasalProfile(profile(B)) }.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).isEmpty()
     }
 
     @Test
@@ -317,22 +322,32 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a profile switch AAPS asks for queues a read only while one is wanted, and never two`() {
+    fun `a profile switch AAPS asks for reads a wanted schedule itself, once, and succeeds when the pump runs the profile, and another profile is read for once`() {
         pair()
         runBlocking {
             val first = plugin.setNewBasalProfile(profile(A))
-            plugin.setNewBasalProfile(profile(A))
-            assertThat(first.success).isFalse()
-            assertThat(first.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
+            assertThat(first.success).isTrue()
+            assertThat(first.enacted).isFalse()
+            assertThat(first.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
         }
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).containsExactly("YpsoReadSchedule", "YpsoReadHistory").inOrder()
+        val values = radio.readsOf(SETTING_VALUE)
         runQueue()
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(values)
 
         runBlocking {
-            assertThat(plugin.setNewBasalProfile(profile(B)).comment).startsWith("${R.string.ypsopump_basal_differs} A")
-            assertThat(plugin.setNewBasalProfile(profile(A)).comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
+            val differs = plugin.setNewBasalProfile(profile(B))
+            assertThat(differs.success).isFalse()
+            assertThat(differs.comment).startsWith("${R.string.ypsopump_basal_differs} A")
         }
-        assertThat(queuedNames()).isEmpty()
+        val reread = radio.readsOf(SETTING_VALUE)
+        assertThat(reread).isGreaterThan(values)
+        runBlocking {
+            assertThat(plugin.setNewBasalProfile(profile(B)).success).isFalse()
+            assertThat(plugin.setNewBasalProfile(profile(A)).success).isTrue()
+        }
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reread)
+        assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
 
     @Test
@@ -415,7 +430,7 @@ class YpsoPumpSchedulePluginTest {
     @Test
     fun `a schedule read queued before the pump was removed reads nothing, and the removal takes the mismatch back`() {
         paired()
-        assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
+        assertThat(ask(B).success).isFalse()
         val command = queuedAfterProgramSwitch()
         emulator.adapter.removeBond(pump.address)
         runBlocking { plugin.removePump().join() }
@@ -431,7 +446,7 @@ class YpsoPumpSchedulePluginTest {
     @Test
     fun `a schedule read queued before another pump was paired reads nothing, and the pairing takes the mismatch back`() {
         paired()
-        assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
+        assertThat(ask(B).success).isFalse()
         val command = queuedAfterProgramSwitch()
         runBlocking { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
         verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
@@ -442,6 +457,23 @@ class YpsoPumpSchedulePluginTest {
         assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reads)
         assertThat(plugin.driver.basal.schedule).isNull()
         assertThat(queuedNames()).isEmpty()
+    }
+
+    @Test
+    fun `a schedule read that ran before the key was verified does not delay the read the verified key queues`() {
+        runBlocking {
+            emulator.adapter.createBond(pump.address)
+            assertThat(plugin.pairPump(YpsoIdentity(pump.serial, pump.address), pump.name)).isTrue()
+            val early = YpsoReadSchedule("early")
+            assertThat(plugin.executeCustomCommand(early)!!.success).isFalse()
+            assertThat(early.outcome).isEqualTo(ScheduleRead.NotRead("no usable key"))
+            plugin.offerKey(pump.key)
+            connect()
+            assertThat(plugin.verifyOfferedKey().success).isTrue()
+        }
+
+        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+        assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
 
     @Test
@@ -474,9 +506,21 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
+    fun `AAPS asking whether a profile the pump runs is set takes the mismatch back, with no request`() {
+        paired()
+        assertThat(ask(B).success).isFalse()
+        verifyMismatch(1)
+        verify(notificationManager, never()).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
+
+        assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
+
+        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
+    }
+
+    @Test
     fun `a stop takes the mismatch back`() {
         paired()
-        assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
+        assertThat(ask(B).success).isFalse()
         verifyMismatch(1)
 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
