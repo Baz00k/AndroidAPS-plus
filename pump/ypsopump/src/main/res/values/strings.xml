@@ -81,7 +81,6 @@
     <string name="ypsopump_tbr_not_read">The pump\'s status could not be read; nothing was sent. %1$s</string>
     <string name="ypsopump_tbr_not_started">The pump did not start the temporary basal: %1$s</string>
     <string name="ypsopump_tbr_start_unknown">The pump\'s answer was lost, so it may run the temporary basal. AAPS counts it only once the pump\'s history shows it. %1$s</string>
-    <string name="ypsopump_tbr_increase_stopped">The temporary basal above 100 %% that ran was stopped: the pump gives its own basal.</string>
     <string name="ypsopump_tbr_stopped_first">The temporary basal that ran was ended first: the pump gives its own basal.</string>
     <string name="ypsopump_tbr_not_stopped">The pump still runs its temporary basal: %1$s</string>
     <string name="ypsopump_tbr_stop_unknown">The pump\'s answer was lost, so it may still run its temporary basal. AAPS keeps counting it until a status read shows otherwise. %1$s</string>

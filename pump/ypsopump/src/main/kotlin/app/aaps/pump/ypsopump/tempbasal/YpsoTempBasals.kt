@@ -69,11 +69,7 @@ sealed interface TempBasalOutcome {
     /** A status read after the stop showed none running. [sent]: false when there was nothing to stop or nothing could be sent. */
     data class Stopped(val sent: Boolean) : TempBasalOutcome
 
-    /**
-     * [stoppedRunning]: how the stop of a temporary basal above 100 % that ran when an increase was refused ended, or
-     * null when none ran.
-     */
-    data class Refused(val refusal: Refusal, val stoppedRunning: TempBasalOutcome? = null) : TempBasalOutcome
+    data class Refused(val refusal: Refusal) : TempBasalOutcome
 
     /** Status could not be read before anything was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
@@ -150,7 +146,7 @@ class YpsoTempBasals(
             percent > MAX_PERCENT -> Refusal.AboveLimit(percent)
             else                  -> return setPercent(percent.toInt(), minutes, enforceNew, type)
         }
-        return onStatus { pump, start, status -> undeliverable(status)?.let { TempBasalOutcome.Refused(it) } ?: refusedIncrease(pump, start, status, refusal) }
+        return onStatus { _, _, status -> TempBasalOutcome.Refused(undeliverable(status) ?: refusal) }
     }
 
     suspend fun setPercent(percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
@@ -170,13 +166,6 @@ class YpsoTempBasals(
         return then(pump, start, status)
     }
 
-    /** A temporary basal above 100 % that runs while an increase is refused is stopped. */
-    private suspend fun refusedIncrease(pump: String, start: CommandStart, status: SystemStatus, refusal: Refusal): TempBasalOutcome.Refused {
-        val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
-        val stopped = if (running && status.tempBasalPercent > NO_CHANGE) stop(pump, start) else null
-        return TempBasalOutcome.Refused(refusal, stopped)
-    }
-
     private suspend fun setPercent(
         pump: String, start: CommandStart, status: SystemStatus, percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType
     ): TempBasalOutcome {
@@ -187,7 +176,7 @@ class YpsoTempBasals(
             return TempBasalOutcome.Stopped(sent = false)
         }
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
-        if (percent > NO_CHANGE) increaseRefusal()?.let { return refusedIncrease(pump, start, status, it) }
+        if (percent > NO_CHANGE) increaseRefusal()?.let { return TempBasalOutcome.Refused(it) }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
             return TempBasalOutcome.Kept(percent, status.tempBasalMinutesRemaining.toInt())
         if (running) {
