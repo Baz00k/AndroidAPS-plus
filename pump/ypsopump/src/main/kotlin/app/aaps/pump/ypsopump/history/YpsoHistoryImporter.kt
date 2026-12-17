@@ -10,6 +10,8 @@ import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
+import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempt
+import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
 
 /**
  * The id AAPS keeps a record of this pump under, from the ledger's generation and the row's event sequence. A dose
@@ -46,7 +48,6 @@ class YpsoHistoryImporter(
         if (!pumpSync.verifyPumpIdentification(PumpType.YPSOPUMP, serial)) pumpSync.syncStopTemporaryBasalWithPumpId(now, now, PumpType.YPSOPUMP, serial)
     }
 
-    /** Every row is something the user did on the pump's menu: this driver sends no dose yet. */
     suspend fun import(serial: String, row: LedgerRow): RowImport {
         val type = row.row.type
         val time = row.time ?: return RowImport(RowHandling.IGNORED, HistoryProblem.ROW_WITHOUT_TIME.takeIf { type in INSULIN })
@@ -68,8 +69,8 @@ class YpsoHistoryImporter(
                 else taken(record.bolus(event.immediateCentiUnits) and (later == 0 && !corrects || record.extended(later, event.minutes)))
             }
 
-            is HistoryEvent.TempBasalStarted     -> record.tempBasal(event.percent, event.requestedMinutes)
-            is HistoryEvent.TempBasalEnded       -> record.tempBasal(event.percent, event.elapsedMinutes)
+            is HistoryEvent.TempBasalStarted     -> record.tempBasal(event.percent, event.requestedMinutes, ended = false)
+            is HistoryEvent.TempBasalEnded       -> record.tempBasal(event.percent, event.elapsedMinutes, ended = true)
             HistoryEvent.PumpStopped             -> record.stop(row.key)
             HistoryEvent.PumpRunning             -> imported { PumpSuspendSync.ended(pumpSync, time, record.id, PumpType.YPSOPUMP, serial) }
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
@@ -93,8 +94,37 @@ class YpsoHistoryImporter(
             return created || corrects || persistence.getExtendedBolusesStartingFromTimeToTime(time, time + duration, true).any { it.ids.isThis() }
         }
 
-        suspend fun tempBasal(percent: Int, minutes: Int): RowImport = imported {
-            pumpSync.syncTemporaryBasalWithPumpId(time, PumpRate(percent.toDouble()), atLeastOneMinute(minutes), false, null, id, PumpType.YPSOPUMP, serial)
+        /**
+         * A row seen for the first time takes over the record of the driver's own command for it, if there is one, so
+         * that the two are one record; later revisions find that record by its pump id.
+         */
+        suspend fun tempBasal(percent: Int, minutes: Int, ended: Boolean): RowImport = imported {
+            val rate = PumpRate(percent.toDouble())
+            val attempt = if (corrects) null else ledger.tempBasalAttempts.bindable(serial, percent, time)
+            val duration = if (ended) endedAfter(percent, minutes, attempt) else atLeastOneMinute(minutes)
+            val bound = attempt != null &&
+                pumpSync.syncTemporaryBasalWithTempId(time, rate, duration, false, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)
+            if (bound) ledger.tempBasalAttempts.done(serial, attempt.temporaryId)
+            else pumpSync.syncTemporaryBasalWithPumpId(time, rate, duration, false, null, id, PumpType.YPSOPUMP, serial)
+        }
+
+        /**
+         * An ended row's whole minutes put its end within a minute after them. An end AAPS already holds within that
+         * minute, from the driver's own stop or a status read that showed none running, is the closer one and is kept.
+         * Otherwise the end is the bound that makes AAPS count more insulin than the pump gave, not less: the minute's
+         * end above 100 %, its start below, and no shorter than AAPS takes.
+         */
+        private suspend fun endedAfter(percent: Int, minutes: Int, attempt: TempBasalAttempt?): Long {
+            val from = minutes * MINUTE_MILLIS
+            val to = from + MINUTE_MILLIS + PUMP_STAMP_MILLIS
+            val held = persistence.getTemporaryBasalsStartingFromTimeToTime(time - TempBasalAttempts.BIND_WINDOW_MILLIS, time + TempBasalAttempts.BIND_WINDOW_MILLIS, true)
+                .firstOrNull { it.ids.pumpType == PumpType.YPSOPUMP && it.ids.pumpSerial == serial && (it.ids.pumpId == id || attempt != null && it.ids.temporaryId == attempt.temporaryId) }
+                ?.let { it.timestamp + it.duration - time }
+            return when {
+                held != null && held > 0 && held in from..to -> held
+                percent > NO_CHANGE                          -> to
+                else                                         -> maxOf(from, SHORTEST_MILLIS)
+            }
         }
 
         /**
@@ -130,6 +160,14 @@ class YpsoHistoryImporter(
         private const val CENTI = 100.0
         private const val STOP_OR_RUN = 14
         private const val MINUTE_MILLIS = 60_000L
+
+        private const val NO_CHANGE = 100
+
+        /** The shortest duration AAPS keeps a temporary basal with. */
+        private const val SHORTEST_MILLIS = 1L
+
+        /** A row is stamped with the pump's whole second, up to one before the moment it records. */
+        private const val PUMP_STAMP_MILLIS = 1_000L
 
         /** Whole minutes elapsed: a delivery ended within its first minute reads 0, and AAPS keeps no record without a duration. */
         private fun atLeastOneMinute(minutes: Int): Long = maxOf(minutes, 1) * MINUTE_MILLIS

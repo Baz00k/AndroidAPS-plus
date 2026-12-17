@@ -207,6 +207,28 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
+    fun `a cancel on the menu ends it, its row with the minutes elapsed, and is refused when none runs`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.pump.cancelTempBasalOnPump()).isFalse()
+        phone.tempBasal(150, 30)
+        val started = phone.newestRow()
+        delay(7 * 60_000L + 30_000L)
+        val before = phone.rowsWritten()
+
+        assertThat(phone.pump.cancelTempBasalOnPump()).isTrue()
+
+        assertThat(phone.rowsWritten()).isEqualTo(before)
+        val ended = phone.newestRow()
+        assertThat(ended.sequence).isEqualTo(started.sequence)
+        assertThat(ended.pumpSeconds).isEqualTo(started.pumpSeconds)
+        assertThat(YpsoHistory.classify(ended).ok()).isEqualTo(HistoryEvent.TempBasalEnded(150, 7))
+        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
+        assertThat(phone.transport.state().tempBasal).isNull()
+        assertThat(phone.pump.cancelTempBasalOnPump()).isFalse()
+    }
+
+    @Test
     fun `the menu offers 0 to 200 percent in 10 percent steps and 15-minute steps, and nothing in Stop`() = runTest {
         val phone = Phone(this)
         phone.connect()

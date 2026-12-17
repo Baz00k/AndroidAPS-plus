@@ -438,6 +438,13 @@ class YpsoPumpEmulator internal constructor(
         menu && rules.tempBasal(now, percent.toLong(), minutes.toLong()) == PumpRules.ACCEPTED
     }
 
+    /** The user cancels the running temporary basal on the menu: its row ends with the minutes elapsed. False when none runs. */
+    fun cancelTempBasalOnPump(): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        rules.cancelTempBasalOnMenu(now)
+    }
+
     /** Stop ends every delivery; Run does not restore a temporary basal. Run fails while the insulin level is unknown. */
     fun suspendOnPump(suspended: Boolean): Boolean = changing {
         val now = clock()

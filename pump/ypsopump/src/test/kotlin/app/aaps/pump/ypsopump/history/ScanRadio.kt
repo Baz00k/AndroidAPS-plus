@@ -17,7 +17,7 @@ import kotlinx.coroutines.awaitCancellation
  * and [afterFirstFrame] once its first frame has, with how many messages of that characteristic were read so far; [rewrite] may replace a message's plaintext body
  * before it is sealed again under the pump's key; [damage] may change the sealed message itself; [stall] makes the
  * first frame of a read never answer and [stallWrite] the first frame of a write; [answerWrite] may answer a write's
- * final frame in the pump's place.
+ * final frame in the pump's place, and [afterWrite] runs once the pump answered a write's final frame.
  */
 class ScanRadio(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTransport by emulator {
 
@@ -31,6 +31,7 @@ class ScanRadio(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTranspo
     var stall: (YpsoCharacteristic, Int) -> Boolean = { _, _ -> false }
     var stallWrite: (YpsoCharacteristic, Int) -> Boolean = { _, _ -> false }
     var answerWrite: (YpsoCharacteristic) -> GattWrite? = { null }
+    var afterWrite: (YpsoCharacteristic, GattWrite) -> Unit = { _, _ -> }
 
     private var reading: YpsoCharacteristic? = null
     private val queued = ArrayDeque<ByteArray>()
@@ -86,7 +87,10 @@ class ScanRadio(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTranspo
             if (stallWrite(characteristic, writesOf(characteristic) + 1)) awaitCancellation()
             writes[characteristic] = writesOf(characteristic) + 1
         }
-        if (header ushr 4 == header and 0x0F) answerWrite(characteristic)?.let { return it }
+        if (header ushr 4 == header and 0x0F) {
+            answerWrite(characteristic)?.let { return it }
+            return emulator.write(characteristic, value).also { afterWrite(characteristic, it) }
+        }
         return emulator.write(characteristic, value)
     }
 }

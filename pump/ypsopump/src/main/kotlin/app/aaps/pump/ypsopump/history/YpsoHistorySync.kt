@@ -100,6 +100,7 @@ class YpsoHistorySync(
     private val alerts: YpsoHistoryAlerts,
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
+    private val afterImport: suspend (serial: String) -> Unit = {},
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -108,9 +109,20 @@ class YpsoHistorySync(
     private var accountedAt: Long? = null
     private var clockOff = false
 
+    /**
+     * The last read since [unaccount] ended with every row the pump had written read and imported, and none below
+     * an unreadable row: what AAPS holds of this pump's history is whole as of that read.
+     */
+    @Volatile var accounted = false
+        private set
+
+    /** A square or combination bolus ran on the pump at the last read that could see it. */
+    val bolusRunning: Boolean get() = board.isActive(HistoryProblem.BOLUS_RUNNING)
+
     /** The pump was removed or replaced: what was said about it no longer holds. */
     fun reset() {
         board.reset()
+        unaccount()
         synchronized(lock) {
             accountedAt = null
             if (clockOff) alerts.pumpClockRight()
@@ -118,11 +130,21 @@ class YpsoHistorySync(
         }
     }
 
+    /** A new start: the pump may have written rows since the last read. */
+    fun unaccount() {
+        accounted = false
+    }
+
     /** For the pump of [serial]. Runs on the command queue's thread, one at a time. */
     suspend fun read(serial: String, pump: HistoryPump): HistoryOutcome = try {
         val began = now()
         synchronized(lock) { if (accountedAt == null) accountedAt = began }
-        readAndImport(serial, pump, began).also { finish(it, pump, began) }
+        accounted = false
+        readAndImport(serial, pump, began).also {
+            finish(it, pump, began)
+            accounted = it is HistoryOutcome.Read && it.complete && pump.current && ledger.next(serial) !is ScanFrom.Resume &&
+                !board.isActive(HistoryProblem.UNREADABLE_ROW)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -171,6 +193,7 @@ class YpsoHistorySync(
             whole                                      -> board.drop(HistoryProblem.BOLUS_RUNNING)
         }
         val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
+        if (complete && pump.current) afterImport(serial)
         return HistoryOutcome.Read(imported, complete)
     }
 
@@ -206,9 +229,8 @@ class YpsoHistorySync(
 
     /** Also given the clock a schedule read took, so that one alert stands for the pump clock. */
     internal fun checkClock(clock: PumpClockReading) {
-        val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(clock.phoneMillis), zone())
-        val ahead = Duration.between(phone, clock.pumpWallClock).toMillis()
-        val off = abs(ahead) > CLOCK_OFF_MILLIS
+        val ahead = clockAheadMillis(clock.pumpWallClock, clock.phoneMillis, zone())
+        val off = isClockOff(ahead)
         synchronized(lock) {
             if (off && !clockOff) alerts.pumpClockOff(Math.round(ahead / 60_000.0))
             if (!off && clockOff) alerts.pumpClockRight()
@@ -237,6 +259,12 @@ class YpsoHistorySync(
         /** Chosen, as the legacy driver's alert: a few minutes is what "off" means to the user. */
         const val CLOCK_OFF_MILLIS = 5 * 60_000L
 
+        /** How far [pumpWallClock] is ahead of the phone's wall clock at [phoneMillis] in [zone]; behind when negative. */
+        fun clockAheadMillis(pumpWallClock: LocalDateTime, phoneMillis: Long, zone: ZoneId): Long =
+            Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(phoneMillis), zone), pumpWallClock).toMillis()
+
+        fun isClockOff(aheadMillis: Long): Boolean = abs(aheadMillis) > CLOCK_OFF_MILLIS
+
         private val SLOW_BOLUS_RUNNING = setOf(1, 17)
     }
 }
@@ -260,6 +288,8 @@ internal class ProblemBoard(private val alerts: YpsoHistoryAlerts, private val n
     @Synchronized fun drop(problem: HistoryProblem) {
         active.remove(problem)
     }
+
+    @Synchronized fun isActive(problem: HistoryProblem): Boolean = problem in active
 
     @Synchronized fun event(problem: HistoryProblem) {
         events[problem] = now()

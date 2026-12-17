@@ -28,6 +28,7 @@ import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.defs.fillFor
 import app.aaps.core.interfaces.pump.mapState
+import app.aaps.core.interfaces.queue.Command
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
@@ -60,6 +61,11 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.KeyVault
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
+import app.aaps.pump.ypsopump.tempbasal.Refusal
+import app.aaps.pump.ypsopump.tempbasal.StartChecks
+import app.aaps.pump.ypsopump.tempbasal.TempBasalOutcome
+import app.aaps.pump.ypsopump.tempbasal.TempBasalRecords
+import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -167,6 +173,9 @@ class YpsoPumpPlugin(
     /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
     internal var now: () -> Long = System::currentTimeMillis
 
+    /** A wait on the queue's thread. Only tests replace it, with one that moves their virtual time. */
+    internal var pause: suspend (Long) -> Unit = { delay(it) }
+
     val driver: YpsoPumpDriver = YpsoPumpDriver(
         transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
         elapsed = { System.nanoTime() / 1_000_000 }, wallClock = { now() }
@@ -201,8 +210,29 @@ class YpsoPumpPlugin(
 
     private val history = YpsoHistorySync(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
-        now = { now() }
+        now = { now() }, afterImport = { serial -> settleTempBasal(serial) }
     )
+
+    private val tempBasalRecords = TempBasalRecords(pumpSync, ledger)
+
+    private val tempBasals = YpsoTempBasals(
+        driver, tempBasalRecords,
+        object : StartChecks {
+            override val profileCheck get() = asked?.let(driver.basal::check)
+            override val historyAccounted get() = history.accounted
+            override val bolusRunning get() = history.bolusRunning
+        },
+        readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
+        serial = { identity?.serial },
+        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
+    )
+
+    /** After an import that left nothing waiting, the last status read settles what AAPS counts now. */
+    private suspend fun settleTempBasal(serial: String) {
+        val reading = driver.reading.value ?: return
+        if (identity?.serial != serial) return
+        tempBasalRecords.settle(serial, reading.status, reading.at)
+    }
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
         override fun differs(program: BasalProgram, hours: List<Int>) {
@@ -220,7 +250,9 @@ class YpsoPumpPlugin(
 
     override suspend fun onStart() {
         super.onStart()
+        history.unaccount()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
+        identity?.serial?.let { serial -> withContext(Dispatchers.IO) { tempBasalRecords.withdrawUnsettled(serial) } }
         queueScheduleRead()
     }
 
@@ -239,13 +271,13 @@ class YpsoPumpPlugin(
      * returned, while this is not the active pump: what AAPS counted then belongs to another pump.
      */
     suspend fun pairPump(pump: YpsoIdentity, name: String): Boolean {
-        awaitHistoryRead()
+        awaitRecordingCommand()
         while (true) {
             when (val paired = synchronized(this) { removal?.takeIf { it.isActive }?.let(Paired::AfterRemoval) ?: pairNow(pump, name) }) {
                 is Paired.AfterRemoval -> paired.removal.join()
                 Paired.NotActive       -> return false
                 is Paired.Forgotten    -> {
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     paired.serial?.let { withContext(Dispatchers.IO) { ledger.forget(it) } }
                     history.reset()
                 }
@@ -267,7 +299,7 @@ class YpsoPumpPlugin(
         data object Done : Paired
     }
 
-    /** A pump paired before is forgotten in a step of its own, so that a history read for it can end before AAPS is told of a new pump. */
+    /** A pump paired before is forgotten in a step of its own, so that a command for it can end before AAPS is told of a new pump. */
     private fun pairNow(pump: YpsoIdentity, name: String): Paired {
         if (!isEnabled()) return Paired.NotActive
         val before = preferences.get(YpsoStringNonKey.Address)
@@ -283,7 +315,7 @@ class YpsoPumpPlugin(
         return Paired.Done
     }
 
-    /** Forgets the paired pump and returns its serial, if known. A history read that began for it is no longer current. */
+    /** Forgets the paired pump and returns its serial, if known. A command that began for it is no longer current. */
     private fun forgetPump(): String? = synchronized(this) {
         identity?.serial.also {
             driver.forgetPump()
@@ -293,11 +325,12 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Waits while a history read runs. Called once the pump is forgotten, no read for it can start any more, so what a
-     * running one imports comes before AAPS is told of a new pump. The queue tells no other caller when a command ends.
+     * Waits while a history read or a temporary basal command runs. Called once the pump is forgotten, no command for it
+     * can start any more, so what a running one records comes before AAPS is told of a new pump. The queue tells no
+     * other caller when a command ends.
      */
-    private suspend fun awaitHistoryRead() {
-        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
+    private suspend fun awaitRecordingCommand() {
+        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class) || commandQueue.isRunning(Command.CommandType.TEMPBASAL)) delay(QUEUE_POLL_MILLIS)
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
@@ -343,9 +376,9 @@ class YpsoPumpPlugin(
             pluginScope.launch {
                 try {
                     val reached = canReach() && reach()
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     val serial = forgetPump()
-                    awaitHistoryRead()
+                    awaitRecordingCommand()
                     serial?.let(ledger::forget)
                     history.reset()
                     mismatch.reset()
@@ -410,6 +443,11 @@ class YpsoPumpPlugin(
 
     private suspend fun readStatus(): Boolean = (driver.readStatus() is StatusRead.Read).also { if (it) queueHistoryRead() }
 
+    /** Queued, not awaited, after a write whose outcome is unknown: the read on the next link decides, and queues the history read. */
+    private fun queueStatusRead() {
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(R.string.ypsopump_tbr_check_status)) }
+    }
+
     /** Queued before the status read ends, so the read runs next; it is not awaited, as this runs on the queue. */
     private fun queueHistoryRead() {
         if (identity == null || commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) return
@@ -471,14 +509,66 @@ class YpsoPumpPlugin(
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
 
-    // This driver gives no insulin yet: no delivery command reaches the pump.
+    // This driver gives no bolus yet: no bolus command reaches the pump.
     private fun noDelivery(): PumpEnactResult = pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.ypsopump_no_delivery))
 
     override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult = noDelivery()
     override fun stopBolusDelivering() = Unit
-    override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) = noDelivery()
-    override suspend fun setTempBasalPercent(percent: Int, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) = noDelivery()
-    override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = noDelivery()
+
+    /** [absoluteRate] is in pump units, as the concentration wrapper hands it over, and is sent as a percent of the pump's rate now. */
+    override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =
+        tempBasalResult(tempBasals.setAbsolute(absoluteRate, durationInMinutes, enforceNew, tbrType))
+
+    override suspend fun setTempBasalPercent(percent: Int, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =
+        tempBasalResult(tempBasals.setPercent(percent, durationInMinutes, enforceNew, tbrType))
+
+    override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = tempBasalResult(tempBasals.cancel())
+
+    private fun tempBasalResult(outcome: TempBasalOutcome): PumpEnactResult {
+        val stopped = (outcome as? TempBasalOutcome.Refused)?.stoppedRunning
+        if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown || stopped is TempBasalOutcome.StopUnknown) queueStatusRead()
+        val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
+        val stoppedFirst = rh.gs(R.string.ypsopump_tbr_stopped_first)
+        return when (outcome) {
+            is TempBasalOutcome.Started      -> result.enacted(true).percent(outcome.percent).isPercent(true).duration(outcome.minutes)
+                .comment(rh.gs(R.string.ypsopump_tbr_started, outcome.percent, outcome.minutes))
+
+            is TempBasalOutcome.Kept         -> result.percent(outcome.percent).isPercent(true).duration(outcome.remainingMinutes)
+                .comment(rh.gs(R.string.ypsopump_tbr_kept, outcome.percent, outcome.remainingMinutes))
+
+            is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
+            is TempBasalOutcome.Refused      -> result.comment(listOfNotNull(refusalText(outcome.refusal), stopped?.let(::stopText)).joinToString(" "))
+            is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read, outcome.reason))
+            is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
+            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_start_unknown, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
+            is TempBasalOutcome.NotStopped   -> result.comment(rh.gs(R.string.ypsopump_tbr_not_stopped, outcome.reason))
+            is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown, outcome.reason))
+            TempBasalOutcome.Abandoned       -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
+        }
+    }
+
+    /** How the stop of a temporary basal above 100 % ended, when an increase was refused while it ran. */
+    private fun stopText(stop: TempBasalOutcome): String = when (stop) {
+        is TempBasalOutcome.Stopped     -> rh.gs(R.string.ypsopump_tbr_increase_stopped)
+        is TempBasalOutcome.NotStopped  -> rh.gs(R.string.ypsopump_tbr_not_stopped, stop.reason)
+        is TempBasalOutcome.StopUnknown -> rh.gs(R.string.ypsopump_tbr_stop_unknown, stop.reason)
+        else                            -> rh.gs(R.string.ypsopump_tbr_abandoned)
+    }
+
+    private fun refusalText(refusal: Refusal): String = when (refusal) {
+        is Refusal.OutOfRange            -> rh.gs(R.string.ypsopump_tbr_out_of_range, refusal.percent, refusal.minutes)
+        is Refusal.AboveLimit            -> rh.gs(R.string.ypsopump_tbr_above_limit, refusal.percent)
+        Refusal.NoPump                   -> rh.gs(R.string.ypsopump_tbr_no_pump)
+        Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
+        Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
+        is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
+        Refusal.HistoryIncomplete        -> rh.gs(R.string.ypsopump_tbr_history_incomplete)
+        Refusal.BolusRunning             -> rh.gs(R.string.ypsopump_tbr_bolus_running)
+        Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
+        Refusal.NoInsulin                -> rh.gs(R.string.ypsopump_tbr_no_insulin)
+        Refusal.RestartNotAcknowledged   -> rh.gs(R.string.ypsopump_tbr_restart)
+        Refusal.ClockOff                 -> rh.gs(R.string.ypsopump_tbr_clock_off)
+    }
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
     override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()
 

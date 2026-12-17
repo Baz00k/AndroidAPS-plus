@@ -170,6 +170,14 @@ internal class PumpRules(private val d: PumpData) {
         return ACCEPTED
     }
 
+    /** When status shows a cancel on the menu is not recorded: chosen, at once, as a Stop shows. */
+    fun cancelTempBasalOnMenu(at: Long): Boolean {
+        val running = d.tempBasal ?: return false
+        d.statusLag.clear()
+        endTempBasal(running, at)
+        return true
+    }
+
     private fun stopTempBasalByCommand(at: Long) {
         val running = d.tempBasal ?: return
         lagInStatus(at)
