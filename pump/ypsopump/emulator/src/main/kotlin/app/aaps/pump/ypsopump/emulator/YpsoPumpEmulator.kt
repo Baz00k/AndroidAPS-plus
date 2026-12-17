@@ -456,10 +456,33 @@ class YpsoPumpEmulator internal constructor(
         val now = clock()
         rules.settle(now)
         if (rates.size != HOURS) return false
-        val centi = rates.map { it * CENTI }
-        if (centi.any { it < 0 || it > PumpLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR || Math.abs(it - Math.round(it)) > RATE_TOLERANCE }) return false
-        rules.programBasal(now, centi.map { Math.round(it).toInt() }.toIntArray())
+        val centi = rates.map(::menuRate)
+        if (centi.any { it == null }) return false
+        rules.programBasal(now, centi.map { it!! }.toIntArray())
         true
+    }
+
+    /** The user switches the basal program on the menu, which refuses while a temporary basal runs. */
+    fun switchProgramOnPump(program: BasalProgram): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        rules.switchProgram(now, program)
+    }
+
+    /** The user types the rate of one hour of [program] on the menu. It writes no history row. */
+    fun setHourlyRateOnPump(program: BasalProgram, hour: Int, units: Double): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        val centi = menuRate(units) ?: return false
+        if (hour !in 0 until HOURS) return false
+        d.program(program)[hour] = centi
+        true
+    }
+
+    private fun menuRate(units: Double): Int? {
+        val centi = units * CENTI
+        if (centi < 0 || centi > PumpLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR || Math.abs(centi - Math.round(centi)) > RATE_TOLERANCE) return null
+        return Math.round(centi).toInt()
     }
 
     /** The pump clock drifts [offsetMs] further from the phone clock. No row: nobody set it. */

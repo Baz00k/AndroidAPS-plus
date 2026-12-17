@@ -8,10 +8,12 @@ import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
@@ -53,6 +55,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
@@ -123,6 +126,7 @@ class YpsoPumpPluginTest {
             val command = invocation.arguments[0] as CustomCommand
             when (command) {
                 is YpsoReadHistory     -> FakeResult().success(true)
+                is YpsoReadSchedule    -> FakeResult().success(true)
                 is YpsoReachForRemoval -> reach(command)
                 else                   -> keyCheck(command)
             }
@@ -161,6 +165,8 @@ class YpsoPumpPluginTest {
     @AfterEach
     fun tearDown() = scope.cancel()
 
+    private fun profile(): PumpProfile = mock { on { getBasalValues() } doReturn arrayOf(Profile.ProfileValue(0, 1.0)) }
+
     private fun connect() = runBlocking {
         plugin.connect("test")
         withTimeout(5_000) { while (!plugin.isConnected()) delay(10) }
@@ -190,7 +196,7 @@ class YpsoPumpPluginTest {
             plugin.cancelTempBasal(true),
             plugin.setExtendedBolus(1.0, 30),
             plugin.cancelExtendedBolus(),
-            plugin.setNewBasalProfile(mock())
+            plugin.setNewBasalProfile(profile())
         )
         plugin.stopBolusDelivering()
 
@@ -461,12 +467,12 @@ class YpsoPumpPluginTest {
 
     @Test
     fun `a profile write is refused with its own reason, not as a refused delivery`() = runBlocking {
-        whenever(rh.gs(R.string.ypsopump_no_basal_program)).thenReturn("no basal programs yet")
+        whenever(rh.gs(R.string.ypsopump_basal_not_read)).thenReturn("not read yet")
 
-        val result = plugin.setNewBasalProfile(mock())
+        val result = plugin.setNewBasalProfile(profile())
 
         assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("no basal programs yet")
+        assertThat(result.comment).isEqualTo("not read yet")
     }
 
     @Test

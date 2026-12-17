@@ -18,6 +18,7 @@ import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.YpsoReadHistory
+import app.aaps.pump.ypsopump.YpsoReadSchedule
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -62,7 +63,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
     })
     var customCommand: suspend (CustomCommand) -> PumpEnactResult = {
-        if (it is YpsoReadHistory) FakeResult().success(true) else plugin.executeCustomCommand(it) ?: FakeResult().success(true)
+        if (it is YpsoReadHistory || it is YpsoReadSchedule) FakeResult().success(true) else plugin.executeCustomCommand(it) ?: FakeResult().success(true)
     }
     val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { customCommand(it.arguments[0] as CustomCommand) }

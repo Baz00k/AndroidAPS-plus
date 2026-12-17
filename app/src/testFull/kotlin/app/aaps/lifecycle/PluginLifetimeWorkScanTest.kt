@@ -297,6 +297,13 @@ class PluginLifetimeWorkScanTest {
                 "history with selector writes only and imports what the pump did into AAPS. SAFE to abandon: a cancel only " +
                 "loses the answer, the command still runs once and stops recording as soon as the driver is stopped."
         ),
+        "YpsoPumpPlugin.kt#queueScheduleRead" to Site(
+            1,
+            "customCommand(YpsoReadSchedule), queued by the start, a key check, a history command or a profile write AAPS " +
+                "asks for; the last three run on the queue's own thread, which cannot await it. It reads the basal program " +
+                "with selector writes only. SAFE to abandon: a cancel only loses the answer, the command still runs once and " +
+                "keeps nothing once the driver is stopped or the key changed."
+        ),
         "YpsoPumpPlugin.kt#removePump" to Site(
             1,
             "customCommand(YpsoReachForRemoval), a status read, no dosing; then, whatever the answer, it erases the " +
