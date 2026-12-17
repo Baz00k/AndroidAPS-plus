@@ -367,16 +367,17 @@ class YpsoBolusPluginTest {
     }
 
     @Test
-    fun `a menu bolus seconds before one of AAPS is its own record, and the bolus of AAPS is reported in full`() {
+    fun `a menu bolus half a minute before a short one of AAPS is its own record, and the bolus of AAPS is reported in full`() {
         rig.ready()
-        assertThat(pump.bolusOnPump(0.5)).isTrue()
-        rig.seconds(3)
+        assertThat(pump.bolusOnPump(0.3)).isTrue()
+        rig.seconds(30)
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) rig.seconds(2) }
 
-        val result = rig.bolus(1.0)
+        val result = rig.bolus(0.5, BS.Type.SMB)
 
         assertWithMessage(result.comment).that(result.success).isTrue()
-        assertThat(result.bolusDelivered).isEqualTo(1.0)
-        assertThat(rig.aaps.validBoluses.map { it.amount to (it.temporaryId != null) }).containsExactly(0.5 to false, 1.0 to true)
+        assertThat(result.bolusDelivered).isEqualTo(0.5)
+        assertThat(rig.aaps.validBoluses.map { it.amount to (it.temporaryId != null) }).containsExactly(0.3 to false, 0.5 to true)
     }
 
     @Test
