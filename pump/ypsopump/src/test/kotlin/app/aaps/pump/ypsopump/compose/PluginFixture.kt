@@ -5,6 +5,7 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
@@ -77,7 +78,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
         },
-        mock<PersistenceLayer>(), { FakeResult() }
+        mock<PersistenceLayer>(), mock<BolusProgressData>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 

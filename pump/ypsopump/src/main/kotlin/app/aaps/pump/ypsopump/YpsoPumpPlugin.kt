@@ -18,6 +18,7 @@ import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.plugin.PluginDescription
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.Pump
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -39,7 +40,10 @@ import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.UnfitProfile
 import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
+import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
+import app.aaps.pump.ypsopump.bolus.BolusRefusal
+import app.aaps.pump.ypsopump.bolus.YpsoBoluses
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
@@ -136,6 +140,7 @@ class YpsoPumpPlugin(
     private val uel: UserEntryLogger,
     private val ledger: YpsoHistoryLedger,
     persistenceLayer: PersistenceLayer,
+    private val bolusProgressData: BolusProgressData,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -219,6 +224,15 @@ class YpsoPumpPlugin(
     private val bolusRecords = BolusRecords(pumpSync, ledger)
 
     private val tempBasalRecords = TempBasalRecords(pumpSync, ledger)
+
+    private val boluses = YpsoBoluses(
+        driver, bolusRecords, ledger,
+        readHistory = { serial, fastIdle -> driver.readHistory(serial, history, fastIdle).also { queueScheduleRead() } },
+        queueHistoryRead = { queueHistoryRead() },
+        progress = { bolusProgressData.updateProgress(it) },
+        serial = { identity?.serial },
+        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
+    )
 
     private val tempBasals = YpsoTempBasals(
         driver, tempBasalRecords,
@@ -332,12 +346,12 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Waits while a history read or a temporary basal command runs. Called once the pump is forgotten, no command for it
-     * can start any more, so what a running one records comes before AAPS is told of a new pump. The queue tells no
-     * other caller when a command ends.
+     * Waits while a history read, a bolus or a temporary basal command runs. Called once the pump is forgotten, no
+     * command for it can start any more, so what a running one records comes before AAPS is told of a new pump. The
+     * queue tells no other caller when a command ends.
      */
     private suspend fun awaitRecordingCommand() {
-        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class) || commandQueue.isRunning(Command.CommandType.TEMPBASAL)) delay(QUEUE_POLL_MILLIS)
+        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
@@ -451,8 +465,8 @@ class YpsoPumpPlugin(
     private suspend fun readStatus(): Boolean = (driver.readStatus() is StatusRead.Read).also { if (it) queueHistoryRead() }
 
     /** Queued, not awaited, after a write whose outcome is unknown: the read on the next link decides, and queues the history read. */
-    private fun queueStatusRead() {
-        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(R.string.ypsopump_tbr_check_status)) }
+    private fun queueStatusRead(description: Int) {
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(description)) }
     }
 
     /** Queued before the status read ends, so the read runs next; it is not awaited, as this runs on the queue. */
@@ -516,11 +530,41 @@ class YpsoPumpPlugin(
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
 
-    // This driver gives no bolus yet: no bolus command reaches the pump.
+    // This driver gives no extended bolus yet: no such command reaches the pump.
     private fun noDelivery(): PumpEnactResult = pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.ypsopump_no_delivery))
 
-    override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult = noDelivery()
+    /** A standard bolus of [DetailedBolusInfo.insulin] in pump units, as the concentration wrapper hands it over. */
+    override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult =
+        bolusResult(boluses.deliver(detailedBolusInfo.insulin, detailedBolusInfo.bolusType))
+
     override fun stopBolusDelivering() = Unit
+
+    private fun bolusResult(outcome: BolusOutcome): PumpEnactResult {
+        if (outcome is BolusOutcome.Unknown) queueStatusRead(R.string.ypsopump_bolus_check_status)
+        val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
+        return when (outcome) {
+            is BolusOutcome.Given    -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, outcome.centiUnits / CENTI))
+            is BolusOutcome.Partly   -> result.enacted(true).bolusDelivered(outcome.givenCentiUnits / CENTI)
+                .comment(rh.gs(R.string.ypsopump_bolus_partly, outcome.givenCentiUnits / CENTI, outcome.requestedCentiUnits / CENTI))
+
+            is BolusOutcome.NotGiven -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given, outcome.reason))
+            is BolusOutcome.Unknown  -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, outcome.requestedCentiUnits / CENTI, outcome.reason))
+            is BolusOutcome.Refused  -> result.comment(bolusRefusalText(outcome.refusal))
+            is BolusOutcome.NotRead  -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read, outcome.reason))
+            BolusOutcome.NotRecorded -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
+            BolusOutcome.Abandoned   -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
+        }
+    }
+
+    private fun bolusRefusalText(refusal: BolusRefusal): String = when (refusal) {
+        is BolusRefusal.OutOfRange           -> rh.gs(R.string.ypsopump_bolus_out_of_range, refusal.units.toString())
+        BolusRefusal.NoPump                  -> rh.gs(R.string.ypsopump_tbr_no_pump)
+        BolusRefusal.RestartNotAcknowledged  -> rh.gs(R.string.ypsopump_tbr_restart)
+        BolusRefusal.PumpStopped             -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
+        BolusRefusal.NoInsulin               -> rh.gs(R.string.ypsopump_tbr_no_insulin)
+        is BolusRefusal.AboveLevel           -> rh.gs(R.string.ypsopump_bolus_above_level, refusal.levelCentiUnits / CENTI)
+        BolusRefusal.BolusRunning            -> rh.gs(R.string.ypsopump_bolus_running)
+    }
 
     /** [absoluteRate] is in pump units, as the concentration wrapper hands it over, and is sent as a percent of the pump's rate now. */
     override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =
@@ -532,7 +576,7 @@ class YpsoPumpPlugin(
     override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = tempBasalResult(tempBasals.cancel())
 
     private fun tempBasalResult(outcome: TempBasalOutcome): PumpEnactResult {
-        if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown) queueStatusRead()
+        if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown) queueStatusRead(R.string.ypsopump_tbr_check_status)
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         val stoppedFirst = rh.gs(R.string.ypsopump_tbr_stopped_first)
         return when (outcome) {
@@ -657,6 +701,10 @@ class YpsoPumpPlugin(
     private companion object {
 
         const val QUEUE_POLL_MILLIS = 200L
+        const val CENTI = 100.0
+
+        /** Commands whose records must be written before a removal tells AAPS of a new pump. */
+        val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS)
 
         /** KeepAliveWorker's STATUS_UPDATE_FREQUENCY: it reads status when the last read is older than this. */
         const val STATUS_OUTDATED_MILLIS = 15 * 60_000L

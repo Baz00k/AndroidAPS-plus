@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import app.aaps.pump.ypsopump.history.RowKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A standard bolus the driver recorded in AAPS under [temporaryId], the phone time it was sent at. The baseline is the
@@ -90,20 +91,33 @@ data class BolusAttempt(
     val sequence: Long?
 )
 
+/** How an attempt ended. */
+sealed interface BolusEnd {
+
+    /** Its history row bound it: [centiUnits] the pump gave, or null while the row still runs. */
+    data class Bound(val centiUnits: Int?) : BolusEnd
+
+    /** A read showed the pump gave none of it. */
+    data object NotGiven : BolusEnd
+}
+
 /**
  * The standard boluses this driver recorded in AAPS under a temporary id, until a history row binds each or shows that
- * the pump gave none. Each call is one statement. Kept per pump for [KEEP_MILLIS]; those older go, and their records
- * keep what they hold.
+ * the pump gave none. Each call is one statement; how the attempts of this process ended is kept in memory, for
+ * [ended], until the next is sent. Kept per pump for [KEEP_MILLIS]; those older go, and their records keep what they
+ * hold.
  */
 class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     private val dao = database.bolusAttemptDao()
+    private val ends = ConcurrentHashMap<Pair<String, Long>, BolusEnd>()
 
     /**
      * Stored before the record and the write: a process that dies after them finds it here. False when an attempt of
      * [temporaryId] is already stored, which is left as it is.
      */
     fun sending(serial: String, temporaryId: Long, centiUnits: Int, baseline: RowKey): Boolean {
+        ends.clear()
         if (dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, baseline.generation, baseline.sequence, writtenAt = null, sequence = null)) == -1L) return false
         dao.pruneBefore(serial, temporaryId - KEEP_MILLIS)
         return true
@@ -123,9 +137,18 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
     }
 
     /** Bound to its row, or set to what the pump gave: AAPS's record no longer needs the temporary id. */
-    fun done(serial: String, temporaryId: Long) {
+    fun done(serial: String, temporaryId: Long, end: BolusEnd? = null) {
         dao.delete(serial, temporaryId)
+        end?.let { ends[serial to temporaryId] = it }
     }
+
+    /** Its row bound it; the attempt is done with once the row is marked handled. */
+    fun bound(serial: String, temporaryId: Long, end: BolusEnd.Bound) {
+        ends[serial to temporaryId] = end
+    }
+
+    /** How the attempt ended in this process since the last one was sent; null while it waits, or when not known. */
+    fun ended(serial: String, temporaryId: Long): BolusEnd? = ends[serial to temporaryId]
 
     fun byId(serial: String, temporaryId: Long): BolusAttempt? = dao.byId(serial, temporaryId)?.toAttempt()
 

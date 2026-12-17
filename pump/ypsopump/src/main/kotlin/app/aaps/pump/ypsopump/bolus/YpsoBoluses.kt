@@ -1,0 +1,219 @@
+package app.aaps.pump.ypsopump.bolus
+
+import app.aaps.core.data.model.BS
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.pump.ypsopump.driver.CommandStart
+import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.history.HistoryOutcome
+import app.aaps.pump.ypsopump.history.RowKey
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
+import app.aaps.pump.ypsopump.link.EncryptedWrite
+import app.aaps.pump.ypsopump.link.StatusRead
+import app.aaps.pump.ypsopump.protocol.BolusState
+import app.aaps.pump.ypsopump.protocol.FastBolus
+import app.aaps.pump.ypsopump.protocol.PumpMode
+import app.aaps.pump.ypsopump.protocol.Reservoir
+import app.aaps.pump.ypsopump.protocol.SystemStatus
+import app.aaps.pump.ypsopump.protocol.YpsoAmounts
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoCommands
+import app.aaps.pump.ypsopump.protocol.YpsoEncoding
+
+/** Why a standard bolus was not sent, read from the pump's status before anything went to it. Nothing was stored. */
+sealed interface BolusRefusal {
+
+    /** [units] does not round to an amount the pump takes. */
+    data class OutOfRange(val units: Double) : BolusRefusal
+
+    /** No pump, no usable key, or the driver is stopped. */
+    data object NoPump : BolusRefusal
+
+    /** The pump restarted and its history has not been read since. */
+    data object RestartNotAcknowledged : BolusRefusal
+
+    data object PumpStopped : BolusRefusal
+
+    /** The pump does not know its insulin level, or has none: it delivers nothing. */
+    data object NoInsulin : BolusRefusal
+
+    /** The pump holds [levelCentiUnits], less than asked for. */
+    data class AboveLevel(val levelCentiUnits: Long) : BolusRefusal
+
+    /** A standard bolus is delivering: a second could not be told apart from it. */
+    data object BolusRunning : BolusRefusal
+}
+
+/** How a standard bolus command ended. Amounts are in centi-units of pump insulin. */
+sealed interface BolusOutcome {
+
+    /** Its history row shows the pump gave all of it. */
+    data class Given(val centiUnits: Int) : BolusOutcome
+
+    /** Its history row shows the pump gave [givenCentiUnits] of [requestedCentiUnits]. */
+    data class Partly(val givenCentiUnits: Int, val requestedCentiUnits: Int) : BolusOutcome
+
+    /** The pump gave none of it: it refused the write, the write never left, or a whole read found no row for it. */
+    data class NotGiven(val reason: String) : BolusOutcome
+
+    /** The pump may have given any part of it. AAPS counts [requestedCentiUnits] until the pump's history says. */
+    data class Unknown(val reason: String, val requestedCentiUnits: Int) : BolusOutcome
+
+    data class Refused(val refusal: BolusRefusal) : BolusOutcome
+
+    /** Status or history could not be read before anything was sent. */
+    data class NotRead(val reason: String) : BolusOutcome
+
+    /** AAPS took no record of it, so it was not sent. */
+    data object NotRecorded : BolusOutcome
+
+    /** The driver was stopped, the pump forgotten or the key changed before anything was sent. */
+    data object Abandoned : BolusOutcome
+
+    val success: Boolean get() = this is Given
+}
+
+/**
+ * The standard bolus command, run by the command queue on a link it opened. It reads status and refuses what the pump
+ * cannot carry out, records the bolus, sends it once, follows it in the pump's bolus status, then reads history, whose
+ * row gives the record the amount the pump gave. A write is never sent again by the driver.
+ */
+class YpsoBoluses(
+    private val driver: YpsoPumpDriver,
+    private val records: BolusRecords,
+    private val ledger: YpsoHistoryLedger,
+    private val readHistory: suspend (serial: String, fastIdle: Boolean?) -> HistoryOutcome,
+    private val queueHistoryRead: () -> Unit,
+    private val progress: (PumpInsulin) -> Unit,
+    private val serial: () -> String?,
+    private val aapsLogger: AAPSLogger,
+    private val now: () -> Long,
+    private val pause: suspend (Long) -> Unit
+) {
+
+    /** [units] of pump insulin, rounded to the pump's step as the protocol rounds it. */
+    suspend fun deliver(units: Double, type: BS.Type): BolusOutcome {
+        val centiUnits = (YpsoAmounts.bolusCentiUnits(units) as? YpsoEncoding.Ok)?.value
+        val body = centiUnits?.let { (YpsoCommands.standardBolus(it) as? YpsoEncoding.Ok)?.value }
+        if (centiUnits == null || body == null) return BolusOutcome.Refused(BolusRefusal.OutOfRange(units))
+        val pump = serial() ?: return BolusOutcome.Refused(BolusRefusal.NoPump)
+        val start = driver.beginCommand() ?: return BolusOutcome.Refused(BolusRefusal.NoPump)
+        val status = when (val read = driver.readStatus()) {
+            is StatusRead.Read -> read.status
+            else               -> return BolusOutcome.NotRead(read.toString())
+        }
+        val fast = driver.readBolusStatus()?.fast ?: return BolusOutcome.NotRead("bolus status not read")
+        if (!driver.isCurrent(start)) return BolusOutcome.Abandoned
+        refusal(status, fast, centiUnits)?.let {
+            queueHistoryRead()
+            return BolusOutcome.Refused(it)
+        }
+        val baseline = ledger.newest(pump) ?: run {
+            // The 0 U settle and the row's binding need a row below the bolus's: a pump paired, or its ring renewed,
+            // since history was last read has none yet.
+            val read = readHistory(pump, null)
+            if (!driver.isCurrent(start)) return BolusOutcome.Abandoned
+            ledger.newest(pump) ?: return BolusOutcome.NotRead("history: $read")
+        }
+        val outcome = send(pump, start, body, centiUnits, type, baseline)
+        aapsLogger.info(LTag.PUMP, "YpsoPump bolus of $centiUnits cU: $outcome")
+        return outcome
+    }
+
+    private fun refusal(status: SystemStatus, fast: FastBolus, centiUnits: Int): BolusRefusal? {
+        val level = (status.reservoir as? Reservoir.Level)?.centiUnits
+        return when {
+            driver.restartSeen               -> BolusRefusal.RestartNotAcknowledged
+            status.mode != PumpMode.RUNNING  -> BolusRefusal.PumpStopped
+            level == null || level <= 0      -> BolusRefusal.NoInsulin
+            fast.state != BolusState.IDLE    -> BolusRefusal.BolusRunning
+            level < centiUnits               -> BolusRefusal.AboveLevel(level)
+            else                             -> null
+        }
+    }
+
+    private suspend fun send(pump: String, start: CommandStart, body: ByteArray, centiUnits: Int, type: BS.Type, baseline: RowKey): BolusOutcome {
+        val id = records.sending(pump, centiUnits, type, now(), baseline) ?: return BolusOutcome.NotRecorded
+        val writtenAt: Long
+        val written = try {
+            driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, body)
+        } finally {
+            writtenAt = now()
+            records.written(pump, id, writtenAt)
+        }
+        when (written) {
+            EncryptedWrite.Accepted                               -> Unit
+            is EncryptedWrite.Unknown, EncryptedWrite.KeyRejected -> return BolusOutcome.Unknown(written.toString(), centiUnits)
+            else                                                  -> {
+                records.notGiven(pump, id)
+                return BolusOutcome.NotGiven(if (written is EncryptedWrite.Refused) "refused with ${written.status.code}" else "not sent: $written")
+            }
+        }
+        val followed = follow(pump, start, id, centiUnits, baseline, writtenAt) ?: return BolusOutcome.Unknown("bolus status not read", centiUnits)
+        val history = readHistory(pump, followed.fastIdle)
+        if (!driver.isCurrent(start)) return BolusOutcome.Unknown("the driver changed during the bolus", centiUnits)
+        return when (val end = records.ended(pump, id)) {
+            is BolusEnd.Bound -> when (val given = end.centiUnits) {
+                null       -> BolusOutcome.Unknown("its history row still runs", centiUnits)
+                centiUnits -> BolusOutcome.Given(given)
+                else       -> BolusOutcome.Partly(given, centiUnits)
+            }
+
+            BolusEnd.NotGiven -> BolusOutcome.NotGiven("its history has no row for it")
+            null              -> BolusOutcome.Unknown("history: $history", centiUnits)
+        }
+    }
+
+    private class Followed(val fastIdle: Boolean)
+
+    /**
+     * Reads bolus status until the fast block no longer delivers this bolus, or no longer than a bolus at half the
+     * pump's speed would run. A block that delivers above [baseline] the amount asked for is this bolus: its sequence
+     * is its row's, which binds the row to it alone. The first read follows the write at once, so that even a short
+     * bolus is seen; an idle block ends the following only once a start would show. Null when a read failed, or the
+     * driver changed.
+     */
+    private suspend fun follow(pump: String, start: CommandStart, id: Long, centiUnits: Int, baseline: RowKey, writtenAt: Long): Followed? {
+        val until = now() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
+        var seen: Long? = null
+        var wait: Long? = null
+        while (true) {
+            wait?.let { pause(it.coerceIn(MIN_POLL_MILLIS, POLL_MILLIS)) }
+            val fast = driver.readBolusStatus()?.fast
+            if (fast == null || !driver.isCurrent(start)) return null
+            val delivering = fast.state != BolusState.IDLE
+            val ours = delivering && (seen?.let { fast.sequence == it } ?: (fast.sequence > baseline.sequence && fast.totalCentiUnits == centiUnits.toLong()))
+            val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
+            if (!ours && seen == null && !delivering && now() < shows) {
+                wait = shows - now()
+                continue
+            }
+            if (!ours) return Followed(fastIdle = !delivering)
+            if (seen == null) {
+                seen = fast.sequence
+                records.seen(pump, id, fast.sequence)
+            }
+            progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
+            if (now() >= until) return Followed(fastIdle = false)
+            wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
+        }
+    }
+
+    companion object {
+
+        private const val CENTI = 100.0
+
+        /** A standard bolus delivers about 1 U/s, the protocol document says. */
+        const val MILLIS_PER_CENTI_UNIT = 10L
+
+        /** Chosen: the progress moves about once per unit. */
+        const val POLL_MILLIS = 1_000L
+
+        /** Chosen: the shortest pause between two reads while a bolus delivers. */
+        const val MIN_POLL_MILLIS = 250L
+
+        /** Chosen: added to twice the bolus's time before the command stops following it and reads history. */
+        const val END_MARGIN_MILLIS = 10_000L
+    }
+}

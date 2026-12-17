@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSuspendSync
 import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.pump.ypsopump.bolus.BolusEnd
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
@@ -113,8 +114,10 @@ class YpsoHistoryImporter(
             if (corrects) return null
             val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return null
             val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
-            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial))
+            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)) {
+                ledger.bolusAttempts.bound(serial, attempt.temporaryId, BolusEnd.Bound(deliveredCentiUnits))
                 return RowImport(RowHandling.IMPORTED, boundAttempt = attempt.temporaryId)
+            }
             ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
             return null
         }

@@ -128,11 +128,14 @@ class YpsoHistorySync(
         }
     }
 
-    /** For the pump of [serial]. Runs on the command queue's thread, one at a time. */
-    suspend fun read(serial: String, pump: HistoryPump): HistoryOutcome = try {
+    /**
+     * For the pump of [serial]. Runs on the command queue's thread, one at a time. [fastIdle], when not null, is what a
+     * bolus status read on the same link just before showed, so the read does not read it again.
+     */
+    suspend fun read(serial: String, fastIdle: Boolean?, pump: HistoryPump): HistoryOutcome = try {
         val began = now()
         synchronized(lock) { if (accountedAt == null) accountedAt = began }
-        readAndImport(serial, pump, began).also { finish(it, pump, began) }
+        readAndImport(serial, pump, began, fastIdle).also { finish(it, pump, began) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -140,12 +143,13 @@ class YpsoHistorySync(
         HistoryOutcome.NotRead("failed: ${e.javaClass.simpleName}").also { finish(it, pump, now()) }
     }
 
-    private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long): HistoryOutcome {
+    private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long, knownFastIdle: Boolean?): HistoryOutcome {
         val statusUnder = pump.statusRebootCounter
         importer.register(serial, began)
         var from = ledger.next(serial)
         // Only for a waiting bolus attempt; a scan from the newest row anchors a generation no attempt can settle in.
-        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() && pump.bolusStatus()?.fast?.state == BolusState.IDLE
+        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() &&
+            (knownFastIdle ?: (pump.bolusStatus()?.fast?.state == BolusState.IDLE))
         var scan = pump.scan(from)
         var scans = 1
         while (scan is HistoryScan.Unsettled && scans < MAX_SCANS) {

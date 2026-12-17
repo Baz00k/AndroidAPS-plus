@@ -291,13 +291,13 @@ class YpsoPumpDriver(
      * Run by the command queue on a link it opened. What [sync] records and imports is bound to the key it began with:
      * a [stop], and so a [forgetPump], or a change of key during the read ends it without recording anything more.
      */
-    suspend fun readHistory(serial: String, sync: YpsoHistorySync): HistoryOutcome {
+    suspend fun readHistory(serial: String, sync: YpsoHistorySync, fastIdle: Boolean? = null): HistoryOutcome {
         val (began, scope) = synchronized(lock) {
             val scope = connectScope
             if (scope == null || !hasKey) return HistoryOutcome.NotRead("no usable key")
             session.keyGeneration to scope
         }
-        return sync.read(serial, object : HistoryPump {
+        return sync.read(serial, fastIdle, object : HistoryPump {
             override suspend fun scan(from: ScanFrom): HistoryScan = scanner.scan(from).also {
                 if (it == HistoryScan.KeyRejected) synchronized(lock) { if (connectScope === scope) keyRejected() }
             }
@@ -319,10 +319,13 @@ class YpsoPumpDriver(
             override suspend fun acknowledgeRestart(rebootCounter: Long): Boolean =
                 current && link.acknowledgeRestart(rebootCounter).also { if (it) aapsLogger.info(LTag.PUMP, "YpsoPump restart $rebootCounter acknowledged") }
 
-            override suspend fun bolusStatus(): BolusStatus? =
-                (link.read(YpsoCharacteristic.BOLUS_STATUS) as? EncryptedRead.Body)?.let { (YpsoStatus.decodeBolusStatus(it.body) as? YpsoDecoding.Ok)?.value }
+            override suspend fun bolusStatus(): BolusStatus? = readBolusStatus()
         })
     }
+
+    /** Read now on the link the queue opened; null when it could not be read. */
+    suspend fun readBolusStatus(): BolusStatus? =
+        (link.read(YpsoCharacteristic.BOLUS_STATUS) as? EncryptedRead.Body)?.let { (YpsoStatus.decodeBolusStatus(it.body) as? YpsoDecoding.Ok)?.value }
 
     /**
      * Run by the command queue on a link it opened. What it finds is kept only while the key it began with is still
@@ -369,10 +372,10 @@ class YpsoPumpDriver(
         connectScope === start.scope && session.keyGeneration == start.keyGeneration && forgets == start.forgets
     }
 
-    /** A temporary basal command, sent once on the link the queue opened, while [start] is current. */
-    suspend fun writeTempBasal(start: CommandStart, body: ByteArray): EncryptedWrite {
+    /** A therapy command, sent once on the link the queue opened, while [start] is current. */
+    suspend fun writeCommand(start: CommandStart, characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite {
         if (!isCurrent(start)) return EncryptedWrite.NotSent("the driver changed since the command began")
-        val written = link.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
+        val written = link.write(characteristic, body)
         synchronized(lock) { if (connectScope === start.scope && session.keyRejected) keyRejected() }
         return written
     }
