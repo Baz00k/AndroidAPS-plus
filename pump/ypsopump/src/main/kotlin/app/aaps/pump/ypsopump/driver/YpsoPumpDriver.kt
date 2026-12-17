@@ -324,8 +324,12 @@ class YpsoPumpDriver(
     }
 
     /** Read now on the link the queue opened; null when it could not be read. */
-    suspend fun readBolusStatus(): BolusStatus? =
-        (link.read(YpsoCharacteristic.BOLUS_STATUS) as? EncryptedRead.Body)?.let { (YpsoStatus.decodeBolusStatus(it.body) as? YpsoDecoding.Ok)?.value }
+    suspend fun readBolusStatus(): BolusStatus? {
+        val started = synchronized(lock) { connectScope }
+        val read = link.read(YpsoCharacteristic.BOLUS_STATUS)
+        if (read == EncryptedRead.KeyRejected) synchronized(lock) { if (connectScope === started) keyRejected() }
+        return (read as? EncryptedRead.Body)?.let { (YpsoStatus.decodeBolusStatus(it.body) as? YpsoDecoding.Ok)?.value }
+    }
 
     /**
      * Run by the command queue on a link it opened. What it finds is kept only while the key it began with is still

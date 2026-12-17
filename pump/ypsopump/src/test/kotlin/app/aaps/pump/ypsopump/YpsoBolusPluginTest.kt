@@ -2,10 +2,15 @@ package app.aaps.pump.ypsopump
 
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.notifications.AlarmSound
+import app.aaps.core.interfaces.notifications.NotificationAction
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.Command
 import app.aaps.pump.ypsopump.bolus.BolusRecords
+import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.pumpId
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
@@ -18,6 +23,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -264,6 +273,17 @@ class YpsoBolusPluginTest {
         assertThat(rig.given()).containsExactly(3.0)
         assertThat(rig.record().amount).isEqualTo(3.0)
         assertThat(rig.record().pumpId).isEqualTo(rig.newestRowId())
+    }
+
+    @Test
+    fun `a key rejected while the bolus is followed is reported as for any other read`() {
+        rig.ready()
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) rig.pump.exchangeKey() }
+
+        rig.bolus(3.0).saysThat(R.string.ypsopump_bolus_unknown)
+
+        assertThat(rig.plugin.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
+        verify(rig.notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
     @Test
