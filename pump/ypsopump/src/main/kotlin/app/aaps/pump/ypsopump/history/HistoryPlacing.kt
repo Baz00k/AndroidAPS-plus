@@ -29,8 +29,7 @@ internal object HistoryPlacing {
 
     fun offsetOf(clock: PumpClockReading): Long = clock.phoneMillis - pumpMillis(clock.pumpWallClock)
 
-    /** Pump seconds are whole: a row read at the same second as the clock is up to a second ahead of it. */
-    fun notAfter(clock: PumpClockReading): Long = clock.phoneMillis + clock.uncertaintyMillis + 1_000L
+    fun notAfter(clock: PumpClockReading): Long = clock.phoneMillis + clock.uncertaintyMillis
 
     /** [newerTime] is the time of the row above [rows], when one is known. */
     fun place(rows: List<HistoryRow>, offset: Long?, newerTime: Long?, notAfter: Long): List<Placement> {

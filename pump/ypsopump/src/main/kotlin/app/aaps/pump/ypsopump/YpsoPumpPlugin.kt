@@ -190,6 +190,7 @@ class YpsoPumpPlugin(
 
     private fun problemText(problem: HistoryProblem): Int = when (problem) {
         HistoryProblem.GENERATION_CHANGED     -> R.string.ypsopump_history_generation_changed
+        HistoryProblem.BOLUS_BELOW_ANCHOR     -> R.string.ypsopump_history_bolus_below_anchor
         HistoryProblem.ROW_WITHOUT_TIME       -> R.string.ypsopump_history_row_without_time
         HistoryProblem.UNREADABLE_ROW         -> R.string.ypsopump_history_unreadable_row
         HistoryProblem.BOLUS_RUNNING          -> R.string.ypsopump_history_bolus_running
