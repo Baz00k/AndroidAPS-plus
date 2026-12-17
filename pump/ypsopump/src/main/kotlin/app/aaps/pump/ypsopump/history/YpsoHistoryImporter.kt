@@ -63,7 +63,7 @@ class YpsoHistoryImporter(
         if (earlier != null && family(earlier) != family(type))
             return RowImport(RowHandling.IGNORED, HistoryProblem.ROW_NOT_TAKEN.takeIf { type in INSULIN || earlier in INSULIN })
         val corrects = earlier != null
-        val record = Record(serial, time, row.key.pumpId, corrects, now)
+        val record = Record(serial, time, row.key.pumpId, corrects)
         return when (val event = (YpsoHistory.classify(row.row) as? YpsoDecoding.Ok)?.value) {
             is HistoryEvent.StandardBolusDone    ->
                 if (event.deliveredCentiUnits == 0 && !corrects) ignored() else taken(record.bolus(event.deliveredCentiUnits))
@@ -99,7 +99,7 @@ class YpsoHistoryImporter(
         }
     }
 
-    private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean, val now: Long) {
+    private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean) {
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */
         suspend fun bolus(centiUnits: Int): Boolean {
@@ -117,12 +117,10 @@ class YpsoHistoryImporter(
             return if (combination) bolus(immediate) and later else later
         }
 
-        /** A delivery ended within its first minute ended before [now]; so does its minute, so AAPS does not show it running. */
         suspend fun extended(centiUnits: Int, minutes: Int): Boolean {
-            val start = if (minutes > 0) time else minOf(time, now - MINUTE_MILLIS)
             val duration = atLeastOneMinute(minutes)
-            val created = pumpSync.syncExtendedBolusWithPumpId(start, PumpRate(centiUnits / CENTI), duration, false, id, PumpType.YPSOPUMP, serial)
-            return created || corrects || persistence.getExtendedBolusesStartingFromTimeToTime(start, start + duration, true).any { it.ids.isThis() }
+            val created = pumpSync.syncExtendedBolusWithPumpId(time, PumpRate(centiUnits / CENTI), duration, false, id, PumpType.YPSOPUMP, serial)
+            return created || corrects || persistence.getExtendedBolusesStartingFromTimeToTime(time, time + duration, true).any { it.ids.isThis() }
         }
 
         /**

@@ -78,9 +78,6 @@ class FakeAaps : PumpSync {
     /** Thrown after a bolus is stored, as by a process that dies before the driver learns of it. */
     @Volatile var afterBolus: Exception? = null
 
-    /** Thrown after an extended bolus is stored, as [afterBolus]. */
-    @Volatile var afterExtended: Exception? = null
-
     private suspend fun take(timestamp: Long, serial: String): Boolean {
         calls++
         beforeCall()
@@ -211,7 +208,6 @@ class FakeAaps : PumpSync {
         }
         extended[pumpId] = Extended(pumpSerial, timestamp, rate.cU, duration)
         created += "extended" to pumpId
-        afterExtended?.let { throw it }
         return true
     }
 
