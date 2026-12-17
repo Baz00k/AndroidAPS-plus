@@ -7,7 +7,11 @@ import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSuspendSync
 import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.pump.ypsopump.protocol.BolusState
+import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
+import app.aaps.pump.ypsopump.protocol.RunningBolusKind
+import app.aaps.pump.ypsopump.protocol.SlowBolus
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempt
@@ -48,7 +52,11 @@ class YpsoHistoryImporter(
         if (!pumpSync.verifyPumpIdentification(PumpType.YPSOPUMP, serial)) pumpSync.syncStopTemporaryBasalWithPumpId(now, now, PumpType.YPSOPUMP, serial)
     }
 
-    suspend fun import(serial: String, row: LedgerRow): RowImport {
+    /**
+     * Null when [row] waits for a later import: it is a square or combination bolus running, and [bolusStatus], the
+     * pump's bolus status read now or null when not read, could not tell what it was programmed to.
+     */
+    suspend fun import(serial: String, row: LedgerRow, bolusStatus: suspend () -> BolusStatus?): RowImport? {
         val type = row.row.type
         val time = row.time ?: return RowImport(RowHandling.IGNORED, HistoryProblem.ROW_WITHOUT_TIME.takeIf { type in INSULIN })
         val earlier = row.importedType
@@ -75,7 +83,14 @@ class YpsoHistoryImporter(
             HistoryEvent.PumpRunning             -> imported { PumpSuspendSync.ended(pumpSync, time, record.id, PumpType.YPSOPUMP, serial) }
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
             HistoryEvent.PrimingFinished         -> record.therapyEvent(TE.Type.NOTE, primingNote)
-            is HistoryEvent.BolusRunning         -> ignored()
+            is HistoryEvent.BolusRunning         ->
+                if (event.kind == RunningBolusKind.STANDARD) ignored()
+                else {
+                    val slow = (bolusStatus() ?: return null).slow
+                    // Ended since the scan: the finished row, read next, makes the record.
+                    if (slow.state == BolusState.IDLE || slow.sequence != row.row.sequence) ignored()
+                    else taken(record.running(slow, event.kind == RunningBolusKind.COMBINATION))
+                }
             else                                 -> RowImport(RowHandling.IGNORED, HistoryProblem.ROW_NOT_TAKEN.takeIf { type in BOLUS_TYPES })
         }
     }
@@ -86,6 +101,16 @@ class YpsoHistoryImporter(
         suspend fun bolus(centiUnits: Int): Boolean {
             val created = pumpSync.syncBolusWithPumpId(time, PumpInsulin(centiUnits / CENTI), null, id, PumpType.YPSOPUMP, serial)
             return created || corrects || persistence.getBolusesFromTimeToTime(time, time, true).any { it.ids.isThis() }
+        }
+
+        /**
+         * The slow block's total includes a combination's immediate part. Programmed amounts are the most the bolus can
+         * give, and its finished row corrects both records under the same id.
+         */
+        suspend fun running(slow: SlowBolus, combination: Boolean): Boolean {
+            val immediate = slow.immediateTotalCentiUnits.toInt()
+            val later = extended(slow.totalCentiUnits.toInt() - immediate, slow.minutesProgrammed.toInt())
+            return if (combination) bolus(immediate) and later else later
         }
 
         suspend fun extended(centiUnits: Int, minutes: Int): Boolean {

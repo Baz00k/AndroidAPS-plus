@@ -14,16 +14,20 @@ import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.ScanLimits
 import app.aaps.pump.ypsopump.history.YpsoHistoryScanner
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
+import app.aaps.pump.ypsopump.link.EncryptedRead
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.link.YpsoLink
+import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoDecoding
+import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.YpsoSession
 import kotlinx.coroutines.CancellationException
@@ -314,6 +318,9 @@ class YpsoPumpDriver(
 
             override suspend fun acknowledgeRestart(rebootCounter: Long): Boolean =
                 current && link.acknowledgeRestart(rebootCounter).also { if (it) aapsLogger.info(LTag.PUMP, "YpsoPump restart $rebootCounter acknowledged") }
+
+            override suspend fun bolusStatus(): BolusStatus? =
+                (link.read(YpsoCharacteristic.BOLUS_STATUS) as? EncryptedRead.Body)?.let { (YpsoStatus.decodeBolusStatus(it.body) as? YpsoDecoding.Ok)?.value }
         })
     }
 

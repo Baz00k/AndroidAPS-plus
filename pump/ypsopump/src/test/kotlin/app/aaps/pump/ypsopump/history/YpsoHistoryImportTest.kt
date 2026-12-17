@@ -4,6 +4,7 @@ import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_COUNT
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_INDEX
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
@@ -205,69 +206,32 @@ class YpsoHistoryImportTest {
     }
 
     @Test
-    fun `square and combination boluses count once finished, and the user is told while one runs`() = runTest {
-        val phone = anchored()
-        val squareAt = phone.now()
-        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
-        phone.read()
-        phone.read()
-        assertThat(phone.aaps.extended).isEmpty()
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
-
-        delay(30 * 60_000L + 1_000L)
-        phone.read()
-        val square = phone.aaps.extended.values.single()
-        assertThat(square.amount).isEqualTo(1.0)
-        assertThat(square.duration).isEqualTo(30 * 60_000L)
-        assertNear("square", square.timestamp, squareAt)
-        assertThat(phone.alerts.cleared).isEqualTo(1)
-
-        val combinationAt = phone.now()
-        assertThat(phone.rig.pump.combinationBolusOnPump(1.0, 0.4, 15)).isTrue()
-        phone.read()
-        assertThat(phone.aaps.boluses).isEmpty()
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(2)
-
-        delay(15 * 60_000L + 1_000L)
-        phone.read()
-        val immediate = phone.aaps.boluses.values.single()
-        assertThat(immediate.amount).isEqualTo(0.4)
-        assertNear("immediate part", immediate.timestamp, combinationAt)
-        val later = phone.aaps.extended.values.last()
-        assertThat(later.amount).isWithin(1e-9).of(0.6)
-        assertThat(later.duration).isEqualTo(15 * 60_000L)
-        assertNear("extended part", later.timestamp, combinationAt)
-        assertThat(phone.alerts.cleared).isEqualTo(2)
-    }
-
-    @Test
-    fun `a square bolus running when the pump is first read stays told while newer rows come above it, also across a restart of the app`() = runTest {
+    fun `a square bolus running when the pump is first read is in AAPS from that read, and its end corrects that record across a restart of the app`() = runTest {
         val phone = phone()
         val squareAt = phone.now()
         assertThat(phone.rig.pump.squareBolusOnPump(3.0, 180)).isTrue()
         phone.read()
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
+        val square = phone.aaps.extended.values.single()
+        assertThat(square.amount).isEqualTo(3.0)
+        assertThat(square.duration).isEqualTo(180 * 60_000L)
+        assertNear("square", square.timestamp, squareAt)
 
         delay(10_000L)
         assertThat(phone.rig.pump.tempBasalOnPump(50, 30)).isTrue()
         phone.read()
-        assertThat(phone.alerts.cleared).isEqualTo(0)
-
         phone.restartProcess()
+        delay(60 * 60_000L)
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
         phone.read()
-        assertThat(phone.alerts.posted.last()).contains(HistoryProblem.BOLUS_RUNNING)
-        assertThat(phone.alerts.cleared).isEqualTo(0)
 
-        delay(180 * 60_000L)
-        phone.read()
-        val square = phone.aaps.extended.values.single()
-        assertThat(square.amount).isEqualTo(3.0)
-        assertNear("square", square.timestamp, squareAt)
-        assertThat(phone.alerts.cleared).isEqualTo(1)
+        assertThat(phone.aaps.extended.values.single()).isSameInstanceAs(square)
+        assertThat(square.amount).isEqualTo(1.0)
+        assertThat(square.duration).isEqualTo(60 * 60_000L)
+        assertThat(phone.alerts.posted).isEmpty()
     }
 
     @Test
-    fun `a square bolus seen in a backlog is told at once, and not taken back by a read that does not cover it`() = runTest {
+    fun `a square bolus seen in a backlog is in AAPS at once`() = runTest {
         val phone = anchored(ScanLimits(maxRows = 10))
         repeat(8) {
             assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
@@ -277,12 +241,25 @@ class YpsoHistoryImportTest {
 
         phone.read()
         assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
-        phone.read()
-        assertThat(phone.alerts.cleared).isEqualTo(0)
+        val square = phone.aaps.extended.values.single()
+        assertThat(square.amount).isEqualTo(1.0)
+        assertThat(square.duration).isEqualTo(60 * 60_000L)
         phone.readAll()
-        assertThat(phone.alerts.cleared).isEqualTo(0)
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
+        assertThat(phone.aaps.extended.values.single()).isSameInstanceAs(square)
+    }
+
+    @Test
+    fun `a running square bolus whose bolus status does not read waits for the next history read`() = runTest {
+        val phone = anchored()
+        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
+        phone.radio!!.rewrite = { characteristic, _, body -> if (characteristic == BOLUS_STATUS) body.copyOf().also { it[1] = (it[1] + 1).toByte() } else null }
+
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(0, false))
+        assertThat(phone.aaps.extended).isEmpty()
+
+        phone.radio!!.rewrite = { _, _, _ -> null }
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(1, true))
+        assertThat(phone.aaps.extended.values.single().amount).isEqualTo(1.0)
     }
 
     @Test
@@ -529,9 +506,6 @@ class YpsoHistoryImportTest {
         assertThat(phone.alerts.raised(HistoryProblem.ROW_NOT_TAKEN)).isEqualTo(1)
         assertThat(phone.alerts.cleared).isEqualTo(0)
 
-        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 15)).isTrue()
-        phone.read()
-        assertThat(phone.alerts.posted.last()).containsExactly(HistoryProblem.ROW_NOT_TAKEN, HistoryProblem.BOLUS_RUNNING)
         delay(15 * 60_000L + 1_000L)
         phone.read()
         assertThat(phone.alerts.cleared).isEqualTo(0)
@@ -779,23 +753,6 @@ class YpsoHistoryImportTest {
         assertThat(phone.aaps.basals).hasSize(16)
         assertThat(phone.aaps.created.map { it.second }).containsNoDuplicates()
         assertThat(phone.ledger.unhandled(phone.serial)).isEmpty()
-    }
-
-    @Test
-    fun `a square bolus told stays told while a partial read does not reach its row`() = runTest {
-        val phone = anchored(ScanLimits(maxRows = 10))
-        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 720)).isTrue()
-        phone.read()
-        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
-        repeat(12) {
-            assertThat(phone.rig.pump.tempBasalOnPump(50, 15)).isTrue()
-            delay(15 * 60_000L + 1_000L)
-        }
-
-        phone.read()
-
-        assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
-        assertThat(phone.alerts.cleared).isEqualTo(0)
     }
 
     @Test
