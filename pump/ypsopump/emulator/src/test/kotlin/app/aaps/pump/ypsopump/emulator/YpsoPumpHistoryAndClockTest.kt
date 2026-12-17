@@ -197,23 +197,26 @@ class YpsoPumpHistoryAndClockTest {
         val phone = Phone(this)
         phone.connect()
         assertThat(YpsoHistory.decodeCount(phone.read(YpsoCharacteristic.EVENT_COUNT)).ok()).isEqualTo(3000)
-        phone.select(2999)
-        val oldest = YpsoHistory.decodeRow(phone.read(YpsoCharacteristic.EVENT_VALUE)).ok()
+        phone.select(2998)
+        val secondOldest = YpsoHistory.decodeRow(phone.read(YpsoCharacteristic.EVENT_VALUE)).ok()
+        val written = phone.rowsWritten()
         phone.transport.suspendOnPump(true)
         assertThat(YpsoHistory.decodeCount(phone.read(YpsoCharacteristic.EVENT_COUNT)).ok()).isEqualTo(3000)
         val newest = phone.newestRow()
         phone.select(2999)
-        assertThat(YpsoHistory.decodeRow(phone.read(YpsoCharacteristic.EVENT_VALUE)).ok().sequence).isEqualTo(oldest.sequence + 1)
-        assertThat(newest.sequence).isEqualTo(oldest.sequence + 3000)
+        assertThat(YpsoHistory.decodeRow(phone.read(YpsoCharacteristic.EVENT_VALUE)).ok().sequence).isEqualTo(secondOldest.sequence)
+        assertThat(newest.sequence).isEqualTo(written)
     }
 
     @Test
-    fun `a new pump holds a full ring of past weeks, in consecutive sequences, written by the pump's own rules`() = runTest {
+    fun `a new pump holds a full ring of past weeks, in rising sequences with gaps, written by the pump's own rules`() = runTest {
         val phone = Phone(this)
         val created = phoneWallClock(phone)
         val ring = phone.pump.inspect { history.mapIndexed { i, row -> YpsoHistory.decodeRow(Bodies.historyRow(row, history.size - 1 - i)).ok() } }
         assertThat(ring).hasSize(3000)
-        assertThat(ring.map { it.sequence }).isEqualTo((0L until 3000L).map { ring.last().sequence - 2999 + it })
+        val steps = ring.zipWithNext { older, newer -> newer to newer.sequence - older.sequence }
+        assertThat(steps.map { it.second }.toSet()).containsExactly(1L, 2L)
+        assertThat(steps.filter { it.second == 2L }.map { YpsoHistory.classify(it.first).ok() }.toSet()).containsExactly(HistoryEvent.PumpStopped)
         assertThat(ring.last().sequence).isEqualTo(phone.rowsWritten() - 1)
         assertThat(ring.maxOf { it.pumpWallClock }).isLessThan(created)
         assertThat(ring.first().pumpWallClock).isLessThan(created.minusWeeks(2))

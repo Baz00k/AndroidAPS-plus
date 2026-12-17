@@ -11,17 +11,24 @@ import kotlin.random.Random
  * The event ring of a pump in use, as its own rules would have filled it over the past weeks of looping: temporary
  * basals, boluses, stops, cartridge changes, program switches, clock sets and a row at each midnight. Every delivery
  * ended before [until], and the pump is left running program A with nothing running.
+ *
+ * The pump's sequence counter is shared with its alarm and system rings, which leaves gaps in this one. Which events
+ * take a number there is not known: here one does before each cartridge change, as for an alarm.
  */
 internal object PastHistory {
 
     fun rows(until: LocalDateTime, lastSequence: Long, random: Random): ArrayList<HistoryEntry> {
         val drafts = Writer(until.minusDays(DAYS_GENERATED), random).apply { fill(until) }.drafts.takeLast(PumpLimits.EVENT_RING_SIZE)
         check(drafts.size == PumpLimits.EVENT_RING_SIZE)
-        val first = lastSequence - drafts.size + 1
-        return drafts.mapIndexedTo(ArrayList()) { i, row -> HistoryEntry(row.stamp, row.type, row.value1, row.value2, row.value3, first + i) }
+        var sequence = lastSequence
+        val rows = drafts.asReversed().mapTo(ArrayList()) { row ->
+            HistoryEntry(row.stamp, row.type, row.value1, row.value2, row.value3, sequence).also { sequence -= 1 + row.numbersBefore }
+        }
+        rows.reverse()
+        return rows
     }
 
-    private class Draft(val stamp: Long, val type: Int, var value1: Int, var value2: Int, val value3: Int)
+    private class Draft(val stamp: Long, val type: Int, var value1: Int, var value2: Int, val value3: Int, val numbersBefore: Int)
 
     private class Writer(private var clock: LocalDateTime, private val random: Random) {
 
@@ -48,8 +55,8 @@ internal object PastHistory {
 
         private fun noExtendedBolus() = clock >= slowEndsAt
 
-        private fun write(type: Int, value1: Int = 0, value2: Int = 0, value3: Int = 0, at: LocalDateTime = clock): Draft =
-            Draft(Duration.between(HistoryRow.PUMP_EPOCH, at).seconds, type, value1, value2, value3).also { drafts += it }
+        private fun write(type: Int, value1: Int = 0, value2: Int = 0, value3: Int = 0, at: LocalDateTime = clock, numbersBefore: Int = 0): Draft =
+            Draft(Duration.between(HistoryRow.PUMP_EPOCH, at).seconds, type, value1, value2, value3, numbersBefore).also { drafts += it }
 
         private fun pass(seconds: Long) {
             val next = clock.plusSeconds(seconds)
@@ -99,7 +106,7 @@ internal object PastHistory {
         }
 
         private fun cartridgeChange() {
-            write(PumpRules.STOP_OR_RUN, PumpMode.STOPPED.wire)
+            write(PumpRules.STOP_OR_RUN, PumpMode.STOPPED.wire, numbersBefore = 1)
             pass(random.nextLong(60, 600))
             write(PumpRules.REWIND_FINISHED)
             pass(random.nextLong(60, 300))
