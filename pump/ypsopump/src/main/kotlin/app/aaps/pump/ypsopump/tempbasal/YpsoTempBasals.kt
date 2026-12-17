@@ -130,18 +130,30 @@ class YpsoTempBasals(
         return ceil(absolute * CENTI * CENTI / rate - 0.5 - TIE_TOLERANCE).toLong()
     }
 
+    /**
+     * A request that cannot be sent as a percent, for want of a rate or above the pump's highest percent, is refused as
+     * an increase is: it may be one.
+     */
     suspend fun setAbsolute(absolute: Double, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
         if (absolute == 0.0) return setPercent(0, minutes, enforceNew, type)
         val hour = driver.basal.pumpHour(now())
         val rate = hour?.let(driver.basal::confirmedRate)
         val percent = percentOf(absolute)
-            ?: return TempBasalOutcome.Refused(if (rate == 0) Refusal.NoBaseRate else Refusal.ScheduleNotConfirmed)
-        if (percent > MAX_PERCENT) return TempBasalOutcome.Refused(Refusal.AboveLimit(percent))
-        return setPercent(percent.toInt(), minutes, enforceNew, type)
+        val refusal = when {
+            percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.ScheduleNotConfirmed
+            percent > MAX_PERCENT -> Refusal.AboveLimit(percent)
+            else                  -> return setPercent(percent.toInt(), minutes, enforceNew, type)
+        }
+        return onStatus { pump, start, status -> undeliverable(status)?.let { TempBasalOutcome.Refused(it) } ?: refusedIncrease(pump, start, status, refusal) }
     }
 
     suspend fun setPercent(percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
         if (percent !in 0..MAX_PERCENT || minutes !in YpsoCommands.TEMP_BASAL_MINUTES) return TempBasalOutcome.Refused(Refusal.OutOfRange(percent, minutes))
+        return onStatus { pump, start, status -> setPercent(pump, start, status, percent, minutes, enforceNew, type) }
+    }
+
+    /** Reads status on the queue's link and goes on with it while the command is current. */
+    private suspend fun onStatus(then: suspend (pump: String, start: CommandStart, status: SystemStatus) -> TempBasalOutcome): TempBasalOutcome {
         val pump = serial() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
         val start = driver.beginCommand() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
         val status = when (val read = readStatus()) {
@@ -149,6 +161,19 @@ class YpsoTempBasals(
             else               -> return TempBasalOutcome.NotRead(read.toString())
         }
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
+        return then(pump, start, status)
+    }
+
+    /** A temporary basal above 100 % that runs while an increase is refused is stopped. */
+    private suspend fun refusedIncrease(pump: String, start: CommandStart, status: SystemStatus, refusal: Refusal): TempBasalOutcome.Refused {
+        val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
+        val stopped = if (running && status.tempBasalPercent > NO_CHANGE) stop(pump, start) else null
+        return TempBasalOutcome.Refused(refusal, stopped)
+    }
+
+    private suspend fun setPercent(
+        pump: String, start: CommandStart, status: SystemStatus, percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType
+    ): TempBasalOutcome {
         val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
         if (percent == NO_CHANGE) {
             if (running) return stop(pump, start)
@@ -156,10 +181,7 @@ class YpsoTempBasals(
             return TempBasalOutcome.Stopped(sent = false)
         }
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
-        if (percent > NO_CHANGE) increaseRefusal()?.let { refusal ->
-            val stopped = if (running && status.tempBasalPercent > NO_CHANGE) stop(pump, start) else null
-            return TempBasalOutcome.Refused(refusal, stopped)
-        }
+        if (percent > NO_CHANGE) increaseRefusal()?.let { return refusedIncrease(pump, start, status, it) }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
             return TempBasalOutcome.Kept(percent, status.tempBasalMinutesRemaining.toInt())
         if (running) {
