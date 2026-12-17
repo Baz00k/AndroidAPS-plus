@@ -51,7 +51,7 @@ class YpsoDecoderSweepTest {
         Decoder("active program", "03000000", Trailer.COMPLEMENT, listOf(Field("program", 0, 4)), YpsoSettings::decodeActiveProgram)
     ) + listOf(
         2 to Triple(150, 0, 0), 3 to Triple(50, 15, 0), 18 to Triple(100, 40, 15), 9 to Triple(150, 15, 0), 10 to Triple(150, 1, 0),
-        12 to Triple(28, 10, 26), 13 to Triple(19, 23, 0), 14 to Triple(3, 0, 0), 101 to Triple(65535, 0, 0)
+        12 to Triple(28, 10, 26), 13 to Triple(19, 23, 0), 14 to Triple(3, 0, 0), 6 to Triple(10, 0, 0), 101 to Triple(65535, 0, 0)
     ).map { (type, values) ->
         Decoder("history type $type", historyBase(type, values.first, values.second, values.third), Trailer.CHECKSUM, historyFields) { body ->
             YpsoHistory.decodeRow(body).then { YpsoHistory.classify(it) }
@@ -141,7 +141,7 @@ class YpsoDecoderSweepTest {
             is HistoryEvent.TempBasalEnded       -> within("percent", event.percent, percent) + within("minutes", event.elapsedMinutes, minutes)
             is HistoryEvent.DateSet              -> if (event.date.year !in YpsoLimits.PUMP_YEARS) listOf("year ${event.date.year}") else emptyList()
             is HistoryEvent.TimeSet, is HistoryEvent.BolusRunning, HistoryEvent.PumpStopped, HistoryEvent.PumpRunning,
-            HistoryEvent.PrimingFinished, HistoryEvent.RewindFinished, is HistoryEvent.Alarm -> emptyList()
+            HistoryEvent.PrimingFinished, HistoryEvent.RewindFinished, is HistoryEvent.Alarm, is HistoryEvent.ProgramChanged -> emptyList()
         }
     }
 }

@@ -350,6 +350,47 @@ class YpsoPumpHistoryAndClockTest {
     }
 
     @Test
+    fun `a program switch on the menu writes one row and the pump gives the other program, and none while a temporary basal runs`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.pump.configure { programA.fill(100); programB.fill(60) }
+        val rows = phone.rowsWritten()
+        assertThat(phone.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        assertThat(phone.rowsWritten()).isEqualTo(rows + 1)
+        assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.ProgramChanged(BasalProgram.B))
+        assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(60)
+        phone.selectSetting(YpsoSettings.ACTIVE_PROGRAM)
+        assertThat(phone.setting()).isEqualTo(BasalProgram.B.wire)
+        assertThat(phone.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        assertThat(phone.rowsWritten()).isEqualTo(rows + 1)
+        phone.send(YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.startTempBasal(150, 30).ok())
+        val withTemp = phone.rowsWritten()
+        assertThat(phone.pump.switchProgramOnPump(BasalProgram.A)).isFalse()
+        assertThat(phone.rowsWritten()).isEqualTo(withTemp)
+        phone.selectSetting(YpsoSettings.ACTIVE_PROGRAM)
+        assertThat(phone.setting()).isEqualTo(BasalProgram.B.wire)
+    }
+
+    @Test
+    fun `an hourly rate typed on the menu writes no row, reads back and is given in its hour`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        val hour = phone.pump.inspect { rules -> rules.pumpClock(phone.now()).hour }
+        val rows = phone.rowsWritten()
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.37)).isTrue()
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.B, 3, 0.25)).isTrue()
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(137)
+        phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, hour).ok())
+        assertThat(phone.setting()).isEqualTo(137)
+        phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.B, 3).ok())
+        assertThat(phone.setting()).isEqualTo(25)
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 24, 1.0)).isFalse()
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 0, 0.005)).isFalse()
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 0, -0.1)).isFalse()
+    }
+
+    @Test
     fun `an event index outside the ring is refused`() = runTest {
         val phone = Phone(this)
         phone.connect()
