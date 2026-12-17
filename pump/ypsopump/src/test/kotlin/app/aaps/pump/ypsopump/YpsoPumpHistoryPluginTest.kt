@@ -21,6 +21,7 @@ import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.ScanFrom
+import app.aaps.pump.ypsopump.history.pumpId
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
@@ -48,6 +49,7 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
@@ -192,16 +194,92 @@ class YpsoPumpHistoryPluginTest {
     }
 
     @Test
-    fun `a square bolus running on the pump and a pump clock off reach the user as notifications`() {
+    fun `a square bolus AAPS does not take and a pump clock off reach the user as notifications`() {
         pair()
         statusAndHistory()
         assertThat(pump.driftClock(10 * 60_000L)).isTrue()
+        aaps.registeredFrom = Long.MAX_VALUE
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
 
         statusAndHistory()
 
         verify(notificationManager).post(eq(NotificationId.PUMP_SYNC_ERROR), any<String>(), eq(NotificationLevel.IMPORTANT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), eq(NotificationLevel.NORMAL), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+    }
+
+    @Test
+    fun `a square bolus running on the pump is in AAPS as programmed, and its end corrects that record`() {
+        pair()
+        statusAndHistory()
+        val at = phone
+        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
+        statusAndHistory()
+        val square = aaps.extended.getValue(runningRowId())
+        assertExtended(square, at, 1.0, 30)
+
+        phone += 30 * 60_000L + 1_000L
+        statusAndHistory()
+        assertThat(aaps.extended.values.single()).isSameInstanceAs(square)
+        assertExtended(square, at, 1.0, 30)
+
+        val cutAt = phone
+        assertThat(pump.squareBolusOnPump(1.2, 60)).isTrue()
+        statusAndHistory()
+        val cut = aaps.extended.getValue(runningRowId())
+        assertExtended(cut, cutAt, 1.2, 60)
+        phone += 20 * 60_000L
+        assertThat(pump.suspendOnPump(true)).isTrue()
+        statusAndHistory()
+        assertThat(aaps.extended.values).containsExactly(square, cut).inOrder()
+        assertExtended(cut, cutAt, 0.4, 20)
+        verify(notificationManager, never()).post(eq(NotificationId.PUMP_SYNC_ERROR), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+    }
+
+    @Test
+    fun `a combination bolus running on the pump is in AAPS as programmed, and its end corrects those records`() {
+        pair()
+        statusAndHistory()
+        val at = phone
+        assertThat(pump.combinationBolusOnPump(1.0, 0.4, 15)).isTrue()
+        statusAndHistory()
+        val id = runningRowId()
+        assertBolus(aaps.boluses.getValue(id), at, 0.4)
+        assertExtended(aaps.extended.getValue(id), at, 0.6, 15)
+
+        phone += 15 * 60_000L + 1_000L
+        statusAndHistory()
+        assertThat(aaps.boluses.keys).containsExactly(id)
+        assertThat(aaps.extended.keys).containsExactly(id)
+        assertBolus(aaps.boluses.getValue(id), at, 0.4)
+        assertExtended(aaps.extended.getValue(id), at, 0.6, 15)
+
+        val cutAt = phone
+        assertThat(pump.combinationBolusOnPump(2.0, 0.5, 30)).isTrue()
+        statusAndHistory()
+        val cut = runningRowId()
+        assertBolus(aaps.boluses.getValue(cut), cutAt, 0.5)
+        assertExtended(aaps.extended.getValue(cut), cutAt, 1.5, 30)
+        phone += 10 * 60_000L
+        assertThat(pump.suspendOnPump(true)).isTrue()
+        statusAndHistory()
+        assertThat(aaps.boluses.keys).containsExactly(id, cut).inOrder()
+        assertThat(aaps.extended.keys).containsExactly(id, cut).inOrder()
+        assertBolus(aaps.boluses.getValue(cut), cutAt, 0.5)
+        assertExtended(aaps.extended.getValue(cut), cutAt, 0.5, 10)
+    }
+
+    /** The pump id of the newest square or combination bolus row the ledger holds, running or finished. */
+    private fun runningRowId(): Long = ledger.newestOfTypes(pump.serial, listOf(1, 3, 17, 18))!!.key.pumpId
+
+    private fun assertExtended(record: FakeAaps.Extended, at: Long, units: Double, minutes: Int) {
+        assertThat(record.amount).isWithin(1e-9).of(units)
+        assertThat(record.duration).isEqualTo(minutes * 60_000L)
+        assertThat(record.timestamp - at).isIn(-1_000L..1_000L)
+    }
+
+    private fun assertBolus(record: FakeAaps.Bolus, at: Long, units: Double) {
+        assertThat(record.amount).isWithin(1e-9).of(units)
+        assertThat(record.timestamp - at).isIn(-1_000L..1_000L)
     }
 
     @Test
@@ -233,6 +311,7 @@ class YpsoPumpHistoryPluginTest {
     fun `a removal waits for a running history read, and takes back what the history said`() = runBlocking<Unit> {
         pair()
         statusAndHistory()
+        aaps.registeredFrom = Long.MAX_VALUE
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
         val asked = runningAsked()
@@ -346,6 +425,7 @@ class YpsoPumpHistoryPluginTest {
     fun `a pump paired in place of another takes the other's history along, and what it told the user`() {
         pair()
         statusAndHistory()
+        aaps.registeredFrom = Long.MAX_VALUE
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
