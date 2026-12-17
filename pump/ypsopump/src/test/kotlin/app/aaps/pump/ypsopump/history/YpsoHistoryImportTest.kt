@@ -861,6 +861,18 @@ class YpsoHistoryImportTest {
         assertThat(phone.ledger.unhandled(phone.serial)).hasSize(2)
     }
 
+    @Test
+    fun `a key rejected during the history read is told to the user as when a status read meets it`() = runTest {
+        val phone = anchored()
+        assertThat(phone.status()).isInstanceOf(app.aaps.pump.ypsopump.link.StatusRead.Read::class.java)
+        phone.rig.pump.exchangeKey()
+
+        assertThat(phone.driver.readHistory(phone.serial, phone.sync)).isNotInstanceOf(HistoryOutcome.Read::class.java)
+
+        assertThat(phone.driver.problem.value).isEqualTo(app.aaps.pump.ypsopump.driver.YpsoProblem.KEY_REJECTED)
+        assertThat(phone.driverAlerts.raised).containsExactly("key rejected")
+    }
+
     private companion object {
 
         const val FILE = "ypso_history_import_test.db"
