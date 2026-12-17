@@ -54,16 +54,16 @@ class YpsoHistoryImporter(
 
     /**
      * Null when [row] waits for a later import: it is a square or combination bolus running, and [bolusStatus], the
-     * pump's bolus status read now or null when not read, could not tell what it was programmed to.
+     * pump's bolus status read [now] or null when not read, could not tell what it was programmed to.
      */
-    suspend fun import(serial: String, row: LedgerRow, bolusStatus: suspend () -> BolusStatus?): RowImport? {
+    suspend fun import(serial: String, row: LedgerRow, now: Long, bolusStatus: suspend () -> BolusStatus?): RowImport? {
         val type = row.row.type
         val time = row.time ?: return RowImport(RowHandling.IGNORED, HistoryProblem.ROW_WITHOUT_TIME.takeIf { type in INSULIN })
         val earlier = row.importedType
         if (earlier != null && family(earlier) != family(type))
             return RowImport(RowHandling.IGNORED, HistoryProblem.ROW_NOT_TAKEN.takeIf { type in INSULIN || earlier in INSULIN })
         val corrects = earlier != null
-        val record = Record(serial, time, row.key.pumpId, corrects)
+        val record = Record(serial, time, row.key.pumpId, corrects, now)
         return when (val event = (YpsoHistory.classify(row.row) as? YpsoDecoding.Ok)?.value) {
             is HistoryEvent.StandardBolusDone    ->
                 if (event.deliveredCentiUnits == 0 && !corrects) ignored() else taken(record.bolus(event.deliveredCentiUnits))
@@ -87,15 +87,19 @@ class YpsoHistoryImporter(
                 if (event.kind == RunningBolusKind.STANDARD) ignored()
                 else {
                     val slow = (bolusStatus() ?: return null).slow
-                    // Ended since the scan: the finished row, read next, makes the record.
-                    if (slow.state == BolusState.IDLE || slow.sequence != row.row.sequence) ignored()
-                    else taken(record.running(slow, event.kind == RunningBolusKind.COMBINATION))
+                    when {
+                        slow.state != BolusState.IDLE && slow.sequence == row.row.sequence -> taken(record.running(slow, event.kind == RunningBolusKind.COMBINATION))
+                        // The row can be written before the bolus status shows its bolus.
+                        now - time < SHOWN_WITHIN_MILLIS                                   -> return null
+                        // Ended since the scan: the finished row, read next, makes the record.
+                        else                                                               -> ignored()
+                    }
                 }
             else                                 -> RowImport(RowHandling.IGNORED, HistoryProblem.ROW_NOT_TAKEN.takeIf { type in BOLUS_TYPES })
         }
     }
 
-    private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean) {
+    private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean, val now: Long) {
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */
         suspend fun bolus(centiUnits: Int): Boolean {
@@ -113,10 +117,12 @@ class YpsoHistoryImporter(
             return if (combination) bolus(immediate) and later else later
         }
 
+        /** A delivery ended within its first minute ended before [now]; so does its minute, so AAPS does not show it running. */
         suspend fun extended(centiUnits: Int, minutes: Int): Boolean {
+            val start = if (minutes > 0) time else minOf(time, now - MINUTE_MILLIS)
             val duration = atLeastOneMinute(minutes)
-            val created = pumpSync.syncExtendedBolusWithPumpId(time, PumpRate(centiUnits / CENTI), duration, false, id, PumpType.YPSOPUMP, serial)
-            return created || corrects || persistence.getExtendedBolusesStartingFromTimeToTime(time, time + duration, true).any { it.ids.isThis() }
+            val created = pumpSync.syncExtendedBolusWithPumpId(start, PumpRate(centiUnits / CENTI), duration, false, id, PumpType.YPSOPUMP, serial)
+            return created || corrects || persistence.getExtendedBolusesStartingFromTimeToTime(start, start + duration, true).any { it.ids.isThis() }
         }
 
         /**
@@ -187,6 +193,9 @@ class YpsoHistoryImporter(
         private const val MINUTE_MILLIS = 60_000L
 
         private const val NO_CHANGE = 100
+
+        /** Chosen: how long after its row's time a slow bolus may not yet show in the bolus status. */
+        private const val SHOWN_WITHIN_MILLIS = 60_000L
 
         /** The shortest duration AAPS keeps a temporary basal with. */
         private const val SHORTEST_MILLIS = 1L

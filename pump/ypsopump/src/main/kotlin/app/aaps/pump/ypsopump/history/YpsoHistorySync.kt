@@ -180,7 +180,7 @@ class YpsoHistorySync(
             if (!tried.addAll(page.map { it.key })) return imported to false
             for (row in page) {
                 if (now() - began > IMPORT_MILLIS) return imported to false
-                val result = importer.import(serial, row, pump::bolusStatus) ?: continue
+                val result = importer.import(serial, row, now(), pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
                 pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling) } ?: return null
                 imported++
