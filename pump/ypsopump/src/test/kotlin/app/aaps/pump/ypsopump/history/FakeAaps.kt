@@ -5,6 +5,7 @@ import app.aaps.core.data.model.EB
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.IDs
+import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.ue.Sources
@@ -21,16 +22,37 @@ import org.mockito.kotlin.mock
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
  * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
  * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
+ * A temporary basal recorded under a temporary id is found by it until it is given a pump id, and then by both.
  */
 class FakeAaps : PumpSync {
 
     class Bolus(val serial: String, var timestamp: Long, var amount: Double, var type: BS.Type, var valid: Boolean = true)
-    class Basal(val serial: String, var timestamp: Long, var rate: Double, var duration: Long, var absolute: Boolean, var type: PumpSync.TemporaryBasalType, var endId: Long? = null)
+    class Basal(
+        val serial: String, var timestamp: Long, var rate: Double, var duration: Long, var absolute: Boolean, var type: PumpSync.TemporaryBasalType, var endId: Long? = null,
+        var pumpId: Long? = null, var temporaryId: Long? = null, var valid: Boolean = true
+    ) {
+
+        val end: Long get() = timestamp + duration
+
+        override fun toString() = "Basal($rate${if (absolute) " U/h" else " %"} at $timestamp for $duration ms, pumpId $pumpId, temporaryId $temporaryId, valid $valid, endId $endId)"
+    }
     class Extended(val serial: String, var timestamp: Long, var amount: Double, var duration: Long, var endId: Long? = null)
     data class Event(val timestamp: Long, val type: TE.Type, val note: String?, val pumpId: Long?)
 
     val boluses = linkedMapOf<Long, Bolus>()
+    /** By pump id, as [syncTemporaryBasalWithPumpId] finds them; a record bound to its pump id is here as well. */
     val basals = linkedMapOf<Long, Basal>()
+
+    /** By temporary id, as [addTemporaryBasalWithTempId] made them. */
+    val tempIdBasals = linkedMapOf<Long, Basal>()
+
+    /** Every record, once. */
+    val allBasals: List<Basal> @Synchronized get() = (tempIdBasals.values + basals.values).distinct()
+
+    val validBasals: List<Basal> @Synchronized get() = allBasals.filter { it.valid }
+
+    /** The valid record running at [at], the last started of those that overlap, as AAPS's active-at query gives it. */
+    @Synchronized fun basalAt(at: Long): Basal? = validBasals.filter { it.timestamp <= at && it.end > at }.maxByOrNull { it.timestamp }
     val extended = linkedMapOf<Long, Extended>()
     val events = mutableListOf<Event>()
     @Volatile var registeredFrom: Long? = Long.MIN_VALUE
@@ -101,22 +123,74 @@ class FakeAaps : PumpSync {
             it.type = type ?: it.type
             return false
         }
-        basals.values.firstOrNull { timestamp > it.timestamp && timestamp < it.timestamp + it.duration }?.let {
+        basalAt(timestamp)?.takeIf { timestamp > it.timestamp }?.let {
             it.duration = timestamp - it.timestamp
             it.endId = pumpId
         }
-        basals[pumpId] = Basal(pumpSerial, timestamp, rate.cU, duration, isAbsolute, type ?: PumpSync.TemporaryBasalType.NORMAL)
+        basals[pumpId] = Basal(pumpSerial, timestamp, rate.cU, duration, isAbsolute, type ?: PumpSync.TemporaryBasalType.NORMAL, pumpId = pumpId)
         created += "basal" to pumpId
         return true
     }
 
     override suspend fun syncStopTemporaryBasalWithPumpId(timestamp: Long, endPumpId: Long, pumpType: PumpType, pumpSerial: String, ignorePumpIds: Boolean): Boolean {
         if (!take(timestamp, pumpSerial)) return false
-        if (basals.values.any { it.endId == endPumpId }) return false
-        val running = basals.values.firstOrNull { timestamp >= it.timestamp && timestamp < it.timestamp + it.duration } ?: return false
+        return stopRunning(timestamp, endPumpId)
+    }
+
+    private fun stopRunning(timestamp: Long, endPumpId: Long): Boolean {
+        if (allBasals.any { it.endId == endPumpId }) return false
+        val running = basalAt(timestamp)?.takeIf { it.endId == null } ?: return false
         running.duration = (timestamp - running.timestamp).coerceAtLeast(1L)
         running.endId = endPumpId
         return true
+    }
+
+    override suspend fun addTemporaryBasalWithTempId(
+        timestamp: Long, rate: PumpRate, duration: Long, isAbsolute: Boolean, tempId: Long, type: PumpSync.TemporaryBasalType, pumpType: PumpType, pumpSerial: String
+    ): Boolean {
+        if (!take(timestamp, pumpSerial)) return false
+        require(duration > 0) { "AAPS keeps no temporary basal without a duration" }
+        if (tempIdBasals.containsKey(tempId)) return false
+        tempIdBasals[tempId] = Basal(pumpSerial, timestamp, rate.cU, duration, isAbsolute, type, temporaryId = tempId)
+        created += "basal" to null
+        return true
+    }
+
+    override suspend fun syncTemporaryBasalWithTempId(
+        timestamp: Long, rate: PumpRate, duration: Long, isAbsolute: Boolean, temporaryId: Long, type: PumpSync.TemporaryBasalType?, pumpId: Long?, pumpType: PumpType, pumpSerial: String
+    ): Boolean {
+        if (!take(timestamp, pumpSerial)) return false
+        require(duration > 0) { "AAPS keeps no temporary basal without a duration" }
+        val record = tempIdBasals[temporaryId] ?: return false
+        record.timestamp = timestamp
+        record.rate = rate.cU
+        record.duration = duration
+        record.absolute = isAbsolute
+        record.type = type ?: record.type
+        record.pumpId?.let { if (it != pumpId) basals.remove(it) }
+        record.pumpId = pumpId
+        pumpId?.let { basals[it] = record }
+        return true
+    }
+
+    override suspend fun invalidateTemporaryBasalWithTempId(temporaryId: Long): Boolean {
+        calls++
+        beforeCall()
+        throwing?.let { throw it }
+        val record = tempIdBasals[temporaryId] ?: return false
+        record.valid = false
+        return true
+    }
+
+    override suspend fun expectedPumpState(): PumpSync.PumpState {
+        calls++
+        val running = basalAt(now())
+        return PumpSync.PumpState(
+            temporaryBasal = running?.let {
+                PumpSync.PumpState.TemporaryBasal(it.timestamp, it.duration, it.rate, it.absolute, it.type, 0L, it.pumpId, PumpType.YPSOPUMP, it.serial)
+            },
+            extendedBolus = null, bolus = null, profile = null, serialNumber = ""
+        )
     }
 
     override suspend fun syncExtendedBolusWithPumpId(
@@ -145,13 +219,24 @@ class FakeAaps : PumpSync {
         return true
     }
 
-    /** The two reads the importer makes, from the records above; a removed bolus is not among the valid ones. */
+    /** The reads the importer makes, from the records above; a removed record is not among the valid ones. */
     val persistence: PersistenceLayer = mock {
         onBlocking { getBolusesFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
             val (from, to) = call.arguments[0] as Long to call.arguments[1] as Long
             synchronized(this@FakeAaps) {
                 boluses.filter { (_, it) -> it.valid && it.timestamp in from..to }.map { (id, it) ->
                     BS(timestamp = it.timestamp, amount = it.amount, type = it.type, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = id), iCfg = ICfg("test", 0L, 0L))
+                }
+            }
+        }
+        onBlocking { getTemporaryBasalsStartingFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
+            val (from, to) = call.arguments[0] as Long to call.arguments[1] as Long
+            synchronized(this@FakeAaps) {
+                validBasals.filter { it.timestamp in from..to }.map {
+                    TB(
+                        timestamp = it.timestamp, type = it.type.toDbType(), isAbsolute = it.absolute, rate = it.rate, duration = it.duration,
+                        ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = it.pumpId, temporaryId = it.temporaryId)
+                    )
                 }
             }
         }
@@ -165,7 +250,19 @@ class FakeAaps : PumpSync {
         }
     }
 
-    override fun connectNewPump(endRunning: Boolean) {
+    /**
+     * As PumpSyncImplementation: with [endRunning] the running temporary basal ends now, and every valid record that
+     * has only a temporary id is kept as a new record with that id as its pump id, the old one invalidated.
+     */
+    @Synchronized override fun connectNewPump(endRunning: Boolean) {
+        if (endRunning) {
+            val at = now()
+            stopRunning(at, at)
+            tempIdBasals.values.filter { it.valid && it.pumpId == null }.forEach {
+                it.valid = false
+                basals[it.temporaryId!!] = Basal(it.serial, it.timestamp, it.rate, it.duration, it.absolute, it.type, it.endId, pumpId = it.temporaryId)
+            }
+        }
         registeredFrom = null
         registeredSerial = null
         synchronized(journal) { journal += NEW_PUMP }
@@ -177,19 +274,13 @@ class FakeAaps : PumpSync {
 
     /** Serials of the record calls made since the last [connectNewPump]. */
     fun serialsSinceNewPump(): List<String> = synchronized(journal) { journal.takeLastWhile { it != NEW_PUMP } }
-    override suspend fun expectedPumpState(): PumpSync.PumpState = unexpected()
     override suspend fun addBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncCarbsWithTimestamp(timestamp: Long, amount: Double, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertFingerBgIfNewWithTimestamp(timestamp: Long, glucose: Double, glucoseUnit: GlucoseUnit, note: String?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertAnnouncement(error: String, pumpId: Long?, pumpType: PumpType, pumpSerial: String) = unexpected()
-    override suspend fun addTemporaryBasalWithTempId(timestamp: Long, rate: PumpRate, duration: Long, isAbsolute: Boolean, tempId: Long, type: PumpSync.TemporaryBasalType, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
-    override suspend fun syncTemporaryBasalWithTempId(
-        timestamp: Long, rate: PumpRate, duration: Long, isAbsolute: Boolean, temporaryId: Long, type: PumpSync.TemporaryBasalType?, pumpId: Long?, pumpType: PumpType, pumpSerial: String
-    ): Boolean = unexpected()
     override suspend fun invalidateTemporaryBasal(id: Long, sources: Sources, timestamp: Long): Boolean = unexpected()
     override suspend fun invalidateTemporaryBasalWithPumpId(pumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
-    override suspend fun invalidateTemporaryBasalWithTempId(temporaryId: Long): Boolean = unexpected()
     override suspend fun syncStopExtendedBolusWithPumpId(timestamp: Long, endPumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun createOrUpdateTotalDailyDose(timestamp: Long, bolusAmount: Double, basalAmount: Double, totalAmount: Double, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun isProfileRunning(time: Long): Boolean = unexpected()

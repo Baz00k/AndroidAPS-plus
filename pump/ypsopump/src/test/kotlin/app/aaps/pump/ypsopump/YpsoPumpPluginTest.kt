@@ -146,7 +146,7 @@ class YpsoPumpPluginTest {
     }
     private val plugin = YpsoPumpPlugin(
         app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger>(), mock<PersistenceLayer>(), { FakeResult() }
+        transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> { on { tempBasalAttempts } doReturn mock() }, mock<PersistenceLayer>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
@@ -183,7 +183,7 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `no delivery entry point sends anything to the pump`() = runBlocking {
+    fun `no bolus entry point sends anything to the pump`() = runBlocking {
         pair()
         plugin.getPumpStatus("test")
         val commands = pump.state(linkUp = true).commands
@@ -191,9 +191,6 @@ class YpsoPumpPluginTest {
 
         val results = listOf(
             plugin.deliverTreatment(DetailedBolusInfo().apply { insulin = 1.0 }),
-            plugin.setTempBasalAbsolute(2.0, 30, true, PumpSync.TemporaryBasalType.NORMAL),
-            plugin.setTempBasalPercent(150, 30, true, PumpSync.TemporaryBasalType.NORMAL),
-            plugin.cancelTempBasal(true),
             plugin.setExtendedBolus(1.0, 30),
             plugin.cancelExtendedBolus()
         )
@@ -202,8 +199,8 @@ class YpsoPumpPluginTest {
         assertThat(synchronized(writes) { writes.toList() }).isEmpty()
         val profileAnswer = plugin.setNewBasalProfile(profile())
 
-        assertThat(results.map { it.success }).containsExactly(false, false, false, false, false, false)
-        assertThat((results + profileAnswer).map { it.enacted }).containsExactly(false, false, false, false, false, false, false)
+        assertThat(results.map { it.success }).containsExactly(false, false, false)
+        assertThat((results + profileAnswer).map { it.enacted }).containsExactly(false, false, false, false)
         assertThat(synchronized(writes) { writes.toSet() }).containsExactly(YpsoCharacteristic.SETTING_ID)
         assertThat(pump.state(linkUp = true).boluses).isEmpty()
         assertThat(pump.state(linkUp = true).tempBasal).isNull()

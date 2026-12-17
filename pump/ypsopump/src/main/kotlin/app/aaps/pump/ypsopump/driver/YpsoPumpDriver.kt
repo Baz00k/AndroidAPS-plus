@@ -14,6 +14,7 @@ import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.ScanLimits
 import app.aaps.pump.ypsopump.history.YpsoHistoryScanner
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
+import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
@@ -22,6 +23,7 @@ import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.YpsoSession
 import kotlinx.coroutines.CancellationException
@@ -346,6 +348,31 @@ class YpsoPumpDriver(
 
     private fun isCurrent(keyGeneration: Long): Boolean = session.keyGeneration == keyGeneration
 
+    /**
+     * Taken when a delivery command begins: it may go on only while [isCurrent] holds, that is with the same start of
+     * the driver, the same pump and the same key. Null when there is no usable key.
+     */
+    fun beginCommand(): CommandStart? = synchronized(lock) {
+        val scope = connectScope ?: return null
+        if (!hasKey) return null
+        CommandStart(scope, session.keyGeneration, forgets)
+    }
+
+    fun isCurrent(start: CommandStart): Boolean = synchronized(lock) {
+        connectScope === start.scope && session.keyGeneration == start.keyGeneration && forgets == start.forgets
+    }
+
+    /** A temporary basal command, sent once on the link the queue opened, while [start] is current. */
+    suspend fun writeTempBasal(start: CommandStart, body: ByteArray): EncryptedWrite {
+        if (!isCurrent(start)) return EncryptedWrite.NotSent("the driver changed since the command began")
+        val written = link.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
+        synchronized(lock) { if (connectScope === start.scope && session.keyRejected) keyRejected() }
+        return written
+    }
+
+    /** A restart of the pump that nobody has acknowledged: no command write goes out until one is. */
+    val restartSeen: Boolean get() = session.restartSeen
+
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
     fun forgetPump(): Boolean = synchronized(lock) {
         forgets++
@@ -355,6 +382,8 @@ class YpsoPumpDriver(
         erased
     }
 }
+
+class CommandStart internal constructor(internal val scope: CoroutineScope, internal val keyGeneration: Long, internal val forgets: Int)
 
 private class ScheduleStart(val scope: CoroutineScope, val keyGeneration: Long, val trigger: Long)
 
