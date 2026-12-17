@@ -12,19 +12,25 @@ import app.aaps.pump.ypsopump.link.YpsoLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.clearInvocations
@@ -48,16 +54,32 @@ class YpsoOverviewViewModelTest {
         }
     }
     private val rxBus: RxBus = mock { on { toFlow(any<KClass<Event>>()) } doReturn emptyFlow() }
+    private val viewModels = ViewModelStore()
+    private val viewModelJobs = mutableListOf<Job>()
+
+    /** The screen runs on the test's scheduler; what the test started is joined before it ends, so none of it outlives Main. */
+    private fun overviewTest(body: suspend TestScope.() -> Unit) = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            body()
+        } finally {
+            viewModels.clear()
+            viewModelJobs.joinAll()
+            fixture.stop()
+        }
+    }
 
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-        fixture.close()
     }
 
     private fun TestScope.overview(): YpsoOverviewViewModel {
-        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        return YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, mock<DateUtil> { on { timeString(any<Long>()) } doReturn "06:00" }, rxBus).also { model ->
+        val factory = viewModelFactory {
+            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, mock<DateUtil> { on { timeString(any<Long>()) } doReturn "06:00" }, rxBus) }
+        }
+        return ViewModelProvider.create(viewModels, factory)[YpsoOverviewViewModel::class].also { model ->
+            viewModelJobs += model.viewModelScope.coroutineContext.job
             backgroundScope.launchCollecting(model)
         }
     }
@@ -69,7 +91,7 @@ class YpsoOverviewViewModelTest {
     private fun YpsoOverviewViewModel.row(label: Int) = uiState.value.infoRows.map { it as PumpInfoRow }.single { it.label == fixture.rh.gs(label) }
 
     @Test
-    fun `the screen with no pump says that none is paired`() = runTest {
+    fun `the screen with no pump says that none is paired`() = overviewTest {
         val overview = overview()
 
         assertThat(overview.uiState.value.statusBanner?.text).isEqualTo(fixture.rh.gs(R.string.ypsopump_no_pump))
@@ -77,7 +99,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the screen follows pairing and unpairing at once`() = runTest {
+    fun `the screen follows pairing and unpairing at once`() = overviewTest {
         val overview = overview()
 
         fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
@@ -92,7 +114,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the firmware of the last connection is shown`() = runTest {
+    fun `the firmware of the last connection is shown`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
         runCurrent()
@@ -101,23 +123,20 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `a lost bond is a row named for the bond`() = runTest {
+    fun `a lost bond is a row named for the bond`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
         fixture.plugin.disconnect("test")
         notBonded = true
         fixture.plugin.connect("test")
-        withContext(Dispatchers.Default) {
-            withTimeout(5_000) { while (fixture.plugin.driver.problem.value == null) delay(10) }
-        }
-        runCurrent()
+        overview.uiState.first { state -> state.infoRows.any { (it as PumpInfoRow).label == fixture.rh.gs(R.string.ypsopump_bond) } }
 
         assertThat(overview.row(R.string.ypsopump_bond).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_bond_lost_here))
         assertThat(overview.labels()).doesNotContain(fixture.rh.gs(R.string.ypsopump_bond_again))
     }
 
     @Test
-    fun `the firmware is shown as soon as a connection reads it, before any status`() = runTest {
+    fun `the firmware is shown as soon as a connection reads it, before any status`() = overviewTest {
         val overview = overview()
         fixture.emulator.adapter.createBond(fixture.pump.address)
         fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
@@ -135,7 +154,7 @@ class YpsoOverviewViewModelTest {
     private fun YpsoOverviewViewModel.actions() = uiState.value.let { it.primaryActions + it.managementActions }.filter { it.visible }.map { it.label }
 
     @Test
-    fun `while a removal runs the screen says so and offers no action`() = runTest {
+    fun `while a removal runs the screen says so and offers no action`() = overviewTest {
         fixture.pairWithKey()
         val answer = CompletableDeferred<PumpEnactResult>()
         fixture.customCommand = { answer.await() }
@@ -155,7 +174,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the status card ends with the battery when no temporary basal runs`() = runTest {
+    fun `the status card ends with the battery when no temporary basal runs`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
         runBlocking { fixture.plugin.getPumpStatus("test") }
@@ -166,7 +185,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `while YpsoPump is not the selected pump, a stored pump is shown with Unpair as its only action and the reason`() = runTest {
+    fun `while YpsoPump is not the selected pump, a stored pump is shown with Unpair as its only action and the reason`() = overviewTest {
         fixture.pairWithKey()
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         val overview = overview()
@@ -177,7 +196,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `while YpsoPump is not the selected pump and none is stored, the screen gives the reason and no action`() = runTest {
+    fun `while YpsoPump is not the selected pump and none is stored, the screen gives the reason and no action`() = overviewTest {
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         val overview = overview()
 
@@ -187,7 +206,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `refreshing after YpsoPump stopped being the selected pump queues nothing`() = runTest {
+    fun `refreshing after YpsoPump stopped being the selected pump queues nothing`() = overviewTest {
         fixture.pairWithKey()
         val overview = overview()
         val refresh = overview.uiState.value.primaryActions.single { it.label == fixture.rh.gs(CoreUiR.string.refresh) }
@@ -201,7 +220,7 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the unpair question names the key only when one is stored`() = runTest {
+    fun `the unpair question names the key only when one is stored`() = overviewTest {
         val overview = overview()
         fixture.emulator.adapter.createBond(fixture.pump.address)
         fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
