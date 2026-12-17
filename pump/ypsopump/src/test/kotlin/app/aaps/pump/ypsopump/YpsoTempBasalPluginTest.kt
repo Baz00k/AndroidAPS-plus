@@ -1,9 +1,14 @@
 package app.aaps.pump.ypsopump
 
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.notifications.AlarmSound
+import app.aaps.core.interfaces.notifications.NotificationAction
+import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
+import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.ScanFrom
@@ -22,6 +27,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -1072,6 +1081,20 @@ class YpsoTempBasalPluginTest {
         assertThat(result.success).isFalse()
         assertThat(tempBasalWrites()).isEqualTo(writes)
         assertThat(running()).isNull()
+    }
+
+    /** 140, the key no longer accepted, as the radio answers in the pump's place. */
+    @Test
+    fun `a key the pump rejects on the start's write is the driver's key-rejected problem, with its alert`() {
+        rig.ready()
+        rig.radio.answerWrite = { if (it == TEMP_BASAL_START_STOP) GattWrite.Status(140) else null }
+
+        val result = rig.percent(150, 30)
+
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).contains("KeyRejected")
+        assertThat(rig.plugin.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
+        verify(rig.notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
     // Cost.

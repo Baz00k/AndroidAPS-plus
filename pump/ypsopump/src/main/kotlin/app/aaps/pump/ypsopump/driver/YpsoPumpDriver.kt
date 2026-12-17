@@ -362,7 +362,9 @@ class YpsoPumpDriver(
     /** A temporary basal command, sent once on the link the queue opened, while [start] is current. */
     suspend fun writeTempBasal(start: CommandStart, body: ByteArray): EncryptedWrite {
         if (!isCurrent(start)) return EncryptedWrite.NotSent("the driver changed since the command began")
-        return link.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
+        val written = link.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
+        synchronized(lock) { if (connectScope === start.scope && session.keyRejected) keyRejected() }
+        return written
     }
 
     /** A restart of the pump that nobody has acknowledged: no command write goes out until one is. */
