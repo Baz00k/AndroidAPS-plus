@@ -192,7 +192,7 @@ class YpsoHistorySync(
                 if (now() - began > IMPORT_MILLIS) return imported to false
                 val result = importer.import(serial, row, pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
-                pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling) } ?: return null
+                pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling, result.boundAttempt) } ?: return null
                 imported++
             }
         }

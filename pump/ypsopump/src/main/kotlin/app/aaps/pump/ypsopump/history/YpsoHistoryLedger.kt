@@ -87,9 +87,15 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         }
     }
 
-    /** False when [revision] is no longer the row's: the pump rewrote it since, and [record] reported it again. */
-    fun markHandled(key: RowKey, revision: Int, handling: RowHandling): Boolean =
-        dao.markHandled(key.serial, key.generation, key.sequence, revision, handling) == 1
+    /**
+     * False when [revision] is no longer the row's: the pump rewrote it since, and [record] reported it again. Otherwise
+     * the bolus attempt of [boundAttempt], which the row bound, is done with in the same transaction.
+     */
+    fun markHandled(key: RowKey, revision: Int, handling: RowHandling, boundAttempt: Long? = null): Boolean = database.runInTransaction<Boolean> {
+        val marked = dao.markHandled(key.serial, key.generation, key.sequence, revision, handling) == 1
+        if (marked && boundAttempt != null) bolusAttempts.done(key.serial, boundAttempt)
+        marked
+    }
 
     /** The oldest row of [type] newer than [key] in its generation. */
     fun nextOfType(key: RowKey, type: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, type)?.toLedgerRow()

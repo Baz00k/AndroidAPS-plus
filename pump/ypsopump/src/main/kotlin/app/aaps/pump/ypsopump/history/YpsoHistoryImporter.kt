@@ -30,8 +30,11 @@ private const val MAX_SEQUENCE = 0xFFFF_FFFFL
 
 val RowKey.pumpId: Long get() = ypsoPumpId(generation, sequence)
 
-/** What the import of one row came to, and the problem it shows, if any. */
-data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null)
+/**
+ * What the import of one row came to, and the problem it shows, if any. [boundAttempt] is the temporary id of the bolus
+ * attempt the row bound, which is done with once the row is marked handled.
+ */
+data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null, val boundAttempt: Long? = null)
 
 /**
  * Brings AAPS in line with one ledger row at a time, through [PumpSync]. A row the pump rewrote corrects the record it
@@ -65,10 +68,9 @@ class YpsoHistoryImporter(
         val corrects = earlier != null
         val record = Record(serial, time, row.key.pumpId, corrects)
         return when (val event = (YpsoHistory.classify(row.row) as? YpsoDecoding.Ok)?.value) {
-            is HistoryEvent.StandardBolusDone    -> when {
-                record.bound(row.key, event.deliveredCentiUnits) -> taken(true)
-                event.deliveredCentiUnits == 0 && !corrects      -> ignored()
-                else                                             -> taken(record.bolus(event.deliveredCentiUnits))
+            is HistoryEvent.StandardBolusDone    -> record.bound(row.key, event.deliveredCentiUnits) ?: when {
+                event.deliveredCentiUnits == 0 && !corrects -> ignored()
+                else                                        -> taken(record.bolus(event.deliveredCentiUnits))
             }
 
             is HistoryEvent.ExtendedBolusDone    ->
@@ -87,7 +89,7 @@ class YpsoHistoryImporter(
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
             HistoryEvent.PrimingFinished         -> record.therapyEvent(TE.Type.NOTE, primingNote)
             is HistoryEvent.BolusRunning         ->
-                if (event.kind == RunningBolusKind.STANDARD) if (record.bound(row.key, null)) taken(true) else ignored()
+                if (event.kind == RunningBolusKind.STANDARD) record.bound(row.key, null) ?: ignored()
                 else {
                     val slow = (bolusStatus() ?: return null).slow
                     // Ended since the scan: the finished row, read next, makes the record.
@@ -103,20 +105,18 @@ class YpsoHistoryImporter(
         /**
          * A standard bolus row seen for the first time takes over the record of the driver's own bolus for it, if there
          * is one: at [deliveredCentiUnits] once finished, at the requested amount while running. The finished row then
-         * corrects it by its pump id. False when no attempt matches, or AAPS has no record under its temporary id or
+         * corrects it by its pump id. Null when no attempt matches, or AAPS has no record under its temporary id or
          * takes none at the row's time: the attempt then keeps the row's sequence, so that no read sets it to 0 U and the
          * row's next revision binds it.
          */
-        suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): Boolean {
-            if (corrects) return false
-            val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return false
+        suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): RowImport? {
+            if (corrects) return null
+            val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return null
             val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
-            if (!pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)) {
-                ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
-                return false
-            }
-            ledger.bolusAttempts.done(serial, attempt.temporaryId)
-            return true
+            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial))
+                return RowImport(RowHandling.IMPORTED, boundAttempt = attempt.temporaryId)
+            ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
+            return null
         }
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */

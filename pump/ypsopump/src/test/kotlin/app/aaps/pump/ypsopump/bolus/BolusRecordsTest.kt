@@ -6,6 +6,7 @@ import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.HistoryProblem
 import app.aaps.pump.ypsopump.history.ScanLimits
+import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
 import app.aaps.pump.ypsopump.history.pumpId
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
@@ -102,6 +103,27 @@ class BolusRecordsTest {
         val own = phone.aaps.validBoluses.single { it.temporaryId == null }
         assertThat(own.amount).isEqualTo(3.0)
         assertThat(phone.aaps.validBoluses.sumOf { it.amount }).isEqualTo(4.0)
+    }
+
+    @Test
+    fun `a process that dies after AAPS took a row and before the row was marked binds the same attempt again`() = runTest {
+        val phone = anchored()
+        val first = phone.sent(2.0)
+        val second = phone.sent(2.0)
+        phone.bolus(2.0)
+        phone.aaps.beforeCall = {
+            phone.aaps.beforeCall = {}
+            throw IllegalStateException("the read stops before the import")
+        }
+        phone.read()
+        val row = phone.ledger.unhandled(phone.serial).single()
+        YpsoHistoryImporter(phone.aaps, phone.aaps.persistence, phone.ledger, "").import(phone.serial, row) { null }
+        phone.restartProcess()
+
+        phone.read()
+
+        assertThat(phone.record(first).amount).isEqualTo(2.0)
+        assertThat(phone.record(second).amount).isEqualTo(0.0)
     }
 
     @Test
