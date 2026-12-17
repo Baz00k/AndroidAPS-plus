@@ -115,6 +115,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
 
     init {
         plugin.now = { phone }
+        plugin.elapsed = { phone }
         plugin.pause = { phone += it }
         pump.switchProgramOnPump(BasalProgram.A)
         repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.A, hour, rates[hour] / 100.0) }

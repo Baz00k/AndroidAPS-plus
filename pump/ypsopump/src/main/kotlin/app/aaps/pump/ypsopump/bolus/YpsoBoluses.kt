@@ -90,6 +90,7 @@ class YpsoBoluses(
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
+    private val elapsed: () -> Long,
     private val pause: suspend (Long) -> Unit
 ) {
 
@@ -139,8 +140,8 @@ class YpsoBoluses(
         val written = try {
             driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, body)
         } finally {
-            writtenAt = now()
-            records.written(pump, id, writtenAt)
+            writtenAt = elapsed()
+            records.written(pump, id, now())
         }
         when (written) {
             EncryptedWrite.Accepted                               -> Unit
@@ -171,22 +172,23 @@ class YpsoBoluses(
      * Reads bolus status until the fast block no longer delivers this bolus, or no longer than a bolus at half the
      * pump's speed would run. A block that delivers above [baseline] the amount asked for is this bolus: its sequence
      * is its row's, which binds the row to it alone. The first read follows the write at once, so that even a short
-     * bolus is seen; an idle block ends the following only once a start would show. Null when a read failed, or the
-     * driver changed.
+     * bolus is seen; an idle block ends the following only when its read began once a start would show. Times are
+     * [elapsed]. Null when a read failed, or the driver changed.
      */
     private suspend fun follow(pump: String, start: CommandStart, id: Long, centiUnits: Int, baseline: RowKey, writtenAt: Long): Followed? {
-        val until = now() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
+        val until = elapsed() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
+        val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
         var seen: Long? = null
         var wait: Long? = null
         while (true) {
             wait?.let { pause(it.coerceIn(MIN_POLL_MILLIS, POLL_MILLIS)) }
+            val readAt = elapsed()
             val fast = driver.readBolusStatus()?.fast
             if (fast == null || !driver.isCurrent(start)) return null
             val delivering = fast.state != BolusState.IDLE
             val ours = delivering && (seen?.let { fast.sequence == it } ?: (fast.sequence > baseline.sequence && fast.totalCentiUnits == centiUnits.toLong()))
-            val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
-            if (!ours && seen == null && !delivering && now() < shows) {
-                wait = shows - now()
+            if (!ours && seen == null && !delivering && readAt < shows) {
+                wait = shows - elapsed()
                 continue
             }
             if (!ours) return Followed(fastIdle = !delivering)
@@ -195,7 +197,7 @@ class YpsoBoluses(
                 records.seen(pump, id, fast.sequence)
             }
             progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
-            if (now() >= until) return Followed(fastIdle = false)
+            if (elapsed() >= until) return Followed(fastIdle = false)
             wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
         }
     }

@@ -182,9 +182,12 @@ class YpsoPumpPlugin(
     /** A wait on the queue's thread. Only tests replace it, with one that moves their virtual time. */
     internal var pause: suspend (Long) -> Unit = { delay(it) }
 
+    /** Monotonic time, which a change of the phone's clock does not move. Only tests replace it, as [now]. */
+    internal var elapsed: () -> Long = { System.nanoTime() / 1_000_000 }
+
     val driver: YpsoPumpDriver = YpsoPumpDriver(
         transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
-        elapsed = { System.nanoTime() / 1_000_000 }, wallClock = { now() }
+        elapsed = { elapsed() }, wallClock = { now() }
     )
 
     private val historyAlerts: YpsoHistoryAlerts = object : YpsoHistoryAlerts {
@@ -231,7 +234,7 @@ class YpsoPumpPlugin(
         queueHistoryRead = { queueHistoryRead() },
         progress = { bolusProgressData.updateProgress(it) },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
+        aapsLogger = aapsLogger, now = { now() }, elapsed = { elapsed() }, pause = { pause(it) }
     )
 
     private val tempBasals = YpsoTempBasals(

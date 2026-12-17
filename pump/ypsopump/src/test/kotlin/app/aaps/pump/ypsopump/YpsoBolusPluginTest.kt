@@ -5,6 +5,7 @@ import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.Command
+import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.pumpId
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
@@ -346,6 +347,39 @@ class YpsoBolusPluginTest {
         assertWithMessage(result.comment).that(result.success).isTrue()
         assertThat(result.bolusDelivered).isEqualTo(3.0)
         assertThat(rig.aaps.validBoluses.map { it.amount to (it.temporaryId != null) }).containsExactly(0.5 to false, 3.0 to true)
+    }
+
+    @Test
+    fun `an idle status whose read began before a start would show does not end the following`() {
+        rig.ready()
+        val firstFollow = rig.radio.readsOf(BOLUS_STATUS) + 2
+        rig.radio.rewrite = { c, n, body ->
+            if (c == BOLUS_STATUS && n == firstFollow) {
+                rig.phone += BolusRecords.START_SHOWS_MILLIS
+                YpsoChecksum.append(ByteArray(FAST_BLOCK) + body.copyOfRange(FAST_BLOCK, body.size - YpsoChecksum.SIZE))
+            } else null
+        }
+
+        val result = rig.bolus(3.0)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(result.bolusDelivered).isEqualTo(3.0)
+    }
+
+    @Test
+    fun `a step of the phone's clock during a bolus does not end its following`() {
+        rig.ready()
+        var step = 0L
+        rig.plugin.now = { rig.phone + step }
+        rig.plugin.pause = { millis ->
+            rig.phone += millis
+            step = 30_000
+        }
+
+        val result = rig.bolus(5.0)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(result.bolusDelivered).isEqualTo(5.0)
     }
 
     @Test
