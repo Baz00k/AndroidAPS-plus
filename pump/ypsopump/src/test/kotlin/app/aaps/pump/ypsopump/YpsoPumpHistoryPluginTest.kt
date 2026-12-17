@@ -21,12 +21,15 @@ import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.ScanFrom
+import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -87,9 +90,10 @@ class YpsoPumpHistoryPluginTest {
             }
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { synchronized(queued) { queued.isNotEmpty() } }
-        on { isCustomCommandRunning(anyOrNull()) } doAnswer { historyRunning }
+        on { isCustomCommandRunning(anyOrNull()) } doAnswer { runningCheck?.invoke() ?: historyRunning }
     }
     @Volatile private var historyRunning = false
+    @Volatile private var runningCheck: (() -> Boolean)? = null
     private val notificationManager: NotificationManager = mock()
     private val aaps = FakeAaps()
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
@@ -224,6 +228,7 @@ class YpsoPumpHistoryPluginTest {
         historyRunning = false
         removal.join()
         assertThat(plugin.identity).isNull()
+        assertThat(stored).doesNotContainKey(YpsoStringNonKey.Name.key)
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }
@@ -245,9 +250,86 @@ class YpsoPumpHistoryPluginTest {
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
     }
 
+    /**
+     * [command] starts on the queue's thread right after the first check found no history read running, and is held at
+     * its first record for AAPS until the pump has been forgotten and the plugin either checks the queue again or tells
+     * AAPS of a new pump: the latest it can be let go in either order.
+     */
+    private inner class ReadStartingBehindTheCheck(command: YpsoReadHistory) {
+
+        private val held = CompletableDeferred<Unit>()
+        private val forgotten = CompletableDeferred<Unit>()
+        private var checks = 0
+        lateinit var read: Job
+
+        init {
+            aaps.beforeCall = {
+                held.complete(Unit)
+                forgotten.await()
+            }
+            aaps.afterNewPump = { forgotten.complete(Unit) }
+            runningCheck = {
+                if (checks++ == 0) {
+                    historyRunning = true
+                    read = scope.launch {
+                        try {
+                            plugin.executeCustomCommand(command)
+                        } finally {
+                            historyRunning = false
+                        }
+                    }
+                    runBlocking { withTimeout(30_000) { held.await() } }
+                    false
+                } else {
+                    if (plugin.identity?.serial != pump.serial) forgotten.complete(Unit)
+                    historyRunning
+                }
+            }
+        }
+    }
+
+    private fun queuedHistoryRead(): YpsoReadHistory = runBlocking {
+        plugin.getPumpStatus("test")
+        synchronized(queued) { queued.removeAt(0).also { check(queued.isEmpty()) } }
+    }
+
     @Test
-    fun `a pump paired in place of another takes the other's history along`() {
+    fun `a history read that starts as a removal passes its wait leaves AAPS with no record of the removed pump after the change`() = runBlocking<Unit> {
         pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
+
+        plugin.removePump().join()
+        late.read.join()
+
+        assertThat(plugin.identity).isNull()
+        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
+        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
+        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
+    }
+
+    @Test
+    fun `a history read that starts as a pairing in place of the pump passes its wait leaves AAPS with no record of the replaced pump after the change`() = runBlocking<Unit> {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.0)
+        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
+
+        assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue()
+        late.read.join()
+
+        assertThat(plugin.identity?.serial).isEqualTo(other.serial)
+        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
+        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
+        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
+    }
+
+    @Test
+    fun `a pump paired in place of another takes the other's history along, and what it told the user`() {
+        pair()
+        statusAndHistory()
+        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
 
@@ -255,6 +337,7 @@ class YpsoPumpHistoryPluginTest {
 
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }
 
     @Test

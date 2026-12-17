@@ -209,13 +209,13 @@ class YpsoPumpPlugin(
             when (val paired = synchronized(this) { removal?.takeIf { it.isActive }?.let(Paired::AfterRemoval) ?: pairNow(pump, name) }) {
                 is Paired.AfterRemoval -> paired.removal.join()
                 Paired.NotActive       -> return false
-                is Paired.Replacing    -> {
-                    paired.serial?.let {
-                        withContext(Dispatchers.IO) { ledger.forget(it) }
-                        history.reset()
-                    }
-                    return true
+                is Paired.Forgotten    -> {
+                    awaitHistoryRead()
+                    paired.serial?.let { withContext(Dispatchers.IO) { ledger.forget(it) } }
+                    history.reset()
                 }
+
+                Paired.Done            -> return true
             }
         }
     }
@@ -226,25 +226,40 @@ class YpsoPumpPlugin(
 
         data object NotActive : Paired
 
-        /** [serial] is the pump replaced, whose history goes with it, or null. */
-        class Replacing(val serial: String?) : Paired
+        /** The pump before, of [serial] if known, was forgotten; nothing is paired yet. */
+        class Forgotten(val serial: String?) : Paired
+
+        data object Done : Paired
     }
 
+    /** A pump paired before is forgotten in a step of its own, so that a history read for it can end before AAPS is told of a new pump. */
     private fun pairNow(pump: YpsoIdentity, name: String): Paired {
         if (!isEnabled()) return Paired.NotActive
-        var replaced: String? = null
-        if (pump.address != preferences.get(YpsoStringNonKey.Address)) {
-            replaced = identity?.serial
+        val before = preferences.get(YpsoStringNonKey.Address)
+        if (pump.address != before) {
+            if (before.isNotEmpty()) return Paired.Forgotten(forgetPump())
             driver.forgetPump()
             pumpSync.connectNewPump(endRunning = true)
         }
         preferences.put(YpsoStringNonKey.Address, pump.address)
         preferences.put(YpsoStringNonKey.Name, name)
         driver.start(pump.address)
-        return Paired.Replacing(replaced)
+        return Paired.Done
     }
 
-    /** A history read running for the pump about to be forgotten ends first: nothing it imports comes after the forgetting. */
+    /** Forgets the paired pump and returns its serial, if known. A history read that began for it is no longer current. */
+    private fun forgetPump(): String? = synchronized(this) {
+        identity?.serial.also {
+            driver.forgetPump()
+            preferences.remove(YpsoStringNonKey.Address)
+            preferences.remove(YpsoStringNonKey.Name)
+        }
+    }
+
+    /**
+     * Waits while a history read runs. Called once the pump is forgotten, no read for it can start any more, so what a
+     * running one imports comes before AAPS is told of a new pump. The queue tells no other caller when a command ends.
+     */
     private suspend fun awaitHistoryRead() {
         while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
     }
@@ -293,13 +308,8 @@ class YpsoPumpPlugin(
                 try {
                     val reached = canReach() && reach()
                     awaitHistoryRead()
-                    val serial = synchronized(this@YpsoPumpPlugin) {
-                        identity?.serial.also {
-                            driver.forgetPump()
-                            preferences.remove(YpsoStringNonKey.Address)
-                            preferences.remove(YpsoStringNonKey.Name)
-                        }
-                    }
+                    val serial = forgetPump()
+                    awaitHistoryRead()
                     serial?.let(ledger::forget)
                     history.reset()
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
