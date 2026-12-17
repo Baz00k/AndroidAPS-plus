@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.pump.ypsopump.driver.CommandStart
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.history.BolusEnd
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.RowKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
@@ -153,7 +154,7 @@ class YpsoBoluses(
         val followed = follow(pump, start, id, centiUnits, baseline, writtenAt) ?: return BolusOutcome.Unknown("bolus status not read", centiUnits)
         val history = readHistory(pump, followed.fastIdle)
         if (!driver.isCurrent(start)) return BolusOutcome.Unknown("the driver changed during the bolus", centiUnits)
-        return when (val end = records.ended(pump, id)) {
+        return when (val end = (history as? HistoryOutcome.Read)?.boluses?.get(id)) {
             is BolusEnd.Bound -> when (val given = end.centiUnits) {
                 null       -> BolusOutcome.Unknown("its history row still runs", centiUnits)
                 centiUnits -> BolusOutcome.Given(given)

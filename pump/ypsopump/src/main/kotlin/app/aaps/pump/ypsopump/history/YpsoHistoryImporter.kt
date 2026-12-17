@@ -7,7 +7,6 @@ import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSuspendSync
 import app.aaps.core.interfaces.pump.PumpSync
-import app.aaps.pump.ypsopump.bolus.BolusEnd
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
@@ -32,10 +31,13 @@ private const val MAX_SEQUENCE = 0xFFFF_FFFFL
 val RowKey.pumpId: Long get() = ypsoPumpId(generation, sequence)
 
 /**
- * What the import of one row came to, and the problem it shows, if any. [boundAttempt] is the temporary id of the bolus
- * attempt the row bound, which is done with once the row is marked handled.
+ * What the import of one row came to, and the problem it shows, if any. [bound] is the bolus attempt the row bound,
+ * which is done with once the row is marked handled.
  */
-data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null, val boundAttempt: Long? = null)
+data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null, val bound: BoundAttempt? = null)
+
+/** The bolus attempt of [temporaryId], bound to a row that shows the pump gave [givenCentiUnits], or null while it runs. */
+data class BoundAttempt(val temporaryId: Long, val givenCentiUnits: Int?)
 
 /**
  * Brings AAPS in line with one ledger row at a time, through [PumpSync]. A row the pump rewrote corrects the record it
@@ -114,10 +116,8 @@ class YpsoHistoryImporter(
             if (corrects) return null
             val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return null
             val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
-            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)) {
-                ledger.bolusAttempts.bound(serial, attempt.temporaryId, BolusEnd.Bound(deliveredCentiUnits))
-                return RowImport(RowHandling.IMPORTED, boundAttempt = attempt.temporaryId)
-            }
+            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial))
+                return RowImport(RowHandling.IMPORTED, bound = BoundAttempt(attempt.temporaryId, deliveredCentiUnits))
             ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
             return null
         }

@@ -152,6 +152,18 @@ class YpsoBolusPluginTest {
     }
 
     @Test
+    fun `a bolus whose row AAPS does not take is not reported as given, and stays counted in full`() {
+        rig.ready()
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) rig.aaps.registeredFrom = Long.MAX_VALUE }
+
+        val result = rig.bolus(2.0)
+
+        assertThat(result.success).isFalse()
+        result.saysThat(R.string.ypsopump_bolus_unknown)
+        assertThat(rig.record().amount).isEqualTo(2.0)
+    }
+
+    @Test
     fun `a lost answer gives a failure, the requested amount counted, and the amount given after the queued read`() {
         rig.ready()
         assertThat(rig.emulator.loseAnswer(EmulatedCommand.BOLUS_START)).isTrue()
