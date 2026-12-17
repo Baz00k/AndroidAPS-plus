@@ -465,6 +465,19 @@ class YpsoHistoryImportTest {
     }
 
     @Test
+    fun `a bolus the pump gives at the first read, too deep below the newest row to be read, is told to the user`() = runTest {
+        val phone = phone(ScanLimits(maxRows = 2))
+        assertThat(phone.rig.pump.squareBolusOnPump(3.0, 180)).isTrue()
+        repeat(3) {
+            assertThat(phone.rig.pump.tempBasalOnPump(50, 15)).isTrue()
+            delay(16 * 60_000L)
+        }
+        phone.read()
+
+        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_BELOW_ANCHOR)).isEqualTo(1)
+    }
+
+    @Test
     fun `a row that does not decode is reported once and cleared once it reads again`() = runTest {
         val phone = anchored()
         val anchor = (phone.ledger.next(phone.serial) as ScanFrom.Cursor).sequence

@@ -16,6 +16,9 @@ enum class HistoryProblem {
     /** The pump's history is no longer the one the ledger held: rows written in between are lost to it. */
     GENERATION_CHANGED,
 
+    /** A bolus the pump delivered when the ledger anchored lies too deep to be read: its insulin is not imported. */
+    BOLUS_BELOW_ANCHOR,
+
     /** A row about insulin cannot be placed in time, so it is not imported. */
     ROW_WITHOUT_TIME,
 
@@ -150,6 +153,7 @@ class YpsoHistorySync(
         if (pump.restartSeen && statusUnder != null) pump.acknowledgeRestart(statusUnder)
         checkClock(scan.clock)
         if (LedgerNote.GENERATION_CHANGED in recorded.notes) board.event(HistoryProblem.GENERATION_CHANGED)
+        if (LedgerNote.BOLUS_BELOW_ANCHOR in recorded.notes) board.event(HistoryProblem.BOLUS_BELOW_ANCHOR)
         when {
             LedgerNote.UNREADABLE in recorded.notes -> board.raise(HistoryProblem.UNREADABLE_ROW)
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
