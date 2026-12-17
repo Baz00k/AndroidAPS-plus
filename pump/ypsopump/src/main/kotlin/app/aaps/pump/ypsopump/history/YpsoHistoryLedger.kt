@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.history
 
+import app.aaps.pump.ypsopump.bolus.BolusAttempts
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
@@ -66,6 +67,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     /** The temporary basals the driver sent that wait for their row; forgotten with the pump. */
     val tempBasalAttempts = TempBasalAttempts(database)
 
+    /** The standard boluses the driver sent that wait for their row; forgotten with the pump. */
+    val bolusAttempts = BolusAttempts(database)
+
     fun next(serial: String): ScanFrom = nextOf(dao.pump(serial))
 
     fun record(serial: String, from: ScanFrom, scan: HistoryScan): Recorded = database.runInTransaction<Recorded> {
@@ -94,12 +98,20 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     fun newestOfTypes(serial: String, types: List<Int>): LedgerRow? =
         dao.pump(serial)?.let { pump -> dao.newestOfTypes(serial, pump.generation, types)?.toLedgerRow() }
 
+    /** The newest row the ledger holds in its generation now. */
+    fun newest(serial: String): RowKey? =
+        dao.pump(serial)?.let { pump -> dao.newest(serial, pump.generation)?.let { RowKey(serial, it.generation, it.sequence) } }
+
+    /** Whether a standard bolus row newer than [key] has no time, or a bolus-aborted row is newer than it: AAPS took neither. */
+    fun uncountedBolusAbove(key: RowKey): Boolean = dao.uncountedBolusAbove(key.serial, key.generation, key.sequence) > 0
+
     /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
     fun forget(serial: String) {
         database.runInTransaction {
             dao.forgetRows(serial)
             dao.forgetPump(serial)
             tempBasalAttempts.forget(serial)
+            bolusAttempts.forget(serial)
         }
     }
 

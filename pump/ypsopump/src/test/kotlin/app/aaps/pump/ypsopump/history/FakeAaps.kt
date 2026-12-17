@@ -22,11 +22,17 @@ import org.mockito.kotlin.mock
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
  * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
  * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
- * A temporary basal recorded under a temporary id is found by it until it is given a pump id, and then by both.
+ * A temporary basal or bolus recorded under a temporary id is found by it until it is given a pump id, and then by both;
+ * a bolus is found by its temporary id even when removed.
  */
 class FakeAaps : PumpSync {
 
-    class Bolus(val serial: String, var timestamp: Long, var amount: Double, var type: BS.Type, var valid: Boolean = true)
+    class Bolus(
+        val serial: String, var timestamp: Long, var amount: Double, var type: BS.Type, var valid: Boolean = true, var pumpId: Long? = null, var temporaryId: Long? = null
+    ) {
+
+        override fun toString() = "Bolus($amount U $type at $timestamp, pumpId $pumpId, temporaryId $temporaryId, valid $valid)"
+    }
     class Basal(
         val serial: String, var timestamp: Long, var rate: Double, var duration: Long, var absolute: Boolean, var type: PumpSync.TemporaryBasalType, var endId: Long? = null,
         var pumpId: Long? = null, var temporaryId: Long? = null, var valid: Boolean = true
@@ -39,7 +45,14 @@ class FakeAaps : PumpSync {
     class Extended(val serial: String, var timestamp: Long, var amount: Double, var duration: Long, var endId: Long? = null)
     data class Event(val timestamp: Long, val type: TE.Type, val note: String?, val pumpId: Long?)
 
+    /** By pump id, as [syncBolusWithPumpId] finds them; a record bound to its pump id is here as well. */
     val boluses = linkedMapOf<Long, Bolus>()
+
+    /** By temporary id, as [addBolusWithTempId] made them. */
+    val tempIdBoluses = linkedMapOf<Long, Bolus>()
+
+    /** Every record, once. */
+    val allBoluses: List<Bolus> @Synchronized get() = (tempIdBoluses.values + boluses.values).distinct()
     /** By pump id, as [syncTemporaryBasalWithPumpId] finds them; a record bound to its pump id is here as well. */
     val basals = linkedMapOf<Long, Basal>()
 
@@ -95,7 +108,7 @@ class FakeAaps : PumpSync {
         boluses.getValue(pumpId).valid = false
     }
 
-    val validBoluses: List<Bolus> @Synchronized get() = boluses.values.filter { it.valid }
+    val validBoluses: List<Bolus> @Synchronized get() = allBoluses.filter { it.valid }
 
     override suspend fun syncBolusWithPumpId(timestamp: Long, amount: PumpInsulin, type: BS.Type?, pumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean {
         if (!take(timestamp, pumpSerial)) return false
@@ -105,9 +118,29 @@ class FakeAaps : PumpSync {
             it.type = type ?: it.type
             return false
         }
-        boluses[pumpId] = Bolus(pumpSerial, timestamp, amount.cU, type ?: BS.Type.NORMAL)
+        boluses[pumpId] = Bolus(pumpSerial, timestamp, amount.cU, type ?: BS.Type.NORMAL, pumpId = pumpId)
         created += "bolus" to pumpId
         afterBolus?.let { throw it }
+        return true
+    }
+
+    override suspend fun addBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type, pumpType: PumpType, pumpSerial: String): Boolean {
+        if (!take(timestamp, pumpSerial)) return false
+        if (tempIdBoluses.containsKey(temporaryId)) return false
+        tempIdBoluses[temporaryId] = Bolus(pumpSerial, timestamp, amount.cU, type, temporaryId = temporaryId)
+        created += "bolus" to null
+        return true
+    }
+
+    override suspend fun syncBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean {
+        if (!take(timestamp, pumpSerial)) return false
+        val record = tempIdBoluses[temporaryId] ?: return false
+        record.timestamp = timestamp
+        record.amount = amount.cU
+        record.type = type ?: record.type
+        record.pumpId?.let { if (it != pumpId) boluses.remove(it) }
+        record.pumpId = pumpId
+        pumpId?.let { boluses[it] = record }
         return true
     }
 
@@ -224,8 +257,11 @@ class FakeAaps : PumpSync {
         onBlocking { getBolusesFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
             val (from, to) = call.arguments[0] as Long to call.arguments[1] as Long
             synchronized(this@FakeAaps) {
-                boluses.filter { (_, it) -> it.valid && it.timestamp in from..to }.map { (id, it) ->
-                    BS(timestamp = it.timestamp, amount = it.amount, type = it.type, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = id), iCfg = ICfg("test", 0L, 0L))
+                allBoluses.filter { it.valid && it.timestamp in from..to }.map {
+                    BS(
+                        timestamp = it.timestamp, amount = it.amount, type = it.type,
+                        ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = it.pumpId, temporaryId = it.temporaryId), iCfg = ICfg("test", 0L, 0L)
+                    )
                 }
             }
         }
@@ -274,8 +310,6 @@ class FakeAaps : PumpSync {
 
     /** Serials of the record calls made since the last [connectNewPump]. */
     fun serialsSinceNewPump(): List<String> = synchronized(journal) { journal.takeLastWhile { it != NEW_PUMP } }
-    override suspend fun addBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
-    override suspend fun syncBolusWithTempId(timestamp: Long, amount: PumpInsulin, temporaryId: Long, type: BS.Type?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncCarbsWithTimestamp(timestamp: Long, amount: Double, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertFingerBgIfNewWithTimestamp(timestamp: Long, glucose: Double, glucoseUnit: GlucoseUnit, note: String?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertAnnouncement(error: String, pumpId: Long?, pumpType: PumpType, pumpSerial: String) = unexpected()

@@ -14,18 +14,20 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.Upsert
+import app.aaps.pump.ypsopump.bolus.BolusAttemptDao
+import app.aaps.pump.ypsopump.bolus.BolusAttemptEntity
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttemptDao
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttemptEntity
 
 /**
  * The driver's own memory of the pump's event history: every row seen, what was done with it, and where to read next;
- * and the temporary basals it sent that wait for their row.
+ * and the temporary basals and boluses it sent that wait for their row.
  */
 @Database(
-    entities = [LedgerRowEntity::class, LedgerPumpEntity::class, TempBasalAttemptEntity::class],
+    entities = [LedgerRowEntity::class, LedgerPumpEntity::class, TempBasalAttemptEntity::class, BolusAttemptEntity::class],
     exportSchema = true,
     version = YpsoHistoryDatabase.VERSION,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)]
 )
 abstract class YpsoHistoryDatabase : RoomDatabase() {
 
@@ -33,9 +35,11 @@ abstract class YpsoHistoryDatabase : RoomDatabase() {
 
     internal abstract fun tempBasalAttemptDao(): TempBasalAttemptDao
 
+    internal abstract fun bolusAttemptDao(): BolusAttemptDao
+
     companion object {
 
-        const val VERSION = 3
+        const val VERSION = 4
 
         fun build(context: Context): YpsoHistoryDatabase =
             Room.databaseBuilder(context.applicationContext, YpsoHistoryDatabase::class.java, "ypsopump_history.db").build()
@@ -119,6 +123,11 @@ internal object LedgerSql {
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type = :type ORDER BY sequence LIMIT 1"
     const val NEWEST_OF_TYPES =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND type IN (:types) ORDER BY sequence DESC LIMIT 1"
+    const val NEWEST = "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation ORDER BY sequence DESC LIMIT 1"
+    /** Standard bolus rows without a time, and bolus-aborted rows: the import takes neither. */
+    const val UNCOUNTED_BOLUS_ABOVE =
+        "SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above " +
+            "AND ((type IN (2, 19) AND placedAt IS NULL) OR type IN (29, 30, 31))"
     const val FORGET_ROWS = "DELETE FROM ypso_history_rows WHERE serial = :serial"
     const val FORGET_PUMP = "DELETE FROM ypso_history_pumps WHERE serial = :serial"
 }
@@ -174,6 +183,12 @@ internal interface LedgerDao {
 
     @Query(LedgerSql.NEWEST_OF_TYPES)
     fun newestOfTypes(serial: String, generation: Int, types: List<Int>): LedgerRowEntity?
+
+    @Query(LedgerSql.NEWEST)
+    fun newest(serial: String, generation: Int): LedgerRowEntity?
+
+    @Query(LedgerSql.UNCOUNTED_BOLUS_ABOVE)
+    fun uncountedBolusAbove(serial: String, generation: Int, above: Long): Int
 
     @Query(LedgerSql.FORGET_ROWS)
     fun forgetRows(serial: String): Int

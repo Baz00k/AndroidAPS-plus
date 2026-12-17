@@ -65,8 +65,11 @@ class YpsoHistoryImporter(
         val corrects = earlier != null
         val record = Record(serial, time, row.key.pumpId, corrects)
         return when (val event = (YpsoHistory.classify(row.row) as? YpsoDecoding.Ok)?.value) {
-            is HistoryEvent.StandardBolusDone    ->
-                if (event.deliveredCentiUnits == 0 && !corrects) ignored() else taken(record.bolus(event.deliveredCentiUnits))
+            is HistoryEvent.StandardBolusDone    -> when {
+                record.bound(row.key, event.deliveredCentiUnits) -> taken(true)
+                event.deliveredCentiUnits == 0 && !corrects      -> ignored()
+                else                                             -> taken(record.bolus(event.deliveredCentiUnits))
+            }
 
             is HistoryEvent.ExtendedBolusDone    ->
                 if (event.deliveredCentiUnits == 0 && !corrects) ignored() else taken(record.extended(event.deliveredCentiUnits, event.elapsedMinutes))
@@ -84,7 +87,7 @@ class YpsoHistoryImporter(
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
             HistoryEvent.PrimingFinished         -> record.therapyEvent(TE.Type.NOTE, primingNote)
             is HistoryEvent.BolusRunning         ->
-                if (event.kind == RunningBolusKind.STANDARD) ignored()
+                if (event.kind == RunningBolusKind.STANDARD) if (record.bound(row.key, null)) taken(true) else ignored()
                 else {
                     val slow = (bolusStatus() ?: return null).slow
                     // Ended since the scan: the finished row, read next, makes the record.
@@ -96,6 +99,20 @@ class YpsoHistoryImporter(
     }
 
     private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean) {
+
+        /**
+         * A standard bolus row seen for the first time takes over the record of the driver's own bolus for it, if there
+         * is one: at [deliveredCentiUnits] once finished, at the requested amount while running. The finished row then
+         * corrects it by its pump id. False when no attempt matches or AAPS has no record under its temporary id.
+         */
+        suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): Boolean {
+            if (corrects) return false
+            val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return false
+            val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
+            if (!pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)) return false
+            ledger.bolusAttempts.done(serial, attempt.temporaryId)
+            return true
+        }
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */
         suspend fun bolus(centiUnits: Int): Boolean {
