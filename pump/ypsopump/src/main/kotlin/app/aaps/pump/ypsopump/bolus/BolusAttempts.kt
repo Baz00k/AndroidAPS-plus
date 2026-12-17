@@ -9,18 +9,17 @@ import app.aaps.pump.ypsopump.history.RowKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 
 /**
- * A standard bolus the driver recorded in AAPS under [temporaryId] before sending it. The baseline is the newest row
- * the ledger held then, null when it held none: the bolus's row can only be newer. [writtenAt]: the write left the
- * phone, null before that. [sequence]: a bolus status read on the same link showed the bolus running under it.
+ * A standard bolus the driver recorded in AAPS under [temporaryId], the phone time it was sent at. The baseline is the
+ * newest row the ledger held then: the bolus's row can only be newer. [writtenAt]: the write left the phone, null before
+ * that. [sequence]: a bolus status read on the same link showed the bolus running under it.
  */
 @Entity(tableName = "ypso_bolus_attempts", primaryKeys = ["serial", "temporaryId"])
 internal data class BolusAttemptEntity(
     val serial: String,
     val temporaryId: Long,
     val centiUnits: Int,
-    val sentAt: Long,
-    val baselineGeneration: Int?,
-    val baselineSequence: Long?,
+    val baselineGeneration: Int,
+    val baselineSequence: Long,
     val writtenAt: Long?,
     val sequence: Long?
 )
@@ -28,20 +27,19 @@ internal data class BolusAttemptEntity(
 internal object BolusAttemptSql {
 
     private const val NEWER_THAN_BASELINE =
-        "(baselineGeneration IS NULL OR baselineGeneration < :generation OR (baselineGeneration = :generation AND baselineSequence < :rowSequence))"
+        "(baselineGeneration < :generation OR (baselineGeneration = :generation AND baselineSequence < :rowSequence))"
 
     const val BY_ID = "SELECT * FROM ypso_bolus_attempts WHERE serial = :serial AND temporaryId = :temporaryId"
     const val WRITTEN = "UPDATE ypso_bolus_attempts SET writtenAt = :at WHERE serial = :serial AND temporaryId = :temporaryId"
     const val UNWRITTEN_WRITTEN = "UPDATE ypso_bolus_attempts SET writtenAt = :at WHERE serial = :serial AND writtenAt IS NULL"
     const val SEEN = "UPDATE ypso_bolus_attempts SET sequence = :sequence WHERE serial = :serial AND temporaryId = :temporaryId"
     const val DELETE = "DELETE FROM ypso_bolus_attempts WHERE serial = :serial AND temporaryId = :temporaryId"
-    const val ALL = "SELECT * FROM ypso_bolus_attempts WHERE serial = :serial ORDER BY sentAt"
+    const val ALL = "SELECT * FROM ypso_bolus_attempts WHERE serial = :serial ORDER BY temporaryId"
     const val WITH_SEQUENCE = "SELECT * FROM ypso_bolus_attempts WHERE serial = :serial AND sequence = :rowSequence AND $NEWER_THAN_BASELINE LIMIT 1"
     const val BINDABLE =
         "SELECT * FROM ypso_bolus_attempts WHERE serial = :serial AND sequence IS NULL AND $NEWER_THAN_BASELINE " +
-            "AND sentAt BETWEEN :from AND :to AND centiUnits >= :atLeast ORDER BY sentAt LIMIT 1"
-    const val PRUNE_BEFORE = "DELETE FROM ypso_bolus_attempts WHERE serial = :serial AND sentAt < :before"
-    const val OLDEST_BEYOND = "SELECT sentAt FROM ypso_bolus_attempts WHERE serial = :serial ORDER BY sentAt DESC LIMIT 1 OFFSET :keep"
+            "AND temporaryId BETWEEN :from AND :to AND centiUnits >= :atLeast ORDER BY temporaryId LIMIT 1"
+    const val PRUNE_BEFORE = "DELETE FROM ypso_bolus_attempts WHERE serial = :serial AND temporaryId < :before"
     const val FORGET = "DELETE FROM ypso_bolus_attempts WHERE serial = :serial"
 }
 
@@ -78,9 +76,6 @@ internal interface BolusAttemptDao {
     @Query(BolusAttemptSql.PRUNE_BEFORE)
     fun pruneBefore(serial: String, before: Long): Int
 
-    @Query(BolusAttemptSql.OLDEST_BEYOND)
-    fun oldestBeyond(serial: String, keep: Int): Long?
-
     @Query(BolusAttemptSql.FORGET)
     fun forget(serial: String): Int
 }
@@ -90,26 +85,24 @@ data class BolusAttempt(
     val serial: String,
     val temporaryId: Long,
     val centiUnits: Int,
-    val sentAt: Long,
-    val baseline: RowKey?,
+    val baseline: RowKey,
     val writtenAt: Long?,
     val sequence: Long?
 )
 
 /**
  * The standard boluses this driver recorded in AAPS under a temporary id, until a history row binds each or shows that
- * the pump gave none. Each call is one statement. Kept per pump: those older than [KEEP_MILLIS] and beyond the newest
- * [KEEP] go, and their records keep what they hold.
+ * the pump gave none. Each call is one statement. Kept per pump for [KEEP_MILLIS]; those older go, and their records
+ * keep what they hold.
  */
 class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     private val dao = database.bolusAttemptDao()
 
     /** Stored before the record and the write: a process that dies after them finds it here. */
-    fun sending(serial: String, temporaryId: Long, centiUnits: Int, sentAt: Long, baseline: RowKey?) {
-        dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, sentAt, baseline?.generation, baseline?.sequence, writtenAt = null, sequence = null))
-        dao.pruneBefore(serial, sentAt - KEEP_MILLIS)
-        dao.oldestBeyond(serial, KEEP)?.let { dao.pruneBefore(serial, it + 1) }
+    fun sending(serial: String, temporaryId: Long, centiUnits: Int, baseline: RowKey) {
+        dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, baseline.generation, baseline.sequence, writtenAt = null, sequence = null))
+        dao.pruneBefore(serial, temporaryId - KEEP_MILLIS)
     }
 
     fun written(serial: String, temporaryId: Long, at: Long) {
@@ -149,11 +142,8 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
         dao.forget(serial)
     }
 
-    private fun BolusAttemptEntity.toAttempt() = BolusAttempt(
-        serial, temporaryId, centiUnits, sentAt,
-        baselineGeneration?.let { RowKey(serial, it, baselineSequence!!) },
-        writtenAt, sequence
-    )
+    private fun BolusAttemptEntity.toAttempt() =
+        BolusAttempt(serial, temporaryId, centiUnits, RowKey(serial, baselineGeneration, baselineSequence), writtenAt, sequence)
 
     companion object {
 
@@ -166,8 +156,5 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
         /** Chosen: an attempt whose row has not come in two days will not come; the record keeps what it holds. */
         const val KEEP_MILLIS = 2 * 24 * 3_600_000L
-
-        /** Chosen: more than a day of the loop's boluses at one every five minutes. */
-        const val KEEP = 400
     }
 }

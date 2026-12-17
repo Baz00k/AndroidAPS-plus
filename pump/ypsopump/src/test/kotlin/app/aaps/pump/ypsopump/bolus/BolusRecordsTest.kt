@@ -49,7 +49,7 @@ class BolusRecordsTest {
 
     /** Recorded and, unless not [written], sent: the steps of the bolus command before it reads status. */
     private suspend fun HistoryPhone.sent(units: Double, written: Boolean = true): Long {
-        val id = bolusRecords.sending(serial, Math.round(units * 100).toInt(), BS.Type.NORMAL, now())
+        val id = bolusRecords.sending(serial, Math.round(units * 100).toInt(), BS.Type.NORMAL, now(), ledger.newest(serial)!!)
         if (written) bolusRecords.written(serial, id, now())
         delay(1_000)
         return id
@@ -283,7 +283,7 @@ class BolusRecordsTest {
     fun `a row whose attempt has no record in AAPS is its own bolus`() = runTest {
         val phone = anchored()
         val id = phone.now()
-        phone.ledger.bolusAttempts.sending(phone.serial, id, 100, id, phone.ledger.newest(phone.serial))
+        phone.ledger.bolusAttempts.sending(phone.serial, id, 100, phone.ledger.newest(phone.serial)!!)
         phone.bolusRecords.written(phone.serial, id, id)
         phone.bolus(1.0)
 

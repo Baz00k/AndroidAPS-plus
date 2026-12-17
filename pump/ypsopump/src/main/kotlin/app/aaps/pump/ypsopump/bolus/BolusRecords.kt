@@ -5,6 +5,7 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.history.CompleteRead
+import app.aaps.pump.ypsopump.history.RowKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 
 /**
@@ -16,9 +17,12 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
 
     private val attempts: BolusAttempts get() = ledger.bolusAttempts
 
-    /** Recorded before the write goes out, under a temporary id that is the phone time it was sent at. */
-    suspend fun sending(serial: String, centiUnits: Int, type: BS.Type, at: Long): Long {
-        attempts.sending(serial, at, centiUnits, at, ledger.newest(serial))
+    /**
+     * Recorded before the write goes out, under a temporary id that is the phone time it was sent at. [baseline] is the
+     * newest row the ledger holds: the bolus's row can only be newer.
+     */
+    suspend fun sending(serial: String, centiUnits: Int, type: BS.Type, at: Long, baseline: RowKey): Long {
+        attempts.sending(serial, at, centiUnits, baseline)
         pumpSync.addBolusWithTempId(at, PumpInsulin(centiUnits / CENTI), at, type, PumpType.YPSOPUMP, serial)
         return at
     }
@@ -48,9 +52,8 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
         if (!read.fastIdle || !read.reachedCursor) return
         val generation = ledger.newest(serial)?.generation ?: return
         for (attempt in attempts.all(serial)) {
-            val baseline = attempt.baseline ?: continue
             val written = attempt.writtenAt ?: continue
-            if (attempt.sequence == null && baseline.generation == generation && read.began >= written && !ledger.uncountedBolusAbove(baseline))
+            if (attempt.sequence == null && attempt.baseline.generation == generation && read.began >= written && !ledger.uncountedBolusAbove(attempt.baseline))
                 notGiven(serial, attempt.temporaryId)
         }
     }

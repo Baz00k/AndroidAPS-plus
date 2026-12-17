@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "65a9c875fb9a45a87d471a4e8e3090b6",
+    "identityHash": "32637fbab58eefba758af5e5a5a701ae",
     "entities": [
       {
         "tableName": "ypso_history_rows",
@@ -242,7 +242,7 @@
       },
       {
         "tableName": "ypso_bolus_attempts",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serial` TEXT NOT NULL, `temporaryId` INTEGER NOT NULL, `centiUnits` INTEGER NOT NULL, `sentAt` INTEGER NOT NULL, `baselineGeneration` INTEGER, `baselineSequence` INTEGER, `writtenAt` INTEGER, `sequence` INTEGER, PRIMARY KEY(`serial`, `temporaryId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`serial` TEXT NOT NULL, `temporaryId` INTEGER NOT NULL, `centiUnits` INTEGER NOT NULL, `baselineGeneration` INTEGER NOT NULL, `baselineSequence` INTEGER NOT NULL, `writtenAt` INTEGER, `sequence` INTEGER, PRIMARY KEY(`serial`, `temporaryId`))",
         "fields": [
           {
             "fieldPath": "serial",
@@ -263,20 +263,16 @@
             "notNull": true
           },
           {
-            "fieldPath": "sentAt",
-            "columnName": "sentAt",
+            "fieldPath": "baselineGeneration",
+            "columnName": "baselineGeneration",
             "affinity": "INTEGER",
             "notNull": true
           },
           {
-            "fieldPath": "baselineGeneration",
-            "columnName": "baselineGeneration",
-            "affinity": "INTEGER"
-          },
-          {
             "fieldPath": "baselineSequence",
             "columnName": "baselineSequence",
-            "affinity": "INTEGER"
+            "affinity": "INTEGER",
+            "notNull": true
           },
           {
             "fieldPath": "writtenAt",
@@ -300,7 +296,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '65a9c875fb9a45a87d471a4e8e3090b6')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '32637fbab58eefba758af5e5a5a701ae')"
     ]
   }
 }
