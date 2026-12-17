@@ -90,7 +90,7 @@ class YpsoPumpDriver(
     private val scheduleReader = YpsoScheduleReader(link, session, wallClock)
 
     /** The pump's basal schedule as read from it since [start]. */
-    val basal = YpsoBasal({ session.rebootCounter })
+    val basal = YpsoBasal({ session.rebootCounter }, wallClock)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
     // used from the UI thread, the command queue's thread and the connect scope.
@@ -323,7 +323,7 @@ class YpsoPumpDriver(
     suspend fun readSchedule(): ScheduleRead {
         val started = synchronized(lock) {
             val scope = connectScope ?: return ScheduleRead.NotRead("the driver is stopped")
-            if (!hasKey) return ScheduleRead.NotRead("no usable key").also { basal.finished(it, basal.begin()) }
+            if (!hasKey) return ScheduleRead.NotRead("no usable key").also { basal.notTried() }
             ScheduleStart(scope, session.keyGeneration, basal.begin())
         }
         val read = try {

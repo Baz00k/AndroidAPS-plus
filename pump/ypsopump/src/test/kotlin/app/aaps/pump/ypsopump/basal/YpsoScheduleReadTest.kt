@@ -100,6 +100,8 @@ class YpsoScheduleReadTest {
 
         assertThat(phone.schedule()).isInstanceOf(ScheduleRead.ChangedDuringRead::class.java)
         assertThat(phone.driver.basal.schedule).isEqualTo(HeldSchedule(first, confirmed = false))
+        assertThat(phone.driver.basal.wanted).isFalse()
+        delay(YpsoBasal.waitBefore(0))
         assertThat(phone.driver.basal.wanted).isTrue()
 
         phone.radio!!.afterRead = { _, _ -> }
@@ -134,6 +136,8 @@ class YpsoScheduleReadTest {
         assertThat(phone.driver.basal.schedule).isEqualTo(HeldSchedule(first, confirmed = false))
         assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
         assertThat(phone.driver.basal.confirmedRate(3)).isNull()
+        assertThat(phone.driver.basal.wanted).isFalse()
+        delay(YpsoBasal.waitBefore(0))
         assertThat(phone.driver.basal.wanted).isTrue()
     }
 
@@ -255,7 +259,7 @@ class YpsoScheduleReadTest {
     }
 
     @Test
-    fun `history with a program change row doubts the schedule, a clock change row wants a read, and other rows neither`() = runTest {
+    fun `history with a program change row doubts the schedule, and a clock change row and other rows do not`() = runTest {
         val phone = phone()
         assertThat(phone.read()).isInstanceOf(HistoryOutcome.Read::class.java)
         phone.schedule()
@@ -267,9 +271,8 @@ class YpsoScheduleReadTest {
 
         assertThat(phone.rig.pump.setClockOnPump(LocalDateTime.ofEpochSecond(phone.now() / 1000 + 30, 0, ZoneOffset.UTC))).isTrue()
         phone.read()
-        assertThat(phone.driver.basal.wanted).isTrue()
+        assertThat(phone.driver.basal.wanted).isFalse()
         assertThat(phone.driver.basal.schedule?.confirmed).isTrue()
-        phone.schedule()
 
         assertThat(phone.rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
         phone.read()
