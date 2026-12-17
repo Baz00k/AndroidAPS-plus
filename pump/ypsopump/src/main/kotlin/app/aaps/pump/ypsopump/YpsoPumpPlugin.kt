@@ -219,7 +219,6 @@ class YpsoPumpPlugin(
         driver, tempBasalRecords,
         object : StartChecks {
             override val profileCheck get() = asked?.let(driver.basal::check)
-            override val historyAccounted get() = history.accounted
             override val bolusRunning get() = history.bolusRunning
         },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
@@ -250,7 +249,6 @@ class YpsoPumpPlugin(
 
     override suspend fun onStart() {
         super.onStart()
-        history.unaccount()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
         identity?.serial?.let { serial -> withContext(Dispatchers.IO) { tempBasalRecords.withdrawUnsettled(serial) } }
         queueScheduleRead()
@@ -553,7 +551,6 @@ class YpsoPumpPlugin(
         Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
         Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
         is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
-        Refusal.HistoryIncomplete        -> rh.gs(R.string.ypsopump_tbr_history_incomplete)
         Refusal.BolusRunning             -> rh.gs(R.string.ypsopump_tbr_bolus_running)
         Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
         Refusal.NoInsulin                -> rh.gs(R.string.ypsopump_tbr_no_insulin)

@@ -164,6 +164,13 @@ class YpsoTempBasalPluginTest {
         assertThat(rig.records().map { it.toString() }).isEqualTo(records)
     }
 
+    private fun increaseSent() {
+        val result = rig.percent(150, 60)
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(running()!!.percent).isEqualTo(150)
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
+    }
+
     /** 0 % and then 50 % are sent and recorded, as a reduction is whatever AAPS may miss. */
     private fun reductionsSent() {
         for (percent in listOf(0, 50)) {
@@ -222,28 +229,23 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `no start before the history is read after a start of the driver, and one once it is`() {
+    fun `an increase is sent before the history is read after a start of the driver`() {
         rig.ready()
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         rig.runQueue()
         assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
 
-        refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
-        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
-        reductionsSent()
-        rig.runQueue()
-        assertThat(rig.percent(150, 60).success).isTrue()
+        increaseSent()
     }
 
     @Test
-    fun `no start while a history read did not complete`() {
+    fun `an increase is sent while a history read did not complete`() {
         rig.ready()
         rig.radio.afterRead = { c, _ -> if (c != SYSTEM_STATUS) rig.emulator.breakLink() }
         rig.status()
         rig.radio.afterRead = { _, _ -> }
-        refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
-        reductionsSent()
+        increaseSent()
     }
 
     @Test
@@ -307,20 +309,6 @@ class YpsoTempBasalPluginTest {
             assertThat(running()!!.percent).isEqualTo(percent)
             rig.checkTempBasal()
         }
-    }
-
-    @Test
-    fun `a refusal reads status and queues the history read, so the loop is not refused again for a read in progress`() {
-        rig.ready()
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        rig.runQueue()
-        rig.plugin.isThisProfileSet(rig.profile())
-        assertThat(rig.percent(150, 60).success).isFalse()
-        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
-        rig.runQueue()
-        rig.minutes(5)
-        assertThat(rig.percent(150, 60).success).isTrue()
     }
 
     // The limits.
@@ -1048,7 +1036,7 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `no start while a history read left rows of the pump to read`() {
+    fun `an increase is sent while a history read left rows of the pump to read`() {
         rig.ready()
         repeat(110) {
             assertThat(pump.bolusOnPump(0.1)).isTrue()
@@ -1057,13 +1045,11 @@ class YpsoTempBasalPluginTest {
         runBlocking { rig.plugin.getPumpStatus("test") }
         assertThat(rig.runQueue(1)).containsExactly("YpsoReadHistory")
         rig.clearQueue()
-        refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
-        rig.runQueue()
-        assertThat(rig.percent(150, 60).success).isTrue()
+        increaseSent()
     }
 
     @Test
-    fun `no start while a history read ran out of time before every row was imported`() {
+    fun `an increase is sent while a history read ran out of time before every row was imported`() {
         rig.ready()
         repeat(3) {
             assertThat(pump.bolusOnPump(0.1)).isTrue()
@@ -1074,13 +1060,11 @@ class YpsoTempBasalPluginTest {
         rig.status()
         rig.aaps.beforeCall = {}
         assertThat(jumped).isTrue()
-        refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
-        rig.runQueue()
-        assertThat(rig.percent(150, 60).success).isTrue()
+        increaseSent()
     }
 
     @Test
-    fun `no start while a row of the history does not decode`() {
+    fun `an increase is sent while a row of the history does not decode`() {
         rig.ready()
         val broken = (rig.ledger.next(rig.serial) as ScanFrom.Cursor).sequence + 1
         repeat(3) {
@@ -1089,10 +1073,7 @@ class YpsoTempBasalPluginTest {
         }
         rig.radio.rewrite = { c, _, body -> if (c == EVENT_VALUE && HistoryPhone.sequenceOf(body) == broken) body.copyOf().also { it[4] = (it[4] + 1).toByte() } else null }
         rig.status()
-        refusedWithNothingSent(R.string.ypsopump_tbr_history_incomplete)
-        rig.radio.rewrite = { _, _, _ -> null }
-        rig.status()
-        assertThat(rig.percent(150, 60).success).isTrue()
+        increaseSent()
     }
 
     @Test
