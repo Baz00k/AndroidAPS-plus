@@ -72,11 +72,13 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
     }
 
     /**
-     * After an import that left no row waiting, the status read at [readAt] settles what its rows could not:
+     * After an import that left no row waiting, the status read at [readAt], before that read of history, settles what
+     * its rows could not:
      * - no temporary basal ran then: see [noneAt];
-     * - one ran and AAPS has none of this pump: AAPS ended it, as it does at a change of pump, and the rest is recorded
-     *   from [readAt] under the read's phone time as its id. Remaining minutes may read one below: above 100 % the
-     *   minute is added, so AAPS counts more insulin than the pump gives, not less.
+     * - one ran, the newest temporary basal row the history holds has not ended, and AAPS has none of this pump: AAPS
+     *   ended it, as it does at a change of pump, and the rest is recorded from [readAt] under the read's phone time as
+     *   its id. Remaining minutes may read one below: above 100 % the minute is added, so AAPS counts more insulin than
+     *   the pump gives, not less. A newest row that has ended is of the one the status showed, ended since.
      */
     suspend fun settle(serial: String, status: SystemStatus, readAt: Long) {
         if (status.mode != PumpMode.RUNNING || !runs(status)) {
@@ -85,6 +87,7 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
         }
         val running = pumpSync.expectedPumpState().temporaryBasal
         if (running != null && running.pumpType == PumpType.YPSOPUMP && running.pumpSerial == serial) return
+        if (ledger.newestOfTypes(serial, TEMP_BASAL_ROWS)?.row?.type == TEMP_BASAL_ENDED) return
         val percent = status.tempBasalPercent
         val remaining = (status.tempBasalMinutesRemaining + if (percent > NO_CHANGE) 1 else 0) * MINUTE_MILLIS
         if (remaining <= 0) return
@@ -96,6 +99,8 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
         private const val MINUTE_MILLIS = 60_000L
 
         private const val NO_CHANGE = 100
+        private const val TEMP_BASAL_ENDED = 10
+        private val TEMP_BASAL_ROWS = listOf(9, TEMP_BASAL_ENDED)
 
         /** The shortest duration AAPS keeps a temporary basal with. */
         private const val SHORTEST_MILLIS = 1L

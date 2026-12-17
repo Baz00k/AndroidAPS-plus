@@ -975,6 +975,24 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
+    fun `one at or below 100 percent ended on the menu between the status read and the history read is not recorded again from that status`() {
+        rig.ready()
+        for (percent in listOf(0, 50)) {
+            started(percent, 30)
+            rig.minutes(5)
+            rig.command { getPumpStatus("test") }
+            rig.seconds(2)
+            assertThat(pump.cancelTempBasalOnPump()).isTrue()
+            rig.seconds(2)
+
+            rig.runQueue()
+
+            rig.checkTempBasal("$percent %")
+            rig.minutes(5)
+        }
+    }
+
+    @Test
     fun `a temporary basal that runs when the pump is paired is recorded from the first status read, once`() {
         assertThat(pump.tempBasalOnPump(150, 60)).isTrue()
         rig.minutes(5)
