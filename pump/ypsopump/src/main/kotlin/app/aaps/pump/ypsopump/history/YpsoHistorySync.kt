@@ -17,6 +17,9 @@ enum class HistoryProblem {
     /** The pump's history is no longer the one the ledger held: rows written in between are lost to it. */
     GENERATION_CHANGED,
 
+    /** A bolus the pump delivered when the ledger anchored lies too deep to be read: its insulin is not imported. */
+    BOLUS_BELOW_ANCHOR,
+
     /** A row about insulin cannot be placed in time, so it is not imported. */
     ROW_WITHOUT_TIME,
 
@@ -177,14 +180,17 @@ class YpsoHistorySync(
         if (pump.restartSeen && statusUnder != null) pump.acknowledgeRestart(statusUnder)
         checkClock(scan.clock)
         if (LedgerNote.GENERATION_CHANGED in recorded.notes) board.event(HistoryProblem.GENERATION_CHANGED)
+        if (LedgerNote.BOLUS_BELOW_ANCHOR in recorded.notes) board.event(HistoryProblem.BOLUS_BELOW_ANCHOR)
         when {
             LedgerNote.UNREADABLE in recorded.notes -> board.raise(HistoryProblem.UNREADABLE_ROW)
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
         }
         val whole = scan.end is ScanEnd.ReachedCursor || scan.end is ScanEnd.Anchored
+        // A ledger anchored at a running row keeps its cursor there, and reads that row again only as the scan's end.
+        val read = scan.rows + scan.head + listOfNotNull((scan.end as? ScanEnd.ReachedCursor)?.row)
         when {
-            (scan.rows + scan.head).any { it.type in SLOW_BOLUS_RUNNING } -> board.raise(HistoryProblem.BOLUS_RUNNING)
-            whole                                                         -> board.drop(HistoryProblem.BOLUS_RUNNING)
+            read.any { it.type in SLOW_BOLUS_RUNNING } -> board.raise(HistoryProblem.BOLUS_RUNNING)
+            whole                                      -> board.drop(HistoryProblem.BOLUS_RUNNING)
         }
         val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
         if (complete && pump.current) afterImport(serial)

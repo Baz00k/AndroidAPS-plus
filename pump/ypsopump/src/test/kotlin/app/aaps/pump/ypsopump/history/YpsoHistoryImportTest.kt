@@ -241,6 +241,32 @@ class YpsoHistoryImportTest {
     }
 
     @Test
+    fun `a square bolus running when the pump is first read stays told while newer rows come above it, also across a restart of the app`() = runTest {
+        val phone = phone()
+        val squareAt = phone.now()
+        assertThat(phone.rig.pump.squareBolusOnPump(3.0, 180)).isTrue()
+        phone.read()
+        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
+
+        delay(10_000L)
+        assertThat(phone.rig.pump.tempBasalOnPump(50, 30)).isTrue()
+        phone.read()
+        assertThat(phone.alerts.cleared).isEqualTo(0)
+
+        phone.restartProcess()
+        phone.read()
+        assertThat(phone.alerts.posted.last()).contains(HistoryProblem.BOLUS_RUNNING)
+        assertThat(phone.alerts.cleared).isEqualTo(0)
+
+        delay(180 * 60_000L)
+        phone.read()
+        val square = phone.aaps.extended.values.single()
+        assertThat(square.amount).isEqualTo(3.0)
+        assertNear("square", square.timestamp, squareAt)
+        assertThat(phone.alerts.cleared).isEqualTo(1)
+    }
+
+    @Test
     fun `a square bolus seen in a backlog is told at once, and not taken back by a read that does not cover it`() = runTest {
         val phone = anchored(ScanLimits(maxRows = 10))
         repeat(8) {
@@ -438,6 +464,19 @@ class YpsoHistoryImportTest {
         assertThat(phone.aaps.boluses.values.map { it.amount }).containsExactly(1.0, 1.2).inOrder()
         assertThat(phone.aaps.boluses.keys.last() ushr 32).isEqualTo(2L)
         assertNear("bolus", phone.aaps.boluses.values.last().timestamp, after)
+    }
+
+    @Test
+    fun `a bolus the pump gives at the first read, too deep below the newest row to be read, is told to the user`() = runTest {
+        val phone = phone(ScanLimits(maxRows = 2))
+        assertThat(phone.rig.pump.squareBolusOnPump(3.0, 180)).isTrue()
+        repeat(3) {
+            assertThat(phone.rig.pump.tempBasalOnPump(50, 15)).isTrue()
+            delay(16 * 60_000L)
+        }
+        phone.read()
+
+        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_BELOW_ANCHOR)).isEqualTo(1)
     }
 
     @Test
@@ -846,12 +885,13 @@ class YpsoHistoryImportTest {
     @Test
     fun `a read whose pump is forgotten while it waits for the ring to settle ends when the pause does`() = runTest {
         val phone = anchored()
+        phone.bolus(1.0)
         assertThat(phone.status()).isInstanceOf(app.aaps.pump.ypsopump.link.StatusRead.Read::class.java)
-        val second = phone.radio!!.readsOf(EVENT_VALUE) + 2
-        phone.radio!!.rewrite = { characteristic, ordinal, body -> if (characteristic == EVENT_VALUE && ordinal == second) ByteArray(body.size) else null }
+        val first = phone.radio!!.readsOf(EVENT_VALUE) + 1
         var forgottenAt = -1L
         phone.radio!!.afterRead = { characteristic, ordinal ->
-            if (characteristic == EVENT_VALUE && ordinal == second) launch {
+            if (characteristic == EVENT_VALUE && ordinal == first) phone.rig.pump.suspendOnPump(true)
+            if (characteristic == EVENT_VALUE && ordinal == first + 1) launch {
                 delay(1)
                 forgottenAt = currentTime
                 phone.driver.forgetPump()
@@ -880,6 +920,18 @@ class YpsoHistoryImportTest {
 
         assertThat(phone.aaps.calls).isEqualTo(1)
         assertThat(phone.ledger.unhandled(phone.serial)).hasSize(2)
+    }
+
+    @Test
+    fun `a key rejected during the history read is told to the user as when a status read meets it`() = runTest {
+        val phone = anchored()
+        assertThat(phone.status()).isInstanceOf(app.aaps.pump.ypsopump.link.StatusRead.Read::class.java)
+        phone.rig.pump.exchangeKey()
+
+        assertThat(phone.driver.readHistory(phone.serial, phone.sync)).isNotInstanceOf(HistoryOutcome.Read::class.java)
+
+        assertThat(phone.driver.problem.value).isEqualTo(app.aaps.pump.ypsopump.driver.YpsoProblem.KEY_REJECTED)
+        assertThat(phone.driverAlerts.raised).containsExactly("key rejected")
     }
 
     private companion object {

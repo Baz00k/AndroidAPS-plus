@@ -98,6 +98,9 @@ internal object LedgerSql {
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence BETWEEN :lowest AND :highest"
     const val ROWS_ABOVE =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above ORDER BY sequence LIMIT :limit"
+    const val LOWEST_PLACING_FROM =
+        "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence >= :lowest " +
+            "AND type != ${HistoryPlacing.DAILY_TOTAL} ORDER BY sequence LIMIT 1"
     const val MARK_HANDLED =
         "UPDATE ypso_history_rows SET handledRevision = :revision, handling = :handling, pending = 0, " +
             "importedType = CASE WHEN :handling = 'IMPORTED' THEN type ELSE importedType END " +
@@ -137,6 +140,10 @@ internal interface LedgerDao {
 
     @Query(LedgerSql.ROWS_ABOVE)
     fun rowsAbove(serial: String, generation: Int, above: Long, limit: Int): List<LedgerRowEntity>
+
+    /** The lowest row from [lowest] up that bounds the times of the rows below it: any but a daily total. */
+    @Query(LedgerSql.LOWEST_PLACING_FROM)
+    fun lowestPlacingFrom(serial: String, generation: Int, lowest: Long): LedgerRowEntity?
 
     @Insert
     fun insert(rows: List<LedgerRowEntity>)

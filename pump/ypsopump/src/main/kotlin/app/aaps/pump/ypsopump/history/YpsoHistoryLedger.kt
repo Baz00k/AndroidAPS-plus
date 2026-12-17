@@ -20,10 +20,16 @@ data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val 
 
 enum class LedgerNote {
 
-    /** The ledger anchored at the scan's newest row: no row below it is importable, nor the row itself unless it still runs. */
+    /**
+     * The ledger anchored at the scan's newest row, or at an older bolus the pump delivered: no row below the anchor is
+     * importable, and a row at or above it only when it still runs or is that bolus.
+     */
     ANCHORED,
 
-    /** The ring is no longer the one stored. Rows the ledger had not read yet are lost to it. */
+    /** A bolus the pump delivered when the ledger anchored lies below the anchor, too deep for the scan: it is not imported. */
+    BOLUS_BELOW_ANCHOR,
+
+    /** The ring is no longer the one stored. Rows the ledger had not read yet are lost to it, and the next scan anchors. */
     GENERATION_CHANGED,
 
     /** The scan did not start where [YpsoHistoryLedger.next] said: nothing was recorded. */
@@ -106,9 +112,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         private val notAfter = HistoryPlacing.notAfter(scan.clock)
 
         fun run(): Recorded {
-            if (pump == null) return anchor(generation = 1, LedgerNote.ANCHORED)
+            if (pump == null || pump.cursor == UNANCHORED) return anchor(pump?.generation ?: 1)
             return when (val end = scan.end) {
-                ScanEnd.Anchored          -> stale()
+                is ScanEnd.Anchored       -> stale()
                 is ScanEnd.CursorMissing  -> renew()
                 is ScanEnd.ReachedCursor  -> {
                     if (dao.row(serial, pump.generation, pump.cursor) == null) renew()
@@ -127,18 +133,27 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
         private fun stale() = Recorded(emptyList(), emptyList(), nextOf(pump), setOf(LedgerNote.STALE))
 
-        private fun renew(): Recorded = anchor(pump!!.generation + 1, LedgerNote.ANCHORED, LedgerNote.GENERATION_CHANGED)
+        /** Only a scan from the newest row reads which bolus the pump delivers, so the next scan anchors the new generation. */
+        private fun renew(): Recorded {
+            val renewed = LedgerPumpEntity(serial, pump!!.generation + 1, UNANCHORED, null, null, null, null)
+            dao.savePump(renewed)
+            return Recorded(emptyList(), emptyList(), nextOf(renewed), setOf(LedgerNote.GENERATION_CHANGED))
+        }
 
-        private fun anchor(generation: Int, vararg notes: LedgerNote): Recorded {
-            val head = scan.head
-            val placed = HistoryPlacing.place(listOf(head), HistoryPlacing.offsetOf(scan.clock), null, notAfter).single()
-            val row = entity(head, generation, placed, importable = head.type in RUNNING)
-            dao.insert(listOf(row))
-            val anchored = LedgerPumpEntity(serial, generation, head.sequence, null, null, null, null)
+        private fun anchor(generation: Int): Recorded {
+            val end = scan.end as ScanEnd.Anchored
+            val rows = scan.rows + end.row
+            val placements = HistoryPlacing.place(rows, HistoryPlacing.offsetOf(scan.clock), null, notAfter)
+            val entities = rows.zip(placements).map { (row, placed) ->
+                entity(row, generation, placed, importable = row.type in RUNNING || row.sequence == end.delivering)
+            }
+            dao.insert(entities)
+            val anchored = LedgerPumpEntity(serial, generation, end.row.sequence, null, null, null, null)
             dao.savePump(anchored)
             prune(anchored)
-            val new = listOfNotNull(row.takeIf { it.importable }?.toLedgerRow())
-            return Recorded(new, emptyList(), nextOf(anchored), notes.toSet() + timeUnknown(new))
+            val new = entities.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
+            val below = if (end.delivering != null && end.delivering < end.row.sequence) setOf(LedgerNote.BOLUS_BELOW_ANCHOR) else emptySet()
+            return Recorded(new, emptyList(), nextOf(anchored), setOf(LedgerNote.ANCHORED) + below + timeUnknown(new))
         }
 
         /** [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the stored one. */
@@ -178,11 +193,14 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             val point = (from as? ScanFrom.Resume)?.point ?: return HistoryPlacing.place(rows, clockOffset, null, notAfter)
             val (above, below) = rows.partition { it.sequence > point.headSequence }
             val resumed = dao.row(serial, pump!!.generation, point.rowSequence)
+            val newer = dao.lowestPlacingFrom(serial, pump.generation, point.rowSequence)
             return HistoryPlacing.place(above, clockOffset, null, notAfter) +
-                HistoryPlacing.place(below, resumed?.offsetMillis, resumed?.placedAt, notAfter)
+                HistoryPlacing.place(below, resumed?.offsetMillis, newer?.placedAt, notAfter)
         }
 
+        /** The cursor stays at a row that can still change: only the anchor can be one. */
         private fun advanceCursor(pump: LedgerPumpEntity): Long {
+            if (dao.row(serial, pump.generation, pump.cursor)?.let { settled(it, now) } == false) return pump.cursor
             var cursor = pump.cursor
             for (row in dao.rowsAbove(serial, pump.generation, pump.cursor, ROWS_ABOVE_LIMIT)) {
                 if (!settled(row, now)) break
@@ -237,6 +255,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         /** The longest a delivery can run: a temporary basal of 1440 minutes. */
         const val LONGEST_RUN_MILLIS = YpsoLimits.HISTORY_MAX_MINUTES * 60_000L
 
+        /** A cursor no row has: the next scan anchors. */
+        private const val UNANCHORED = -1L
+
         private const val TEMP_BASAL_STARTED = 9
         private val RUNNING = setOf(1, TEMP_BASAL_STARTED, 17, 19)
 
@@ -266,9 +287,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         private fun LedgerPumpEntity.withoutResume() = copy(resumeCursor = null, resumeHead = null, resumeRow = null, resumeIndex = null)
 
         private fun nextOf(pump: LedgerPumpEntity?): ScanFrom = when {
-            pump == null              -> ScanFrom.Newest
-            pump.resumeCursor != null -> ScanFrom.Resume(ResumePoint(pump.resumeCursor, pump.resumeHead!!, pump.resumeRow!!, pump.resumeIndex!!))
-            else                      -> ScanFrom.Cursor(pump.cursor)
+            pump == null || pump.cursor == UNANCHORED -> ScanFrom.Newest
+            pump.resumeCursor != null                 -> ScanFrom.Resume(ResumePoint(pump.resumeCursor, pump.resumeHead!!, pump.resumeRow!!, pump.resumeIndex!!))
+            else                                      -> ScanFrom.Cursor(pump.cursor)
         }
 
         private fun LedgerRowEntity.toLedgerRow() = LedgerRow(
