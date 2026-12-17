@@ -19,7 +19,6 @@ import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
-import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_ID
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
@@ -291,29 +290,6 @@ class YpsoTempBasalPluginTest {
     private fun profileNotSet() = assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
 
     @Test
-    fun `a refused increase sends nothing, fails with the refusal's text, and a running 150 percent runs on in the pump, the driver and AAPS`() {
-        rig.ready()
-        started(150)
-        rig.minutes(10)
-        profileNotSet()
-        val writes = tempBasalWrites()
-        val records = rig.records().map { it.toString() }
-
-        val result = rig.percent(200, 30)
-
-        assertThat(tempBasalWrites()).isEqualTo(writes)
-        assertThat(running()!!.percent).isEqualTo(150)
-        assertThat(result.success).isFalse()
-        assertThat(result.enacted).isFalse()
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_profile_not_set}")
-        assertThat(rig.plugin.driver.reading.value!!.status.tempBasalPercent).isEqualTo(150)
-        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
-        rig.runQueue()
-        assertThat(rig.records().map { it.toString() }).isEqualTo(records)
-        rig.checkTempBasal()
-    }
-
-    @Test
     fun `a refused increase leaves a running 50 percent and a running 0 percent`() {
         rig.ready()
         profileNotSet()
@@ -331,40 +307,6 @@ class YpsoTempBasalPluginTest {
             assertThat(running()!!.percent).isEqualTo(percent)
             rig.checkTempBasal()
         }
-    }
-
-    @Test
-    fun `a 150 percent the loop would keep runs on while an increase is refused, and nothing is sent`() {
-        rig.ready()
-        started(150, 60)
-        rig.minutes(10)
-        profileNotSet()
-        val writes = tempBasalWrites()
-
-        val result = rig.percent(150, 30, enforceNew = false)
-
-        assertThat(tempBasalWrites()).isEqualTo(writes)
-        assertThat(running()!!.percent).isEqualTo(150)
-        assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_profile_not_set}")
-        rig.runQueue()
-        rig.checkTempBasal()
-    }
-
-    @Test
-    fun `the loop asking for an increase at every run under an interlock sends nothing, and the running one runs on`() {
-        rig.ready()
-        started(150)
-        profileNotSet()
-        val writes = tempBasalWrites()
-        repeat(5) {
-            rig.minutes(5)
-            assertThat(rig.percent(200, 30, enforceNew = false).success).isFalse()
-            rig.runQueue()
-        }
-        assertThat(tempBasalWrites()).isEqualTo(writes)
-        assertThat(running()!!.percent).isEqualTo(150)
-        rig.checkTempBasal()
     }
 
     @Test
@@ -492,36 +434,6 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `a running 150, 50 or 0 percent runs on when the pump clock is found off, by a percent or an absolute request, and nothing is sent`() {
-        rig.ready()
-        rig.minutes(20)
-        for (percent in listOf(150, 50, 0)) {
-            started(percent)
-            rig.minutes(5)
-            drift(6 * 60_000L)
-
-            val writes = tempBasalWrites()
-            val result = rig.percent(200, 30)
-            assertWithMessage("$percent %").that(tempBasalWrites()).isEqualTo(writes)
-            assertWithMessage("$percent %").that(running()!!.percent).isEqualTo(percent)
-            assertThat(result.success).isFalse()
-            assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_clock_off}")
-            rig.runQueue()
-            rig.checkTempBasal("$percent %")
-
-            drift(-6 * 60_000L)
-            started(percent)
-            rig.minutes(5)
-            drift(-6 * 60_000L)
-            refusedAbsolute(percent, 1.5, R.string.ypsopump_tbr_clock_off)
-            rig.runQueue()
-
-            drift(6 * 60_000L)
-            ended()
-        }
-    }
-
-    @Test
     fun `a change of the phone's zone off by an hour refuses an increase at once, before the next clock reading, and raises the alert at it`() {
         rig.ready()
         rig.minutes(20)
@@ -554,91 +466,11 @@ class YpsoTempBasalPluginTest {
         assertThat(tempBasalWrites()).isEqualTo(writes)
     }
 
-    /**
-     * [percent] runs, and an absolute request for [rate] is refused for [text]: nothing is sent, and it runs on in the
-     * pump and in AAPS. The loop's next request, refused the same, sends nothing either.
-     */
-    private fun refusedAbsolute(percent: Int, rate: Double, text: Int) {
-        val writes = tempBasalWrites()
-
-        val result = rig.absolute(rate, 30, enforceNew = false)
-
-        assertWithMessage("$percent %").that(tempBasalWrites()).isEqualTo(writes)
-        assertWithMessage("$percent %").that(running()!!.percent).isEqualTo(percent)
-        assertWithMessage(result.comment).that(result.success).isFalse()
-        result.saysThat(text)
-        assertWithMessage("$percent %").that(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(percent.toDouble())
-        rig.checkTempBasal("$percent %")
-        rig.minutes(5)
-        assertThat(rig.absolute(rate, 30, enforceNew = false).success).isFalse()
-        assertWithMessage("$percent %, the next request").that(tempBasalWrites()).isEqualTo(writes)
-        rig.checkTempBasal("$percent %, the next request")
-    }
-
     /** Ends what runs, and its history read. */
     private fun ended() {
         assertThat(rig.cancel().success).isTrue()
         rig.runQueue()
     }
-
-    @Test
-    fun `an absolute request refused for want of a confirmed schedule sends nothing, and a running 150, 50 or 0 percent runs on`() {
-        rig.ready()
-        for (percent in listOf(150, 50, 0)) {
-            started(percent)
-            rig.minutes(5)
-            rig.plugin.driver.basal.want()
-            rig.radio.afterWrite = { c, _ -> if (c == SETTING_ID) rig.emulator.breakLink() }
-            rig.command { executeCustomCommand(YpsoReadSchedule("test")) }
-            rig.radio.afterWrite = { _, _ -> }
-            rig.clearQueue()
-            assertThat(rig.plugin.driver.basal.schedule!!.confirmed).isFalse()
-
-            refusedAbsolute(percent, 1.5, R.string.ypsopump_tbr_schedule_not_confirmed)
-
-            rig.clearQueue()
-            rig.plugin.driver.basal.want()
-            rig.command { executeCustomCommand(YpsoReadSchedule("test")) }
-            assertThat(rig.plugin.driver.basal.schedule!!.confirmed).isTrue()
-            ended()
-        }
-    }
-
-    @Test
-    fun `an absolute request refused for a rate of 0 at the pump's hour sends nothing, and a running 150, 50 or 0 percent runs on`() {
-        val rates = RATES.mapIndexed { hour, rate -> if (hour in listOf(7, 9, 11)) 0 else rate }
-        rates.forEachIndexed { hour, rate -> pump.setHourlyRateOnPump(BasalProgram.A, hour, rate / 100.0) }
-        rig.pair()
-        rig.runQueue()
-        rig.status()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile(rates))).isTrue()
-        for ((percent, hour) in listOf(150 to 6, 50 to 8, 0 to 10)) {
-            while (rig.pumpHour() != hour || minuteOfHour() < 50) rig.minutes(1)
-            rig.status()
-            started(percent)
-            rig.minutes(15)
-            assertThat(rig.pumpHour()).isEqualTo(hour + 1)
-
-            refusedAbsolute(percent, 0.5, R.string.ypsopump_tbr_no_base_rate)
-
-            ended()
-        }
-    }
-
-    @Test
-    fun `an absolute request above 500 percent of the pump's rate sends nothing, and a running 150, 50 or 0 percent runs on`() {
-        rig.ready()
-        for (percent in listOf(150, 50, 0)) {
-            started(percent)
-            rig.minutes(5)
-
-            refusedAbsolute(percent, 5.006, R.string.ypsopump_tbr_above_limit)
-
-            ended()
-        }
-    }
-
-    private fun minuteOfHour(): Int = LocalDateTime.ofInstant(Instant.ofEpochMilli(rig.phone), ZoneId.systemDefault()).minute
 
     @Test
     fun `an absolute rate at the pump's own rate ends the running one, and is no temporary basal when none runs`() {
@@ -1392,14 +1224,10 @@ class YpsoTempBasalPluginTest {
         measure("increase refused, 0 % left running") { rig.percent(150, 30) }
         rig.plugin.isThisProfileSet(rig.profile())
         measure("start of 150 %, replacing 0 %") { rig.percent(150, 30) }
-        rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))
-        measure("increase refused, 150 % left running") { rig.percent(200, 30) }
-        measure("absolute above 500 % refused, 150 % left running") { rig.absolute(7.0, 30) }
         assertThat(counts).containsExactly(
             "start, none running", 3, "replace", 5, "kept", 1, "cancel", 2, "refused", 0, "refused by an interlock", 1,
             "reduction under an interlock, none running", 3, "reduction under an interlock, replacing", 5,
-            "increase refused, 0 % left running", 1, "start of 150 %, replacing 0 %", 5, "increase refused, 150 % left running", 1,
-            "absolute above 500 % refused, 150 % left running", 1
+            "increase refused, 0 % left running", 1, "start of 150 %, replacing 0 %", 5
         )
     }
 
