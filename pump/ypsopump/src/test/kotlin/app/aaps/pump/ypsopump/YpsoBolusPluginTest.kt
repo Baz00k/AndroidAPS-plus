@@ -19,7 +19,9 @@ import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +32,7 @@ import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Standard boluses through the plugin on the emulator, with the phone's and the pump's time virtual: what reaches the
@@ -443,13 +446,21 @@ class YpsoBolusPluginTest {
 
     @Test
     fun `a removal waits for a bolus or an SMB that runs`() = runBlocking<Unit> {
-        rig.ready()
-        val asked = mutableSetOf<Any>()
-        rig.running = { asked += it; false }
+        for (type in listOf(Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS)) {
+            val rig = rig("$FILE-$type")
+            rig.ready()
+            val runs = AtomicBoolean(true)
+            val asked = Channel<Unit>(Channel.UNLIMITED)
+            rig.running = { it == type && runs.get().also { running -> if (running) asked.trySend(Unit) } }
 
-        rig.plugin.removePump().join()
+            val removal = rig.plugin.removePump()
+            withTimeout(5_000) { repeat(2) { asked.receive() } }
+            assertWithMessage("$type").that(rig.plugin.identity).isNotNull()
 
-        assertThat(asked).containsAtLeast(Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS)
+            runs.set(false)
+            removal.join()
+            assertWithMessage("$type").that(rig.plugin.identity).isNull()
+        }
     }
 
     private companion object {
