@@ -239,6 +239,32 @@ class YpsoHistoryImportTest {
     }
 
     @Test
+    fun `a square bolus running when the pump is first read stays told while newer rows come above it, also across a restart of the app`() = runTest {
+        val phone = phone()
+        val squareAt = phone.now()
+        assertThat(phone.rig.pump.squareBolusOnPump(3.0, 180)).isTrue()
+        phone.read()
+        assertThat(phone.alerts.raised(HistoryProblem.BOLUS_RUNNING)).isEqualTo(1)
+
+        delay(10_000L)
+        assertThat(phone.rig.pump.tempBasalOnPump(50, 30)).isTrue()
+        phone.read()
+        assertThat(phone.alerts.cleared).isEqualTo(0)
+
+        phone.restartProcess()
+        phone.read()
+        assertThat(phone.alerts.posted.last()).contains(HistoryProblem.BOLUS_RUNNING)
+        assertThat(phone.alerts.cleared).isEqualTo(0)
+
+        delay(180 * 60_000L)
+        phone.read()
+        val square = phone.aaps.extended.values.single()
+        assertThat(square.amount).isEqualTo(3.0)
+        assertNear("square", square.timestamp, squareAt)
+        assertThat(phone.alerts.cleared).isEqualTo(1)
+    }
+
+    @Test
     fun `a square bolus seen in a backlog is told at once, and not taken back by a read that does not cover it`() = runTest {
         val phone = anchored(ScanLimits(maxRows = 10))
         repeat(8) {

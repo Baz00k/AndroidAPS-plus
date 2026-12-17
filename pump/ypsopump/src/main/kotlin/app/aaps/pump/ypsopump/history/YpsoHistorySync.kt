@@ -155,9 +155,11 @@ class YpsoHistorySync(
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
         }
         val whole = scan.end is ScanEnd.ReachedCursor || scan.end is ScanEnd.Anchored
+        // A ledger anchored at a running row keeps its cursor there, and reads that row again only as the scan's end.
+        val read = scan.rows + scan.head + listOfNotNull((scan.end as? ScanEnd.ReachedCursor)?.row)
         when {
-            (scan.rows + scan.head).any { it.type in SLOW_BOLUS_RUNNING } -> board.raise(HistoryProblem.BOLUS_RUNNING)
-            whole                                                         -> board.drop(HistoryProblem.BOLUS_RUNNING)
+            read.any { it.type in SLOW_BOLUS_RUNNING } -> board.raise(HistoryProblem.BOLUS_RUNNING)
+            whole                                      -> board.drop(HistoryProblem.BOLUS_RUNNING)
         }
         val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
         return HistoryOutcome.Read(imported, complete)
