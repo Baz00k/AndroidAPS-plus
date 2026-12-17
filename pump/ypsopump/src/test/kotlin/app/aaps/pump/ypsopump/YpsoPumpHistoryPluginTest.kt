@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump
 
 import androidx.room.Room
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
@@ -109,7 +110,7 @@ class YpsoPumpHistoryPluginTest {
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), { FakeResult() }
+        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), { FakeResult() }
     )
 
     init {

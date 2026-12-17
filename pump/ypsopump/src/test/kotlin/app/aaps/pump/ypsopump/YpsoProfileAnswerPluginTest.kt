@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump
 
 import androidx.room.Room
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
@@ -108,7 +109,7 @@ class YpsoProfileAnswerPluginTest {
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), { FakeResult() }
     )
 
     /** Each schedule read made, by phone time, with what it read; null for one the request made that did not end in a schedule. */

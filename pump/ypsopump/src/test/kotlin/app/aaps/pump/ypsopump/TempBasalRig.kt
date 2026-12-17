@@ -5,6 +5,7 @@ import androidx.room.Room
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
@@ -12,6 +13,7 @@ import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
@@ -108,9 +110,14 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
 
     /** The bolus progress AAPS shows; [bolus] starts it as the command queue does. */
     val progress = BolusProgressData(mock(defaultAnswer = { if (it.method.returnType == String::class.java) "" else RETURNS_DEFAULTS.answer(it) }), scope)
+    /** Insulin units per unit of pump insulin, as the concentration AAPS runs at. */
+    @Volatile var concentration = 1.0
+    private val concentrationHelper: ConcentrationHelper = mock {
+        on { fromPump(any<PumpInsulin>(), any()) } doAnswer { (it.arguments[0] as PumpInsulin).iU(concentration) }
+    }
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, { FakeResult() }
     )
 
     init {

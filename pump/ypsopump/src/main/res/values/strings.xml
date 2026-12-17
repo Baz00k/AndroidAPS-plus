@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ypsopump">YpsoPump</string>
-    <string name="ypsopump_description">Pump integration for the mylife YpsoPump (status only, gives no insulin)</string>
-    <string name="ypsopump_no_delivery">This YpsoPump driver gives no insulin yet</string>
+    <string name="ypsopump_description">Pump integration for the mylife YpsoPump: standard boluses and temporary basals, no extended bolus yet</string>
+    <string name="ypsopump_no_delivery">This YpsoPump driver gives no extended bolus yet</string>
     <string name="ypsopump_no_basal_program">The YpsoPump runs this profile\'s basal rates. It takes no basal program over Bluetooth, so nothing was sent to it.</string>
     <string name="ypsopump_profile_not_from_midnight">This profile\'s basal does not start at 00:00, so the YpsoPump cannot hold it, and AAPS does not treat it as set. Switch to a profile whose basal starts at 00:00.</string>
     <string name="ypsopump_profile_off_the_hour">This profile changes its basal rate at %1$s. The YpsoPump gives one rate for each full hour, so it cannot give this profile, and AAPS does not treat it as set. Switch to a profile whose rates change only on the full hour.</string>
@@ -101,7 +101,7 @@
     <string name="ypsopump_bolus_unknown">It is not known how much the pump gave. AAPS counts %1$.2f U until the pump\'s history says what it gave: do not give it again. %2$s</string>
     <string name="ypsopump_bolus_not_read">The pump could not be read; nothing was sent. %1$s</string>
     <string name="ypsopump_bolus_not_recorded">AAPS did not record the bolus, so it was not sent.</string>
-    <string name="ypsopump_bolus_out_of_range">The pump takes 0.1 to 30 U in steps of 0.1 U, not %1$s U. Nothing was sent.</string>
+    <string name="ypsopump_bolus_out_of_range">The pump takes %1$s to %2$s U in steps of %1$s U, not %3$s U. Nothing was sent.</string>
     <string name="ypsopump_bolus_above_level">The pump holds %1$.2f U, less than the bolus. Nothing was sent.</string>
     <string name="ypsopump_bolus_running">The pump is giving a bolus. Nothing was sent.</string>
 </resources>

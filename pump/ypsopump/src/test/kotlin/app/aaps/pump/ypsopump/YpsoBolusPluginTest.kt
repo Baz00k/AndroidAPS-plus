@@ -76,7 +76,7 @@ class YpsoBolusPluginTest {
         assertThat(rig.record().amount).isEqualTo(2.3)
         assertThat(rig.record().pumpId).isEqualTo(rig.newestRowId())
         assertThat(rig.waiting()).isEqualTo(0)
-        assertThat(rig.progress.state.value!!.delivered.cU).isEqualTo(2.0)
+        assertThat(rig.progress.state.value!!.delivered.cU).isEqualTo(2.3)
         assertWithMessage("one read before the write, one at once after it, then about one per unit until it ends; none by the history read")
             .that(rig.radio.readsOf(BOLUS_STATUS) - statusReads).isEqualTo(5)
         assertWithMessage("the command read history itself").that(rig.queuedNames()).isEmpty()
@@ -301,6 +301,28 @@ class YpsoBolusPluginTest {
         assertThat(result.bolusDelivered).isEqualTo(1.0)
         assertThat(rig.given()).containsExactly(1.0)
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(1.0)
+    }
+
+    @Test
+    fun `a bolus the pump stops before it gave any is not enacted`() {
+        rig.ready()
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) pump.suspendOnPump(true) }
+
+        val result = rig.bolus(2.0)
+
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_partly} 0.0 2.0")
+        assertThat(result.enacted).isFalse()
+    }
+
+    @Test
+    fun `the texts give amounts in insulin units, and the result what the pump gave in its own`() {
+        rig.ready()
+        rig.concentration = 2.0
+
+        val result = rig.bolus(1.0)
+
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_given} 2.0")
+        assertThat(result.bolusDelivered).isEqualTo(1.0)
     }
 
     @Test

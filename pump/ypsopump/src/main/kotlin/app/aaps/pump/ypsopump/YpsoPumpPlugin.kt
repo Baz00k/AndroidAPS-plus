@@ -8,6 +8,7 @@ import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.di.PumpDriver
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -62,6 +63,7 @@ import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.Reservoir
+import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.KeyVault
 import app.aaps.pump.ypsopump.session.SessionStore
@@ -141,6 +143,7 @@ class YpsoPumpPlugin(
     private val ledger: YpsoHistoryLedger,
     persistenceLayer: PersistenceLayer,
     private val bolusProgressData: BolusProgressData,
+    private val ch: ConcentrationHelper,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -546,12 +549,12 @@ class YpsoPumpPlugin(
         if (outcome is BolusOutcome.Unknown) queueStatusRead(R.string.ypsopump_bolus_check_status)
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         return when (outcome) {
-            is BolusOutcome.Given    -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, outcome.centiUnits / CENTI))
-            is BolusOutcome.Partly   -> result.enacted(true).bolusDelivered(outcome.givenCentiUnits / CENTI)
-                .comment(rh.gs(R.string.ypsopump_bolus_partly, outcome.givenCentiUnits / CENTI, outcome.requestedCentiUnits / CENTI))
+            is BolusOutcome.Given    -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, insulin(outcome.centiUnits)))
+            is BolusOutcome.Partly   -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
+                .comment(rh.gs(R.string.ypsopump_bolus_partly, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
 
             is BolusOutcome.NotGiven -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given, outcome.reason))
-            is BolusOutcome.Unknown  -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, outcome.requestedCentiUnits / CENTI, outcome.reason))
+            is BolusOutcome.Unknown  -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits), outcome.reason))
             is BolusOutcome.Refused  -> result.comment(bolusRefusalText(outcome.refusal))
             is BolusOutcome.NotRead  -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read, outcome.reason))
             BolusOutcome.NotRecorded -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
@@ -560,14 +563,19 @@ class YpsoPumpPlugin(
     }
 
     private fun bolusRefusalText(refusal: BolusRefusal): String = when (refusal) {
-        is BolusRefusal.OutOfRange           -> rh.gs(R.string.ypsopump_bolus_out_of_range, refusal.units.toString())
+        is BolusRefusal.OutOfRange           -> rh.gs(
+            R.string.ypsopump_bolus_out_of_range, insulin(YpsoLimits.BOLUS_STEP_CENTI_UNITS), insulin(YpsoLimits.STANDARD_BOLUS_MAX_CENTI_UNITS), ch.fromPump(PumpInsulin(refusal.units))
+        )
         BolusRefusal.NoPump                  -> rh.gs(R.string.ypsopump_tbr_no_pump)
         BolusRefusal.RestartNotAcknowledged  -> rh.gs(R.string.ypsopump_tbr_restart)
         BolusRefusal.PumpStopped             -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
         BolusRefusal.NoInsulin               -> rh.gs(R.string.ypsopump_tbr_no_insulin)
-        is BolusRefusal.AboveLevel           -> rh.gs(R.string.ypsopump_bolus_above_level, refusal.levelCentiUnits / CENTI)
+        is BolusRefusal.AboveLevel           -> rh.gs(R.string.ypsopump_bolus_above_level, insulin(refusal.levelCentiUnits))
         BolusRefusal.BolusRunning            -> rh.gs(R.string.ypsopump_bolus_running)
     }
+
+    /** Insulin units, which the user reads, from centi-units of pump insulin. */
+    private fun insulin(centiUnits: Number): Double = ch.fromPump(PumpInsulin(centiUnits.toDouble() / CENTI))
 
     /** [absoluteRate] is in pump units, as the concentration wrapper hands it over, and is sent as a percent of the pump's rate now. */
     override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =

@@ -154,16 +154,13 @@ class YpsoBoluses(
         val followed = follow(pump, start, id, centiUnits, baseline, writtenAt) ?: return BolusOutcome.Unknown("bolus status not read", centiUnits)
         val history = readHistory(pump, followed.fastIdle)
         if (!driver.isCurrent(start)) return BolusOutcome.Unknown("the driver changed during the bolus", centiUnits)
-        return when (val end = (history as? HistoryOutcome.Read)?.boluses?.get(id)) {
-            is BolusEnd.Bound -> when (val given = end.centiUnits) {
-                null       -> BolusOutcome.Unknown("its history row still runs", centiUnits)
-                centiUnits -> BolusOutcome.Given(given)
-                else       -> BolusOutcome.Partly(given, centiUnits)
-            }
-
-            BolusEnd.NotGiven -> BolusOutcome.NotGiven("its history has no row for it")
-            null              -> BolusOutcome.Unknown("history: $history", centiUnits)
+        val given = when (val end = (history as? HistoryOutcome.Read)?.boluses?.get(id)) {
+            is BolusEnd.Bound -> end.centiUnits ?: return BolusOutcome.Unknown("its history row still runs", centiUnits)
+            BolusEnd.NotGiven -> return BolusOutcome.NotGiven("its history has no row for it")
+            null              -> return BolusOutcome.Unknown("history: $history", centiUnits)
         }
+        progress(PumpInsulin(given / CENTI))
+        return if (given == centiUnits) BolusOutcome.Given(given) else BolusOutcome.Partly(given, centiUnits)
     }
 
     private class Followed(val fastIdle: Boolean)

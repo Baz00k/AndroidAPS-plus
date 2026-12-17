@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump
 
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.plugin.EnforcedState
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -151,7 +152,7 @@ class YpsoPumpPluginTest {
         transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
-        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), { FakeResult() }
+        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
