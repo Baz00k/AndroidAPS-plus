@@ -487,6 +487,7 @@ abstract class AbstractPumpScenarioTest {
     @Test
     fun aProfileWhoseAnswerIsLostIsKnown() {
         scenario.bringUp()
+        assumeTrue("The pump takes no basal profile", scenario.takesBasalProfile)
         scenario.pair()
         assertWithMessage("fault").that(scenario.control.loseAnswer(EmulatedCommand.BASAL_PROFILE)).isTrue()
         scenario.switchProfile(PROFILE_PERCENT)
