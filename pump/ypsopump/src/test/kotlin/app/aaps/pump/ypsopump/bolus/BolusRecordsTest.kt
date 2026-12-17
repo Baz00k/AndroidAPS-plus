@@ -309,6 +309,24 @@ class BolusRecordsTest {
     }
 
     @Test
+    fun `an attempt whose running row AAPS did not take is bound by the row once it ends`() = runTest {
+        val phone = anchored()
+        phone.rig.pump.speed = EmulatorSpeed.REAL
+        val id = phone.sent(2.0)
+        assertThat(phone.rig.pump.bolusOnPump(2.0)).isTrue()
+        val registeredFrom = phone.aaps.registeredFrom
+        phone.aaps.registeredFrom = Long.MAX_VALUE
+        phone.read()
+        phone.aaps.registeredFrom = registeredFrom
+
+        phone.awaitPump { !it.bolusRunning }
+        phone.read()
+
+        assertThat(phone.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+        assertThat(phone.record(id).pumpId).isNotNull()
+    }
+
+    @Test
     fun `a row whose attempt has no record in AAPS is its own bolus`() = runTest {
         val phone = anchored()
         val id = phone.now()

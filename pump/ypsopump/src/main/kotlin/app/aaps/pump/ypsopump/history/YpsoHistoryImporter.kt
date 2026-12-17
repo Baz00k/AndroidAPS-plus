@@ -104,16 +104,19 @@ class YpsoHistoryImporter(
          * A standard bolus row seen for the first time takes over the record of the driver's own bolus for it, if there
          * is one: at [deliveredCentiUnits] once finished, at the requested amount while running. The finished row then
          * corrects it by its pump id. False when no attempt matches, or AAPS has no record under its temporary id or
-         * takes none at the row's time. The attempt is done with either way: its row is found, so no read may set its
-         * record to 0 U.
+         * takes none at the row's time: the attempt then keeps the row's sequence, so that no read sets it to 0 U and the
+         * row's next revision binds it.
          */
         suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): Boolean {
             if (corrects) return false
             val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return false
             val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
-            val bound = pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)
+            if (!pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)) {
+                ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
+                return false
+            }
             ledger.bolusAttempts.done(serial, attempt.temporaryId)
-            return bound
+            return true
         }
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */
