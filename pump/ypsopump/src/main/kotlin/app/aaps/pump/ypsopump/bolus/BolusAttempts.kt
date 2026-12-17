@@ -46,8 +46,8 @@ internal object BolusAttemptSql {
 @Dao
 internal interface BolusAttemptDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    fun insert(attempt: BolusAttemptEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insert(attempt: BolusAttemptEntity): Long
 
     @Query(BolusAttemptSql.BY_ID)
     fun byId(serial: String, temporaryId: Long): BolusAttemptEntity?
@@ -99,10 +99,14 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     private val dao = database.bolusAttemptDao()
 
-    /** Stored before the record and the write: a process that dies after them finds it here. */
-    fun sending(serial: String, temporaryId: Long, centiUnits: Int, baseline: RowKey) {
-        dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, baseline.generation, baseline.sequence, writtenAt = null, sequence = null))
+    /**
+     * Stored before the record and the write: a process that dies after them finds it here. False when an attempt of
+     * [temporaryId] is already stored, which is left as it is.
+     */
+    fun sending(serial: String, temporaryId: Long, centiUnits: Int, baseline: RowKey): Boolean {
+        if (dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, baseline.generation, baseline.sequence, writtenAt = null, sequence = null)) == -1L) return false
         dao.pruneBefore(serial, temporaryId - KEEP_MILLIS)
+        return true
     }
 
     fun written(serial: String, temporaryId: Long, at: Long) {

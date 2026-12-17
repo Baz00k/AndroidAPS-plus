@@ -49,7 +49,7 @@ class BolusRecordsTest {
 
     /** Recorded and, unless not [written], sent: the steps of the bolus command before it reads status. */
     private suspend fun HistoryPhone.sent(units: Double, written: Boolean = true): Long {
-        val id = bolusRecords.sending(serial, Math.round(units * 100).toInt(), BS.Type.NORMAL, now(), ledger.newest(serial)!!)
+        val id = bolusRecords.sending(serial, Math.round(units * 100).toInt(), BS.Type.NORMAL, now(), ledger.newest(serial)!!)!!
         if (written) bolusRecords.written(serial, id, now())
         delay(1_000)
         return id
@@ -102,6 +102,22 @@ class BolusRecordsTest {
         val own = phone.aaps.validBoluses.single { it.temporaryId == null }
         assertThat(own.amount).isEqualTo(3.0)
         assertThat(phone.aaps.validBoluses.sumOf { it.amount }).isEqualTo(4.0)
+    }
+
+    @Test
+    fun `a bolus recorded at the time of one that waits is not sent, and the one that waits keeps its row`() = runTest {
+        val phone = anchored()
+        val at = phone.now()
+        val id = phone.bolusRecords.sending(phone.serial, 500, BS.Type.NORMAL, at, phone.ledger.newest(phone.serial)!!)!!
+        phone.bolusRecords.written(phone.serial, id, at)
+        phone.bolus(5.0)
+
+        val second = phone.bolusRecords.sending(phone.serial, 100, BS.Type.NORMAL, at, phone.ledger.newest(phone.serial)!!)
+        phone.read()
+
+        assertThat(phone.record(id).amount).isEqualTo(5.0)
+        assertThat(phone.aaps.validBoluses.sumOf { it.amount }).isEqualTo(5.0)
+        assertThat(second).isNull()
     }
 
     @Test

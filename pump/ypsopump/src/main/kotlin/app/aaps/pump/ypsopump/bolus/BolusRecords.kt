@@ -19,10 +19,11 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
 
     /**
      * Recorded before the write goes out, under a temporary id that is the phone time it was sent at. [baseline] is the
-     * newest row the ledger holds: the bolus's row can only be newer.
+     * newest row the ledger holds: the bolus's row can only be newer. Null when an attempt already waits under that id:
+     * then nothing may be sent.
      */
-    suspend fun sending(serial: String, centiUnits: Int, type: BS.Type, at: Long, baseline: RowKey): Long {
-        attempts.sending(serial, at, centiUnits, baseline)
+    suspend fun sending(serial: String, centiUnits: Int, type: BS.Type, at: Long, baseline: RowKey): Long? {
+        if (!attempts.sending(serial, at, centiUnits, baseline)) return null
         pumpSync.addBolusWithTempId(at, PumpInsulin(centiUnits / CENTI), at, type, PumpType.YPSOPUMP, serial)
         return at
     }
