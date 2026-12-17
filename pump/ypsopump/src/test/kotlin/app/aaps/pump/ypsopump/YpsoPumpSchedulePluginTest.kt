@@ -322,7 +322,7 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a profile switch AAPS asks for reads a wanted schedule itself, once, and succeeds when the pump runs the profile`() {
+    fun `a profile switch AAPS asks for reads a wanted schedule itself, once, and succeeds when the pump runs the profile, and another profile is read for once`() {
         pair()
         runBlocking {
             val first = plugin.setNewBasalProfile(profile(A))
@@ -339,9 +339,14 @@ class YpsoPumpSchedulePluginTest {
             val differs = plugin.setNewBasalProfile(profile(B))
             assertThat(differs.success).isFalse()
             assertThat(differs.comment).startsWith("${R.string.ypsopump_basal_differs} A")
+        }
+        val reread = radio.readsOf(SETTING_VALUE)
+        assertThat(reread).isGreaterThan(values)
+        runBlocking {
+            assertThat(plugin.setNewBasalProfile(profile(B)).success).isFalse()
             assertThat(plugin.setNewBasalProfile(profile(A)).success).isTrue()
         }
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(values)
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reread)
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
 
