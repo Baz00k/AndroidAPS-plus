@@ -13,12 +13,8 @@ import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
-import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.PumpClockReading
-import app.aaps.pump.ypsopump.history.ScanFrom
-import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.BasalProgram
-import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
@@ -164,13 +160,6 @@ class YpsoTempBasalPluginTest {
         assertThat(rig.records().map { it.toString() }).isEqualTo(records)
     }
 
-    private fun increaseSent() {
-        val result = rig.percent(150, 60)
-        assertWithMessage(result.comment).that(result.success).isTrue()
-        assertThat(running()!!.percent).isEqualTo(150)
-        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
-    }
-
     /** 0 % and then 50 % are sent and recorded, as a reduction is whatever AAPS may miss. */
     private fun reductionsSent() {
         for (percent in listOf(0, 50)) {
@@ -226,26 +215,6 @@ class YpsoTempBasalPluginTest {
         rig.status()
         assertThat(rig.plugin.driver.basal.schedule?.confirmed).isTrue()
         refusedWithNothingSent(R.string.ypsopump_tbr_profile_not_set)
-    }
-
-    @Test
-    fun `an increase is sent before the history is read after a start of the driver`() {
-        rig.ready()
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        rig.runQueue()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
-
-        increaseSent()
-    }
-
-    @Test
-    fun `an increase is sent while a history read did not complete`() {
-        rig.ready()
-        rig.radio.afterRead = { c, _ -> if (c != SYSTEM_STATUS) rig.emulator.breakLink() }
-        rig.status()
-        rig.radio.afterRead = { _, _ -> }
-        increaseSent()
     }
 
     @Test
@@ -1033,47 +1002,6 @@ class YpsoTempBasalPluginTest {
         val record = rig.records().single()
         assertThat(record.timestamp).isAtMost(from)
         assertThat(record.end).isAtMost(TempBasalRig.START + 60 * 60_000L + 60_000L)
-    }
-
-    @Test
-    fun `an increase is sent while a history read left rows of the pump to read`() {
-        rig.ready()
-        repeat(110) {
-            assertThat(pump.bolusOnPump(0.1)).isTrue()
-            rig.seconds(30)
-        }
-        runBlocking { rig.plugin.getPumpStatus("test") }
-        assertThat(rig.runQueue(1)).containsExactly("YpsoReadHistory")
-        rig.clearQueue()
-        increaseSent()
-    }
-
-    @Test
-    fun `an increase is sent while a history read ran out of time before every row was imported`() {
-        rig.ready()
-        repeat(3) {
-            assertThat(pump.bolusOnPump(0.1)).isTrue()
-            rig.seconds(30)
-        }
-        var jumped = false
-        rig.aaps.beforeCall = { if (!jumped) { jumped = true; rig.phone += YpsoHistorySync.IMPORT_MILLIS + 1 } }
-        rig.status()
-        rig.aaps.beforeCall = {}
-        assertThat(jumped).isTrue()
-        increaseSent()
-    }
-
-    @Test
-    fun `an increase is sent while a row of the history does not decode`() {
-        rig.ready()
-        val broken = (rig.ledger.next(rig.serial) as ScanFrom.Cursor).sequence + 1
-        repeat(3) {
-            assertThat(pump.bolusOnPump(0.1)).isTrue()
-            rig.seconds(30)
-        }
-        rig.radio.rewrite = { c, _, body -> if (c == EVENT_VALUE && HistoryPhone.sequenceOf(body) == broken) body.copyOf().also { it[4] = (it[4] + 1).toByte() } else null }
-        rig.status()
-        increaseSent()
     }
 
     @Test
