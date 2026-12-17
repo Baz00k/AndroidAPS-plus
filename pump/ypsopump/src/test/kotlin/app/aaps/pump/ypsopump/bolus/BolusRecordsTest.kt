@@ -267,6 +267,19 @@ class BolusRecordsTest {
     }
 
     @Test
+    fun `an attempt whose row AAPS does not take stays counted`() = runTest {
+        val phone = anchored()
+        phone.bolus(1.0)
+        val id = phone.sent(1.0)
+        phone.aaps.registeredFrom = id
+
+        phone.read()
+
+        assertThat(phone.alerts.raised(HistoryProblem.ROW_NOT_TAKEN)).isEqualTo(1)
+        assertThat(phone.record(id).amount).isEqualTo(1.0)
+    }
+
+    @Test
     fun `a row whose attempt has no record in AAPS is its own bolus`() = runTest {
         val phone = anchored()
         val id = phone.now()
