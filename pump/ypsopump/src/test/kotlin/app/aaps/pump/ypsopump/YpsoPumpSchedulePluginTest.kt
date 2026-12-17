@@ -60,7 +60,7 @@ import java.time.LocalDateTime
 import kotlin.random.Random
 
 /**
- * The plugin's schedule command on the emulator in real time with fast frames. The command queue keeps the history
+ * The plugin's schedule command on the emulator in real time with instant frames. The command queue keeps the history
  * and schedule commands queued, as the real one does until the command that queued them has ended; the test then runs
  * them in the queue's order. The scenario harness has no YpsoPump adapter yet, so this stands for a scenario.
  */
@@ -72,7 +72,7 @@ class YpsoPumpSchedulePluginTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val pump = YpsoPumpEmulator(random = Random(41))
     private val other = YpsoPumpEmulator(random = Random(42))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 1)
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     private val radio = ScanRadio(emulator)
     private val stored = mutableMapOf<String, String>()
     private val preferences: Preferences = mock {

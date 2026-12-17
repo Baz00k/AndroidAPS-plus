@@ -821,7 +821,9 @@ class YpsoBleTransportContractTest : BleTransportContract() {
 
     // ---- Callbacks from another thread racing the timeout -----------------------------------------
 
+    // The race is in settle and the timeout, which no SDK level changes; each level's write call has its own tests.
     @Test
+    @Config(sdk = [35])
     fun callbacksRacingTheTimeoutFromAnotherThreadGiveOneTrueResultEach() = runBlocking {
         transport.gatt.close()
         val racer = YpsoBleTransportImpl(context, logger, callbackTimeoutMillis = RACE_TIMEOUT_MILLIS)
