@@ -2,7 +2,6 @@ package app.aaps.e2e
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.rx.events.EventProfileChangeRequested
 import app.aaps.di.testGraphs
@@ -13,7 +12,6 @@ import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.di.YpsoAccessors
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.runBlocking
-import org.junit.Before
 import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,12 +24,6 @@ import org.junit.runner.RunWith
 class YpsoScenarioTest : AbstractPumpScenarioTest() {
 
     override fun pumpUnderTest(): PumpUnderTest = YpsoPumpUnderTest()
-
-    /** The emulator logs each fault it fires under this tag, which is off by default. */
-    @Before
-    fun logTheEmulator() {
-        testGraphs.l.findByName(LTag.PUMPEMULATOR.tag).enable(true)
-    }
 
     @Ignore("How a real YpsoPump ends a bolus it stops by itself, as at an occlusion, was never seen")
     @Test
