@@ -247,14 +247,30 @@ class YpsoPumpBolusTest {
         val rows = phone.rowsWritten()
         assertThat(phone.bolus(100).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 50, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.rowsWritten()).isEqualTo(rows)
         delay(10_000)
         phone.pump.suspendOnPump(true)
         val stopped = phone.rowsWritten()
         assertThat(phone.bolus(100).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 50, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.rowsWritten()).isEqualTo(stopped)
         assertThat(phone.transport.state().boluses).containsExactly(5.0)
+
+        assertThat(phone.pump.suspendOnPump(false)).isTrue()
+        assertThat(phone.extended(100, 30)).isEqualTo(MessageWrite.Accepted)
+        val square = phone.rowsWritten()
+        assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 50, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.rowsWritten()).isEqualTo(square)
+        assertThat(phone.cancel(BolusBlock.SLOW)).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.combination(100, 50, 15)).isEqualTo(MessageWrite.Accepted)
+        val combination = phone.rowsWritten()
+        assertThat(phone.bolus(100).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.extended(100, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 50, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.rowsWritten()).isEqualTo(combination)
     }
 
     @Test
@@ -294,6 +310,31 @@ class YpsoPumpBolusTest {
         assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 735, 0, 2)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.extended(100, 720)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.transport.state().extendedBolus).isEqualTo(EmulatedExtendedBolus(1.0, 720))
+    }
+
+    @Test
+    fun `a standard bolus starts while a square bolus runs and both deliver and finish on their own`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        phone.extended(100, 30)
+        val square = phone.newestRow()
+        delay(60_000)
+        assertThat(phone.bolus(100)).isEqualTo(MessageWrite.Accepted)
+        val standard = phone.newestRow()
+        assertThat(standard.sequence).isNotEqualTo(square.sequence)
+        assertThat(YpsoHistory.classify(standard).ok()).isEqualTo(HistoryEvent.BolusRunning(RunningBolusKind.STANDARD))
+        val both = phone.bolusStatus()
+        assertThat(both.fast.state).isEqualTo(BolusState.DELIVERING)
+        assertThat(both.fast.sequence).isEqualTo(standard.sequence)
+        assertThat(both.slow.state).isEqualTo(BolusState.DELIVERING)
+        assertThat(both.slow.sequence).isEqualTo(square.sequence)
+        delay(1_000)
+        val done = phone.rows(2)
+        assertThat(done[0].sequence).isEqualTo(standard.sequence)
+        assertThat(YpsoHistory.classify(done[0]).ok()).isEqualTo(HistoryEvent.StandardBolusDone(100))
+        assertThat(done[1].sequence).isEqualTo(square.sequence)
+        assertThat(YpsoHistory.classify(done[1]).ok()).isEqualTo(HistoryEvent.BolusRunning(RunningBolusKind.EXTENDED))
+        assertThat(phone.transport.state().extendedBolus).isEqualTo(EmulatedExtendedBolus(1.0, 30))
     }
 
     @Test

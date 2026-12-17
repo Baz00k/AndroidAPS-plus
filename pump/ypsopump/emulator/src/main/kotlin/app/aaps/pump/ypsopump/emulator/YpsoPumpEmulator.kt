@@ -385,7 +385,7 @@ class YpsoPumpEmulator internal constructor(
             else                 -> return UNNAMED_REFUSAL
         }
         if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS.toLong()..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total)) return UNNAMED_REFUSAL
-        if (!rules.canStartBolus(total.toInt())) return UNNAMED_REFUSAL
+        if (!rules.canStartBolus(kind, total.toInt(), now)) return UNNAMED_REFUSAL
         rules.startBolus(now, kind, total.toInt(), if (kind == BolusKind.STANDARD) total.toInt() else immediate.toInt(), minutes.toInt(), notifies = true)
         return GATT_SUCCESS
     }
@@ -402,7 +402,7 @@ class YpsoPumpEmulator internal constructor(
         rules.settle(now)
         val centiUnits = (units * CENTI).roundToInt()
         if (centiUnits !in PumpLimits.BOLUS_STEP_CENTI_UNITS..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(centiUnits.toLong())) return false
-        if (!rules.canStartBolus(centiUnits)) return false
+        if (!rules.canStartBolus(BolusKind.STANDARD, centiUnits, now)) return false
         rules.startBolus(now, BolusKind.STANDARD, centiUnits, centiUnits, 0, notifies = false)
         true
     }
@@ -421,8 +421,9 @@ class YpsoPumpEmulator internal constructor(
         if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total.toLong())) return false
         if (first !in 0 until total || !onStep(first.toLong())) return false
         if (minutes !in PumpLimits.EXTENDED_BOLUS_MIN_MINUTES..PumpLimits.EXTENDED_BOLUS_MAX_MINUTES || minutes % PumpLimits.EXTENDED_BOLUS_MINUTE_STEP != 0) return false
-        if (!rules.canStartBolus(total)) return false
-        rules.startBolus(now, if (first == 0) BolusKind.SQUARE else BolusKind.COMBINATION, total, first, minutes, notifies = false)
+        val kind = if (first == 0) BolusKind.SQUARE else BolusKind.COMBINATION
+        if (!rules.canStartBolus(kind, total, now)) return false
+        rules.startBolus(now, kind, total, first, minutes, notifies = false)
         true
     }
 

@@ -94,9 +94,13 @@ internal class PumpRules(private val d: PumpData) {
     /** Index 0 is the newest row. */
     fun row(index: Int): HistoryEntry? = d.history.getOrNull(d.history.size - 1 - index)
 
-    fun canStartBolus(centiUnits: Int): Boolean {
-        val level = d.reservoir ?: return false
-        return d.mode == PumpMode.RUNNING && d.fast == null && d.slow == null && level >= centiUnits
+    /** A standard bolus starts while a square bolus runs; a combination bolus occupies the slow block. */
+    fun canStartBolus(kind: BolusKind, centiUnits: Int, at: Long): Boolean {
+        val level = reservoirNow(at) ?: return false
+        if (d.mode != PumpMode.RUNNING || level < centiUnits) return false
+        val slow = d.slow
+        return if (kind == BolusKind.STANDARD) d.fast == null && (slow == null || slow.kind == BolusKind.SQUARE)
+        else d.fast == null && slow == null
     }
 
     /** The caller checked [canStartBolus]. */
