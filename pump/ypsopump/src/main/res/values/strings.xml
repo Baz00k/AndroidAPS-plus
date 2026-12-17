@@ -54,4 +54,17 @@
     <string name="ypsopump_key">Key</string>
     <string name="ypsopump_key_missing">Missing: import a key</string>
     <string name="ypsopump_key_ok">In use</string>
+    <string name="ypsopump_reading_history">READ YPSOPUMP HISTORY</string>
+    <string name="ypsopump_history_incomplete">Insulin accounting for the YpsoPump may be incomplete. Check the pump\'s own history and AAPS\'s treatments before you rely on insulin on board.\n%1$s</string>
+    <string name="ypsopump_history_generation_changed">The pump\'s history no longer matches what AAPS read before; what the pump did in between is not imported.</string>
+    <string name="ypsopump_history_bolus_below_anchor">A bolus the pump was giving when AAPS started reading its history lies too deep in it to be read; its insulin is not imported.</string>
+    <string name="ypsopump_history_row_without_time">A dose or a stop in the pump\'s history could not be placed in time and is not imported.</string>
+    <string name="ypsopump_history_unreadable_row">A row of the pump\'s history cannot be read; nothing older than it is imported until it can.</string>
+    <string name="ypsopump_history_bolus_running">An extended or combination bolus is running on the pump. AAPS counts its insulin only once the pump has finished it.</string>
+    <string name="ypsopump_history_row_not_taken">AAPS did not take a bolus from the pump\'s history, or a row in it changed its meaning.</string>
+    <string name="ypsopump_history_not_read">The pump\'s history has not been read for more than 30 minutes.</string>
+    <string name="ypsopump_history_not_read_after_restart">The pump restarted, and its history could not be read since.</string>
+    <string name="ypsopump_clock_ahead">The YpsoPump\'s clock is %1$d minutes ahead of the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time. Set the clock on the pump.</string>
+    <string name="ypsopump_clock_behind">The YpsoPump\'s clock is %1$d minutes behind the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time. Set the clock on the pump.</string>
+    <string name="ypsopump_priming_finished">YpsoPump: priming finished</string>
 </resources>

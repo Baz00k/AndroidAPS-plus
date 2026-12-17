@@ -407,6 +407,25 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
+    /** The user gives a square bolus of [units] over [minutes] on the menu. It does not notify a phone. */
+    fun squareBolusOnPump(units: Double, minutes: Int): Boolean = slowBolusOnPump(units, 0.0, minutes)
+
+    /** The user gives a combination bolus on the menu: [immediate] at once, the rest of [units] over [minutes]. It does not notify a phone. */
+    fun combinationBolusOnPump(units: Double, immediate: Double, minutes: Int): Boolean = slowBolusOnPump(units, immediate, minutes)
+
+    private fun slowBolusOnPump(units: Double, immediate: Double, minutes: Int): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        val total = (units * CENTI).roundToInt()
+        val first = (immediate * CENTI).roundToInt()
+        if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total.toLong())) return false
+        if (first !in 0 until total || !onStep(first.toLong())) return false
+        if (minutes !in PumpLimits.EXTENDED_BOLUS_MIN_MINUTES..PumpLimits.EXTENDED_BOLUS_MAX_MINUTES || minutes % PumpLimits.EXTENDED_BOLUS_MINUTE_STEP != 0) return false
+        if (!rules.canStartBolus(total)) return false
+        rules.startBolus(now, if (first == 0) BolusKind.SQUARE else BolusKind.COMBINATION, total, first, minutes, notifies = false)
+        true
+    }
+
     /**
      * The user starts a temporary basal on the menu, which offers 0–200 % in 10 % steps and 15-minute steps. False where
      * the menu or the pump refuses it: one already runs, or the pump is in Stop.

@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.compose
 
 import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.pump.BlePreCheck
@@ -16,9 +17,11 @@ import app.aaps.pump.ypsopump.FakeResult
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
+import app.aaps.pump.ypsopump.YpsoReadHistory
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.shared.tests.AAPSLoggerTest
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +61,9 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val rh: ResourceHelper = mock(defaultAnswer = { call ->
         if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
     })
-    var customCommand: suspend (CustomCommand) -> PumpEnactResult = { plugin.executeCustomCommand(it) ?: FakeResult().success(true) }
+    var customCommand: suspend (CustomCommand) -> PumpEnactResult = {
+        if (it is YpsoReadHistory) FakeResult().success(true) else plugin.executeCustomCommand(it) ?: FakeResult().success(true)
+    }
     val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { customCommand(it.arguments[0] as CustomCommand) }
     }
@@ -66,7 +71,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), { FakeResult() }
+        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), mock<YpsoHistoryLedger>(), mock<PersistenceLayer>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 

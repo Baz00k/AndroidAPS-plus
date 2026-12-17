@@ -6,6 +6,7 @@ import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
+import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.di.PumpDriver
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -38,6 +39,12 @@ import app.aaps.pump.ypsopump.driver.YpsoAlerts
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.history.HistoryOutcome
+import app.aaps.pump.ypsopump.history.HistoryProblem
+import app.aaps.pump.ypsopump.history.YpsoHistoryAlerts
+import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
+import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
@@ -52,6 +59,7 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.IntKey
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,6 +68,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -75,6 +84,13 @@ class YpsoVerifyKey(override val statusDescription: String, val offer: Long) : C
 class YpsoReachForRemoval(override val statusDescription: String) : CustomCommand {
 
     @Volatile var reached = false
+        internal set
+}
+
+/** Queued by a status read: one read of the pump's history and its import into AAPS. The queue takes one at a time. */
+class YpsoReadHistory(override val statusDescription: String) : CustomCommand {
+
+    @Volatile var outcome: HistoryOutcome? = null
         internal set
 }
 
@@ -95,6 +111,8 @@ class YpsoPumpPlugin(
     keyVault: KeyVault,
     private val pumpSync: PumpSync,
     private val uel: UserEntryLogger,
+    private val ledger: YpsoHistoryLedger,
+    persistenceLayer: PersistenceLayer,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -135,6 +153,38 @@ class YpsoPumpPlugin(
         elapsed = { System.nanoTime() / 1_000_000 }, wallClock = System::currentTimeMillis
     )
 
+    private val historyAlerts: YpsoHistoryAlerts = object : YpsoHistoryAlerts {
+        override fun accountingIncomplete(problems: Set<HistoryProblem>) {
+            val causes = problems.sortedBy { it.ordinal }.joinToString("\n") { rh.gs(problemText(it)) }
+            notificationManager.post(NotificationId.PUMP_SYNC_ERROR, rh.gs(R.string.ypsopump_history_incomplete, causes), NotificationLevel.IMPORTANT, validMinutes = 0)
+        }
+
+        override fun accountingComplete() = notificationManager.dismiss(NotificationId.PUMP_SYNC_ERROR)
+
+        override fun pumpClockOff(minutes: Long) {
+            val text = if (minutes >= 0) rh.gs(R.string.ypsopump_clock_ahead, minutes) else rh.gs(R.string.ypsopump_clock_behind, -minutes)
+            notificationManager.post(NotificationId.PUMP_WARNING, text, NotificationLevel.NORMAL, validMinutes = 0)
+        }
+
+        override fun pumpClockRight() = notificationManager.dismiss(NotificationId.PUMP_WARNING)
+    }
+
+    private fun problemText(problem: HistoryProblem): Int = when (problem) {
+        HistoryProblem.GENERATION_CHANGED     -> R.string.ypsopump_history_generation_changed
+        HistoryProblem.BOLUS_BELOW_ANCHOR     -> R.string.ypsopump_history_bolus_below_anchor
+        HistoryProblem.ROW_WITHOUT_TIME       -> R.string.ypsopump_history_row_without_time
+        HistoryProblem.UNREADABLE_ROW         -> R.string.ypsopump_history_unreadable_row
+        HistoryProblem.BOLUS_RUNNING          -> R.string.ypsopump_history_bolus_running
+        HistoryProblem.ROW_NOT_TAKEN          -> R.string.ypsopump_history_row_not_taken
+        HistoryProblem.NOT_READ               -> R.string.ypsopump_history_not_read
+        HistoryProblem.NOT_READ_AFTER_RESTART -> R.string.ypsopump_history_not_read_after_restart
+    }
+
+    private val history = YpsoHistorySync(
+        ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
+        now = System::currentTimeMillis
+    )
+
     override suspend fun onStart() {
         super.onStart()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
@@ -154,22 +204,49 @@ class YpsoPumpPlugin(
      * returned, while this is not the active pump: what AAPS counted then belongs to another pump.
      */
     suspend fun pairPump(pump: YpsoIdentity, name: String): Boolean {
+        awaitHistoryRead()
         while (true) {
-            val running = synchronized(this) { removal?.takeIf { it.isActive } ?: return pairNow(pump, name) }
-            running.join()
+            when (val paired = synchronized(this) { removal?.takeIf { it.isActive }?.let(Paired::AfterRemoval) ?: pairNow(pump, name) }) {
+                is Paired.AfterRemoval -> paired.removal.join()
+                Paired.NotActive       -> return false
+                is Paired.Replacing    -> {
+                    paired.serial?.let {
+                        withContext(Dispatchers.IO) { ledger.forget(it) }
+                        history.reset()
+                    }
+                    return true
+                }
+            }
         }
     }
 
-    private fun pairNow(pump: YpsoIdentity, name: String): Boolean {
-        if (!isEnabled()) return false
+    private sealed interface Paired {
+
+        class AfterRemoval(val removal: Job) : Paired
+
+        data object NotActive : Paired
+
+        /** [serial] is the pump replaced, whose history goes with it, or null. */
+        class Replacing(val serial: String?) : Paired
+    }
+
+    private fun pairNow(pump: YpsoIdentity, name: String): Paired {
+        if (!isEnabled()) return Paired.NotActive
+        var replaced: String? = null
         if (pump.address != preferences.get(YpsoStringNonKey.Address)) {
+            replaced = identity?.serial
             driver.forgetPump()
             pumpSync.connectNewPump(endRunning = true)
         }
         preferences.put(YpsoStringNonKey.Address, pump.address)
         preferences.put(YpsoStringNonKey.Name, name)
         driver.start(pump.address)
-        return true
+        return Paired.Replacing(replaced)
+    }
+
+    /** A history read running for the pump about to be forgotten ends first: nothing it imports comes after the forgetting. */
+    private suspend fun awaitHistoryRead() {
+        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
@@ -215,11 +292,16 @@ class YpsoPumpPlugin(
             pluginScope.launch {
                 try {
                     val reached = canReach() && reach()
-                    synchronized(this@YpsoPumpPlugin) {
-                        driver.forgetPump()
-                        preferences.remove(YpsoStringNonKey.Address)
-                        preferences.remove(YpsoStringNonKey.Name)
+                    awaitHistoryRead()
+                    val serial = synchronized(this@YpsoPumpPlugin) {
+                        identity?.serial.also {
+                            driver.forgetPump()
+                            preferences.remove(YpsoStringNonKey.Address)
+                            preferences.remove(YpsoStringNonKey.Name)
+                        }
                     }
+                    serial?.let(ledger::forget)
+                    history.reset()
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
                     if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
                     uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
@@ -276,7 +358,14 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        driver.readStatus()
+        if (driver.readStatus() is StatusRead.Read) queueHistoryRead()
+    }
+
+    /** Queued before the status read ends, so the read runs next; it is not awaited, as this runs on the queue. */
+    private fun queueHistoryRead() {
+        if (identity == null || commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) return
+        val command = YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
     }
 
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
@@ -284,6 +373,13 @@ class YpsoPumpPlugin(
         is YpsoReachForRemoval -> {
             customCommand.reached = runBlocking { driver.readStatus() } is StatusRead.Read
             pumpEnactResultProvider().success(customCommand.reached)
+        }
+
+        is YpsoReadHistory     -> {
+            val serial = identity?.serial
+            val outcome = if (serial == null) HistoryOutcome.NotRead("no pump") else runBlocking { driver.readHistory(serial, history) }
+            customCommand.outcome = outcome
+            pumpEnactResultProvider().success(outcome is HistoryOutcome.Read).comment(outcome.toString())
         }
 
         else                   -> null

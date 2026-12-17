@@ -291,6 +291,12 @@ class PluginLifetimeWorkScanTest {
                 "the status-refresh observer. Pod writes, results unused. Abandoning the result is SAFE; the " +
                 "commands themselves still run, which is what we want here."
         ),
+        "YpsoPumpPlugin.kt#queueHistoryRead" to Site(
+            1,
+            "customCommand(YpsoReadHistory), queued by a status read on the queue's own thread, which cannot await it. It reads " +
+                "history with selector writes only and imports what the pump did into AAPS. SAFE to abandon: a cancel only " +
+                "loses the answer, the command still runs once and stops recording as soon as the driver is stopped."
+        ),
         "YpsoPumpPlugin.kt#removePump" to Site(
             1,
             "customCommand(YpsoReachForRemoval), a status read, no dosing; then, whatever the answer, it erases the " +

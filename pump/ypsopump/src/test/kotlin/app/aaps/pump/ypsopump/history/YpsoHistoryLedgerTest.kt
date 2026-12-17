@@ -706,7 +706,8 @@ class YpsoHistoryLedgerTest {
         val db = database()
         val statements = listOf(
             LedgerSql.PUMP, LedgerSql.ROW, LedgerSql.ROWS_BETWEEN, LedgerSql.ROWS_ABOVE, LedgerSql.MARK_HANDLED, LedgerSql.PENDING,
-            LedgerSql.LOWEST_PLACING_FROM, LedgerSql.FIRST_PRUNABLE_BELOW_CURSOR, LedgerSql.FIRST_PRUNABLE_OLDER, LedgerSql.PRUNE_GENERATION_FROM, LedgerSql.PRUNE_GENERATIONS_BELOW
+            LedgerSql.LOWEST_PLACING_FROM, LedgerSql.FIRST_PRUNABLE_BELOW_CURSOR, LedgerSql.FIRST_PRUNABLE_OLDER, LedgerSql.PRUNE_GENERATION_FROM, LedgerSql.PRUNE_GENERATIONS_BELOW,
+            LedgerSql.NEXT_OF_TYPE, LedgerSql.FORGET_ROWS, LedgerSql.FORGET_PUMP
         )
         statements.forEach { sql ->
             val bound = sql.replace(Regex(":[a-z]+"), "1")
@@ -717,6 +718,85 @@ class YpsoHistoryLedgerTest {
             plan.forEach { assertWithMessage(sql).that(it).doesNotContain("SCAN") }
             if (sql == LedgerSql.PENDING) assertWithMessage(sql).that(plan.joinToString()).contains("index_ypso_history_rows_serial_pending_generation_sequence")
         }
+    }
+
+    @Test
+    fun `forgetting a pump drops its rows and state, so the next scan anchors afresh, and leaves other pumps alone`() = runTest {
+        val bench = bench()
+        bench.cycle()
+        bench.bolus(1.0)
+        bench.cycle()
+        val otherPump = LedgerPumpEntity("10999999", 1, 5, null, null, null, null)
+        bench.database.ledgerDao().savePump(otherPump)
+
+        bench.ledger.forget(bench.serial)
+
+        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Newest)
+        assertThat(bench.ledger.rowCount(bench.serial)).isEqualTo(0)
+        assertThat(bench.ledger.unhandled(bench.serial)).isEmpty()
+        assertThat(bench.ledger.pumpState("10999999")).isEqualTo(otherPump)
+        val again = bench.cycle()
+        assertThat(again.notes).containsExactly(LedgerNote.ANCHORED)
+        assertThat(again.new).isEmpty()
+    }
+
+    @Test
+    fun `a row remembers the type it was imported as, through rewrites and ignored revisions`() = runTest {
+        val bench = bench()
+        bench.cycle()
+        bench.bolus(1.0)
+        val row = bench.cycle().new.single()
+        assertThat(row.importedType).isNull()
+        assertThat(bench.ledger.markHandled(row.key, row.revision, RowHandling.IMPORTED)).isTrue()
+        val stored = bench.ledger.storedRow(row.key)!!
+        bench.database.ledgerDao().update(listOf(stored.copy(value1 = 90)))
+
+        val changed = bench.cycle().changed.single()
+        assertThat(changed.importedType).isEqualTo(2)
+        assertThat(bench.ledger.markHandled(changed.key, changed.revision, RowHandling.IGNORED)).isTrue()
+        assertThat(bench.ledger.storedRow(row.key)!!.importedType).isEqualTo(2)
+    }
+
+    @Test
+    fun `the next row of a type is found above a row, in its generation only`() = runTest {
+        val bench = bench()
+        bench.cycle()
+        bench.stopAndRun(2)
+        val rows = bench.cycle().new
+        val stop = rows.first()
+
+        assertThat(bench.ledger.nextOfType(stop.key, 14)).isEqualTo(rows[1])
+        assertThat(bench.ledger.nextOfType(rows.last().key, 14)).isNull()
+        assertThat(bench.ledger.nextOfType(stop.key.copy(generation = 2), 14)).isNull()
+    }
+
+    @Test
+    fun `a database of version 1 opens with its rows, which have been imported as nothing`() = runTest {
+        context.deleteDatabase(FILE)
+        val schema = org.json.JSONObject(java.io.File("schemas/app.aaps.pump.ypsopump.history.YpsoHistoryDatabase/1.json").readText()).getJSONObject("database")
+        context.openOrCreateDatabase(FILE, 0, null).use { db ->
+            val entities = schema.getJSONArray("entities")
+            for (i in 0 until entities.length()) {
+                val entity = entities.getJSONObject(i)
+                val table = entity.getString("tableName")
+                db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
+                entity.optJSONArray("indices")?.let { indices -> for (j in 0 until indices.length()) db.execSQL(indices.getJSONObject(j).getString("createSql").replace("\${TABLE_NAME}", table)) }
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL(
+                "INSERT INTO ypso_history_rows VALUES ('10000042', 1, 7, 842796136, 2, 150, 0, 0, 1797314400000, 0, 1, 0, NULL, NULL, 1, 1797314400000)"
+            )
+            db.version = 1
+        }
+
+        val ledger = YpsoHistoryLedger(database())
+        val row = ledger.unhandled("10000042").single()
+
+        assertThat(row.row.value1).isEqualTo(150)
+        assertThat(row.importedType).isNull()
+        assertThat(ledger.markHandled(row.key, row.revision, RowHandling.IMPORTED)).isTrue()
+        assertThat(ledger.storedRow(row.key)!!.importedType).isEqualTo(2)
     }
 
     private companion object {
