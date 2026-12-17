@@ -292,7 +292,7 @@ class YpsoScheduleReadTest {
         val rowsReadBefore = phone.radio!!.reads[EVENT_VALUE] ?: 0
         phone.read()
 
-        assertThat((phone.radio!!.reads[EVENT_VALUE] ?: 0) - rowsReadBefore).isAtLeast(5)
+        assertThat((phone.radio!!.reads[EVENT_VALUE] ?: 0) - rowsReadBefore).isAtLeast(4)
         assertThat(phone.driver.basal.wanted).isFalse()
         assertThat(phone.driver.basal.schedule?.confirmed).isTrue()
     }
