@@ -7,11 +7,15 @@ import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.LinkOpen
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.HistoryRow
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_COUNT
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_INDEX
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoClock
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
@@ -53,6 +57,25 @@ class YpsoHistoryScanTest {
         suspend fun reopen() {
             assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
         }
+
+        suspend fun pumpClock(): LocalDateTime {
+            val date = (YpsoClock.decodeDate((rig.link.read(SYSTEM_DATE) as EncryptedRead.Body).body) as YpsoDecoding.Ok).value
+            val time = (YpsoClock.decodeTime((rig.link.read(SYSTEM_TIME) as EncryptedRead.Body).body) as YpsoDecoding.Ok).value
+            return date.atTime(time).also { radio.reads.clear(); radio.writes.clear() }
+        }
+
+        suspend fun command(characteristic: YpsoCharacteristic, body: YpsoEncoding<ByteArray>) =
+            assertThat(rig.link.write(characteristic, (body as YpsoEncoding.Ok).value)).isEqualTo(EncryptedWrite.Accepted)
+
+        fun stopAndRun() {
+            assertThat(rig.pump.suspendOnPump(true)).isTrue()
+            assertThat(rig.pump.suspendOnPump(false)).isTrue()
+        }
+
+        suspend fun tempBasal() {
+            command(TEMP_BASAL_START_STOP, YpsoCommands.startTempBasal(50, 30))
+            command(TEMP_BASAL_START_STOP, YpsoEncoding.Ok(YpsoCommands.stopTempBasal()))
+        }
     }
 
     private suspend fun TestScope.bench(limits: ScanLimits = ScanLimits()): Bench {
@@ -78,10 +101,122 @@ class YpsoHistoryScanTest {
 
         val read = bench.scan(ScanFrom.Newest).read()
 
-        assertThat(read.end).isEqualTo(ScanEnd.Anchored)
+        assertThat(read.end).isEqualTo(ScanEnd.Anchored(newest, null))
         assertThat(read.rows).isEmpty()
         assertThat(read.head).isEqualTo(newest)
         assertThat(bench.radio.readsOf(EVENT_VALUE)).isEqualTo(2)
+        assertThat(bench.radio.readsOf(BOLUS_STATUS)).isEqualTo(1)
+    }
+
+    @Test
+    fun `with no cursor and a square bolus running below the newest row the scan anchors at the bolus with every row above it`() = runTest {
+        val bench = bench()
+        bench.command(BOLUS_START_STOP, YpsoCommands.extendedBolus(300, 60))
+        bench.tempBasal()
+        bench.tempBasal()
+        val ring = bench.ring(3)
+        assertThat(ring[2].type).isEqualTo(SQUARE_RUNNING)
+
+        val read = bench.scan(ScanFrom.Newest).read()
+
+        assertThat(read.end).isEqualTo(ScanEnd.Anchored(ring[2], ring[2].sequence))
+        assertThat(read.rows).isEqualTo(ring.take(2))
+        assertThat(read.head).isEqualTo(ring[0])
+    }
+
+    @Test
+    fun `with no cursor and a running bolus too deep for the scan's limits the anchor is the newest row and the bolus is named`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 2))
+        bench.command(BOLUS_START_STOP, YpsoCommands.extendedBolus(300, 60))
+        repeat(3) { bench.tempBasal() }
+        val ring = bench.ring(4)
+
+        val read = bench.scan(ScanFrom.Newest).read()
+
+        assertThat(read.end).isEqualTo(ScanEnd.Anchored(ring[0], ring[3].sequence))
+        assertThat(read.rows).isEmpty()
+    }
+
+    @Test
+    fun `a scan that finds no row above the cursor costs five pump operations, one of them a write`() = runTest {
+        val bench = bench()
+        val newest = bench.ring(1).single()
+        val commits = bench.rig.store.commits
+
+        val read = bench.scan(ScanFrom.Cursor(newest.sequence)).read()
+
+        assertThat(read.end).isEqualTo(ScanEnd.ReachedCursor(newest))
+        assertThat(bench.rig.store.commits - commits).isEqualTo(5)
+        assertThat(bench.radio.writesOf(EVENT_INDEX)).isEqualTo(1)
+        assertThat(bench.radio.readsOf(SYSTEM_DATE)).isEqualTo(1)
+    }
+
+    @Test
+    fun `a row written after the clock read is returned with the clock read again after it`() = runTest {
+        val bench = bench()
+        val ring = bench.ring(21)
+        bench.radio.afterRead = { characteristic, ordinal ->
+            if (characteristic == SYSTEM_TIME && ordinal == 1) assertThat(bench.rig.pump.suspendOnPump(true)).isTrue()
+        }
+
+        val read = bench.scan(ScanFrom.Cursor(ring[20].sequence)).read()
+
+        assertThat(read.rows.drop(1)).isEqualTo(ring.take(20).map { it.copy(ringIndex = it.ringIndex + 1) })
+        assertThat(read.head.type).isEqualTo(STOP_OR_RUN)
+        assertThat(bench.radio.readsOf(SYSTEM_TIME)).isEqualTo(2)
+        assertThat(read.clock.pumpWallClock).isAtLeast(read.head.pumpWallClock)
+    }
+
+    @Test
+    fun `a clock set on the pump after the clock read makes the scan read the clock again`() = runTest {
+        val bench = bench()
+        val ring = bench.ring(21)
+        val earlier = bench.pumpClock().minusHours(1)
+        bench.radio.afterRead = { characteristic, ordinal ->
+            if (characteristic == SYSTEM_TIME && ordinal == 1) {
+                assertThat(bench.rig.pump.setClockOnPump(earlier)).isTrue()
+                assertThat(bench.rig.pump.suspendOnPump(true)).isTrue()
+            }
+        }
+
+        val read = bench.scan(ScanFrom.Cursor(ring[20].sequence)).read()
+
+        assertThat(read.rows.map { it.type }.take(2)).isEqualTo(listOf(STOP_OR_RUN, TIME_SET))
+        assertThat(Duration.between(read.head.pumpWallClock, read.clock.pumpWallClock).toMillis()).isIn(0L..10_000L)
+    }
+
+    @Test
+    fun `a resumed scan stops above a row over the earlier head that does not decode`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 10))
+        val ring = bench.ring(26)
+        val backlog = bench.scan(ScanFrom.Cursor(ring[25].sequence)).read().end as ScanEnd.Backlog
+        bench.stopAndRun()
+        val added = bench.ring(3)
+        bench.radio.rewrite = { characteristic, ordinal, body ->
+            if (characteristic == EVENT_VALUE && ordinal == 2) body.copyOf().also { it[4] = (it[4] + 1).toByte() } else null
+        }
+
+        val read = bench.scan(ScanFrom.Resume(backlog.resume)).read()
+
+        assertThat(read.rows).isEqualTo(added.take(1))
+        assertThat(read.end).isEqualTo(ScanEnd.Unreadable(1, "row does not decode"))
+    }
+
+    @Test
+    fun `a resumed scan whose resume row does not decode stops there`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 10))
+        val ring = bench.ring(26)
+        val backlog = bench.scan(ScanFrom.Cursor(ring[25].sequence)).read().end as ScanEnd.Backlog
+        bench.stopAndRun()
+        val added = bench.ring(3)
+        bench.radio.rewrite = { characteristic, ordinal, body ->
+            if (characteristic == EVENT_VALUE && ordinal == 4) body.copyOf().also { it[4] = (it[4] + 1).toByte() } else null
+        }
+
+        val read = bench.scan(ScanFrom.Resume(backlog.resume)).read()
+
+        assertThat(read.rows).isEqualTo(added.take(2))
+        assertThat(read.end).isEqualTo(ScanEnd.Unreadable(backlog.resume.ringIndex + 2, "row does not decode"))
     }
 
     @Test
@@ -116,8 +251,8 @@ class YpsoHistoryScanTest {
         val read = bench.scan(ScanFrom.Cursor(ring[40].sequence)).read()
 
         assertThat(read.rows).hasSize(40)
-        assertThat(bench.radio.writesOf(EVENT_INDEX)).isEqualTo(2)
-        assertThat(bench.radio.readsOf(EVENT_VALUE)).isEqualTo(41 + 1)
+        assertThat(bench.radio.writesOf(EVENT_INDEX)).isEqualTo(1)
+        assertThat(bench.radio.readsOf(EVENT_VALUE)).isEqualTo(41)
     }
 
     @Test
@@ -146,7 +281,7 @@ class YpsoHistoryScanTest {
 
         assertThat(read.rows).isEqualTo(ring.take(20))
         assertThat(read.end).isEqualTo(ScanEnd.ReachedCursor(ring[20]))
-        assertThat(bench.radio.writesOf(EVENT_INDEX)).isEqualTo(2 + 1 + 1)
+        assertThat(bench.radio.writesOf(EVENT_INDEX)).isEqualTo(1 + 1 + 1)
     }
 
     @Test
@@ -175,24 +310,12 @@ class YpsoHistoryScanTest {
     }
 
     @Test
-    fun `a row added on the pump after the rows were read leaves the scan unsettled`() = runTest {
-        val bench = bench()
-        val ring = bench.ring(21)
-        bench.radio.afterRead = { characteristic, _ ->
-            if (characteristic == SYSTEM_TIME) assertThat(bench.rig.pump.suspendOnPump(true)).isTrue()
-        }
-
-        val scan = bench.scan(ScanFrom.Cursor(ring[20].sequence))
-
-        assertThat(scan).isInstanceOf(HistoryScan.Unsettled::class.java)
-        assertThat(bench.radio.readsOf(EVENT_VALUE)).isEqualTo(21 + 1)
-    }
-
-    @Test
-    fun `the newest row rewritten in place during the scan leaves the scan unsettled`() = runTest {
+    fun `a newest row rewritten in place before the clock is read again leaves the scan unsettled`() = runTest {
         val bench = bench()
         val ring = bench.ring(20)
-        assertThat(bench.rig.pump.bolusOnPump(2.0)).isTrue()
+        bench.radio.afterRead = { characteristic, ordinal ->
+            if (characteristic == SYSTEM_TIME && ordinal == 1) assertThat(bench.rig.pump.bolusOnPump(2.0)).isTrue()
+        }
 
         val scan = bench.scan(ScanFrom.Cursor(ring[19].sequence))
 
@@ -303,7 +426,8 @@ class YpsoHistoryScanTest {
             if (characteristic == SYSTEM_DATE && ordinal == 1) {
                 val day = (YpsoClock.decodeDate(body) as YpsoDecoding.Ok).value.minusDays(1)
                 byteArrayOf((day.year and 0xFF).toByte(), (day.year ushr 8).toByte(), day.monthValue.toByte(), day.dayOfMonth.toByte())
-            } else null
+            } else if (characteristic == SYSTEM_TIME && ordinal == 1) byteArrayOf(0, 0, 0)
+            else null
         }
 
         val read = bench.scan(ScanFrom.Cursor(ring[10].sequence)).read()
@@ -363,7 +487,7 @@ class YpsoHistoryScanTest {
     @Test
     fun `a stalled read or write at any step ends at the scan's deadline and the next operation on the link works`() {
         val reads = (STEPS + LAST_READ).map { (characteristic, ordinal) -> "read $characteristic $ordinal" to { radio: ScanRadio -> radio.stall = { c, n -> c == characteristic && n == ordinal } } }
-        val writes = listOf(1, 2).map { ordinal -> "write $EVENT_INDEX $ordinal" to { radio: ScanRadio -> radio.stallWrite = { c, n -> c == EVENT_INDEX && n == ordinal } } }
+        val writes = listOf(1).map { ordinal -> "write $EVENT_INDEX $ordinal" to { radio: ScanRadio -> radio.stallWrite = { c, n -> c == EVENT_INDEX && n == ordinal } } }
         for ((step, stall) in reads + writes) runTest {
             val bench = bench(ScanLimits(deadlineMillis = 10_000))
             val ring = bench.ring(21)
@@ -498,13 +622,13 @@ class YpsoHistoryScanTest {
     }
 
     @Test
-    fun `one scan of n rows costs n plus 8 session commits, and the whole ring reads to its end`() = runTest {
+    fun `one scan of n rows costs n plus 5 session commits, and the whole ring reads to its end`() = runTest {
         val bench = bench(ScanLimits(maxRows = 3000, walkMillis = Long.MAX_VALUE, deadlineMillis = Long.MAX_VALUE))
         val ring = bench.ring(31)
 
         var commits = bench.rig.store.commits
         bench.scan(ScanFrom.Cursor(ring[30].sequence)).read()
-        assertThat(bench.rig.store.commits - commits).isEqualTo(30 + 8)
+        assertThat(bench.rig.store.commits - commits).isEqualTo(30 + 5)
 
         commits = bench.rig.store.commits
         val start = testScheduler.currentTime
@@ -512,20 +636,23 @@ class YpsoHistoryScanTest {
         val took = testScheduler.currentTime - start
         assertThat(whole.rows).hasSize(3000)
         assertThat(whole.end).isEqualTo(ScanEnd.CursorMissing(null))
-        assertThat(bench.rig.store.commits - commits).isEqualTo(3000 + 7)
+        assertThat(bench.rig.store.commits - commits).isEqualTo(3000 + 8)
         assertThat(took).isGreaterThan(3000 * 4 * YpsoEmulatorBleTransport.FRAME_MILLIS)
     }
 
     private companion object {
 
         const val BOLUS_DONE = 2
+        const val SQUARE_RUNNING = 1
+        const val STOP_OR_RUN = 14
+        const val TIME_SET = 13
         const val UNLISTED_STATUS = 0x0E
 
         /** A read in each phase but the last: the count, a row, the clock. */
         val STEPS = listOf(EVENT_COUNT to 1, EVENT_VALUE to 6, SYSTEM_DATE to 1, SYSTEM_TIME to 1)
 
-        /** The last read of a scan to the 21st row: the newest row again. */
-        val LAST_READ = EVENT_VALUE to 22
+        /** The last read of a scan to the 21st row: the cursor's row. */
+        val LAST_READ = EVENT_VALUE to 21
 
         fun select(index: Int): ByteArray = (YpsoCommands.selectEvent(index) as YpsoEncoding.Ok).value
 

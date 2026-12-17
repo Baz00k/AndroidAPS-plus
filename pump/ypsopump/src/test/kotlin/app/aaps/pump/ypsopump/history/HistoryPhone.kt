@@ -69,6 +69,7 @@ class HistoryPhone(
     val store = MemorySessionStore()
     private val vault = TestVault()
     val alerts = RecordingHistoryAlerts()
+    val driverAlerts = RecordingAlerts()
     val aaps = FakeAaps().also { it.now = ::now }
     private val databases = mutableListOf<YpsoHistoryDatabase>()
     var database = open()
@@ -86,7 +87,7 @@ class HistoryPhone(
     private fun newSync() = YpsoHistorySync(ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, ::now) { ZoneOffset.UTC }
 
     private fun newDriver() = YpsoPumpDriver(
-        rig.transport, YpsoSession(store, vault), RecordingAlerts(), rig.logger, StandardTestDispatcher(test.testScheduler),
+        rig.transport, YpsoSession(store, vault), driverAlerts, rig.logger, StandardTestDispatcher(test.testScheduler),
         elapsed = { test.testScheduler.currentTime }, wallClock = ::now, scanLimits = limits
     )
 
