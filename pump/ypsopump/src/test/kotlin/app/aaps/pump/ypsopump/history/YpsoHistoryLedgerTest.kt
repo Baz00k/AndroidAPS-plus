@@ -2,10 +2,15 @@ package app.aaps.pump.ypsopump.history
 
 import androidx.room.Room
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
 import app.aaps.pump.ypsopump.protocol.HistoryRow
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
+import app.aaps.pump.ypsopump.protocol.YpsoChecksum
+import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
+import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
@@ -106,6 +111,15 @@ class YpsoHistoryLedgerTest {
                 if (page.isEmpty()) return
                 page.forEach { assertThat(ledger.markHandled(it.key, it.revision, RowHandling.IGNORED)).isTrue() }
             }
+        }
+
+        suspend fun squareBolus(centiUnits: Int, minutes: Int) =
+            assertThat(rig.link.write(BOLUS_START_STOP, (YpsoCommands.extendedBolus(centiUnits, minutes) as YpsoEncoding.Ok).value)).isEqualTo(EncryptedWrite.Accepted)
+
+        /** Cycles every five minutes for [minutes], and returns every row that came out new or changed. */
+        suspend fun cycleFor(minutes: Int): List<LedgerRow> = (0 until minutes / 5).flatMap {
+            delay(5 * 60_000L)
+            cycle().let { it.new + it.changed }
         }
 
         fun stopAndRun(times: Int) = repeat(times) {
@@ -374,7 +388,7 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `the cursor's row replaced by another of the same sequence starts a new generation anchored at the newest row`() = runTest {
+    fun `the cursor's row replaced by another of the same sequence starts a new generation, anchored by the next scan`() = runTest {
         val bench = bench()
         bench.cycle()
         bench.stopAndRun(1)
@@ -384,10 +398,13 @@ class YpsoHistoryLedgerTest {
         bench.stopAndRun(1)
 
         val renewed = bench.cycle()
+        val anchored = bench.cycle()
 
-        assertThat(renewed.notes).containsExactly(LedgerNote.ANCHORED, LedgerNote.GENERATION_CHANGED)
-        assertThat(renewed.new).isEmpty()
-        val head = (renewed.next as ScanFrom.Cursor).sequence
+        assertThat(renewed.notes).containsExactly(LedgerNote.GENERATION_CHANGED)
+        assertThat(renewed.next).isEqualTo(ScanFrom.Newest)
+        assertThat(anchored.notes).containsExactly(LedgerNote.ANCHORED)
+        assertThat(renewed.new + anchored.new).isEmpty()
+        val head = (anchored.next as ScanFrom.Cursor).sequence
         assertThat(head).isGreaterThan(cursor)
         bench.bolus(1.0)
         val after = bench.cycle().new.single()
@@ -410,6 +427,78 @@ class YpsoHistoryLedgerTest {
         assertThat(after.next).isEqualTo(anchored.next)
         assertThat(after.new).isEmpty()
         assertThat(after.changed.map { it.key to it.event() }).containsExactly(anchored.new.single().key to HistoryEvent.StandardBolusDone(1000))
+    }
+
+    @Test
+    fun `a square bolus running below the newest row at the first scan comes out when it has ended`() = runTest {
+        val bench = bench()
+        bench.squareBolus(300, 60)
+        assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
+
+        val anchored = bench.cycle()
+        val later = bench.cycleFor(90)
+
+        assertThat(anchored.notes).containsExactly(LedgerNote.ANCHORED)
+        assertThat((anchored.new + later).map { it.event() }).contains(HistoryEvent.ExtendedBolusDone(300, 60))
+    }
+
+    @Test
+    fun `a square bolus running at the newest row at the first scan comes out when it has ended, after newer rows that settle`() = runTest {
+        val bench = bench()
+        bench.squareBolus(300, 60)
+        bench.cycle()
+        assertThat(bench.rig.pump.tempBasalOnPump(150, 15)).isTrue()
+
+        val later = bench.cycleFor(90)
+
+        assertThat(later.map { it.event() }).contains(HistoryEvent.ExtendedBolusDone(300, 60))
+    }
+
+    @Test
+    fun `a square bolus running below the newest row when a new generation starts comes out when it has ended`() = runTest {
+        val bench = bench()
+        bench.cycle()
+        bench.squareBolus(300, 60)
+        val pump = bench.ledger.pumpState(bench.serial)!!
+        bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
+        assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
+
+        val renewed = bench.cycle()
+        val later = bench.cycleFor(90)
+
+        assertThat(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
+        assertThat((renewed.new + later).map { it.event() }).contains(HistoryEvent.ExtendedBolusDone(300, 60))
+    }
+
+    /**
+     * The pump writes a daily total stamped with the start of its day, here above a date set forward, where the date set
+     * is placed later than the total's stamp. The radio turns the Run row into that daily total.
+     */
+    @Test
+    fun `a backlog resumed at a daily total places the rows below it`() = runTest {
+        val bench = bench(ScanLimits(maxRows = 2))
+        val anchor = (bench.cycle().next as ScanFrom.Cursor).sequence
+        val before = bench.bolus(1.0)
+        delay(10 * 60_000L)
+        val nextDay = bench.phoneNow()
+        bench.setPumpClock(bench.pumpWall().plusDays(1))
+        val dayStart = bench.pumpWall().toLocalDate().atStartOfDay()
+        delay(5 * 60_000L)
+        val stopped = bench.phoneNow()
+        bench.stopAndRun(1)
+        bench.radio!!.rewrite = { characteristic, _, body -> if (characteristic == EVENT_VALUE) dailyTotalForRun(body, anchor, dayStart) else null }
+        delay(5 * 60_000L)
+        bench.bolus(1.5)
+
+        val recorded = bench.drain()
+
+        val point = (recorded.first().next as ScanFrom.Resume).point
+        assertThat(bench.ledger.storedRow(RowKey(bench.serial, 1, point.rowSequence))!!.type).isEqualTo(HistoryPlacing.DAILY_TOTAL)
+        val rows = recorded.new()
+        assertPlacedAt(rows.single { it.row.type == STOP_OR_RUN }, stopped)
+        assertPlacedAt(rows.single { it.row.type == DATE_SET }, nextDay)
+        assertPlacedAt(rows.single { it.row.type == BOLUS_DONE && it.row.value1 == 100 }, before)
+        assertThat(recorded.flatMap { it.notes }).doesNotContain(LedgerNote.TIME_UNKNOWN)
     }
 
     @Test
@@ -617,7 +706,7 @@ class YpsoHistoryLedgerTest {
         val db = database()
         val statements = listOf(
             LedgerSql.PUMP, LedgerSql.ROW, LedgerSql.ROWS_BETWEEN, LedgerSql.ROWS_ABOVE, LedgerSql.MARK_HANDLED, LedgerSql.PENDING,
-            LedgerSql.FIRST_PRUNABLE_BELOW_CURSOR, LedgerSql.FIRST_PRUNABLE_OLDER, LedgerSql.PRUNE_GENERATION_FROM, LedgerSql.PRUNE_GENERATIONS_BELOW,
+            LedgerSql.LOWEST_PLACING_FROM, LedgerSql.FIRST_PRUNABLE_BELOW_CURSOR, LedgerSql.FIRST_PRUNABLE_OLDER, LedgerSql.PRUNE_GENERATION_FROM, LedgerSql.PRUNE_GENERATIONS_BELOW,
             LedgerSql.NEXT_OF_TYPE, LedgerSql.FORGET_ROWS, LedgerSql.FORGET_PUMP
         )
         statements.forEach { sql ->
@@ -627,6 +716,7 @@ class YpsoHistoryLedgerTest {
             }
             assertWithMessage(sql).that(plan).isNotEmpty()
             plan.forEach { assertWithMessage(sql).that(it).doesNotContain("SCAN") }
+            if (sql == LedgerSql.PENDING) assertWithMessage(sql).that(plan.joinToString()).contains("index_ypso_history_rows_serial_pending_generation_sequence")
         }
     }
 
@@ -710,6 +800,23 @@ class YpsoHistoryLedgerTest {
     }
 
     private companion object {
+
+        const val BOLUS_DONE = 2
+        const val DATE_SET = 12
+        const val STOP_OR_RUN = 14
+        const val RUN = 10
+
+        /** The body of a Run row above [above] as a daily total stamped [stamp], with its sequence and ring index. */
+        fun dailyTotalForRun(body: ByteArray, above: Long, stamp: LocalDateTime): ByteArray? {
+            val row = (YpsoHistory.decodeRow(body) as? YpsoDecoding.Ok)?.value ?: return null
+            if (row.type != STOP_OR_RUN || row.value1 != RUN || row.sequence <= above) return null
+            val payload = body.copyOf(17)
+            val seconds = java.time.Duration.between(HistoryRow.PUMP_EPOCH, stamp).seconds
+            for (i in 0 until 4) payload[i] = (seconds ushr (8 * i)).toByte()
+            payload[4] = HistoryPlacing.DAILY_TOTAL.toByte()
+            for (i in 5 until 11) payload[i] = 0
+            return YpsoChecksum.append(payload)
+        }
 
         const val FILE = "ypso_history_test.db"
         const val MAX_UNSETTLED = 5
