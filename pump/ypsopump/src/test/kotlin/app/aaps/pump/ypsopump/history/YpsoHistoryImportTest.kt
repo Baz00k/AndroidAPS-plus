@@ -884,12 +884,13 @@ class YpsoHistoryImportTest {
     @Test
     fun `a read whose pump is forgotten while it waits for the ring to settle ends when the pause does`() = runTest {
         val phone = anchored()
+        phone.bolus(1.0)
         assertThat(phone.status()).isInstanceOf(app.aaps.pump.ypsopump.link.StatusRead.Read::class.java)
-        val second = phone.radio!!.readsOf(EVENT_VALUE) + 2
-        phone.radio!!.rewrite = { characteristic, ordinal, body -> if (characteristic == EVENT_VALUE && ordinal == second) ByteArray(body.size) else null }
+        val first = phone.radio!!.readsOf(EVENT_VALUE) + 1
         var forgottenAt = -1L
         phone.radio!!.afterRead = { characteristic, ordinal ->
-            if (characteristic == EVENT_VALUE && ordinal == second) launch {
+            if (characteristic == EVENT_VALUE && ordinal == first) phone.rig.pump.suspendOnPump(true)
+            if (characteristic == EVENT_VALUE && ordinal == first + 1) launch {
                 delay(1)
                 forgottenAt = currentTime
                 phone.driver.forgetPump()
