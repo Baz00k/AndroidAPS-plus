@@ -337,6 +337,22 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
+    fun `rates typed on the pump's menu and a switch in AAPS minutes after a schedule read are found by the first request, with one schedule read`() {
+        paired()
+        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        minutes(2)
+        val hour = (pumpHour() + 6) % 24
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 50) / 100.0)).isTrue()
+        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 50 else rate })
+
+        val answer = request()
+
+        assertThat(answer.success).isTrue()
+        assertThat(scheduleReads).hasSize(1)
+        verify(notificationManager, never()).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+    }
+
+    @Test
     fun `another profile asked for while the schedule differs is answered from a new read, and the same one asked again is not`() {
         paired()
         val hour = (pumpHour() + 12) % 24
@@ -364,7 +380,7 @@ class YpsoProfileAnswerPluginTest {
         val before = radio.readsOf(SYSTEM_STATUS)
         val answer = keepAlive()!!
         assertThat(answer.success).isFalse()
-        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before + 1)
+        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before)
         assertThat(scheduleReads).isEmpty()
         verify(notificationManager, never()).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         return answer
@@ -455,6 +471,18 @@ class YpsoProfileAnswerPluginTest {
         val statusBefore = radio.readsOf(SYSTEM_STATUS)
         repeat(DAY_TICKS) { assertThat(keepAlive()).isNull() }
         println("profile set: pump operations in a day ${operations() - before}, status reads ${radio.readsOf(SYSTEM_STATUS) - statusBefore}")
+        assertThat(scheduleReads).isEmpty()
+        assertThat(radio.readsOf(SYSTEM_STATUS) - statusBefore).isEqualTo(DAY_TICKS / 4)
+    }
+
+    @Test
+    fun `while the profile is one the pump cannot hold a day of requests reads status as keepalive does while the profile is set, and no schedule`() {
+        paired()
+        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 } + (7 * 3600 + 1800 to 2.0))
+        val before = operations()
+        val statusBefore = radio.readsOf(SYSTEM_STATUS)
+        repeat(DAY_TICKS) { assertThat(keepAlive()!!.success).isFalse() }
+        println("profile unfit: pump operations in a day ${operations() - before}, status reads ${radio.readsOf(SYSTEM_STATUS) - statusBefore}")
         assertThat(scheduleReads).isEmpty()
         assertThat(radio.readsOf(SYSTEM_STATUS) - statusBefore).isEqualTo(DAY_TICKS / 4)
     }

@@ -69,6 +69,8 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
     private var rechecks = 0
     private var recheckedAt = 0L
+    private var lastAsked: List<Double>? = null
+    private var askedAt = 0L
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
@@ -133,9 +135,10 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
 
     /**
      * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
-     * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. The
-     * count starts again when a read gives other rates or another program than the one before, and when another
-     * profile is asked for, as either says the user is at work on the basal.
+     * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. A
+     * profile asked for since the last read is due at once. The count starts again when a read gives other rates or
+     * another program than the one before, and when another profile is asked for, as either says the user is at work
+     * on the basal.
      */
     fun recheckDue(profile: List<Pair<Int, Double>>): Boolean = synchronized(lock) {
         val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return false
@@ -145,7 +148,8 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
             recheckOf = content
             rechecks = 0
         }
-        if (now() - maxOf(confirmed.readAt, recheckedAt) < waitBefore(rechecks)) return false
+        val since = maxOf(confirmed.readAt, recheckedAt)
+        if (since >= askedAt && now() - since < waitBefore(rechecks)) return false
         rechecks++
         recheckedAt = now()
         true
@@ -219,6 +223,10 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         val asked = when (val hourly = hourly(profile)) {
             is Hourly.Rates -> hourly.centi
             is Hourly.Unfit -> return ProfileCheck.Unfit(hourly.reason)
+        }
+        if (asked != lastAsked) {
+            lastAsked = asked
+            askedAt = now()
         }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed

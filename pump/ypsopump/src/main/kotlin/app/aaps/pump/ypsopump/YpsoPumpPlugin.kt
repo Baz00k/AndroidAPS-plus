@@ -484,12 +484,18 @@ class YpsoPumpPlugin(
     /**
      * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
      * the pump runs the profile, and otherwise says why not. AAPS asks again about every 5 minutes while the profile is
-     * not set, and reads no status then, so each such request reads status, which queues the history read. A schedule
-     * read that is wanted, or due because the schedule differs, is made here, so that the answer is of the pump as it is
-     * now: a profile switched to after its rates were typed on the pump is then set at the first request.
+     * not set, and reads no status then, so each such request reads status, which queues the history read. A profile
+     * the pump cannot hold is refused whatever the pump holds, so for it status is read only as often as AAPS reads it
+     * while the profile is set. A schedule read that is wanted, or due because the schedule differs, is made here, so
+     * that the answer is of the pump as it is now: a profile switched to after its rates were typed on the pump is then
+     * set at the first request.
      */
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
-        if (look(profile) != ProfileCheck.Set && readStatus() && scheduleReadDue(profile)) readSchedule()
+        when (look(profile)) {
+            ProfileCheck.Set      -> Unit
+            is ProfileCheck.Unfit -> if (now() - lastDataTime.value > STATUS_OUTDATED_MILLIS) readStatus()
+            else                  -> if (readStatus() && scheduleReadDue(profile)) readSchedule()
+        }
         val reason = when (val check = check(profile)) {
             ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
@@ -564,5 +570,8 @@ class YpsoPumpPlugin(
     private companion object {
 
         const val QUEUE_POLL_MILLIS = 200L
+
+        /** KeepAliveWorker's STATUS_UPDATE_FREQUENCY: it reads status when the last read is older than this. */
+        const val STATUS_OUTDATED_MILLIS = 15 * 60_000L
     }
 }
