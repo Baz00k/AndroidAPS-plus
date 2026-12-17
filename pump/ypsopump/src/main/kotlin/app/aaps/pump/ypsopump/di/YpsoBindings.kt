@@ -9,6 +9,8 @@ import app.aaps.core.interfaces.pump.emulator.PumpEmulators
 import app.aaps.pump.ypsopump.ble.YpsoUnreachableTransport
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
+import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
+import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.AndroidKeyVault
 import app.aaps.pump.ypsopump.session.FileSessionStore
@@ -54,4 +56,12 @@ object YpsoBindings {
     @Provides
     @SingleIn(AppScope::class)
     fun provideKeyVault(): KeyVault = AndroidKeyVault()
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun provideHistoryDatabase(context: Context): YpsoHistoryDatabase = YpsoHistoryDatabase.build(context)
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun provideHistoryLedger(database: YpsoHistoryDatabase): YpsoHistoryLedger = YpsoHistoryLedger(database)
 }

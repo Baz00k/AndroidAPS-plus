@@ -192,6 +192,38 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
+    fun `one started on the menu writes its row and ends by the clock like one started over Bluetooth`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.pump.tempBasalOnPump(150, 30)).isTrue()
+        val started = phone.newestRow()
+        assertThat(YpsoHistory.classify(started).ok()).isEqualTo(HistoryEvent.TempBasalStarted(150, 30))
+        assertThat(phone.pump.tempBasalOnPump(50, 30)).isFalse()
+
+        delay(30 * 60_000L + 1_000)
+        val ended = phone.rows(2).first { it.sequence == started.sequence }
+        assertThat(YpsoHistory.classify(ended).ok()).isEqualTo(HistoryEvent.TempBasalEnded(150, 30))
+        assertThat(ended.pumpSeconds).isEqualTo(started.pumpSeconds)
+    }
+
+    @Test
+    fun `the menu offers 0 to 200 percent in 10 percent steps and 15-minute steps, and nothing in Stop`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        val before = phone.rowsWritten()
+        assertThat(phone.pump.tempBasalOnPump(210, 30)).isFalse()
+        assertThat(phone.pump.tempBasalOnPump(155, 30)).isFalse()
+        assertThat(phone.pump.tempBasalOnPump(100, 30)).isFalse()
+        assertThat(phone.pump.tempBasalOnPump(150, 20)).isFalse()
+        assertThat(phone.pump.tempBasalOnPump(150, 0)).isFalse()
+        phone.transport.suspendOnPump(true)
+        assertThat(phone.pump.tempBasalOnPump(150, 30)).isFalse()
+        assertThat(phone.rowsWritten()).isEqualTo(before + 1)
+        phone.transport.suspendOnPump(false)
+        assertThat(phone.pump.tempBasalOnPump(0, 15)).isTrue()
+    }
+
+    @Test
     fun `a change is a stop and then a start`() = runTest {
         val phone = Phone(this)
         phone.connect()

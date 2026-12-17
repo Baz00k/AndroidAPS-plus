@@ -407,6 +407,18 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
+    /**
+     * The user starts a temporary basal on the menu, which offers 0–200 % in 10 % steps and 15-minute steps. False where
+     * the menu or the pump refuses it: one already runs, or the pump is in Stop.
+     */
+    fun tempBasalOnPump(percent: Int, minutes: Int): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        val menu = percent in 0..MENU_TEMP_BASAL_MAX_PERCENT && percent % MENU_TEMP_BASAL_PERCENT_STEP == 0 && percent != 100 &&
+            minutes in PumpLimits.TEMP_BASAL_MIN_MINUTES..PumpLimits.TEMP_BASAL_MAX_MINUTES && minutes % MENU_TEMP_BASAL_MINUTE_STEP == 0
+        menu && rules.tempBasal(now, percent.toLong(), minutes.toLong()) == PumpRules.ACCEPTED
+    }
+
     /** Stop ends every delivery; Run does not restore a temporary basal. Run fails while the insulin level is unknown. */
     fun suspendOnPump(suspended: Boolean): Boolean = changing {
         val now = clock()
@@ -567,6 +579,9 @@ class YpsoPumpEmulator internal constructor(
         const val REASSEMBLY_ERROR = 141
 
         private const val HOURS = 24
+        private const val MENU_TEMP_BASAL_MAX_PERCENT = 200
+        private const val MENU_TEMP_BASAL_PERCENT_STEP = 10
+        private const val MENU_TEMP_BASAL_MINUTE_STEP = 15
         private const val RATE_TOLERANCE = 1e-6
         private const val BOLUS_BODY_SIZE = 13 + YpsoChecksum.SIZE
         private const val TEMP_BASAL_BODY_SIZE = 16
