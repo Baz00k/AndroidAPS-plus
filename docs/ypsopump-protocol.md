@@ -306,6 +306,7 @@ What the pump delivered:
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. |
 | `seen` | Cancel | Stops a standard bolus on the link that started it, and square and combination boluses after a reconnection. |
 | `seen` | Speed | A standard bolus delivers about 1 U per second. |
+| `unknown` | Start in status | How soon after the write the bolus status shows a started bolus (Q34). |
 | `seen` | Acknowledgement | It does not report the delivered amount; the history row does. |
 
 ## Temporary basal command
@@ -517,4 +518,5 @@ Waiting for a later stage:
 | Q31 | On a bench pump connected to no one, what code does a cancel of the fast block return when it is sent just after a standard bolus finished, and does history show anything for it? | 17 | The stop of a bolus can arrive after the bolus ended. |
 | Q32 | On a bench pump connected to no one, what are values 1 to 3 of the running row (type 1 and type 17) while a square and a combination bolus deliver: the programmed amount and minutes, or what was delivered so far? | 18 | The driver takes the programmed values from the bolus status and does not use the running row's values. |
 | Q33 | On a bench pump connected to no one, does a standard bolus start while a combination bolus runs after its immediate part has ended, and what do the bolus status and the two history rows show? | 17 | |
+| Q34 | On a bench pump connected to no one, how long after the answer to a standard bolus write does the bolus status first show the fast block delivering, for 0.1 U and for 5 U? | 17 | How long an idle bolus status after the write has to be distrusted before it means that no bolus started. |
 | Q26 | After a storage-mode reboot, does setting the date and time add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
