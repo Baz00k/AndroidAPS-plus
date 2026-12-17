@@ -141,7 +141,6 @@ class YpsoHistoryScanner(
 
         suspend fun run(): HistoryScan {
             val count = readCount()
-            if (count == 0) return HistoryScan.NotRead("the event history is empty")
             val delivering = if (from == ScanFrom.Newest) oldestBolusDelivering() else null
             var clock = readClock()
             select(0)
@@ -155,19 +154,18 @@ class YpsoHistoryScanner(
                 clock = readClock()
                 select(0)
                 val after = next(0) ?: return HistoryScan.Unsettled("the newest row no longer decodes")
-                if (!sameRow(after, head)) return HistoryScan.Unsettled("the newest row changed during the scan")
+                if (after != head) return HistoryScan.Unsettled("the newest row changed during the scan")
             }
             return HistoryScan.Read(rebootCounter!!, clock, count, head, rows.toList(), end)
         }
 
         /**
-         * Whether [clock], read before the newest row, places the rows read. A row written after it is stamped at or after
-         * it, and a clock set writes a change row, so the new rows show both. The rows of an anchor or of a broken walk
-         * are not all new rows read from the newest down, so those always read the clock again.
+         * Whether [clock], read before the newest row, places the rows read. A row written after it, a clock set's change
+         * row included, is stamped at or after it by the clock it was written under. The rows of an anchor or of a broken
+         * walk are not all new rows read from the newest down, so those always read the clock again.
          */
         private fun placesRows(clock: PumpClockReading, end: ScanEnd): Boolean =
-            (end is ScanEnd.ReachedCursor || end is ScanEnd.Backlog) &&
-                rows.none { it.type in CLOCK_SET || !it.pumpWallClock.isBefore(clock.pumpWallClock) }
+            (end is ScanEnd.ReachedCursor || end is ScanEnd.Backlog) && rows.none { !it.pumpWallClock.isBefore(clock.pumpWallClock) }
 
         /** The older of the bolus blocks delivering, by the sequence of its row. */
         private suspend fun oldestBolusDelivering(): Long? =
@@ -328,11 +326,8 @@ class YpsoHistoryScanner(
 
     private fun stop(result: HistoryScan): Nothing = throw Stop(result)
 
-    private fun sameRow(a: HistoryRow, b: HistoryRow): Boolean = a.copy(ringIndex = 0) == b.copy(ringIndex = 0)
-
     private companion object {
 
         const val MAX_RESELECTS = 2
-        val CLOCK_SET = setOf(12, 13)
     }
 }
