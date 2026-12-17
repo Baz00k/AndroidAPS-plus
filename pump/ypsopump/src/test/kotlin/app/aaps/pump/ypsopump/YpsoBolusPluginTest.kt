@@ -11,6 +11,7 @@ import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.Command
 import app.aaps.pump.ypsopump.bolus.BolusRecords
+import app.aaps.pump.ypsopump.bolus.YpsoBoluses
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.pumpId
@@ -526,6 +527,20 @@ class YpsoBolusPluginTest {
         assertThat(rig.given()).containsExactly(2.0)
         assertThat(rig.bolusWrites()).isEqualTo(2)
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+    }
+
+    @Test
+    fun `after a stop the pump accepted, the next status read follows at the shortest pause`() {
+        rig.ready()
+        rig.stopInPauseAt(2.0)
+        var cancelledAt: Long? = null
+        var readAt: Long? = null
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP && rig.bolusWrites() == 2) cancelledAt = rig.phone }
+        rig.radio.afterRead = { c, _ -> if (c == BOLUS_STATUS && cancelledAt != null && readAt == null) readAt = rig.phone }
+
+        rig.bolus(5.0)
+
+        assertThat(readAt!! - cancelledAt!!).isEqualTo(YpsoBoluses.MIN_POLL_MILLIS)
     }
 
     @Test

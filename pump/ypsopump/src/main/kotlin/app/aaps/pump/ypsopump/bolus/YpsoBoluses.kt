@@ -248,13 +248,14 @@ class YpsoBoluses(
                 records.seen(pump, id, fast.sequence)
             }
             progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
+            wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
             if (run.stopped && run.cancel == null) {
                 val cancel = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.FAST))
                 run.cancel = cancel
                 if (cancel is EncryptedWrite.Unknown || cancel == EncryptedWrite.KeyRejected) return Followed.Lost("stop: $cancel")
+                if (cancel == EncryptedWrite.Accepted) wait = MIN_POLL_MILLIS
             }
             if (elapsed() >= until) return Followed.Ended(fastIdle = false)
-            wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
         }
     }
 
