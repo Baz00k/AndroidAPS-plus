@@ -110,13 +110,12 @@ class YpsoBoluses(
             queueHistoryRead()
             return BolusOutcome.Refused(it)
         }
-        val baseline = ledger.newest(pump) ?: run {
-            // The 0 U settle and the row's binding need a row below the bolus's: a pump paired, or its ring renewed,
-            // since history was last read has none yet.
-            val read = readHistory(pump, null)
-            if (!driver.isCurrent(start)) return BolusOutcome.Abandoned
-            ledger.newest(pump) ?: return BolusOutcome.NotRead("history: $read")
-        }
+        // The 0 U settle and the row's binding need a row below the bolus's: a pump paired, or its ring renewed, since
+        // history was last read has none yet. An earlier bolus still waiting is settled first, so that this one is not
+        // taken for it.
+        val read = if (ledger.newest(pump) == null || ledger.bolusAttempts.all(pump).isNotEmpty()) readHistory(pump, fast.state == BolusState.IDLE) else null
+        if (!driver.isCurrent(start)) return BolusOutcome.Abandoned
+        val baseline = ledger.newest(pump) ?: return BolusOutcome.NotRead("history: $read")
         val outcome = send(pump, start, body, centiUnits, type, baseline)
         aapsLogger.info(LTag.PUMP, "YpsoPump bolus of $centiUnits cU: $outcome")
         return outcome

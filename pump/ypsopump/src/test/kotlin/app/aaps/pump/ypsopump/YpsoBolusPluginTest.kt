@@ -200,6 +200,21 @@ class YpsoBolusPluginTest {
         assertThat(rig.waiting()).isEqualTo(0)
     }
 
+    @Test
+    fun `a bolus after one whose start was lost settles that one first, so that it is not taken for it`() {
+        rig.ready()
+        assertThat(rig.emulator.loseCommand(EmulatedCommand.BOLUS_START)).isTrue()
+        rig.bolus(0.5).saysThat(R.string.ypsopump_bolus_unknown)
+        rig.seconds(5)
+        rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) rig.seconds(2) }
+
+        val result = rig.bolus(0.5)
+
+        assertWithMessage(result.comment).that(result.success).isTrue()
+        assertThat(rig.aaps.allBoluses.map { it.amount }).containsExactly(0.0, 0.5).inOrder()
+        assertThat(rig.aaps.allBoluses.last().pumpId).isEqualTo(rig.newestRowId())
+    }
+
     /** The pump answers 130 only to values out of its range, which the driver never sends: the radio answers in its place. */
     @Test
     fun `a bolus the pump refuses is set to 0 U at once`() {
