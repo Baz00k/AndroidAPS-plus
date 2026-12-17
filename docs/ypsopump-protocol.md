@@ -300,6 +300,7 @@ What the pump delivered:
 | `reported` | SDK limit | The SDK clamps the total to 0.01–25.00 U. |
 | `unknown` | Other rejections | Which other amounts and durations the pump rejects, and with which code. |
 | `unknown` | Refused states | What a bolus command returns while the pump is in Stop, and while another bolus delivers (Q27, Q28). |
+| `maintainer` | Standard bolus during a square bolus | A standard bolus starts while a square bolus runs, and both deliver. |
 | `maintainer` | More than the level | The vendor app refuses a bolus larger than the level the pump reports. |
 | `unknown` | More than the level | What a bolus command larger than the level returns and how much the pump then delivers, and what commands return at 0 U (Q29, Q30). |
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. |
@@ -515,4 +516,5 @@ Waiting for a later stage:
 | Q30 | On a bench pump connected to no one and at 0 U, what does system status read, and what codes do a 0.1 U standard bolus and a temporary basal start return? | 17 | |
 | Q31 | On a bench pump connected to no one, what code does a cancel of the fast block return when it is sent just after a standard bolus finished, and does history show anything for it? | 17 | The stop of a bolus can arrive after the bolus ended. |
 | Q32 | On a bench pump connected to no one, what are values 1 to 3 of the running row (type 1 and type 17) while a square and a combination bolus deliver: the programmed amount and minutes, or what was delivered so far? | 18 | The driver takes the programmed values from the bolus status and does not use the running row's values. |
+| Q33 | On a bench pump connected to no one, does a standard bolus start while a combination bolus runs after its immediate part has ended, and what do the bolus status and the two history rows show? | 17 | |
 | Q26 | After a storage-mode reboot, does setting the date and time add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
