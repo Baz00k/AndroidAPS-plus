@@ -298,6 +298,10 @@ class FakeAaps : PumpSync {
                 it.valid = false
                 basals[it.temporaryId!!] = Basal(it.serial, it.timestamp, it.rate, it.duration, it.absolute, it.type, it.endId, pumpId = it.temporaryId)
             }
+            tempIdBoluses.values.filter { it.valid && it.pumpId == null }.forEach {
+                it.valid = false
+                boluses[it.temporaryId!!] = Bolus(it.serial, it.timestamp, it.amount, it.type, pumpId = it.temporaryId)
+            }
         }
         registeredFrom = null
         registeredSerial = null
