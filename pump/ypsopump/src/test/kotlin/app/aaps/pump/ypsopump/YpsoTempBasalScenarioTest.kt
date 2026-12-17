@@ -180,7 +180,7 @@ class YpsoTempBasalScenarioTest {
         assertThat(running).hasSize(1)
         val before = rig.operations()
         rig.status()
-        assertWithMessage("operations of one status read and its history read").that(rig.operations() - before).isAtMost(MAX_OPERATIONS_PER_STATUS_READ)
+        assertWithMessage("operations of one status read and its history read").that(rig.operations() - before).isEqualTo(OPERATIONS_PER_STATUS_READ)
         rig.checkTempBasal()
         assertThat(rig.records().filter { it.end > rig.phone }).hasSize(1)
     }
@@ -199,7 +199,7 @@ class YpsoTempBasalScenarioTest {
         const val HISTORY_READ_SECONDS = 4
         const val LOST_ANSWER_SECONDS = 8
 
-        /** One status read, and a history read with nothing new: the scan's clock reads and a few rows. */
-        const val MAX_OPERATIONS_PER_STATUS_READ = 20
+        /** One status read, and a history read with nothing new but the running temporary basal's row: the scan's 5 and that row. */
+        const val OPERATIONS_PER_STATUS_READ = 1 + 5 + 1
     }
 }
