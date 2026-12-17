@@ -67,7 +67,6 @@
     <string name="ypsopump_history_bolus_below_anchor">A bolus the pump was giving when AAPS started reading its history lies too deep in it to be read; its insulin is not imported.</string>
     <string name="ypsopump_history_row_without_time">A dose or a stop in the pump\'s history could not be placed in time and is not imported.</string>
     <string name="ypsopump_history_unreadable_row">A row of the pump\'s history cannot be read; nothing older than it is imported until it can.</string>
-    <string name="ypsopump_history_bolus_running">An extended or combination bolus is running on the pump. AAPS counts its insulin only once the pump has finished it.</string>
     <string name="ypsopump_history_row_not_taken">AAPS did not take a bolus from the pump\'s history, or a row in it changed its meaning.</string>
     <string name="ypsopump_history_not_read">The pump\'s history has not been read for more than 30 minutes.</string>
     <string name="ypsopump_history_not_read_after_restart">The pump restarted, and its history could not be read since.</string>
@@ -91,7 +90,6 @@
     <string name="ypsopump_tbr_schedule_not_confirmed">The pump\'s basal schedule is not read and confirmed, so a percent of it is not known. It was not sent.</string>
     <string name="ypsopump_tbr_no_base_rate">The pump\'s basal rate is 0 at this hour. It was not sent.</string>
     <string name="ypsopump_tbr_profile_not_set">The AAPS profile is not the pump\'s basal, so AAPS would count an increase wrongly. It was not sent.</string>
-    <string name="ypsopump_tbr_bolus_running">An extended or combination bolus runs on the pump, which AAPS counts only when it ends. No increase is sent until then.</string>
     <string name="ypsopump_tbr_pump_stopped">The pump is in Stop. Nothing was sent.</string>
     <string name="ypsopump_tbr_no_insulin">The pump does not know its insulin level or is empty, and gives nothing. Nothing was sent.</string>
     <string name="ypsopump_tbr_clock_off">The pump\'s clock differs from the phone\'s by more than 5 minutes, so AAPS would count an increase against the wrong hour. No increase is sent until the clock on the pump is set.</string>

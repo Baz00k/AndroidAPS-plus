@@ -218,18 +218,6 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `no start while a square bolus runs on the pump, and one after it ended`() {
-        rig.ready()
-        assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
-        rig.status()
-        refusedWithNothingSent(R.string.ypsopump_tbr_bolus_running)
-        reductionsSent()
-        rig.minutes(29)
-        rig.status()
-        assertThat(rig.percent(150, 60).success).isTrue()
-    }
-
-    @Test
     fun `no start while the pump is in Stop, a reduction neither`() {
         rig.ready()
         pump.suspendOnPump(true)

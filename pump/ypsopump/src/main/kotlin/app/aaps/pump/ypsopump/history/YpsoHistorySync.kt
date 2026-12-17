@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.history
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -25,9 +26,6 @@ enum class HistoryProblem {
 
     /** A row does not decode: no row below it is read until it does. */
     UNREADABLE_ROW,
-
-    /** A square or combination bolus runs on the pump: AAPS counts its insulin only once the pump has finished it. */
-    BOLUS_RUNNING,
 
     /** AAPS did not take a bolus row, or a row changed into one of another meaning. */
     ROW_NOT_TAKEN,
@@ -75,6 +73,9 @@ interface HistoryPump {
     val statusRebootCounter: Long?
 
     suspend fun acknowledgeRestart(rebootCounter: Long): Boolean
+
+    /** Read now; null when it could not be read. */
+    suspend fun bolusStatus(): BolusStatus?
 }
 
 sealed interface HistoryOutcome {
@@ -108,9 +109,6 @@ class YpsoHistorySync(
     private val board = ProblemBoard(alerts, now)
     private var accountedAt: Long? = null
     private var clockOff = false
-
-    /** A square or combination bolus ran on the pump at the last read that could see it. */
-    val bolusRunning: Boolean get() = board.isActive(HistoryProblem.BOLUS_RUNNING)
 
     /** The pump was removed or replaced: what was said about it no longer holds. */
     fun reset() {
@@ -167,13 +165,6 @@ class YpsoHistorySync(
             LedgerNote.UNREADABLE in recorded.notes -> board.raise(HistoryProblem.UNREADABLE_ROW)
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
         }
-        val whole = scan.end is ScanEnd.ReachedCursor || scan.end is ScanEnd.Anchored
-        // A ledger anchored at a running row keeps its cursor there, and reads that row again only as the scan's end.
-        val read = scan.rows + scan.head + listOfNotNull((scan.end as? ScanEnd.ReachedCursor)?.row)
-        when {
-            read.any { it.type in SLOW_BOLUS_RUNNING } -> board.raise(HistoryProblem.BOLUS_RUNNING)
-            whole                                      -> board.drop(HistoryProblem.BOLUS_RUNNING)
-        }
         val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
         if (complete && pump.current) afterImport(serial)
         return HistoryOutcome.Read(imported, complete)
@@ -189,7 +180,7 @@ class YpsoHistorySync(
             if (!tried.addAll(page.map { it.key })) return imported to false
             for (row in page) {
                 if (now() - began > IMPORT_MILLIS) return imported to false
-                val result = importer.import(serial, row)
+                val result = importer.import(serial, row, pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
                 pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling) } ?: return null
                 imported++
@@ -246,8 +237,6 @@ class YpsoHistorySync(
             Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(phoneMillis), zone), pumpWallClock).toMillis()
 
         fun isClockOff(aheadMillis: Long): Boolean = abs(aheadMillis) > CLOCK_OFF_MILLIS
-
-        private val SLOW_BOLUS_RUNNING = setOf(1, 17)
     }
 }
 

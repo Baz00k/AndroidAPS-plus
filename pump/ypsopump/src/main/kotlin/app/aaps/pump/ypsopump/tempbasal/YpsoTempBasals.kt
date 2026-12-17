@@ -39,9 +39,6 @@ sealed interface Refusal {
     /** The AAPS profile is not the pump's: AAPS would count a percent against other rates than the pump gives. */
     data class ProfileNotSet(val check: ProfileCheck?) : Refusal
 
-    /** A square or combination bolus runs on the pump, which AAPS learns of only when it ends. */
-    data object BolusRunning : Refusal
-
     data object PumpStopped : Refusal
 
     /** The pump does not know its insulin level, or has none: it delivers nothing. */
@@ -95,7 +92,6 @@ interface StartChecks {
     /** The check of the profile AAPS last asked about, or null when it asked about none since the start. */
     val profileCheck: ProfileCheck?
 
-    val bolusRunning: Boolean
 }
 
 /**
@@ -213,7 +209,6 @@ class YpsoTempBasals(
             rate == 0                                                         -> Refusal.NoBaseRate
             clockOff                                                          -> Refusal.ClockOff
             checks.profileCheck != ProfileCheck.Set                           -> Refusal.ProfileNotSet(checks.profileCheck)
-            checks.bolusRunning                                               -> Refusal.BolusRunning
             else                                                              -> null
         }
     }

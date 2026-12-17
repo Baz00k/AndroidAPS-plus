@@ -202,7 +202,6 @@ class YpsoPumpPlugin(
         HistoryProblem.BOLUS_BELOW_ANCHOR     -> R.string.ypsopump_history_bolus_below_anchor
         HistoryProblem.ROW_WITHOUT_TIME       -> R.string.ypsopump_history_row_without_time
         HistoryProblem.UNREADABLE_ROW         -> R.string.ypsopump_history_unreadable_row
-        HistoryProblem.BOLUS_RUNNING          -> R.string.ypsopump_history_bolus_running
         HistoryProblem.ROW_NOT_TAKEN          -> R.string.ypsopump_history_row_not_taken
         HistoryProblem.NOT_READ               -> R.string.ypsopump_history_not_read
         HistoryProblem.NOT_READ_AFTER_RESTART -> R.string.ypsopump_history_not_read_after_restart
@@ -219,7 +218,6 @@ class YpsoPumpPlugin(
         driver, tempBasalRecords,
         object : StartChecks {
             override val profileCheck get() = asked?.let(driver.basal::check)
-            override val bolusRunning get() = history.bolusRunning
         },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
         serial = { identity?.serial },
@@ -551,7 +549,6 @@ class YpsoPumpPlugin(
         Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
         Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
         is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
-        Refusal.BolusRunning             -> rh.gs(R.string.ypsopump_tbr_bolus_running)
         Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
         Refusal.NoInsulin                -> rh.gs(R.string.ypsopump_tbr_no_insulin)
         Refusal.RestartNotAcknowledged   -> rh.gs(R.string.ypsopump_tbr_restart)
