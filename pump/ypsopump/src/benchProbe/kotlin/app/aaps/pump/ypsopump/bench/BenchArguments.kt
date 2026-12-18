@@ -19,16 +19,20 @@ sealed class ArgumentSpec(val name: String, val required: Boolean, val descripti
 
     abstract fun check(value: String): String?
 
-    class Number(name: String, val range: LongRange, required: Boolean, description: String, val default: Long? = null) :
+    class Number(name: String, val range: LongRange, required: Boolean, description: String, val default: Long? = null, val step: Long = 1) :
         ArgumentSpec(name, required, description) {
 
         override fun check(value: String): String? {
             val number = value.trim().toLongOrNull() ?: return "-e $name must be a whole number"
-            return if (number in range) null else "-e $name $number is outside $range"
+            return when {
+                number !in range     -> "-e $name $number is outside $range"
+                number % step != 0L -> "-e $name $number is not a multiple of $step"
+                else                 -> null
+            }
         }
     }
 
-    class Choice(name: String, val choices: List<String>, required: Boolean, description: String) : ArgumentSpec(name, required, description) {
+    class Choice(name: String, val choices: List<String>, required: Boolean, description: String, val default: String? = null) : ArgumentSpec(name, required, description) {
 
         override fun check(value: String): String? = if (value.trim() in choices) null else "-e $name must be one of ${choices.joinToString()}"
     }
@@ -66,9 +70,15 @@ class BenchArguments(private val raw: Map<String, String>) {
     }
 
     fun number(spec: ArgumentSpec.Number): Long =
-        raw[spec.name]?.trim()?.toLong() ?: spec.default ?: throw ProbeRefusal("missing -e ${spec.name}: ${spec.description}")
+        numberOrNull(spec) ?: spec.default ?: throw ProbeRefusal("missing -e ${spec.name}: ${spec.description}")
 
-    fun choice(spec: ArgumentSpec.Choice): String = raw[spec.name]?.trim() ?: throw ProbeRefusal("missing -e ${spec.name}: ${spec.description}")
+    /** Checked again where it is used, so a value outside the step's limits never reaches a command. */
+    fun numberOrNull(spec: ArgumentSpec.Number): Long? {
+        check(spec)
+        return raw[spec.name]?.trim()?.toLong()
+    }
+
+    fun choice(spec: ArgumentSpec.Choice): String = raw[spec.name]?.trim() ?: spec.default ?: throw ProbeRefusal("missing -e ${spec.name}: ${spec.description}")
 
     companion object {
 

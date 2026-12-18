@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.bench
 
+import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoSafeVariable
@@ -28,4 +29,10 @@ object ProbeEncoders {
     }
 
     fun glb(value: Long): ByteArray = settingValue(value)
+
+    // YpsoCommands.standardBolus's layout without its 30 U limit, for Q24: total u32 LE, duration 0, immediate 0, type 1, checksum.
+    fun standardBolus(centiUnits: Long): ByteArray =
+        YpsoChecksum.append(u32le(centiUnits) + u32le(0) + u32le(0) + byteArrayOf(BolusBlock.FAST.wire.toByte()))
+
+    private fun u32le(value: Long): ByteArray = ByteArray(4) { (value shr (8 * it)).toByte() }
 }

@@ -2,9 +2,11 @@ package app.aaps.pump.ypsopump.bench
 
 import app.aaps.core.interfaces.pump.ble.BondState
 import app.aaps.core.interfaces.pump.ble.ScannedDevice
+import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.CounterTail
 import app.aaps.pump.ypsopump.protocol.OpenedMessage
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
+import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
@@ -88,6 +90,7 @@ class BenchSession(
     }
 
     private val acceptedCounters = mutableSetOf<Long>()
+    private var deliveryAttempted = false
 
     /** A read-back showed the effect of the write with [counter]. */
     fun confirm(counter: Long) {
@@ -102,11 +105,11 @@ class BenchSession(
         pump.gatt.close()
     }
 
-    /** The decrypted body, or null with the reason reported. */
-    suspend fun read(characteristic: YpsoCharacteristic, label: String): ByteArray? {
-        report.line("$label: read $characteristic")
+    /** The decrypted body, or null with the reason reported. [quiet] reports only a failure. */
+    suspend fun read(characteristic: YpsoCharacteristic, label: String, quiet: Boolean = false): ByteArray? {
+        if (!quiet) report.line("$label: read $characteristic")
         val started = phone.elapsedMillis()
-        val read = pump.readMessage(characteristic)
+        val read = quietly(quiet) { pump.readMessage(characteristic) }
         val took = phone.elapsedMillis() - started
         val message = when (read) {
             is MessageRead.Received -> read.message
@@ -118,7 +121,7 @@ class BenchSession(
         return when (val opened = YpsoEnvelope.open(key, message)) {
             is YpsoDecoding.Ok      -> {
                 noteTail(opened.value.tail)
-                report.line("  $label: body ${opened.value.body.hex()} (${opened.value.body.size} B), reboot ${opened.value.tail.reboot}, read counter ${opened.value.tail.counter}, $took ms")
+                if (!quiet) report.line("  $label: body ${opened.value.body.hex()} (${opened.value.body.size} B), reboot ${opened.value.tail.reboot}, read counter ${opened.value.tail.counter}, $took ms")
                 opened.value.body
             }
 
@@ -129,14 +132,30 @@ class BenchSession(
         }
     }
 
+    private inline fun <T> quietly(quiet: Boolean, block: () -> T): T {
+        pump.quiet = quiet
+        try {
+            return block()
+        } finally {
+            pump.quiet = false
+        }
+    }
+
     /** Opens a message read some other way, as [read] does. */
     fun open(message: ByteArray): YpsoDecoding<OpenedMessage> = YpsoEnvelope.open(key, message)
 
     /**
      * Seals [plaintext] with the pump's reboot counter and [counter], or the next counter of this run, and writes it once.
-     * [tamper] flips one byte of the tag.
+     * [tamper] flips one byte of the tag. [quiet] reports only a write that is not accepted. A delivery write (any bolus
+     * or temporary basal start) is handed over at most once per session, whatever became of the first.
      */
-    suspend fun write(characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false): MessageWrite {
+    suspend fun write(
+        characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false, quiet: Boolean = false
+    ): MessageWrite {
+        if (characteristic in DELIVERY && STOPS.none { it.contentEquals(plaintext) }) {
+            if (deliveryAttempted) throw ProbeRefusal("$label refused: this run has already attempted its one delivery write")
+            deliveryAttempted = true
+        }
         val reboot = reboot ?: throw ProbeRefusal("$label: no response has been decrypted, so the reboot counter is unknown (fact E12)")
         val used = counter ?: nextCounter ?: throw ProbeRefusal("$label: no write counter: pass -e ${BenchArgumentNames.START_COUNTER}, or run counter-floor first")
         pump.link.value.let { if (it !is GattLink.Ready) throw LinkDown(label, it).also { e -> report.line("  ${e.message}") } }
@@ -151,10 +170,12 @@ class BenchSession(
         lastCounter = used
         if (used >= (highestWriteCounter ?: used)) highestWriteCounter = used
         nextCounter = maxOf(nextCounter ?: 0, used + 1)
-        report.line("$label: write $characteristic plaintext ${plaintext.hex()} (${plaintext.size} B), reboot $reboot, write counter $used${if (tamper) ", tag byte 0 flipped" else ""}")
+        val announce = "$label: write $characteristic plaintext ${plaintext.hex()} (${plaintext.size} B), reboot $reboot, write counter $used${if (tamper) ", tag byte 0 flipped" else ""}"
+        if (!quiet) report.line(announce)
         val started = phone.elapsedMillis()
-        val written = pump.writeMessage(characteristic, sealed)
-        report.line("  $label: ${describe(written)}, ${phone.elapsedMillis() - started} ms")
+        val written = quietly(quiet) { pump.writeMessage(characteristic, sealed) }
+        if (quiet && written != MessageWrite.Accepted) report.line(announce)
+        if (!quiet || written != MessageWrite.Accepted) report.line("  $label: ${describe(written)}, ${phone.elapsedMillis() - started} ms")
         if (written == MessageWrite.Accepted) acceptedCounters += used
         return written
     }
@@ -169,6 +190,8 @@ class BenchSession(
 
     companion object {
 
+        private val DELIVERY = setOf(YpsoCharacteristic.BOLUS_START_STOP, YpsoCharacteristic.TEMP_BASAL_START_STOP)
+        private val STOPS = BolusBlock.entries.map { YpsoCommands.cancelBolus(it) } + YpsoCommands.stopTempBasal()
         const val REOPEN_ATTEMPTS = 6
         const val REOPEN_PAUSE_MILLIS = 10_000L
 
