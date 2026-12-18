@@ -3,6 +3,7 @@ package app.aaps.pump.ypsopump.compose
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.ble.BleAdapter
 import app.aaps.core.interfaces.pump.ble.BleScanner
+import app.aaps.core.interfaces.pump.ble.ScannedDevice
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
@@ -33,10 +34,15 @@ class YpsoPairWizardViewModelTest {
     private var bondsAccepted = true
     private var bondRequests = 0
     private var scansStopped = 0
+    private var otherBonds = emptyList<ScannedDevice>()
 
-    /** The emulator, except that a bond is only asked for until [bondsAccepted], and scan stops are counted. */
+    /**
+     * The emulator, except that a bond is only asked for until [bondsAccepted], scan stops are counted, and the phone is
+     * also bonded to [otherBonds].
+     */
     private val fixture = PluginFixture { emulator ->
         object : YpsoBleTransport by emulator {
+            override fun bondedDevices(): List<ScannedDevice> = emulator.bondedDevices() + otherBonds
             override val adapter: BleAdapter = object : BleAdapter by emulator.adapter {
                 override fun createBond(address: String): Boolean {
                     bondRequests++
@@ -84,6 +90,60 @@ class YpsoPairWizardViewModelTest {
         wizard.begin(YpsoWizardMode.PAIR)
 
         assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
+    }
+
+    @Test
+    fun `a pump the phone is bonded to is listed before any scan`() = runTest {
+        emulator.adapter.createBond(fixture.pump.address)
+        val wizard = wizard()
+
+        wizard.begin(YpsoWizardMode.PAIR)
+
+        assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.SCAN)
+    }
+
+    @Test
+    fun `a bonded pump the scan found too is listed once`() = runTest {
+        val wizard = wizard()
+        scan(wizard)
+        emulator.adapter.createBond(fixture.pump.address)
+
+        wizard.begin(YpsoWizardMode.PAIR)
+
+        assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
+    }
+
+    @Test
+    fun `of the bonded devices only YpsoPumps whose address belongs to their name are listed, and none is chosen`() = runTest {
+        emulator.adapter.createBond(fixture.pump.address)
+        otherBonds = listOf(
+            ScannedDevice("YpsoPump_10000002", "EC:2A:F0:00:00:02"),
+            ScannedDevice("YpsoPump_10000003", "EC:2A:F0:00:00:09"),
+            ScannedDevice("Headset", "00:11:22:33:44:55")
+        )
+        val wizard = wizard()
+
+        wizard.begin(YpsoWizardMode.PAIR)
+        runCurrent()
+
+        assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address, "EC:2A:F0:00:00:02")
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.SCAN)
+        assertThat(fixture.plugin.driver.address).isNull()
+    }
+
+    @Test
+    fun `choosing a bonded pump asks for no new bond and reaches the key step`() = runTest {
+        emulator.adapter.createBond(fixture.pump.address)
+        val wizard = wizard()
+        wizard.begin(YpsoWizardMode.PAIR)
+
+        wizard.selectDevice(wizard.uiState.value.devices.single())
+        runCurrent()
+
+        assertThat(bondRequests).isEqualTo(0)
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.KEY)
+        assertThat(fixture.plugin.driver.address).isEqualTo(fixture.pump.address)
     }
 
     @Test

@@ -78,7 +78,7 @@ class YpsoPairWizardViewModel(
         _uiState.update { it.copy(mode = mode) }
         when {
             mode != YpsoWizardMode.PAIR && !plugin.isEnabled() -> stopAt(mode, R.string.ypsopump_not_active_pump)
-            mode == YpsoWizardMode.PAIR                        -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.SCAN, devices = it.devices) }
+            mode == YpsoWizardMode.PAIR                        -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.SCAN, devices = (bondedPumps() + it.devices).distinctBy { d -> d.address }) }
             mode == YpsoWizardMode.IMPORT_KEY                  -> _uiState.update { YpsoPairUiState(mode, YpsoPairStep.KEY, devices = it.devices) }
             else                                               -> plugin.identity?.let { bond(it, "", again = true) } ?: stopAt(mode, R.string.ypsopump_no_pump)
         }
@@ -101,6 +101,8 @@ class YpsoPairWizardViewModel(
         pairedHere?.let(plugin::abandonPairing)
         pairedHere = null
     }
+
+    private fun bondedPumps() = transport.bondedDevices().filter { YpsoIdentity.of(it.name, it.address) != null }
 
     fun startScan() = transport.scanner.startScan()
     fun stopScan() = transport.scanner.stopScan()

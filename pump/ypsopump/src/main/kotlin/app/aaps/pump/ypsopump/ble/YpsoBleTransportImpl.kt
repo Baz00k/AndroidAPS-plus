@@ -404,6 +404,11 @@ internal class YpsoBleTransportImpl(
         emptyMap()
     }
 
+    override fun bondedDevices(): List<ScannedDevice> = guarded("bonded devices", emptyList()) {
+        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) emptyList()
+        else bluetoothAdapter?.bondedDevices.orEmpty().mapNotNull { device -> device.name?.let { ScannedDevice(it, device.address) } }
+    }
+
     private fun hasPermission(permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
