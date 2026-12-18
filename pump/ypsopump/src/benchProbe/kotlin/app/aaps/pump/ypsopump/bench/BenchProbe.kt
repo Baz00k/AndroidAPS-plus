@@ -35,6 +35,7 @@ class BenchProbe(
             report.line("nothing was sent; no write counter used this run")
             return report
         }
+        step.delivers?.let { report.synced("THIS RUN DELIVERS INSULIN: ${it(args)}") }
         if (step.writes) report.line("do not interrupt this run: a step that changes the pump undoes the change before it ends")
         if (step.provokes139) report.line("this step is designed to provoke final-frame status 139 (write counter below the floor)")
         val run = StepRun(session, args)

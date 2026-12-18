@@ -20,6 +20,11 @@ class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () 
         sync()
     }
 
+    fun synced(text: String) {
+        line(text)
+        sync()
+    }
+
     fun restored(text: String) {
         line("RESTORED: $text")
         sync()

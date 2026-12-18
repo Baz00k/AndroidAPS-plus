@@ -109,9 +109,9 @@ class BenchProbeTest {
 
     @Test
     fun `an unknown step sends nothing`() = runTest {
-        val run = probe(bench + ("step" to "bolus"))
+        val run = probe(bench + ("step" to "temp-basal"))
         assertThat(run.pump.ops).isEmpty()
-        assertThat(run.text).contains("no step is called \"bolus\"")
+        assertThat(run.text).contains("no step is called \"temp-basal\"")
     }
 
     @Test
@@ -127,7 +127,7 @@ class BenchProbeTest {
     fun `every step that writes says so in its definition`() {
         assertThat(BenchSteps.all.filter { it.writes }.map { it.name }).containsExactly(
             "basal-rate", "program-switch", "clock-date", "clock-time", "counter-floor", "counter-jump", "counter-reuse",
-            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip"
+            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip", "bolus-watch", "bolus", "square-bolus"
         )
     }
 
@@ -145,12 +145,12 @@ class BenchProbeTest {
     }
 
     @Test
-    fun `no characteristic outside the six the probe needs can be written or notified even with the bench statement`() = runTest {
+    fun `no characteristic outside the seven the probe needs can be written or notified even with the bench statement`() = runTest {
         val pump = ScriptedPump(key, address, backgroundScope)
         val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = GuardedTransport.WRITABLE)
         pump.connect(address)
         pump.ops.clear()
-        val writable = setOf(ACCESS_PASSWORD, SETTING_ID, SETTING_VALUE, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX)
+        val writable = setOf(ACCESS_PASSWORD, SETTING_ID, SETTING_VALUE, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX, YpsoCharacteristic.BOLUS_START_STOP)
         for (characteristic in YpsoCharacteristic.entries - writable) {
             assertThat(runCatching { guarded.write(characteristic, byteArrayOf(0x11, 0)) }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java)
         }
@@ -778,7 +778,10 @@ class BenchProbeTest {
                 "reboot-before" to setOf(EVENT_INDEX),
                 "reboot-after" to setOf(EVENT_INDEX),
                 "setting-selector-advance" to setOf(SETTING_ID),
-                "tag-flip" to setOf(EVENT_INDEX)
+                "tag-flip" to setOf(EVENT_INDEX),
+                "bolus-watch" to setOf(EVENT_INDEX),
+                "bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
+                "square-bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX)
             )
         )
     }
