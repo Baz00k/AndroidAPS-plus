@@ -5,6 +5,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
+import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -12,17 +13,18 @@ import kotlinx.coroutines.ensureActive
 /** One temporary basal that can only lower delivery, always ended by the step or its restore. */
 object TempBasalStep {
 
-    private val percent = ArgumentSpec.Number("percent", 0L..90L, false, "the temporary basal in percent of the basal rate: 0 to 90 in steps of 10", 0, step = 10)
+    val percent = ArgumentSpec.Number("percent", 0L..90L, false, "the temporary basal in percent of the basal rate: 0 to 90 in steps of 10", 0, step = 10)
     private val holdSeconds = ArgumentSpec.Number("holdSeconds", 5L..60L, false, "seconds the temporary basal runs before the step stops it", 10)
 
     private const val MINUTES = YpsoLimits.TEMP_BASAL_MIN_MINUTES
     private const val READ_EVERY_MILLIS = 1_000L
     private const val STOP_SHOWS_MILLIS = 5_000L
 
-    private class Start {
+    class Start {
 
         var startedAt = 0L
         var answeredAt = 0L
+        var stoppedAt: Long? = null
         var handedOver = false
         var stopSent = false
     }
@@ -49,23 +51,7 @@ object TempBasalStep {
         say("  mode ${before.mode}, level ${before.reservoir}, temporary basal ${before.tempBasalPercent} % with ${before.tempBasalMinutesRemaining} min left")
         if (before.tempBasalRuns()) throw ProbeRefusal("a temporary basal already runs (${before.tempBasalPercent} %, ${before.tempBasalMinutesRemaining} min left), so nothing was sent")
         val run = Start()
-        val restore = StepRun.Restore(
-            "the temporary basal", "none running", "End the temporary basal on the pump's menu.", writeFirst = false,
-            read = { restore -> stopped(run, restore) },
-            write = { stop(run, "restore: stop of the temporary basal") }
-        )
-        run.startedAt = phone.elapsedMillis()
-        val written = change(restore, "a temporary basal of $wanted %") {
-            try {
-                session.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, plaintext, "temporary basal of $wanted %").also { run.handedOver = true }
-            } catch (e: ProbeRefusal) {
-                throw e
-            } catch (e: Throwable) {
-                run.handedOver = true
-                throw e
-            }
-        }
-        run.answeredAt = phone.elapsedMillis()
+        val written = start(run, restore(run), wanted, plaintext)
         observe("temporary basal of $wanted %: ${SessionText.write(written)}, answered ${run.answeredAt - run.startedAt} ms after the write began")
         while (phone.elapsedMillis() - run.answeredAt < hold * 1000) {
             currentCoroutineContext().ensureActive()
@@ -88,6 +74,29 @@ object TempBasalStep {
         )) glb(characteristic, label)
     }
 
+    fun StepRun.restore(run: Start) = StepRun.Restore(
+        "the temporary basal", "none running", "End the temporary basal on the pump's menu.", writeFirst = false,
+        read = { restore -> stopped(run, restore) },
+        write = { stop(run, "restore: stop of the temporary basal") }
+    )
+
+    /** Hands the start to the pump once; a start whose outcome is not a refusal before sending counts as handed over. */
+    suspend fun StepRun.start(run: Start, restore: StepRun.Restore, wanted: Int, plaintext: ByteArray): MessageWrite {
+        run.startedAt = phone.elapsedMillis()
+        val written = change(restore, "a temporary basal of $wanted %") {
+            try {
+                session.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, plaintext, "temporary basal of $wanted %").also { run.handedOver = true }
+            } catch (e: ProbeRefusal) {
+                throw e
+            } catch (e: Throwable) {
+                run.handedOver = true
+                throw e
+            }
+        }
+        run.answeredAt = phone.elapsedMillis()
+        return written
+    }
+
     /** After a stop, status may show the change late, so it is read again for up to [STOP_SHOWS_MILLIS] before a stop counts as failed. */
     private suspend fun StepRun.stopped(run: Start, restore: StepRun.Restore): Boolean? {
         val since = phone.elapsedMillis()
@@ -100,11 +109,12 @@ object TempBasalStep {
         }
     }
 
-    private suspend fun StepRun.stop(run: Start, label: String) {
+    suspend fun StepRun.stop(run: Start, label: String) {
         val written = session.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.stopTempBasal(), label)
         run.stopSent = true
+        run.stoppedAt = phone.elapsedMillis()
         observe("$label, ${phone.elapsedMillis() - run.answeredAt} ms after the start's answer: ${SessionText.write(written)}")
     }
 
-    private fun SystemStatus.tempBasalRuns(): Boolean = tempBasalMinutesRemaining > 0 || tempBasalPercent != 100L
+    fun SystemStatus.tempBasalRuns(): Boolean = tempBasalMinutesRemaining > 0 || tempBasalPercent != 100L
 }

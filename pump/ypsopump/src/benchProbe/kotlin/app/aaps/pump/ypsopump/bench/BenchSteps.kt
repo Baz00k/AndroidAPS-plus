@@ -47,7 +47,7 @@ object BenchSteps {
     private val rate = ArgumentSpec.Number("rate", 0L..YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR, true, "the rate to write, in centi-units per hour")
     private val screenSeconds = ArgumentSpec.Number("screenSeconds", 5L..300L, false, "seconds to look at the pump's screen before switching back", 30)
     private val clockChecksum = ArgumentSpec.Choice("clockChecksum", listOf("yes", "no"), true, "yes to append a checksum as fact C4 reports, no to send the bare bytes fact K1 reads")
-    private val offsetMinutes = ArgumentSpec.Number("offsetMinutes", -120L..120L, true, "minutes added to the phone's time for the test write, 2 to 120 either way")
+    val offsetMinutes = ArgumentSpec.Number("offsetMinutes", -120L..120L, true, "minutes added to the phone's time for the test write, 2 to 120 either way")
     private val idleSeconds = ArgumentSpec.Number("idleSeconds", 10L..3600L, false, "longest wait for the pump to end an idle link", 900)
     private val watchSeconds = ArgumentSpec.Number("watchSeconds", 5L..600L, false, "longest wait for the observed event", 60)
     private val floorJump = ArgumentSpec.Number("floorJump", 1L..1_000_000L, false, "how far each attempt raises the counter", 4096)
@@ -210,12 +210,7 @@ object BenchSteps {
             arguments = listOf(clockChecksum, offsetMinutes),
             sends = "SYSTEM_TIME hour, minute, second (+ checksum if asked): the phone's time + offsetMinutes; then the phone's date and time; EVENT_INDEX GLB(0)"
         ) { now, checksum ->
-            val offset = args.number(offsetMinutes)
-            if (abs(offset) < 2) throw ProbeRefusal("-e offsetMinutes must be at least 2 either way, so the change shows on the pump's screen")
-            val test = now.plusMinutes(offset)
-            if (test.toLocalDate() != now.toLocalDate() || test.toLocalTime() !in CLOCK_WINDOW)
-                throw ProbeRefusal("the phone's time ${now.toLocalTime()} plus $offset minutes comes within 15 minutes of midnight (fact K2); run this step later")
-            val time = test.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
+            val time = testTime(now)
             Triple("time $time", YpsoCharacteristic.SYSTEM_TIME, ProbeEncoders.time(time, checksum))
         },
 
@@ -395,7 +390,7 @@ object BenchSteps {
             observe("damaged tag: ${SessionText.write(witness.write)}; ${witness.classify()}")
             status("system status after the damaged write")
         }
-    ) + HistoryScan.step + BolusSteps.all + TempBasalStep.step
+    ) + HistoryScan.step + BolusSteps.all + TempBasalStep.step + TempBasalClockStep.step
 
     /** Left out, with the reason, so the list shows what the probe does not ask. */
     val notCovered: List<String> = listOf(
@@ -459,23 +454,10 @@ object BenchSteps {
     ) {
         val checksum = args.choice(clockChecksum) == "yes"
         status()
-        val pumpDate = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so nothing was written")
-        val pumpTime = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so nothing was written")
-        val now = phone.now()
-        val pumpClock = LocalDateTime.of(pumpDate, pumpTime)
-        val offset = Duration.between(now, pumpClock).seconds
-        say("pump clock $pumpClock, phone ${now.truncatedTo(ChronoUnit.SECONDS)}: the pump is ${offset} s ${if (offset < 0) "behind" else "ahead"}")
-        if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
-        if (pumpTime !in CLOCK_WINDOW) throw ProbeRefusal("the pump's clock reads $pumpTime, within 15 minutes of midnight (fact K2); run this step later")
-        if (abs(offset) > CLOCK_DIFFERENCE_SECONDS) say("PUMP CLOCK DIFFERS FROM THE PHONE by $offset s; this step ends by setting the pump to the phone's date and time")
-        say("ORIGINAL OFFSET: before this step the pump clock was ${abs(offset)} s ${if (offset < 0) "behind" else "ahead of"} the phone; setting it to the phone's clock loses that offset")
+        val (now, pumpClock) = clockBefore("nothing was written")
         val (intended, characteristic, plaintext) = test(now, checksum)
         checklist += "the date and time on the pump's screen match the phone's"
-        val restore = StepRun.Restore(
-            "the pump clock", "$pumpClock (phone ${now.truncatedTo(ChronoUnit.SECONDS)})", "Set the pump's date and time to the phone's on its menu.", writeFirst = true,
-            read = { restore -> pumpClockMatchesPhone(restore) },
-            write = { writePhoneClock(checksum) }
-        )
+        val restore = clockRestore(now, pumpClock, checksum)
         val written = change(restore, intended) { session.write(characteristic, plaintext, "test $intended") }
         observe("$intended write, checksum ${if (checksum) "appended" else "absent"}: ${SessionText.write(written)}")
         if (!session.linkReady) observe("the link is ${session.pump.link.value} after the test write (fact K7)")
@@ -488,6 +470,37 @@ object BenchSteps {
         restoreAll()
         if (session.linkReady) newestEvents(NEWEST_ROWS)
     }
+
+    /** Reads the pump's clock and says how far it is from the phone's; refuses near midnight on either, or when a read fails. */
+    suspend fun StepRun.clockBefore(nothing: String): Pair<LocalDateTime, LocalDateTime> {
+        val pumpDate = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so $nothing")
+        val pumpTime = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so $nothing")
+        val now = phone.now()
+        val pumpClock = LocalDateTime.of(pumpDate, pumpTime)
+        val offset = Duration.between(now, pumpClock).seconds
+        say("pump clock $pumpClock, phone ${now.truncatedTo(ChronoUnit.SECONDS)}: the pump is ${offset} s ${if (offset < 0) "behind" else "ahead"}")
+        if (now.toLocalTime() !in CLOCK_WINDOW) throw ProbeRefusal("the phone's time ${now.toLocalTime()} is within 15 minutes of midnight (fact K2); run this step later")
+        if (pumpTime !in CLOCK_WINDOW) throw ProbeRefusal("the pump's clock reads $pumpTime, within 15 minutes of midnight (fact K2); run this step later")
+        if (abs(offset) > CLOCK_DIFFERENCE_SECONDS) say("PUMP CLOCK DIFFERS FROM THE PHONE by $offset s; this step ends by setting the pump to the phone's date and time")
+        say("ORIGINAL OFFSET: before this step the pump clock was ${abs(offset)} s ${if (offset < 0) "behind" else "ahead of"} the phone; setting it to the phone's clock loses that offset")
+        return now to pumpClock
+    }
+
+    /** The phone's time [now] plus offsetMinutes, to the second; refused when it is not on [now]'s date or comes within 15 minutes of midnight. */
+    fun StepRun.testTime(now: LocalDateTime): LocalTime {
+        val offset = args.number(offsetMinutes)
+        if (abs(offset) < 2) throw ProbeRefusal("-e offsetMinutes must be at least 2 either way, so the change shows on the pump's screen")
+        val test = now.plusMinutes(offset)
+        if (test.toLocalDate() != now.toLocalDate() || test.toLocalTime() !in CLOCK_WINDOW)
+            throw ProbeRefusal("the phone's time ${now.toLocalTime()} plus $offset minutes comes within 15 minutes of midnight (fact K2); run this step later")
+        return test.toLocalTime().truncatedTo(ChronoUnit.SECONDS)
+    }
+
+    fun clockRestore(now: LocalDateTime, pumpClock: LocalDateTime, checksum: Boolean) = StepRun.Restore(
+        "the pump clock", "$pumpClock (phone ${now.truncatedTo(ChronoUnit.SECONDS)})", "Set the pump's date and time to the phone's on its menu.", writeFirst = true,
+        read = { restore -> pumpClockMatchesPhone(restore) },
+        write = { writePhoneClock(checksum) }
+    )
 
     private suspend fun StepRun.writePhoneClock(checksum: Boolean) {
         if (phone.now().toLocalTime() !in CLOCK_WINDOW) say("the phone's clock is near midnight; the date and time are written anyway")
@@ -505,7 +518,7 @@ object BenchSteps {
         return abs(Duration.between(phone.now(), pumpNow).seconds) <= TIME_TOLERANCE_SECONDS
     }
 
-    private val CLOCK_WINDOW = LocalTime.of(0, 15)..LocalTime.of(23, 45)
+    val CLOCK_WINDOW = LocalTime.of(0, 15)..LocalTime.of(23, 45)
     private const val TIME_TOLERANCE_SECONDS = 5
     private const val CLOCK_DIFFERENCE_SECONDS = 180
     private const val NEWEST_ROWS = 3

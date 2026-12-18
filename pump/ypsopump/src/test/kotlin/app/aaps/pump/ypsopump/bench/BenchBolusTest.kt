@@ -8,7 +8,9 @@ import app.aaps.pump.ypsopump.protocol.YpsoAccessPassword
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
@@ -26,14 +28,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import com.google.common.collect.Range
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlin.math.abs
 import kotlin.random.Random
 
 /** The bolus steps against the in-tree emulator, which delivers, cancels and writes rows as the pump is known to. */
 class BenchBolusTest {
 
-    private val start = LocalDateTime.of(2026, 12, 14, 12, 0)
+    private var start = LocalDateTime.of(2026, 12, 14, 12, 0)
 
     private class Phone(private val scope: TestScope, private val start: LocalDateTime) : BenchPhone {
 
@@ -81,6 +86,11 @@ class BenchBolusTest {
         val tempBasalStarts: List<ByteArray> get() = tempBasalBodies.filterNot { it.contentEquals(YpsoCommands.stopTempBasal()) }
         val tempBasalStops: List<ByteArray> get() = tempBasalBodies.filter { it.contentEquals(YpsoCommands.stopTempBasal()) }
 
+        /** Every temporary basal, date and time message the pump received, in order. */
+        val changes = mutableListOf<Pair<YpsoCharacteristic, ByteArray>>()
+        private val clockFrames = mutableListOf<ByteArray>()
+        var afterClockWrite: (YpsoCharacteristic) -> Unit = {}
+
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
             op("W $characteristic")
             if (characteristic == TEMP_BASAL_START_STOP) {
@@ -89,9 +99,18 @@ class BenchBolusTest {
                     val message = (YpsoFraming.reassemble(tempBasalFrames.toList()) as YpsoDecoding.Ok).value
                     tempBasalFrames.clear()
                     tempBasalBodies += (YpsoEnvelope.open(pump.key, message) as YpsoDecoding.Ok).value.body
+                    changes += characteristic to tempBasalBodies.last()
                     return emulator.write(characteristic, value).also { afterTempBasalWrite() }
                 }
                 return emulator.write(characteristic, value)
+            }
+            if (characteristic == SYSTEM_DATE || characteristic == SYSTEM_TIME) {
+                clockFrames += value.copyOf()
+                if (value[0].toInt() shr 4 and 0x0F != value[0].toInt() and 0x0F) return emulator.write(characteristic, value)
+                val message = (YpsoFraming.reassemble(clockFrames.toList()) as YpsoDecoding.Ok).value
+                clockFrames.clear()
+                changes += characteristic to (YpsoEnvelope.open(pump.key, message) as YpsoDecoding.Ok).value.body
+                return emulator.write(characteristic, value).also { afterClockWrite(characteristic) }
             }
             if (characteristic != BOLUS_START_STOP) return emulator.write(characteristic, value)
             frames += value.copyOf()
@@ -372,6 +391,99 @@ class BenchBolusTest {
         assertThat(bench.tempBasalStops).hasSize(1)
     }
 
+    // temp-basal-clock
+
+    private val clockRun = arrayOf("percent" to "50", "minutes" to "15", "offsetMinutes" to "-60", "watchSeconds" to "130")
+
+    /** The emulator's clock as a fresh link reads it, against the phone's clock now. */
+    private suspend fun TestScope.pumpClockOff(bench: Bench): Long {
+        val session = BenchSession(bench.emulator, bench.pump.key, bench.pump.address, BenchReport(), Phone(this, start), emptySet(), null)
+        assertThat(session.open()).isTrue()
+        val read = StepRun(session, BenchArguments(emptyMap()))
+        val pump = LocalDateTime.of(read.date("pump date")!!, read.time("pump time")!!)
+        session.close()
+        return Duration.between(Phone(this, start).now(), pump).seconds
+    }
+
+    private fun Bench.writeKinds(): List<String> = changes.map { (characteristic, body) ->
+        when {
+            characteristic == TEMP_BASAL_START_STOP && body.contentEquals(YpsoCommands.stopTempBasal()) -> "stop"
+            characteristic == TEMP_BASAL_START_STOP                                                     -> "start ${body.toList()}"
+            else                                                                                        -> "$characteristic ${body.toList()}"
+        }
+    }
+
+    @Test
+    fun `temp-basal-clock starts once, writes the test time, sets the phone's date and time back and stops, in that order`() = runTest {
+        var testTime: List<Byte>? = null
+        val run = run("temp-basal-clock", *clockRun) { afterClockWrite = { if (testTime == null) testTime = changes.last().second.toList() } }
+        val start = (YpsoCommands.startTempBasal(50, 15) as YpsoEncoding.Ok).value.toList()
+        val kinds = run.bench.writeKinds()
+        assertThat(kinds.first()).isEqualTo("start $start")
+        assertThat(kinds.drop(1).map { it.substringBefore(" ") }).containsExactly("$SYSTEM_TIME", "$SYSTEM_DATE", "$SYSTEM_TIME", "stop").inOrder()
+        assertThat(testTime!!.size).isEqualTo(3)
+        assertThat(testTime!![0].toInt()).isEqualTo(11)
+        assertThat(run.tempBasalRuns()).isFalse()
+        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(abs(pumpClockOff(run.bench))).isAtMost(5)
+        val password = (YpsoAccessPassword.forAddress(run.pump.address) as YpsoEncoding.Ok).value.hex()
+        val everything = (run.text + "\n" + run.events.joinToString("\n")).lowercase()
+        listOf(run.pump.key.hex(), password, run.pump.serial, run.pump.address, run.pump.address.replace(":", "")).forEach { assertThat(everything).doesNotContain(it.lowercase()) }
+    }
+
+    @Test
+    fun `temp-basal-clock sends nothing while a temporary basal runs or when the time to write comes near midnight`() = runTest {
+        val running = bench()
+        assertThat(running.pump.tempBasalOnPump(50, 60)).isTrue()
+        delay(2_000)
+        val refused = probe(running, running.args("temp-basal-clock", *clockRun))
+        assertThat(refused.bench.ops.filter { it.startsWith("W ") && it != "W ${YpsoCharacteristic.ACCESS_PASSWORD}" }).isEmpty()
+        assertThat(refused.text).contains("a temporary basal already runs")
+
+        start = LocalDateTime.of(2026, 12, 14, 22, 0)
+        val late = run("temp-basal-clock", *clockRun, "offsetMinutes" to "110")
+        assertThat(late.bench.ops.filter { it.startsWith("W ") && it != "W ${YpsoCharacteristic.ACCESS_PASSWORD}" }).isEmpty()
+        assertThat(late.text).contains("within 15 minutes of midnight")
+    }
+
+    @Test
+    fun `temp-basal-clock restores the clock and stops the temporary basal after the link is lost following the time write`() = runTest {
+        val reconnected = run("temp-basal-clock", *clockRun) { afterClockWrite = { if (it == SYSTEM_TIME && changes.count { change -> change.first == SYSTEM_TIME } == 1) emulator.breakLink() } }
+        assertThat(reconnected.text).contains("the link went down after the set")
+        assertThat(reconnected.bench.ops.count { it == "connect" }).isAtLeast(2)
+        assertThat(reconnected.report.restoreFailed).isFalse()
+        assertThat(reconnected.tempBasalRuns()).isFalse()
+        assertThat(abs(pumpClockOff(reconnected.bench))).isAtMost(5)
+
+        val lost = run("temp-basal-clock", *clockRun) {
+            afterClockWrite = {
+                emulator.setOutOfRange(true)
+                emulator.breakLink()
+            }
+        }
+        assertThat(lost.text.lines().first()).startsWith("RESTORE FAILED: the pump clock")
+        assertThat(lost.text.lines()[1]).startsWith("RESTORE FAILED: the temporary basal")
+    }
+
+    @Test
+    fun `temp-basal-clock's summary shows the minutes left in each phase on a pump that keeps real duration`() = runTest {
+        val run = run("temp-basal-clock", *clockRun)
+        val summary = run.text.lines().dropWhile { !it.startsWith("SUMMARY") }
+        val entry = Regex("""(\d+)\.(\d) s: (\d+) min left, 50 %, running""")
+        for (phase in listOf("before the set", "after the set", "after the restore")) {
+            val line = summary.single { it.startsWith("  $phase: ") }
+            val seen = entry.findAll(line).toList()
+            assertWithMessage(phase).that(seen).isNotEmpty()
+            for (match in seen) {
+                val at = match.groupValues[1].toLong() * 1000 + match.groupValues[2].toLong() * 100
+                val left = match.groupValues[3].toLong()
+                assertWithMessage("$phase: $line").that(left).isIn(Range.closed((15 * 60_000 - at - 100) / 60_000 - 1, (15 * 60_000 - at) / 60_000))
+            }
+        }
+        val ran = Regex("""it ran \d+ s, (\d+) whole minutes""").find(summary.joinToString("\n"))!!.groupValues[1]
+        assertThat(summary.joinToString("\n")).contains("value 2 reads $ran min")
+    }
+
     // Interlock 1: one delivery write per run, whatever its answer
 
     @Test
@@ -494,7 +606,7 @@ class BenchBolusTest {
     fun `interlock 4 - only bolus and square-bolus declare the bolus characteristic, and the guard refuses it to every other step`() = runTest {
         assertThat(GuardedTransport.WRITABLE).contains(BOLUS_START_STOP)
         assertThat(BenchSteps.all.filter { BOLUS_START_STOP in it.writesTo }.map { it.name }).containsExactly("bolus", "bolus-over-limit", "square-bolus")
-        assertThat(BenchSteps.all.filter { TEMP_BASAL_START_STOP in it.writesTo }.map { it.name }).containsExactly("temp-basal")
+        assertThat(BenchSteps.all.filter { TEMP_BASAL_START_STOP in it.writesTo }.map { it.name }).containsExactly("temp-basal", "temp-basal-clock")
         val bench = bench()
         bench.emulator.connect(bench.pump.address)
         for (step in BenchSteps.all.filter { BOLUS_START_STOP !in it.writesTo }) {

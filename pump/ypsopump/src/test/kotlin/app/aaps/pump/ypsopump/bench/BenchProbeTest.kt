@@ -127,7 +127,7 @@ class BenchProbeTest {
     fun `every step that writes says so in its definition`() {
         assertThat(BenchSteps.all.filter { it.writes }.map { it.name }).containsExactly(
             "basal-rate", "program-switch", "clock-date", "clock-time", "counter-floor", "counter-jump", "counter-reuse",
-            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip", "history-scan", "bolus-watch", "bolus", "bolus-over-limit", "square-bolus", "temp-basal"
+            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip", "history-scan", "bolus-watch", "bolus", "bolus-over-limit", "square-bolus", "temp-basal", "temp-basal-clock"
         )
     }
 
@@ -784,7 +784,8 @@ class BenchProbeTest {
                 "bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
                 "bolus-over-limit" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
                 "square-bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
-                "temp-basal" to setOf(YpsoCharacteristic.TEMP_BASAL_START_STOP, EVENT_INDEX)
+                "temp-basal" to setOf(YpsoCharacteristic.TEMP_BASAL_START_STOP, EVENT_INDEX),
+                "temp-basal-clock" to setOf(YpsoCharacteristic.TEMP_BASAL_START_STOP, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX)
             )
         )
     }
