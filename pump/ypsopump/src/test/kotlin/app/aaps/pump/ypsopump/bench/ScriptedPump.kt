@@ -176,6 +176,7 @@ class ScriptedPump(private val key: ByteArray, private val address: String, priv
     }
 
     override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
+    override fun bondedDevices(): List<ScannedDevice> = emptyList()
 
     private fun receive(characteristic: YpsoCharacteristic, message: ByteArray): Int {
         val opened = when (val result = YpsoEnvelope.open(key, message)) {

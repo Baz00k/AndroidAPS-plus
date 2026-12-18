@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.protocol.ble
 
 import app.aaps.core.interfaces.pump.ble.BleTransport
+import app.aaps.core.interfaces.pump.ble.ScannedDevice
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -71,4 +72,7 @@ interface YpsoBleTransport : BleTransport {
      * concurrent collectors would split the notifications between them.
      */
     fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray>
+
+    /** The devices this phone is bonded to, by name and address; empty when Android does not say. */
+    fun bondedDevices(): List<ScannedDevice>
 }
