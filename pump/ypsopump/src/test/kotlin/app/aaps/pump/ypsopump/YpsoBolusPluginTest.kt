@@ -245,6 +245,26 @@ class YpsoBolusPluginTest {
         assertThat(rig.queuedNames()).isEmpty()
     }
 
+    /** A menu bolus that starts between the command's status read and its write: the pump refuses the write with 135. */
+    @Test
+    fun `a bolus the pump refuses with 135 is set to 0 U at once, and the menu bolus is its own record`() {
+        rig.ready()
+        val preWrite = rig.radio.readsOf(BOLUS_STATUS) + 1
+        rig.radio.afterRead = { c, n -> if (c == BOLUS_STATUS && n == preWrite) assertThat(pump.bolusOnPump(2.0)).isTrue() }
+
+        val result = rig.bolus(1.0)
+
+        rig.radio.afterRead = { _, _ -> }
+        result.saysThat(R.string.ypsopump_bolus_not_given)
+        assertThat(result.comment).endsWith("refused with 135")
+        assertThat(rig.record().amount).isEqualTo(0.0)
+        assertThat(rig.waiting()).isEqualTo(0)
+        rig.seconds(10)
+        rig.status()
+        assertThat(rig.given()).containsExactly(2.0)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(0.0, 2.0)
+    }
+
     @Test
     fun `a write that throws before it reached the pump is counted until a later read sets it to 0 U`() {
         rig.ready()
@@ -307,6 +327,30 @@ class YpsoBolusPluginTest {
         assertThat(result.bolusDelivered).isEqualTo(0.55)
         assertThat(rig.given()).containsExactly(0.55)
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(0.55)
+    }
+
+    /**
+     * The status read shows 2.0 U, then a minute of basal at 0.8 U/h leaves 1.9867 U before the write: the pump gives
+     * what its count holds in 0.01 U steps, 1.98 U, and stops itself.
+     */
+    @Test
+    fun `a bolus larger than the pump's count gives a failure with the part the pump gave`() {
+        rig.ready()
+        pump.suspendOnPump(true)
+        assertThat(pump.changeCartridge(2.0)).isTrue()
+        pump.suspendOnPump(false)
+        val preWrite = rig.radio.readsOf(BOLUS_STATUS) + 1
+        rig.radio.afterRead = { c, n -> if (c == BOLUS_STATUS && n == preWrite) rig.minutes(1) }
+
+        val result = rig.bolus(2.0)
+
+        rig.radio.afterRead = { _, _ -> }
+        assertThat(result.success).isFalse()
+        assertThat(result.enacted).isTrue()
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_partly} 1.98 2.0")
+        assertThat(result.bolusDelivered).isEqualTo(1.98)
+        assertThat(rig.given()).containsExactly(1.98)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(1.98)
     }
 
     @Test
