@@ -147,12 +147,12 @@ class BenchSession(
     /**
      * Seals [plaintext] with the pump's reboot counter and [counter], or the next counter of this run, and writes it once.
      * [tamper] flips one byte of the tag. [quiet] reports only a write that is not accepted. A delivery write (any bolus
-     * start) is handed over at most once per session, whatever became of the first.
+     * or temporary basal start) is handed over at most once per session, whatever became of the first.
      */
     suspend fun write(
         characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false, quiet: Boolean = false
     ): MessageWrite {
-        if (characteristic == YpsoCharacteristic.BOLUS_START_STOP && CANCELS.none { it.contentEquals(plaintext) }) {
+        if (characteristic in DELIVERY && STOPS.none { it.contentEquals(plaintext) }) {
             if (deliveryAttempted) throw ProbeRefusal("$label refused: this run has already attempted its one delivery write")
             deliveryAttempted = true
         }
@@ -190,7 +190,8 @@ class BenchSession(
 
     companion object {
 
-        private val CANCELS = BolusBlock.entries.map { YpsoCommands.cancelBolus(it) }
+        private val DELIVERY = setOf(YpsoCharacteristic.BOLUS_START_STOP, YpsoCharacteristic.TEMP_BASAL_START_STOP)
+        private val STOPS = BolusBlock.entries.map { YpsoCommands.cancelBolus(it) } + YpsoCommands.stopTempBasal()
         const val REOPEN_ATTEMPTS = 6
         const val REOPEN_PAUSE_MILLIS = 10_000L
 

@@ -109,9 +109,9 @@ class BenchProbeTest {
 
     @Test
     fun `an unknown step sends nothing`() = runTest {
-        val run = probe(bench + ("step" to "temp-basal"))
+        val run = probe(bench + ("step" to "basal-profile"))
         assertThat(run.pump.ops).isEmpty()
-        assertThat(run.text).contains("no step is called \"temp-basal\"")
+        assertThat(run.text).contains("no step is called \"basal-profile\"")
     }
 
     @Test
@@ -127,7 +127,7 @@ class BenchProbeTest {
     fun `every step that writes says so in its definition`() {
         assertThat(BenchSteps.all.filter { it.writes }.map { it.name }).containsExactly(
             "basal-rate", "program-switch", "clock-date", "clock-time", "counter-floor", "counter-jump", "counter-reuse",
-            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip", "history-scan", "bolus-watch", "bolus", "bolus-over-limit", "square-bolus"
+            "reboot-before", "reboot-after", "setting-selector-advance", "tag-flip", "history-scan", "bolus-watch", "bolus", "bolus-over-limit", "square-bolus", "temp-basal"
         )
     }
 
@@ -145,12 +145,12 @@ class BenchProbeTest {
     }
 
     @Test
-    fun `no characteristic outside the seven the probe needs can be written or notified even with the bench statement`() = runTest {
+    fun `no characteristic outside the eight the probe needs can be written or notified even with the bench statement`() = runTest {
         val pump = ScriptedPump(key, address, backgroundScope)
         val guarded = GuardedTransport(pump, BenchReport(), Phone(this, LocalDateTime.of(2026, 12, 14, 12, 0)), writable = GuardedTransport.WRITABLE)
         pump.connect(address)
         pump.ops.clear()
-        val writable = setOf(ACCESS_PASSWORD, SETTING_ID, SETTING_VALUE, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX, YpsoCharacteristic.BOLUS_START_STOP)
+        val writable = setOf(ACCESS_PASSWORD, SETTING_ID, SETTING_VALUE, SYSTEM_DATE, SYSTEM_TIME, EVENT_INDEX, YpsoCharacteristic.BOLUS_START_STOP, YpsoCharacteristic.TEMP_BASAL_START_STOP)
         for (characteristic in YpsoCharacteristic.entries - writable) {
             assertThat(runCatching { guarded.write(characteristic, byteArrayOf(0x11, 0)) }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java)
         }
@@ -783,7 +783,8 @@ class BenchProbeTest {
                 "bolus-watch" to setOf(EVENT_INDEX),
                 "bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
                 "bolus-over-limit" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
-                "square-bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX)
+                "square-bolus" to setOf(YpsoCharacteristic.BOLUS_START_STOP, EVENT_INDEX),
+                "temp-basal" to setOf(YpsoCharacteristic.TEMP_BASAL_START_STOP, EVENT_INDEX)
             )
         )
     }

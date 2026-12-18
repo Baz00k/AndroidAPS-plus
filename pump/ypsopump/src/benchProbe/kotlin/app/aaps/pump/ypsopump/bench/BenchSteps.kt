@@ -395,7 +395,7 @@ object BenchSteps {
             observe("damaged tag: ${SessionText.write(witness.write)}; ${witness.classify()}")
             status("system status after the damaged write")
         }
-    ) + HistoryScan.step + BolusSteps.all
+    ) + HistoryScan.step + BolusSteps.all + TempBasalStep.step
 
     /** Left out, with the reason, so the list shows what the probe does not ask. */
     val notCovered: List<String> = listOf(

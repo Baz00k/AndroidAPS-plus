@@ -8,6 +8,8 @@ import app.aaps.pump.ypsopump.protocol.YpsoAccessPassword
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
@@ -50,6 +52,7 @@ class BenchBolusTest {
         private val frames = mutableListOf<ByteArray>()
         var throwOnRead: (YpsoCharacteristic) -> Boolean = { false }
         var afterBolusWrite: (ByteArray) -> Unit = {}
+        var afterTempBasalWrite: () -> Unit = {}
 
         val starts: List<ByteArray> get() = bolusBodies.filter { body -> CANCELS.none { it.contentEquals(body) } }
         val cancels: List<ByteArray> get() = bolusBodies.filter { body -> CANCELS.any { it.contentEquals(body) } }
@@ -73,8 +76,23 @@ class BenchBolusTest {
         /** The emulator refuses more than 30 U; with this set, a 30.1 U start reaches it as 30.0 U, as from a pump that took the value. */
         var acceptOverLimit = false
 
+        val tempBasalBodies = mutableListOf<ByteArray>()
+        private val tempBasalFrames = mutableListOf<ByteArray>()
+        val tempBasalStarts: List<ByteArray> get() = tempBasalBodies.filterNot { it.contentEquals(YpsoCommands.stopTempBasal()) }
+        val tempBasalStops: List<ByteArray> get() = tempBasalBodies.filter { it.contentEquals(YpsoCommands.stopTempBasal()) }
+
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
             op("W $characteristic")
+            if (characteristic == TEMP_BASAL_START_STOP) {
+                tempBasalFrames += value.copyOf()
+                if (value[0].toInt() shr 4 and 0x0F == value[0].toInt() and 0x0F) {
+                    val message = (YpsoFraming.reassemble(tempBasalFrames.toList()) as YpsoDecoding.Ok).value
+                    tempBasalFrames.clear()
+                    tempBasalBodies += (YpsoEnvelope.open(pump.key, message) as YpsoDecoding.Ok).value.body
+                    return emulator.write(characteristic, value).also { afterTempBasalWrite() }
+                }
+                return emulator.write(characteristic, value)
+            }
             if (characteristic != BOLUS_START_STOP) return emulator.write(characteristic, value)
             frames += value.copyOf()
             val last = value[0].toInt() shr 4 and 0x0F == value[0].toInt() and 0x0F
@@ -284,6 +302,76 @@ class BenchBolusTest {
         assertThat(bench.starts).hasSize(1)
     }
 
+    // temp-basal
+
+    private fun Run.tempBasalRuns(): Boolean = pump.state(linkUp = false).tempBasal != null
+
+    @Test
+    fun `temp-basal starts one temporary basal and always ends it`() = runTest {
+        val run = run("temp-basal", "percent" to "50", "holdSeconds" to "10")
+        assertThat(run.bench.tempBasalStarts.map { it.toList() }).containsExactly((YpsoCommands.startTempBasal(50, 15) as YpsoEncoding.Ok).value.toList())
+        assertThat(run.bench.tempBasalStops).isNotEmpty()
+        assertThat(run.tempBasalRuns()).isFalse()
+        assertThat(run.report.restoreFailed).isFalse()
+        assertThat(run.bench.ops.filter { it == "W $BOLUS_START_STOP" }).isEmpty()
+    }
+
+    @Test
+    fun `temp-basal above 90 percent sends nothing`() = runTest {
+        for (percent in listOf("100", "110", "200", "95", "-10")) {
+            assertWithMessage(percent).that(run("temp-basal", "percent" to percent).bench.ops).isEmpty()
+        }
+    }
+
+    @Test
+    fun `temp-basal sends nothing while a temporary basal already runs`() = runTest {
+        val bench = bench()
+        assertThat(bench.pump.tempBasalOnPump(50, 60)).isTrue()
+        delay(2_000)
+        val run = probe(bench, bench.args("temp-basal"))
+        assertThat(run.bench.ops.filter { it == "W $TEMP_BASAL_START_STOP" }).isEmpty()
+        assertThat(run.tempBasalRuns()).isTrue()
+    }
+
+    @Test
+    fun `temp-basal sends its start once when the pump refuses it or the answer is lost`() = runTest {
+        val setUps = mapOf<String, Bench.() -> Unit>(
+            "refused in Stop" to { assertThat(pump.suspendOnPump(true)).isTrue() },
+            "answer lost" to { emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_START) },
+            "link lost after the write" to { afterTempBasalWrite = { if (tempBasalBodies.size == 1) emulator.breakLink() } }
+        )
+        for ((outcome, setUp) in setUps) {
+            val run = run("temp-basal", setUp = setUp)
+            assertWithMessage(outcome).that(run.bench.tempBasalStarts).hasSize(1)
+            assertWithMessage(outcome).that(run.tempBasalRuns()).isFalse()
+        }
+    }
+
+    @Test
+    fun `temp-basal stops a temporary basal still running when the step ends by an exception`() = runTest {
+        var reads = 0
+        val run = run("temp-basal", "holdSeconds" to "30") { throwOnRead = { it == SYSTEM_STATUS && tempBasalStarts.isNotEmpty() && ++reads == 3 } }
+        assertThat(run.text).contains("STOPPED by IllegalStateException")
+        assertThat(run.bench.tempBasalStarts).hasSize(1)
+        assertThat(run.bench.tempBasalStops).hasSize(1)
+        assertThat(run.tempBasalRuns()).isFalse()
+        assertThat(run.report.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `the session's once-only guard covers a temporary basal start and passes its stop`() = runTest {
+        val bench = bench()
+        val session = BenchSession(bench, bench.pump.key, bench.pump.address, BenchReport(), Phone(this, start), setOf(TEMP_BASAL_START_STOP), 2_000_000)
+        assertThat(session.open()).isTrue()
+        assertThat(session.read(SYSTEM_STATUS, "system status")).isNotNull()
+        val start = (YpsoCommands.startTempBasal(0, 15) as YpsoEncoding.Ok).value
+        session.write(TEMP_BASAL_START_STOP, start, "first")
+        assertThat(runCatching { session.write(TEMP_BASAL_START_STOP, start, "second") }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java)
+        session.write(TEMP_BASAL_START_STOP, YpsoCommands.stopTempBasal(), "stop")
+        assertThat(bench.tempBasalStarts).hasSize(1)
+        assertThat(bench.tempBasalStops).hasSize(1)
+    }
+
     // Interlock 1: one delivery write per run, whatever its answer
 
     @Test
@@ -405,6 +493,7 @@ class BenchBolusTest {
     fun `interlock 4 - only bolus and square-bolus declare the bolus characteristic, and the guard refuses it to every other step`() = runTest {
         assertThat(GuardedTransport.WRITABLE).contains(BOLUS_START_STOP)
         assertThat(BenchSteps.all.filter { BOLUS_START_STOP in it.writesTo }.map { it.name }).containsExactly("bolus", "bolus-over-limit", "square-bolus")
+        assertThat(BenchSteps.all.filter { TEMP_BASAL_START_STOP in it.writesTo }.map { it.name }).containsExactly("temp-basal")
         val bench = bench()
         bench.emulator.connect(bench.pump.address)
         for (step in BenchSteps.all.filter { BOLUS_START_STOP !in it.writesTo }) {
