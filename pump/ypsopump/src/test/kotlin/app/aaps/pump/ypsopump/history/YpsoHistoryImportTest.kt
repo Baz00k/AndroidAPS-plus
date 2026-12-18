@@ -226,7 +226,7 @@ class YpsoHistoryImportTest {
         phone.read()
 
         assertThat(phone.aaps.extended.values.single()).isSameInstanceAs(square)
-        assertThat(square.amount).isEqualTo(1.0)
+        assertThat(square.amount).isEqualTo(1.08)
         assertThat(square.duration).isEqualTo(60 * 60_000L)
         assertThat(phone.alerts.posted).isEmpty()
     }

@@ -8,7 +8,7 @@ internal object PumpLimits {
 
     const val BOLUS_STEP_CENTI_UNITS = 10
 
-    // Chosen: the vendor app's input limit. Whether the pump has one of its own is unknown.
+    // The manual's limit for every kind; a standard bolus above it got 130 from a pump.
     const val BOLUS_MAX_CENTI_UNITS = 3000
 
     const val EXTENDED_BOLUS_MIN_MINUTES = 15

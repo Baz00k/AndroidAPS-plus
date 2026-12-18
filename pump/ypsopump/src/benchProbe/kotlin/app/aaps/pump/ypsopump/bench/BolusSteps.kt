@@ -166,7 +166,7 @@ object BolusSteps {
         var answeredAt = 0L
         var handedOver = false
         var seenDelivering = false
-        var cancelSent = false
+        var cancelSentAt: Long? = null
     }
 
     class BolusRead(val status: BolusStatus?, val text: String)
@@ -223,23 +223,29 @@ object BolusSteps {
 
     private suspend fun StepRun.cancel(delivery: Delivery, label: String) {
         val written = session.write(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(delivery.block), label)
-        delivery.cancelSent = true
+        delivery.cancelSentAt = phone.elapsedMillis()
         observe("$label, ${phone.elapsedMillis() - delivery.answeredAt} ms after the bolus write's answer: ${SessionText.write(written)}")
     }
 
-    /** True when the block reads idle and that can be trusted to mean the bolus this step started is not delivering. */
+    /**
+     * True when the block reads idle and that can be trusted to mean the bolus this step started is not delivering.
+     * After a cancel, status may read the block delivering a little longer, so it is read again until
+     * [CANCEL_SHOWS_MILLIS] after the cancel before the cancel counts as failed.
+     */
     private suspend fun StepRun.ended(delivery: Delivery, restore: StepRun.Restore): Boolean? {
-        val status = bolusStatus("bolus status for the restore") ?: return null
-        val state = status.state(delivery.block)
-        restore.probable = "$state (the bolus status reads so)"
-        if (state != BolusState.IDLE) {
+        while (true) {
+            val status = bolusStatus("bolus status for the restore") ?: return null
+            val state = status.state(delivery.block)
+            restore.probable = "$state (the bolus status reads so)"
+            if (state == BolusState.IDLE) break
             delivery.seenDelivering = true
-            return false
+            val cancelSentAt = delivery.cancelSentAt
+            if (cancelSentAt == null || phone.elapsedMillis() - cancelSentAt >= CANCEL_SHOWS_MILLIS || !session.linkReady) return false
         }
         val unseen = delivery.handedOver && !delivery.seenDelivering
         restore.restoredText = "the ${name(delivery.block)} bolus block reads idle" +
             if (unseen) "; it was never seen delivering this run, so the pump's screen is the authority" else ""
-        return !delivery.handedOver || delivery.cancelSent || delivery.seenDelivering ||
+        return !delivery.handedOver || delivery.cancelSentAt != null || delivery.seenDelivering ||
             delivery.block == BolusBlock.FAST && phone.elapsedMillis() - delivery.startedAt >= delivery.settleMillis
     }
 
@@ -344,6 +350,7 @@ object BolusSteps {
     private const val SETTLE_EXTRA_SECONDS = 10
     private const val IDLE_MILLIS = 3_000L
     private const val AFTER_CANCEL_MILLIS = 10_000L
+    private const val CANCEL_SHOWS_MILLIS = 5_000L
     private const val REPEAT_MILLIS = 10_000L
     private const val FAILED_READ_PAUSE_MILLIS = 500L
 }
