@@ -595,24 +595,73 @@ class YpsoHistoryImportTest {
     }
 
     @Test
-    fun `a bolus that gave nothing makes no record, and a delivery ended in its first minute is kept as one minute`() = runTest {
+    fun `a bolus that gave nothing makes no record, and a square bolus ended in its first minute is a bolus that one started right after it does not cut`() = runTest {
         val phone = anchored()
         phone.rig.pump.speed = EmulatorSpeed.REAL
         assertThat(phone.rig.pump.bolusOnPump(5.0)).isTrue()
         assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
         assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()
         assertThat(phone.rig.pump.tempBasalOnPump(150, 30)).isTrue()
+        val firstAt = phone.now()
         assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
         delay(20_000L)
         assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()
+        val secondAt = phone.now()
+        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
 
-        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(6, true))
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(8, true))
 
-        assertThat(phone.aaps.boluses).isEmpty()
-        assertThat(phone.aaps.extended.values.single().duration).isEqualTo(60_000L)
+        val first = phone.aaps.boluses.values.single()
+        assertThat(first.amount).isEqualTo(0.09)
+        assertNear("first square", first.timestamp, firstAt)
+        val second = phone.aaps.validExtended.single()
+        assertThat(second.amount).isEqualTo(1.0)
+        assertThat(second.duration).isEqualTo(30 * 60_000L)
+        assertNear("second square", second.timestamp, secondAt)
         assertThat(phone.aaps.basals.values.map { it.type }).containsExactly(
             PumpSync.TemporaryBasalType.PUMP_SUSPEND, PumpSync.TemporaryBasalType.NORMAL, PumpSync.TemporaryBasalType.PUMP_SUSPEND
         ).inOrder()
+        assertThat(phone.alerts.posted).isEmpty()
+    }
+
+    @Test
+    fun `a square bolus AAPS held as running that ends in its first minute becomes a bolus of what it gave, with nothing left running`() = runTest {
+        val phone = anchored()
+        val at = phone.now()
+        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
+        phone.read()
+        assertThat(phone.aaps.extendedAt(phone.now())).isNotNull()
+
+        delay(20_000L)
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        phone.read()
+
+        val bolus = phone.aaps.validBoluses.single()
+        assertThat(bolus.amount).isEqualTo(0.09)
+        assertNear("bolus time", bolus.timestamp, at)
+        assertThat(phone.aaps.extendedAt(phone.now())).isNull()
+        assertThat(phone.aaps.validExtended).isEmpty()
+        assertThat(phone.alerts.posted).isEmpty()
+    }
+
+    @Test
+    fun `a combination bolus AAPS held as running that ends in its first minute becomes one bolus of all it gave, with nothing left running`() = runTest {
+        val phone = anchored()
+        val at = phone.now()
+        assertThat(phone.rig.pump.combinationBolusOnPump(1.0, 0.3, 30)).isTrue()
+        phone.read()
+        assertThat(phone.aaps.extendedAt(phone.now())).isNotNull()
+
+        delay(20_000L)
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        phone.read()
+
+        val bolus = phone.aaps.validBoluses.single()
+        assertThat(bolus.amount).isEqualTo(0.3)
+        assertNear("bolus time", bolus.timestamp, at)
+        assertThat(phone.aaps.extendedAt(phone.now())).isNull()
+        assertThat(phone.aaps.validExtended).isEmpty()
         assertThat(phone.alerts.posted).isEmpty()
     }
 

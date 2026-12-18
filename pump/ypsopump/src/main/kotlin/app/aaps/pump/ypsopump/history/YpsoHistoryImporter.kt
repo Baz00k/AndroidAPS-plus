@@ -2,6 +2,8 @@ package app.aaps.pump.ypsopump.history
 
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.data.ue.Action
+import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
@@ -76,13 +78,19 @@ class YpsoHistoryImporter(
                 else                                        -> taken(record.bolus(event.deliveredCentiUnits))
             }
 
-            is HistoryEvent.ExtendedBolusDone    ->
-                if (event.deliveredCentiUnits == 0 && !corrects) ignored() else taken(record.extended(event.deliveredCentiUnits, event.elapsedMinutes))
+            is HistoryEvent.ExtendedBolusDone    -> when {
+                event.deliveredCentiUnits == 0 && !corrects -> ignored()
+                event.elapsedMinutes == 0                   -> taken(record.endedInFirstMinute(event.deliveredCentiUnits))
+                else                                        -> taken(record.extended(event.deliveredCentiUnits, event.elapsedMinutes))
+            }
 
             is HistoryEvent.CombinationBolusDone -> {
                 val later = event.deliveredCentiUnits - event.immediateCentiUnits
-                if (event.deliveredCentiUnits == 0 && !corrects) ignored()
-                else taken(record.bolus(event.immediateCentiUnits) and (later == 0 && !corrects || record.extended(later, event.minutes)))
+                when {
+                    event.deliveredCentiUnits == 0 && !corrects -> ignored()
+                    event.minutes == 0                          -> taken(record.endedInFirstMinute(event.deliveredCentiUnits))
+                    else                                        -> taken(record.bolus(event.immediateCentiUnits) and (later == 0 && !corrects || record.extended(later, event.minutes)))
+                }
             }
 
             is HistoryEvent.TempBasalStarted     -> record.tempBasal(event.percent, event.requestedMinutes, ended = false)
@@ -136,6 +144,18 @@ class YpsoHistoryImporter(
             val immediate = slow.immediateTotalCentiUnits.toInt()
             val later = extended(slow.totalCentiUnits.toInt() - immediate, slow.minutesProgrammed.toInt())
             return if (combination) bolus(immediate) and later else later
+        }
+
+        /**
+         * What a slow bolus gives in its first minute it gives at once, so it is a bolus. The record its running row made
+         * under the same id goes only once AAPS holds the bolus.
+         */
+        suspend fun endedInFirstMinute(centiUnits: Int): Boolean {
+            val created = pumpSync.syncBolusWithPumpId(time, PumpInsulin(centiUnits / CENTI), null, id, PumpType.YPSOPUMP, serial)
+            if (!created && persistence.getBolusesFromTimeToTime(time, time, true).none { it.ids.isThis() }) return false
+            persistence.getExtendedBolusesStartingFromTime(time, true).filter { it.ids.isThis() }
+                .forEach { persistence.invalidateExtendedBolus(it.id, Action.EXTENDED_BOLUS_REMOVED, Sources.Pump, listValues = emptyList()) }
+            return true
         }
 
         suspend fun extended(centiUnits: Int, minutes: Int): Boolean {
