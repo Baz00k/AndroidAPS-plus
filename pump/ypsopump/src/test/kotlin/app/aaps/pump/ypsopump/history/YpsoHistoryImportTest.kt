@@ -8,6 +8,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_COUNT
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_INDEX
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
+import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import com.google.common.truth.Truth.assertThat
@@ -260,6 +261,22 @@ class YpsoHistoryImportTest {
         phone.radio!!.rewrite = { _, _, _ -> null }
         assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(1, true))
         assertThat(phone.aaps.extended.values.single().amount).isEqualTo(1.0)
+    }
+
+    @Test
+    fun `a combination bolus whose slow block reads state 2 is in AAPS as running from that read`() = runTest {
+        val phone = anchored()
+        assertThat(phone.rig.pump.combinationBolusOnPump(1.0, 0.3, 30)).isTrue()
+        phone.radio!!.rewrite = { characteristic, _, body ->
+            if (characteristic == BOLUS_STATUS) YpsoChecksum.append(body.copyOf(42).also { it[13] = 2 }) else null
+        }
+
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(1, true))
+
+        assertThat(phone.aaps.boluses.values.single().amount).isEqualTo(0.3)
+        val extended = phone.aaps.extended.values.single()
+        assertThat(extended.amount).isWithin(1e-9).of(0.7)
+        assertThat(extended.duration).isEqualTo(30 * 60_000L)
     }
 
     @Test

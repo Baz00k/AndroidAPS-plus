@@ -33,7 +33,7 @@ class YpsoDecodersTest {
         assertThat(YpsoStatus.decodeBolusStatus(withChecksum(idle)).ok().fast.state).isEqualTo(BolusState.IDLE)
         assertThat(YpsoStatus.decodeBolusStatus(withChecksum("03" + idle.drop(2)))).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
         assertThat(YpsoStatus.decodeBolusStatus(withChecksum("04" + idle.drop(2)))).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
-        assertThat(YpsoStatus.decodeBolusStatus(withChecksum(idle.take(26) + "02" + idle.drop(28)))).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
+        assertThat(YpsoStatus.decodeBolusStatus(withChecksum(idle.take(26) + "04" + idle.drop(28)))).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
         assertThat(YpsoStatus.decodeBolusStatus(withChecksum(idle).copyOf(43))).isInstanceOf(YpsoDecoding.Malformed::class.java)
     }
 
