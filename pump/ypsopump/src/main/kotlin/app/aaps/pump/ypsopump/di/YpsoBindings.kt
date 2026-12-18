@@ -6,7 +6,7 @@ import app.aaps.core.interfaces.configuration.ExternalOptions
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.emulator.PumpEmulators
-import app.aaps.pump.ypsopump.ble.YpsoUnreachableTransport
+import app.aaps.pump.ypsopump.ble.YpsoBleTransportImpl
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
@@ -28,8 +28,8 @@ import java.io.File
 annotation class YpsoBle
 
 /**
- * The YpsoPump link: the in-tree emulator when the `emulate_ypsopump` option is on, otherwise a transport that never
- * connects. The choice is read once, when the graph is built.
+ * The YpsoPump link: the in-tree emulator when the `emulate_ypsopump` option is on, otherwise the phone's Bluetooth.
+ * The choice is read once, when the graph is built.
  */
 @ContributesTo(AppScope::class)
 @BindingContainer
@@ -38,7 +38,7 @@ object YpsoBindings {
     @Provides
     @SingleIn(AppScope::class)
     @YpsoBle
-    fun provideBleTransport(config: Config, aapsLogger: AAPSLogger, pumpEmulators: PumpEmulators): YpsoBleTransport =
+    fun provideBleTransport(context: Context, config: Config, aapsLogger: AAPSLogger, pumpEmulators: PumpEmulators): YpsoBleTransport =
         if (config.isEnabled(ExternalOptions.EMULATE_YPSOPUMP)) {
             aapsLogger.debug(LTag.PUMPEMULATOR, "YpsoPump emulator active")
             YpsoEmulatorBleTransport(
@@ -46,7 +46,7 @@ object YpsoBindings {
                 aapsLogger = aapsLogger
             )
         } else {
-            YpsoUnreachableTransport()
+            YpsoBleTransportImpl(context, aapsLogger)
         }
 
     @Provides

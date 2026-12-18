@@ -12,7 +12,7 @@ import dev.zacsweers.metro.ContributesTo
 @ContributesTo(AppScope::class)
 interface YpsoAccessors {
 
-    /** The transport that never connects, or the emulator when the `emulate_ypsopump` option is on. */
+    /** The phone's Bluetooth, or the emulator when the `emulate_ypsopump` option is on. */
     @YpsoBle val ypsoBleTransport: YpsoBleTransport
 
     val ypsoPumpPlugin: YpsoPumpPlugin
