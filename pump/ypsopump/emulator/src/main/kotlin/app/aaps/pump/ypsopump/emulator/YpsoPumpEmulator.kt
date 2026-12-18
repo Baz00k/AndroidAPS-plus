@@ -369,9 +369,10 @@ class YpsoPumpEmulator internal constructor(
         }
         val kind = when (type) {
             BolusBlock.FAST.wire -> when {
-                immediate == total                -> return VALUE_INVALID
-                immediate != 0L || minutes != 0L -> return UNNAMED_REFUSAL
-                else                              -> BolusKind.STANDARD
+                immediate == total                       -> return VALUE_INVALID
+                immediate != 0L || minutes != 0L        -> return UNNAMED_REFUSAL
+                total > PumpLimits.BOLUS_MAX_CENTI_UNITS -> return VALUE_INVALID
+                else                                     -> BolusKind.STANDARD
             }
 
             BolusBlock.SLOW.wire -> when {
@@ -385,7 +386,7 @@ class YpsoPumpEmulator internal constructor(
             else                 -> return UNNAMED_REFUSAL
         }
         if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS.toLong()..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total)) return UNNAMED_REFUSAL
-        if (!rules.canStartBolus(kind, total.toInt(), now)) return UNNAMED_REFUSAL
+        rules.bolusRefusal(kind, total.toInt(), now)?.let { return it }
         rules.startBolus(now, kind, total.toInt(), if (kind == BolusKind.STANDARD) total.toInt() else immediate.toInt(), minutes.toInt(), notifies = true)
         return GATT_SUCCESS
     }
@@ -402,7 +403,7 @@ class YpsoPumpEmulator internal constructor(
         rules.settle(now)
         val centiUnits = (units * CENTI).roundToInt()
         if (centiUnits !in PumpLimits.BOLUS_STEP_CENTI_UNITS..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(centiUnits.toLong())) return false
-        if (!rules.canStartBolus(BolusKind.STANDARD, centiUnits, now)) return false
+        if (rules.bolusRefusal(BolusKind.STANDARD, centiUnits, now) != null) return false
         rules.startBolus(now, BolusKind.STANDARD, centiUnits, centiUnits, 0, notifies = false)
         true
     }
@@ -422,7 +423,7 @@ class YpsoPumpEmulator internal constructor(
         if (first !in 0 until total || !onStep(first.toLong())) return false
         if (minutes !in PumpLimits.EXTENDED_BOLUS_MIN_MINUTES..PumpLimits.EXTENDED_BOLUS_MAX_MINUTES || minutes % PumpLimits.EXTENDED_BOLUS_MINUTE_STEP != 0) return false
         val kind = if (first == 0) BolusKind.SQUARE else BolusKind.COMBINATION
-        if (!rules.canStartBolus(kind, total, now)) return false
+        if (rules.bolusRefusal(kind, total, now) != null) return false
         rules.startBolus(now, kind, total, first, minutes, notifies = false)
         true
     }
@@ -620,7 +621,7 @@ class YpsoPumpEmulator internal constructor(
         const val INSUFFICIENT_AUTHORIZATION = 0x08
 
         /** ATT's "unlikely error": the answer to every refusal whose code on a real pump is not known. */
-        const val UNNAMED_REFUSAL = 0x0E
+        const val UNNAMED_REFUSAL = PumpRules.UNNAMED_REFUSAL
         const val VALUE_INVALID = PumpRules.VALUE_INVALID
         const val INVALID_ID = 131
         const val DECRYPTION_ERROR = 138
@@ -690,7 +691,7 @@ class YpsoPumpEmulator internal constructor(
                 fast = null,
                 slow = null,
                 tempBasal = null,
-                statusLag = ArrayList(),
+                fastEnded = null,
                 settledAt = now,
                 notificationCounter = random.nextInt(256),
                 delivered = ArrayList(),
