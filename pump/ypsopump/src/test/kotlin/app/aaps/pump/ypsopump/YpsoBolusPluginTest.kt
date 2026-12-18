@@ -514,6 +514,11 @@ class YpsoBolusPluginTest {
         assertThat(rig.waiting()).isEqualTo(0)
     }
 
+    /**
+     * The status shows 0.555 U/s × (t − 0.6 s), read once a second from the write: the read at 5 s is the first to show
+     * 2.0 U or more. The stop comes in the pause after it and the cancel goes out at once, at 5 s, when the pump has
+     * given 2.775 U, which it gives as 2.77 U: more than the status showed.
+     */
     @Test
     fun `a stop during a bolus stops the pump at once, and AAPS counts the part it gave, with success`() {
         rig.ready()
@@ -522,11 +527,11 @@ class YpsoBolusPluginTest {
         val result = rig.bolus(5.0)
 
         assertWithMessage(result.comment).that(result.success).isTrue()
-        assertThat(result.bolusDelivered).isEqualTo(2.0)
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped} 2.0 5.0")
-        assertThat(rig.given()).containsExactly(2.0)
+        assertThat(result.bolusDelivered).isEqualTo(2.77)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped} 2.77 5.0")
+        assertThat(rig.given()).containsExactly(2.77)
         assertThat(rig.bolusWrites()).isEqualTo(2)
-        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.77)
     }
 
     @Test
@@ -543,6 +548,7 @@ class YpsoBolusPluginTest {
         assertThat(readAt!! - cancelledAt!!).isEqualTo(YpsoBoluses.MIN_POLL_MILLIS)
     }
 
+    /** The pump took the cancel at 5 s, as in the stop during a bolus: 2.77 U. */
     @Test
     fun `a stop whose answer is lost is not sent again, and the queued read counts the part the pump gave`() {
         rig.ready()
@@ -557,8 +563,8 @@ class YpsoBolusPluginTest {
         rig.seconds(5)
         rig.runQueue()
         assertThat(rig.bolusWrites()).isEqualTo(2)
-        assertThat(rig.given()).containsExactly(2.0)
-        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.0)
+        assertThat(rig.given()).containsExactly(2.77)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.77)
     }
 
     @Test
@@ -600,6 +606,7 @@ class YpsoBolusPluginTest {
         assertThat(rig.aaps.allBoluses).isEmpty()
     }
 
+    /** In the 3 U bolus the read at 3 s is the first to show 1.0 U or more (1.33 U): cancelled at 3 s, 1.665 U, given as 1.66 U. */
     @Test
     fun `a stop asked for when no bolus runs, or during an earlier bolus, leaves the next bolus whole`() {
         rig.ready()
@@ -613,7 +620,7 @@ class YpsoBolusPluginTest {
 
         assertWithMessage(result.comment).that(result.success).isTrue()
         assertThat(result.bolusDelivered).isEqualTo(2.0)
-        assertThat(rig.given()).containsExactly(1.0, 1.0, 2.0).inOrder()
+        assertThat(rig.given()).containsExactly(1.0, 1.66, 2.0).inOrder()
     }
 
     /** It cannot be cancelled before the status shows it, so the command reads at its shortest pause until it does. */
