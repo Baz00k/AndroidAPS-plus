@@ -173,6 +173,14 @@ class BenchBolusTest {
         assertThat(run.text).doesNotContain("RESTORE FAILED")
     }
 
+    @Test
+    fun `history-scan reads the rows it is asked for from the newest back and sends no bolus command`() = runTest {
+        val run = run("history-scan", "rows" to "50")
+        assertThat(run.bench.ops.count { it == "R ${YpsoCharacteristic.EVENT_VALUE}" }).isEqualTo(50)
+        assertThat(run.bench.ops.filter { it == "W $BOLUS_START_STOP" }).isEmpty()
+        assertThat(run.bench.ops.count { it == "W ${YpsoCharacteristic.EVENT_INDEX}" }).isEqualTo(4)
+    }
+
     // Interlock 1: one delivery write per run, whatever its answer
 
     @Test
