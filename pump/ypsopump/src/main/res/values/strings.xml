@@ -97,6 +97,8 @@
     <string name="ypsopump_bolus_check_status">CHECK YPSOPUMP BOLUS</string>
     <string name="ypsopump_bolus_given">The pump gave %1$.2f U.</string>
     <string name="ypsopump_bolus_partly">The pump gave %1$.2f of %2$.2f U. AAPS counts %1$.2f U.</string>
+    <string name="ypsopump_bolus_stopped">Stopped: the pump gave %1$.2f of %2$.2f U. AAPS counts %1$.2f U.</string>
+    <string name="ypsopump_bolus_stopped_before_sent">Stopped before it was sent: the pump gave none of it.</string>
     <string name="ypsopump_bolus_not_given">The pump gave none of it. %1$s</string>
     <string name="ypsopump_bolus_unknown">It is not known how much the pump gave. AAPS counts %1$.2f U until the pump\'s history says what it gave: do not give it again. %2$s</string>
     <string name="ypsopump_bolus_not_read">The pump could not be read; nothing was sent. %1$s</string>
