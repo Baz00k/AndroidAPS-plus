@@ -14,12 +14,14 @@ import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 
 /**
  * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
+ * An extended bolus found by its pump id is found also when removed.
  * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
  * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
  * A temporary basal or bolus recorded under a temporary id is found by it until it is given a pump id, and then by both;
@@ -42,7 +44,10 @@ class FakeAaps : PumpSync {
 
         override fun toString() = "Basal($rate${if (absolute) " U/h" else " %"} at $timestamp for $duration ms, pumpId $pumpId, temporaryId $temporaryId, valid $valid, endId $endId)"
     }
-    class Extended(val serial: String, var timestamp: Long, var amount: Double, var duration: Long, var endId: Long? = null)
+    class Extended(val serial: String, var timestamp: Long, var amount: Double, var duration: Long, var endId: Long? = null, var valid: Boolean = true) {
+
+        val end: Long get() = timestamp + duration
+    }
     data class Event(val timestamp: Long, val type: TE.Type, val note: String?, val pumpId: Long?)
 
     /** By pump id, as [syncBolusWithPumpId] finds them; a record bound to its pump id is here as well. */
@@ -67,6 +72,10 @@ class FakeAaps : PumpSync {
     /** The valid record running at [at], the last started of those that overlap, as AAPS's active-at query gives it. */
     @Synchronized fun basalAt(at: Long): Basal? = validBasals.filter { it.timestamp <= at && it.end > at }.maxByOrNull { it.timestamp }
     val extended = linkedMapOf<Long, Extended>()
+    val validExtended: List<Extended> @Synchronized get() = extended.values.filter { it.valid }
+
+    /** The valid extended bolus running at [at], as AAPS's active-at query gives it. */
+    @Synchronized fun extendedAt(at: Long): Extended? = validExtended.filter { it.timestamp <= at && it.end > at }.maxByOrNull { it.timestamp }
     val events = mutableListOf<Event>()
     @Volatile var registeredFrom: Long? = Long.MIN_VALUE
 
@@ -239,6 +248,11 @@ class FakeAaps : PumpSync {
             }
             return false
         }
+        extendedAt(timestamp)?.takeIf { timestamp > it.timestamp }?.let {
+            it.amount *= (timestamp - it.timestamp) / it.duration.toDouble()
+            it.duration = timestamp - it.timestamp
+            it.endId = pumpId
+        }
         extended[pumpId] = Extended(pumpSerial, timestamp, rate.cU, duration)
         created += "extended" to pumpId
         return true
@@ -277,12 +291,29 @@ class FakeAaps : PumpSync {
             }
         }
         onBlocking { getExtendedBolusesStartingFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
-            val (from, to) = call.arguments[0] as Long to call.arguments[1] as Long
+            extendedRecords(call.arguments[0] as Long, call.arguments[1] as Long)
+        }
+        onBlocking { getExtendedBolusesStartingFromTime(any(), any()) } doSuspendableAnswer { call -> extendedRecords(call.arguments[0] as Long, Long.MAX_VALUE) }
+        onBlocking { invalidateExtendedBolus(any(), any(), any(), anyOrNull(), any()) } doSuspendableAnswer { call ->
+            calls++
+            beforeCall()
+            throwing?.let { throw it }
             synchronized(this@FakeAaps) {
-                extended.filter { (_, it) -> it.timestamp in from..to }.map { (id, it) ->
-                    EB(timestamp = it.timestamp, amount = it.amount, duration = it.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = id))
+                PersistenceLayer.TransactionResult<EB>().also { result ->
+                    val record = extended.getValue(call.arguments[0] as Long)
+                    if (record.valid) {
+                        record.valid = false
+                        result.invalidated += EB(timestamp = record.timestamp, amount = record.amount, duration = record.duration)
+                    }
                 }
             }
+        }
+    }
+
+    /** Valid records starting from [from] to [to]; the database id of each is its pump id here. */
+    private fun extendedRecords(from: Long, to: Long): List<EB> = synchronized(this) {
+        extended.filter { (_, it) -> it.valid && it.timestamp in from..to }.map { (id, it) ->
+            EB(id = id, timestamp = it.timestamp, amount = it.amount, duration = it.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = id))
         }
     }
 
