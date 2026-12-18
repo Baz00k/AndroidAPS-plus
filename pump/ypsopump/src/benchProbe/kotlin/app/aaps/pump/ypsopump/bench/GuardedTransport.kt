@@ -9,7 +9,7 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 
 /**
- * Every frame the probe moves passes here and is reported with its status and time. A write reaches the transport
+ * Every frame the probe moves passes here and is reported with its status and time, unless it succeeds while [quiet]. A write reaches the transport
  * only for the access password and the characteristics the running step declares in [writable], which must lie in
  * [WRITABLE]. Bonding, enabling Bluetooth and the generic GATT calls are refused; reading the bond state, scanning,
  * disconnecting and closing pass.
@@ -21,6 +21,9 @@ class GuardedTransport(
     private val writable: Set<YpsoCharacteristic>
 ) : YpsoBleTransport by delegate {
 
+    /** While set, a frame that succeeds is not reported; a failed one still is. */
+    var quiet = false
+
     init {
         require(WRITABLE.containsAll(writable)) { "the probe never writes ${writable - WRITABLE}" }
     }
@@ -29,6 +32,7 @@ class GuardedTransport(
         val started = phone.elapsedMillis()
         val read = delegate.read(characteristic)
         val took = phone.elapsedMillis() - started
+        if (quiet && read is GattRead.Value) return read
         report.line(
             when (read) {
                 is GattRead.Value   -> "    read  $characteristic: ${read.bytes.size} B${header(read.bytes, characteristic)}, status 0, $took ms"
@@ -45,6 +49,7 @@ class GuardedTransport(
         val started = phone.elapsedMillis()
         val written = delegate.write(characteristic, value)
         val took = phone.elapsedMillis() - started
+        if (quiet && written == GattWrite.Success) return written
         val shown = if (characteristic == YpsoCharacteristic.ACCESS_PASSWORD) "password (${value.size} B, not shown)" else "frame 0x%02x, ${value.size} B".format(value[0])
         report.line(
             when (written) {
@@ -98,7 +103,9 @@ class GuardedTransport(
             YpsoCharacteristic.SETTING_VALUE,
             YpsoCharacteristic.SYSTEM_DATE,
             YpsoCharacteristic.SYSTEM_TIME,
-            YpsoCharacteristic.EVENT_INDEX
+            YpsoCharacteristic.EVENT_INDEX,
+            YpsoCharacteristic.BOLUS_START_STOP,
+            YpsoCharacteristic.TEMP_BASAL_START_STOP
         )
     }
 }

@@ -35,6 +35,7 @@ class BenchProbe(
             report.line("nothing was sent; no write counter used this run")
             return report
         }
+        step.delivers?.let { report.synced("THIS RUN DELIVERS INSULIN: ${it(args)}") }
         if (step.writes) report.line("do not interrupt this run: a step that changes the pump undoes the change before it ends")
         if (step.provokes139) report.line("this step is designed to provoke final-frame status 139 (write counter below the floor)")
         val run = StepRun(session, args)
@@ -68,6 +69,7 @@ class BenchProbe(
         if (step.counter == CounterNeed.REQUIRED && startCounter == null)
             throw ProbeRefusal("step ${step.name} needs -e ${BenchArgumentNames.START_COUNTER}: the last write counter a run printed plus one, or what counter-floor established")
         step.arguments.forEach { args.check(it) }
+        step.validate?.invoke(args)
         return BenchSession(transport, key, address, report, phone, step.writesTo, startCounter.takeIf { step.counter != CounterNeed.NONE })
     }
 
