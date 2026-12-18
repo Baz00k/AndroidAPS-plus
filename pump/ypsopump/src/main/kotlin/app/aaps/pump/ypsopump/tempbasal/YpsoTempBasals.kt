@@ -12,6 +12,7 @@ import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
@@ -215,7 +216,7 @@ class YpsoTempBasals(
 
     private suspend fun stop(pump: String, start: CommandStart): TempBasalOutcome {
         val sentAt = now()
-        val written = driver.writeTempBasal(start, YpsoCommands.stopTempBasal())
+        val written = driver.writeCommand(start, YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.stopTempBasal())
         val answeredAt = now()
         if (written is EncryptedWrite.Unknown || written == EncryptedWrite.KeyRejected) return TempBasalOutcome.StopUnknown(written.toString())
         val sent = written == EncryptedWrite.Accepted
@@ -235,7 +236,7 @@ class YpsoTempBasals(
             ?: return TempBasalOutcome.Refused(Refusal.OutOfRange(percent, minutes))
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
         val id = records.sending(pump, percent, minutes, type, now())
-        val written = driver.writeTempBasal(start, body)
+        val written = driver.writeCommand(start, YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
         val outcome = when (written) {
             EncryptedWrite.Accepted -> {
                 pause(STATUS_SETTLE_MILLIS)

@@ -2,13 +2,18 @@ package app.aaps.pump.ypsopump
 
 import android.content.Context
 import androidx.room.Room
+import app.aaps.core.data.model.BS
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BlePreCheck
+import app.aaps.core.interfaces.pump.BolusProgressData
+import app.aaps.core.interfaces.pump.DetailedBolusInfo
 import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
@@ -36,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.mockito.Mockito.RETURNS_DEFAULTS
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doAnswer
@@ -48,7 +54,7 @@ import kotlin.random.Random
 
 /**
  * The plugin on the emulator with the phone's and the pump's time virtual and the frames instant, for the temporary basal
- * commands. The command queue is a stand-in: it runs a temporary basal command on the link it opened, and keeps what
+ * and bolus commands. The command queue is a stand-in: it runs a delivery command on the link it opened, and keeps what
  * the commands queue (history, schedule and status reads) until [runQueue] runs them in order, as the queue would.
  * The plugin's waits move the virtual time. [rates] is program A, the pump's active program, in centi-units per hour.
  */
@@ -101,13 +107,22 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
     val ledger = YpsoHistoryLedger(database)
     val logger = AAPSLoggerTest()
+
+    /** The bolus progress AAPS shows; [bolus] starts it as the command queue does. */
+    val progress = BolusProgressData(mock(defaultAnswer = { if (it.method.returnType == String::class.java) "" else RETURNS_DEFAULTS.answer(it) }), scope)
+    /** Insulin units per unit of pump insulin, as the concentration AAPS runs at. */
+    @Volatile var concentration = 1.0
+    private val concentrationHelper: ConcentrationHelper = mock {
+        on { fromPump(any<PumpInsulin>(), any()) } doAnswer { (it.arguments[0] as PumpInsulin).iU(concentration) }
+    }
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, { FakeResult() }
     )
 
     init {
         plugin.now = { phone }
+        plugin.elapsed = { phone }
         plugin.pause = { phone += it }
         pump.switchProgramOnPump(BasalProgram.A)
         repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.A, hour, rates[hour] / 100.0) }
@@ -185,6 +200,15 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         command { setTempBasalAbsolute(rate, minutes, enforceNew, PumpSync.TemporaryBasalType.NORMAL) }
 
     fun cancel(enforceNew: Boolean = true): PumpEnactResult = command { cancelTempBasal(enforceNew) }
+
+    /** A standard bolus of [units] of pump insulin, as the command queue runs one. */
+    fun bolus(units: Double, type: BS.Type = BS.Type.NORMAL): PumpEnactResult = command {
+        progress.start(units, isSMB = type == BS.Type.SMB)
+        deliverTreatment(DetailedBolusInfo().apply {
+            insulin = units
+            bolusType = type
+        })
+    }
 
     fun minutes(minutes: Int) {
         phone += minutes * 60_000L

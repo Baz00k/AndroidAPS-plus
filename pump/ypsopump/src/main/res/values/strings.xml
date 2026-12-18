@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ypsopump">YpsoPump</string>
-    <string name="ypsopump_description">Pump integration for the mylife YpsoPump (status only, gives no insulin)</string>
-    <string name="ypsopump_no_delivery">This YpsoPump driver gives no insulin yet</string>
+    <string name="ypsopump_description">Pump integration for the mylife YpsoPump: standard boluses and temporary basals, no extended bolus yet</string>
+    <string name="ypsopump_no_delivery">This YpsoPump driver gives no extended bolus yet</string>
     <string name="ypsopump_no_basal_program">The YpsoPump runs this profile\'s basal rates. It takes no basal program over Bluetooth, so nothing was sent to it.</string>
     <string name="ypsopump_profile_not_from_midnight">This profile\'s basal does not start at 00:00, so the YpsoPump cannot hold it, and AAPS does not treat it as set. Switch to a profile whose basal starts at 00:00.</string>
     <string name="ypsopump_profile_off_the_hour">This profile changes its basal rate at %1$s. The YpsoPump gives one rate for each full hour, so it cannot give this profile, and AAPS does not treat it as set. Switch to a profile whose rates change only on the full hour.</string>
@@ -94,4 +94,14 @@
     <string name="ypsopump_tbr_no_insulin">The pump does not know its insulin level or is empty, and gives nothing. Nothing was sent.</string>
     <string name="ypsopump_tbr_clock_off">The pump\'s clock differs from the phone\'s by more than 5 minutes, so AAPS would count an increase against the wrong hour. No increase is sent until the clock on the pump is set.</string>
     <string name="ypsopump_tbr_restart">The pump restarted and its history has not been read since. Nothing was sent.</string>
+    <string name="ypsopump_bolus_check_status">CHECK YPSOPUMP BOLUS</string>
+    <string name="ypsopump_bolus_given">The pump gave %1$.2f U.</string>
+    <string name="ypsopump_bolus_partly">The pump gave %1$.2f of %2$.2f U. AAPS counts %1$.2f U.</string>
+    <string name="ypsopump_bolus_not_given">The pump gave none of it. %1$s</string>
+    <string name="ypsopump_bolus_unknown">It is not known how much the pump gave. AAPS counts %1$.2f U until the pump\'s history says what it gave: do not give it again. %2$s</string>
+    <string name="ypsopump_bolus_not_read">The pump could not be read; nothing was sent. %1$s</string>
+    <string name="ypsopump_bolus_not_recorded">AAPS did not record the bolus, so it was not sent.</string>
+    <string name="ypsopump_bolus_out_of_range">The pump takes %1$s to %2$s U in steps of %1$s U, not %3$s U. Nothing was sent.</string>
+    <string name="ypsopump_bolus_above_level">The pump holds %1$.2f U, less than the bolus. Nothing was sent.</string>
+    <string name="ypsopump_bolus_running">The pump is giving a bolus. Nothing was sent.</string>
 </resources>
