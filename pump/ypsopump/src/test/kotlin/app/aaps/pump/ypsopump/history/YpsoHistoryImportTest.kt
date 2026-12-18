@@ -652,15 +652,56 @@ class YpsoHistoryImportTest {
         assertThat(phone.rig.pump.combinationBolusOnPump(1.0, 0.3, 30)).isTrue()
         phone.read()
         assertThat(phone.aaps.extendedAt(phone.now())).isNotNull()
+        val sequence = phone.aaps.extended.keys.single() and 0xFFFF_FFFFL
 
+        delay(20_000L)
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        phone.rewriteRow(sequence) { it.copy(value1 = 36) }
+        phone.read()
+
+        val bolus = phone.aaps.validBoluses.single()
+        assertThat(bolus.amount).isEqualTo(0.36)
+        assertNear("bolus time", bolus.timestamp, at)
+        assertThat(phone.aaps.extendedAt(phone.now())).isNull()
+        assertThat(phone.aaps.validExtended).isEmpty()
+        assertThat(phone.alerts.posted).isEmpty()
+    }
+
+    @Test
+    fun `a first-minute bolus AAPS does not take leaves the running record counting, and is reported`() = runTest {
+        val phone = anchored()
+        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
+        phone.read()
+        val running = phone.aaps.validExtended.single()
+
+        phone.aaps.registeredFrom = Long.MAX_VALUE
         delay(20_000L)
         assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
         phone.read()
 
-        val bolus = phone.aaps.validBoluses.single()
-        assertThat(bolus.amount).isEqualTo(0.3)
-        assertNear("bolus time", bolus.timestamp, at)
-        assertThat(phone.aaps.extendedAt(phone.now())).isNull()
+        assertThat(phone.aaps.validBoluses).isEmpty()
+        assertThat(phone.aaps.validExtended).containsExactly(running)
+        assertThat(running.amount).isEqualTo(1.0)
+        assertThat(phone.alerts.raised(HistoryProblem.ROW_NOT_TAKEN)).isEqualTo(1)
+    }
+
+    @Test
+    fun `a process killed after the first-minute bolus was stored still ends the running record at the next read`() = runTest {
+        val phone = anchored()
+        assertThat(phone.rig.pump.squareBolusOnPump(1.0, 30)).isTrue()
+        phone.read()
+
+        delay(20_000L)
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        phone.aaps.afterBolus = IllegalStateException("the process died after AAPS stored the bolus")
+        assertThat(phone.read()).isInstanceOf(HistoryOutcome.NotRead::class.java)
+        assertThat(phone.aaps.validExtended).hasSize(1)
+
+        phone.restartProcess()
+        phone.aaps.afterBolus = null
+        phone.read()
+
+        assertThat(phone.aaps.validBoluses.single().amount).isEqualTo(0.09)
         assertThat(phone.aaps.validExtended).isEmpty()
         assertThat(phone.alerts.posted).isEmpty()
     }

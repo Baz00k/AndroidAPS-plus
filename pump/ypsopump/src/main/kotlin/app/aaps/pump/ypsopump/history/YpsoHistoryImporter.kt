@@ -153,7 +153,7 @@ class YpsoHistoryImporter(
         suspend fun endedInFirstMinute(centiUnits: Int): Boolean {
             val created = pumpSync.syncBolusWithPumpId(time, PumpInsulin(centiUnits / CENTI), null, id, PumpType.YPSOPUMP, serial)
             if (!created && persistence.getBolusesFromTimeToTime(time, time, true).none { it.ids.isThis() }) return false
-            persistence.getExtendedBolusesStartingFromTime(time, true).filter { it.ids.isThis() }
+            persistence.getExtendedBolusesStartingFromTimeToTime(time, time, true).filter { it.ids.isThis() }
                 .forEach { persistence.invalidateExtendedBolus(it.id, Action.EXTENDED_BOLUS_REMOVED, Sources.Pump, listValues = emptyList()) }
             return true
         }
