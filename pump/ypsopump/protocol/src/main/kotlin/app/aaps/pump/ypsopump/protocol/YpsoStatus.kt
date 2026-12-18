@@ -27,6 +27,11 @@ enum class BolusState(val wire: Int) {
 
     IDLE(0),
     DELIVERING(1),
+
+    // Meaning unknown; the block still carries its bolus. Seen on either block in the one read after its bolus was
+    // cancelled on the pump's screen, and on the slow block while a standard bolus ran beside a combination bolus's
+    // extended part.
+    UNNAMED_NOT_IDLE(2),
     DELIVERING_COMBINATION(3)
 }
 

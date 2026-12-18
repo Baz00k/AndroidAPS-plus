@@ -97,6 +97,33 @@ class YpsoCapturedPacketsTest {
     }
 
     @Test
+    fun `bolus statuses with a block in state 2 decode with the block's bolus`() {
+        // Decrypted bodies.
+        val beside = "013b030100000000000a000000023a03010025000000640000001e0000001e000000030000001e000000a707"
+        val slowCancelled = "00000000000000000000000000023a0301002c000000640000001e0000001e000000060000001e0000000542"
+        val fastCancelled = "023c030100a10000002c0100000000000000000000000000000000000000000000000000000000000000ebd7"
+
+        assertThat(YpsoStatus.decodeBolusStatus(hex(beside)).ok()).isEqualTo(
+            BolusStatus(
+                FastBolus(BolusState.DELIVERING, 66363, 0, 10),
+                SlowBolus(BolusState.UNNAMED_NOT_IDLE, 66362, 37, 100, 30, 30, 3, 30)
+            )
+        )
+        assertThat(YpsoStatus.decodeBolusStatus(hex(slowCancelled)).ok()).isEqualTo(
+            BolusStatus(
+                FastBolus(BolusState.IDLE, 0, 0, 0),
+                SlowBolus(BolusState.UNNAMED_NOT_IDLE, 66362, 44, 100, 30, 30, 6, 30)
+            )
+        )
+        assertThat(YpsoStatus.decodeBolusStatus(hex(fastCancelled)).ok()).isEqualTo(
+            BolusStatus(
+                FastBolus(BolusState.UNNAMED_NOT_IDLE, 66364, 161, 300),
+                SlowBolus(BolusState.IDLE, 0, 0, 0, 0, 0, 0, 0)
+            )
+        )
+    }
+
+    @Test
     fun `standard bolus status decrypts and decodes`() {
         val status = YpsoStatus.decodeBolusStatus(
             openCapture(

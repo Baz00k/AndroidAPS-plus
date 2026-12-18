@@ -16,6 +16,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
+import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.YpsoClock
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
@@ -122,6 +123,22 @@ class YpsoHistoryScanTest {
         assertThat(read.end).isEqualTo(ScanEnd.Anchored(ring[2], ring[2].sequence))
         assertThat(read.rows).isEqualTo(ring.take(2))
         assertThat(read.head).isEqualTo(ring[0])
+    }
+
+    @Test
+    fun `with no cursor and a square bolus whose block reads state 2 below the newest row the scan anchors at the bolus`() = runTest {
+        val bench = bench()
+        bench.command(BOLUS_START_STOP, YpsoCommands.extendedBolus(300, 60))
+        bench.tempBasal()
+        val ring = bench.ring(2)
+        bench.radio.rewrite = { characteristic, _, body ->
+            if (characteristic == BOLUS_STATUS) YpsoChecksum.append(body.copyOf(42).also { it[13] = 2 }) else null
+        }
+
+        val read = bench.scan(ScanFrom.Newest).read()
+
+        assertThat(read.end).isEqualTo(ScanEnd.Anchored(ring[1], ring[1].sequence))
+        assertThat(read.rows).isEqualTo(ring.take(1))
     }
 
     @Test
