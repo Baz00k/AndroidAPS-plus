@@ -44,7 +44,9 @@ import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
 import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.bolus.BolusRefusal
+import app.aaps.pump.ypsopump.bolus.ExtendedCancelOutcome
 import app.aaps.pump.ypsopump.bolus.YpsoBoluses
+import app.aaps.pump.ypsopump.bolus.YpsoExtendedBoluses
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
@@ -239,6 +241,14 @@ class YpsoPumpPlugin(
         stopPressed = { bolusProgressData.isStopPressed },
         serial = { identity?.serial },
         aapsLogger = aapsLogger, now = { now() }, elapsed = { elapsed() }, pause = { pause(it) }
+    )
+
+    private val extendedBoluses = YpsoExtendedBoluses(
+        driver,
+        readHistory = { serial -> driver.readHistory(serial, history).also { queueScheduleRead() } },
+        holdsRunning = { serial -> persistenceLayer.getExtendedBolusActiveAt(now())?.ids?.let { it.pumpType == PumpType.YPSOPUMP && it.pumpSerial == serial } == true },
+        serial = { identity?.serial },
+        aapsLogger = aapsLogger, pause = { pause(it) }
     )
 
     private val tempBasals = YpsoTempBasals(
@@ -537,7 +547,7 @@ class YpsoPumpPlugin(
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
 
-    // This driver gives no extended bolus yet: no such command reaches the pump.
+    // This driver starts no extended bolus yet: no such command reaches the pump.
     private fun noDelivery(): PumpEnactResult = pumpEnactResultProvider().success(false).enacted(false).comment(rh.gs(R.string.ypsopump_no_delivery))
 
     /** A standard bolus of [DetailedBolusInfo.insulin] in pump units, as the concentration wrapper hands it over. */
@@ -627,7 +637,29 @@ class YpsoPumpPlugin(
         Refusal.ClockOff                 -> rh.gs(R.string.ypsopump_tbr_clock_off)
     }
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult = noDelivery()
-    override suspend fun cancelExtendedBolus(): PumpEnactResult = noDelivery()
+
+    override suspend fun cancelExtendedBolus(): PumpEnactResult {
+        val outcome = extendedBoluses.cancel()
+        when (outcome) {
+            is ExtendedCancelOutcome.StopUnknown    -> queueStatusRead(R.string.ypsopump_extended_check_status)
+            is ExtendedCancelOutcome.NotStopped     -> queueHistoryRead()
+            is ExtendedCancelOutcome.Stopped        -> if (outcome.holdsRunning) queueStatusRead(R.string.ypsopump_extended_check_status)
+            is ExtendedCancelOutcome.NothingRunning -> if (outcome.holdsRunning) queueStatusRead(R.string.ypsopump_extended_check_status)
+            else                                    -> Unit
+        }
+        val result = pumpEnactResultProvider().success(outcome.success).enacted(outcome is ExtendedCancelOutcome.Stopped).isTempCancel(true)
+        val heldText = rh.gs(R.string.ypsopump_extended_still_held)
+        return result.comment(
+            when (outcome) {
+                is ExtendedCancelOutcome.Stopped        -> listOfNotNull(rh.gs(R.string.ypsopump_extended_stopped), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
+                is ExtendedCancelOutcome.NothingRunning -> listOfNotNull(rh.gs(R.string.ypsopump_extended_nothing_running), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
+                is ExtendedCancelOutcome.NotStopped     -> rh.gs(R.string.ypsopump_extended_not_stopped, outcome.reason)
+                is ExtendedCancelOutcome.StopUnknown    -> rh.gs(R.string.ypsopump_extended_stop_unknown, outcome.reason)
+                is ExtendedCancelOutcome.NotRead        -> rh.gs(R.string.ypsopump_extended_not_read, outcome.reason)
+                ExtendedCancelOutcome.Abandoned         -> rh.gs(R.string.ypsopump_tbr_abandoned)
+            }
+        )
+    }
 
     /**
      * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
@@ -721,7 +753,7 @@ class YpsoPumpPlugin(
         const val CENTI = 100.0
 
         /** Commands whose records must be written before a removal tells AAPS of a new pump. */
-        val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS)
+        val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS, Command.CommandType.EXTENDEDBOLUS)
 
         /** KeepAliveWorker's STATUS_UPDATE_FREQUENCY: it reads status when the last read is older than this. */
         const val STATUS_OUTDATED_MILLIS = 15 * 60_000L

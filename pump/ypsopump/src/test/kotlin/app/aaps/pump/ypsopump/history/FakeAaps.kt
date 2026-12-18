@@ -293,6 +293,11 @@ class FakeAaps : PumpSync {
         onBlocking { getExtendedBolusesStartingFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
             extendedRecords(call.arguments[0] as Long, call.arguments[1] as Long)
         }
+        onBlocking { getExtendedBolusActiveAt(any()) } doSuspendableAnswer { call ->
+            synchronized(this@FakeAaps) {
+                extendedAt(call.arguments[0] as Long)?.let { record -> eb(extended.entries.first { it.value === record }.key, record) }
+            }
+        }
         onBlocking { getExtendedBolusesStartingFromTime(any(), any()) } doSuspendableAnswer { call -> extendedRecords(call.arguments[0] as Long, Long.MAX_VALUE) }
         onBlocking { invalidateExtendedBolus(any(), any(), any(), anyOrNull(), any()) } doSuspendableAnswer { call ->
             calls++
@@ -310,12 +315,13 @@ class FakeAaps : PumpSync {
         }
     }
 
-    /** Valid records starting from [from] to [to]; the database id of each is its pump id here. */
+    /** Valid records starting from [from] to [to]. The database id of a record is its pump id here. */
     private fun extendedRecords(from: Long, to: Long): List<EB> = synchronized(this) {
-        extended.filter { (_, it) -> it.valid && it.timestamp in from..to }.map { (id, it) ->
-            EB(id = id, timestamp = it.timestamp, amount = it.amount, duration = it.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = id))
-        }
+        extended.filter { (_, it) -> it.valid && it.timestamp in from..to }.map { (id, it) -> eb(id, it) }
     }
+
+    private fun eb(id: Long, record: Extended) =
+        EB(id = id, timestamp = record.timestamp, amount = record.amount, duration = record.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = record.serial, pumpId = id))
 
     /**
      * As PumpSyncImplementation: with [endRunning] the running temporary basal ends now, and every valid record that

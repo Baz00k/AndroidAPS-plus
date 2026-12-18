@@ -189,22 +189,19 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `no extended bolus entry point sends anything to the pump`() = runBlocking {
+    fun `an extended bolus start sends nothing to the pump`() = runBlocking {
         pair()
         plugin.getPumpStatus("test")
         val commands = pump.state(linkUp = true).commands
         synchronized(writes) { writes.clear() }
 
-        val results = listOf(
-            plugin.setExtendedBolus(1.0, 30),
-            plugin.cancelExtendedBolus()
-        )
+        val result = plugin.setExtendedBolus(1.0, 30)
         assertThat(pump.state(linkUp = true).commands).isEqualTo(commands)
         assertThat(synchronized(writes) { writes.toList() }).isEmpty()
         val profileAnswer = plugin.setNewBasalProfile(profile())
 
-        assertThat(results.map { it.success }).containsExactly(false, false)
-        assertThat((results + profileAnswer).map { it.enacted }).containsExactly(false, false, false)
+        assertThat(result.success).isFalse()
+        assertThat(listOf(result, profileAnswer).map { it.enacted }).containsExactly(false, false)
         assertThat(synchronized(writes) { writes.toSet() }).containsExactly(YpsoCharacteristic.SETTING_ID)
         assertThat(pump.state(linkUp = true).boluses).isEmpty()
         assertThat(pump.state(linkUp = true).tempBasal).isNull()

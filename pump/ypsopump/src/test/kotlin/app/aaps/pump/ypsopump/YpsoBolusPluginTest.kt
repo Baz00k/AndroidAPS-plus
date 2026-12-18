@@ -649,8 +649,8 @@ class YpsoBolusPluginTest {
     }
 
     @Test
-    fun `a removal waits for a bolus or an SMB that runs`() = runBlocking<Unit> {
-        for (type in listOf(Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS)) {
+    fun `a removal waits for a bolus, an SMB or an extended bolus command that runs`() = runBlocking<Unit> {
+        for (type in listOf(Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS, Command.CommandType.EXTENDEDBOLUS)) {
             val rig = rig("$FILE-$type")
             rig.ready()
             val runs = AtomicBoolean(true)
