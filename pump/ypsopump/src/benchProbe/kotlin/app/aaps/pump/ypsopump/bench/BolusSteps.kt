@@ -26,6 +26,7 @@ object BolusSteps {
     private val waitForFastSeconds = ArgumentSpec.Number(
         "waitForFastSeconds", 5L..120L, false, "wait this long for a standard bolus started on the pump's menu to read delivering, then send a 0.1 U bolus (centiUnits must be 10)"
     )
+    private val cartridge = ArgumentSpec.Choice("cartridge", listOf("removed"), true, "the operator's statement that the cartridge is out of the pump")
     private val withRows = ArgumentSpec.Choice("rows", listOf("yes", "no"), false, "yes to read the newest history row between bolus status reads", "no")
     private val squareCentiUnits = ArgumentSpec.Number("centiUnits", 10L..200L, true, "the square bolus in centi-units: 10 to 200 in steps of 10 (0.1 U to 2.0 U)", step = 10)
     private val minutes = ArgumentSpec.Number("minutes", 15L..60L, false, "the square bolus's duration: 15 to 60 in steps of 15", 30, step = 15)
@@ -99,6 +100,30 @@ object BolusSteps {
             if (!session.linkReady) return@BenchStep
             ending()
             status("system status once more: is the link still usable")
+        },
+
+        BenchStep(
+            name = "bolus-over-limit",
+            answers = "Q24: what a standard bolus of 30.1 U returns; a cancel of the fast block follows the answer at once",
+            writesTo = setOf(YpsoCharacteristic.BOLUS_START_STOP, YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
+            arguments = listOf(cartridge),
+            sends = "BOLUS_START_STOP standard bolus of $OVER_LIMIT_CENTI_UNITS cU, once; a cancel of the fast block right after its answer; EVENT_INDEX GLB(0)",
+            restores = "reads the bolus status and cancels the fast block while it delivers, reconnecting first if needed; a failure is the first line",
+            delivers = {
+                "one standard bolus of ${units(OVER_LIMIT_CENTI_UNITS)} U ($OVER_LIMIT_CENTI_UNITS cU), above the driver's 30 U limit: the pump may run up to " +
+                    "${units(OVER_LIMIT_CENTI_UNITS)} U, so the cartridge must be out; a cancel of the fast block follows the answer at once"
+            }
+        ) {
+            checklist += SCREEN_CHECK
+            checklist += "the cartridge is still out of the pump; put it back only once the screen shows no running bolus"
+            val plaintext = ProbeEncoders.standardBolus(OVER_LIMIT_CENTI_UNITS)
+            before(BolusBlock.FAST)
+            val delivery = Delivery(BolusBlock.FAST, settleMillis = (OVER_LIMIT_CENTI_UNITS / 100 + SETTLE_EXTRA_SECONDS) * 1000L)
+            deliver(delivery, plaintext, "standard bolus of ${units(OVER_LIMIT_CENTI_UNITS)} U")
+            watch(delivery, delivery.answeredAt + delivery.settleMillis, rows = false, stopWhenEnded = true, cancelAt = 0)
+            restoreAll()
+            if (!session.linkReady) return@BenchStep
+            ending()
         },
 
         BenchStep(
@@ -315,6 +340,7 @@ object BolusSteps {
     private fun units(centiUnits: Long): String = "%d.%02d".format(centiUnits / 100, centiUnits % 100)
 
     private const val Q28_CENTI_UNITS = 10L
+    private const val OVER_LIMIT_CENTI_UNITS = 3010L
     private const val SETTLE_EXTRA_SECONDS = 10
     private const val IDLE_MILLIS = 3_000L
     private const val AFTER_CANCEL_MILLIS = 10_000L

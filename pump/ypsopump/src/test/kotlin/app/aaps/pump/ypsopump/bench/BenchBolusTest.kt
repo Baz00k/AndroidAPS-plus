@@ -70,19 +70,31 @@ class BenchBolusTest {
             return emulator.read(characteristic)
         }
 
+        /** The emulator refuses more than 30 U; with this set, a 30.1 U start reaches it as 30.0 U, as from a pump that took the value. */
+        var acceptOverLimit = false
+
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite {
             op("W $characteristic")
-            val answer = emulator.write(characteristic, value)
-            if (characteristic == BOLUS_START_STOP) {
-                frames += value.copyOf()
-                if (value[0].toInt() shr 4 and 0x0F == value[0].toInt() and 0x0F) {
-                    val message = (YpsoFraming.reassemble(frames.toList()) as YpsoDecoding.Ok).value
-                    frames.clear()
-                    val body = (YpsoEnvelope.open(pump.key, message) as YpsoDecoding.Ok).value.body
-                    bolusBodies += body
-                    afterBolusWrite(body)
+            if (characteristic != BOLUS_START_STOP) return emulator.write(characteristic, value)
+            frames += value.copyOf()
+            val last = value[0].toInt() shr 4 and 0x0F == value[0].toInt() and 0x0F
+            if (!last && acceptOverLimit) return GattWrite.Success
+            if (!last) return emulator.write(characteristic, value)
+            val sent = frames.toList()
+            frames.clear()
+            val opened = (YpsoEnvelope.open(pump.key, (YpsoFraming.reassemble(sent) as YpsoDecoding.Ok).value) as YpsoDecoding.Ok).value
+            bolusBodies += opened.body
+            val forwarded = when {
+                !acceptOverLimit                                                         -> listOf(value)
+                !opened.body.contentEquals(ProbeEncoders.standardBolus(OVER_LIMIT))       -> sent
+                else                                                                     -> {
+                    val body = (YpsoCommands.standardBolus(3000) as YpsoEncoding.Ok).value
+                    (YpsoFraming.split((YpsoEnvelope.seal(pump.key, body, opened.tail) as YpsoEncoding.Ok).value) as YpsoEncoding.Ok).value
                 }
             }
+            var answer: GattWrite = GattWrite.Success
+            for (frame in forwarded) answer = emulator.write(characteristic, frame)
+            afterBolusWrite(opened.body)
             return answer
         }
 
@@ -212,6 +224,66 @@ class BenchBolusTest {
         assertThat(run.delivered()).isLessThan(20.0)
     }
 
+    // Q24: a standard bolus of 30.1 U
+
+    @Test
+    fun `the probe's standard bolus encoder matches the driver's wherever the driver's accepts`() {
+        for (amount in listOf(10, 500, 2990, 3000)) {
+            assertWithMessage("$amount").that(ProbeEncoders.standardBolus(amount.toLong()).toList()).isEqualTo(standard(amount).toList())
+        }
+    }
+
+    @Test
+    fun `bolus-over-limit without the cartridge statement sends nothing`() = runTest {
+        for (statement in listOf(null, "yes", "in")) {
+            val bench = bench()
+            val args = bench.args("bolus-over-limit").let { if (statement == null) it else it + ("cartridge" to statement) }
+            assertWithMessage("$statement").that(probe(bench, args).bench.ops).isEmpty()
+        }
+    }
+
+    @Test
+    fun `bolus-over-limit sends one 30_1 U bolus and cancels it at once after the answer`() = runTest {
+        val run = run("bolus-over-limit", "cartridge" to "removed") { acceptOverLimit = true }
+        assertThat(run.bench.starts.map { it.toList() }).containsExactly(ProbeEncoders.standardBolus(OVER_LIMIT).toList())
+        assertThat(run.bench.cancels).hasSize(1)
+        assertThat(run.delivered()).isLessThan(1.0)
+        assertThat(run.fastIdle()).isTrue()
+        assertThat(run.report.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `bolus-over-limit cancels once even when the pump refuses the bolus`() = runTest {
+        val run = run("bolus-over-limit", "cartridge" to "removed")
+        assertThat(run.bench.starts).hasSize(1)
+        assertThat(run.bench.cancels).hasSize(1)
+        assertThat(run.delivered()).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `bolus-over-limit's restore cancels a bolus still delivering when the first cancel was lost`() = runTest {
+        val run = run("bolus-over-limit", "cartridge" to "removed") {
+            acceptOverLimit = true
+            emulator.loseCommand(EmulatedCommand.BOLUS_STOP)
+        }
+        assertThat(run.bench.starts).hasSize(1)
+        assertThat(run.bench.cancels).hasSize(2)
+        assertThat(run.delivered()).isLessThan(30.0)
+        assertThat(run.fastIdle()).isTrue()
+        assertThat(run.report.restoreFailed).isFalse()
+    }
+
+    @Test
+    fun `the session's once-only guard covers the 30_1 U bolus`() = runTest {
+        val bench = bench()
+        val session = BenchSession(bench, bench.pump.key, bench.pump.address, BenchReport(), Phone(this, start), setOf(BOLUS_START_STOP), 2_000_000)
+        assertThat(session.open()).isTrue()
+        assertThat(session.read(BOLUS_STATUS, "bolus status")).isNotNull()
+        session.write(BOLUS_START_STOP, ProbeEncoders.standardBolus(OVER_LIMIT), "first")
+        assertThat(runCatching { session.write(BOLUS_START_STOP, ProbeEncoders.standardBolus(OVER_LIMIT), "second") }.exceptionOrNull()).isInstanceOf(ProbeRefusal::class.java)
+        assertThat(bench.starts).hasSize(1)
+    }
+
     // Interlock 1: one delivery write per run, whatever its answer
 
     @Test
@@ -332,7 +404,7 @@ class BenchBolusTest {
     @Test
     fun `interlock 4 - only bolus and square-bolus declare the bolus characteristic, and the guard refuses it to every other step`() = runTest {
         assertThat(GuardedTransport.WRITABLE).contains(BOLUS_START_STOP)
-        assertThat(BenchSteps.all.filter { BOLUS_START_STOP in it.writesTo }.map { it.name }).containsExactly("bolus", "square-bolus")
+        assertThat(BenchSteps.all.filter { BOLUS_START_STOP in it.writesTo }.map { it.name }).containsExactly("bolus", "bolus-over-limit", "square-bolus")
         val bench = bench()
         bench.emulator.connect(bench.pump.address)
         for (step in BenchSteps.all.filter { BOLUS_START_STOP !in it.writesTo }) {
@@ -391,6 +463,7 @@ class BenchBolusTest {
 
     private companion object {
 
+        const val OVER_LIMIT = 3010L
         val CANCELS = BolusBlock.entries.map { YpsoCommands.cancelBolus(it) }
     }
 }
