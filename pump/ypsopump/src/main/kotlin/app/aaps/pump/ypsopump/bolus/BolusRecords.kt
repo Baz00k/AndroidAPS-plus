@@ -19,13 +19,14 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
 
     /**
      * Recorded before the write goes out, under a temporary id that is the phone time it was sent at. [baseline] is the
-     * newest row the ledger holds: the bolus's row can only be newer. Null when an attempt already waits under that id:
-     * then nothing may be sent.
+     * newest row the ledger holds: the bolus's row can only be newer. Null when an attempt already waits under that id,
+     * or AAPS took no record, whatever the reason: then nothing may be sent, and no attempt is kept for it.
      */
     suspend fun sending(serial: String, centiUnits: Int, type: BS.Type, at: Long, baseline: RowKey): Long? {
         if (!attempts.sending(serial, at, centiUnits, baseline)) return null
-        pumpSync.addBolusWithTempId(at, PumpInsulin(centiUnits / CENTI), at, type, PumpType.YPSOPUMP, serial)
-        return at
+        if (pumpSync.addBolusWithTempId(at, PumpInsulin(centiUnits / CENTI), at, type, PumpType.YPSOPUMP, serial)) return at
+        attempts.done(serial, at)
+        return null
     }
 
     /** The write left the phone, whatever its answer; [at] is taken after it returned. */
@@ -44,23 +45,35 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
     }
 
     /**
-     * Sets to 0 U each attempt [read] proves the pump gave nothing for. Its bolus status, read after the write, showed no
-     * standard bolus delivering, so any the write started had ended and its row was final; its scan brought in every row
-     * above the attempt's baseline, in the same generation; and none of those rows bound the attempt or was a bolus row
-     * AAPS could not take. One a status read saw delivering is never set to 0 U.
+     * Sets to 0 U each attempt [read] proves the pump gave nothing for. Its bolus status, read [START_SHOWS_MILLIS] or
+     * more after the write, showed no standard bolus delivering, so any the write started had ended and its row was
+     * final; its scan brought in every row above the attempt's baseline, in the same generation; and none of those rows
+     * bound the attempt or was a bolus row AAPS could not take. One a status read saw delivering is never set to 0 U.
+     * Returns the temporary ids of those set to 0 U.
      */
-    suspend fun settle(serial: String, read: CompleteRead) {
-        if (!read.fastIdle || !read.reachedCursor) return
-        val generation = ledger.newest(serial)?.generation ?: return
+    suspend fun settle(serial: String, read: CompleteRead): List<Long> {
+        if (!read.fastIdle || !read.reachedCursor) return emptyList()
+        val generation = ledger.newest(serial)?.generation ?: return emptyList()
+        val settled = mutableListOf<Long>()
         for (attempt in attempts.all(serial)) {
             val written = attempt.writtenAt ?: continue
-            if (attempt.sequence == null && attempt.baseline.generation == generation && read.began >= written && !ledger.uncountedBolusAbove(attempt.baseline))
+            if (attempt.sequence == null && attempt.baseline.generation == generation && read.began >= written + START_SHOWS_MILLIS && !ledger.uncountedBolusAbove(attempt.baseline)) {
                 notGiven(serial, attempt.temporaryId)
+                settled += attempt.temporaryId
+            }
         }
+        return settled
     }
 
-    private companion object {
+    companion object {
 
-        const val CENTI = 100.0
+        private const val CENTI = 100.0
+
+        /**
+         * Chosen: the first bolus status read after the write's answer showed the start in every run, the protocol
+         * document says, but none was taken sooner than about 0.55 s after the answer. The margin covers the answer's
+         * transit.
+         */
+        const val START_SHOWS_MILLIS = 1_500L
     }
 }

@@ -8,6 +8,7 @@ import app.aaps.pump.ypsopump.history.HistoryProblem
 import app.aaps.pump.ypsopump.history.ScanLimits
 import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
 import app.aaps.pump.ypsopump.history.pumpId
+import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
@@ -48,11 +49,11 @@ class BolusRecordsTest {
             it.read()
         }
 
-    /** Recorded and, unless not [written], sent: the steps of the bolus command before it reads status. */
-    private suspend fun HistoryPhone.sent(units: Double, written: Boolean = true): Long {
+    /** Recorded and, unless not [written], sent: the steps of the bolus command before it reads status, [after] ago. */
+    private suspend fun HistoryPhone.sent(units: Double, written: Boolean = true, after: Long = 2_000): Long {
         val id = bolusRecords.sending(serial, Math.round(units * 100).toInt(), BS.Type.NORMAL, now(), ledger.newest(serial)!!)!!
         if (written) bolusRecords.written(serial, id, now())
-        delay(1_000)
+        delay(after)
         return id
     }
 
@@ -198,7 +199,24 @@ class BolusRecordsTest {
         phone.read()
         assertThat(phone.record(id).amount).isEqualTo(1.0)
 
+        delay(2_000)
         phone.read()
+        assertThat(phone.record(id).amount).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `an attempt is not set to 0 U by a read begun before a start the write made would show`() = runTest {
+        val phone = anchored()
+        val id = phone.sent(1.0, written = false, after = 0)
+        assertThat(phone.status()).isInstanceOf(StatusRead.Read::class.java)
+        phone.bolusRecords.written(phone.serial, id, phone.now())
+        delay(BolusRecords.START_SHOWS_MILLIS - 1)
+
+        phone.driver.readHistory(phone.serial, phone.sync)
+        assertThat(phone.record(id).amount).isEqualTo(1.0)
+
+        delay(1)
+        phone.driver.readHistory(phone.serial, phone.sync)
         assertThat(phone.record(id).amount).isEqualTo(0.0)
     }
 
@@ -227,6 +245,7 @@ class BolusRecordsTest {
         assertThat(phone.record(id).amount).isEqualTo(1.0)
 
         phone.restartProcess()
+        delay(2_000)
         phone.read()
         assertThat(phone.record(id).amount).isEqualTo(0.0)
     }

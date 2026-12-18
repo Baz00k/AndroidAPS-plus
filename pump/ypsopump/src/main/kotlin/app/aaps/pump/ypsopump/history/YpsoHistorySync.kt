@@ -86,10 +86,23 @@ interface HistoryPump {
  */
 data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdle: Boolean)
 
+/** How a history read ended a bolus attempt. */
+sealed interface BolusEnd {
+
+    /** Its row bound it: [centiUnits] the pump gave, or null while the row still runs. */
+    data class Bound(val centiUnits: Int?) : BolusEnd
+
+    /** The read showed the pump gave none of it. */
+    data object NotGiven : BolusEnd
+}
+
 sealed interface HistoryOutcome {
 
-    /** The scan was recorded; [imported] rows were handled, and [complete] when none is left waiting. */
-    data class Read(val imported: Int, val complete: Boolean) : HistoryOutcome
+    /**
+     * The scan was recorded; [imported] rows were handled, and [complete] when none is left waiting. [boluses]: how the
+     * read ended bolus attempts, by temporary id.
+     */
+    data class Read(val imported: Int, val complete: Boolean, val boluses: Map<Long, BolusEnd> = emptyMap()) : HistoryOutcome
 
     data class NotRead(val reason: String) : HistoryOutcome
 
@@ -109,7 +122,7 @@ class YpsoHistorySync(
     private val alerts: YpsoHistoryAlerts,
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
-    private val afterImport: suspend (serial: String, read: CompleteRead) -> Unit = { _, _ -> },
+    private val afterImport: suspend (serial: String, read: CompleteRead) -> List<Long> = { _, _ -> emptyList() },
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -128,11 +141,14 @@ class YpsoHistorySync(
         }
     }
 
-    /** For the pump of [serial]. Runs on the command queue's thread, one at a time. */
-    suspend fun read(serial: String, pump: HistoryPump): HistoryOutcome = try {
+    /**
+     * For the pump of [serial]. Runs on the command queue's thread, one at a time. [fastIdle], when not null, is what a
+     * bolus status read on the same link just before showed, so the read does not read it again.
+     */
+    suspend fun read(serial: String, fastIdle: Boolean?, pump: HistoryPump): HistoryOutcome = try {
         val began = now()
         synchronized(lock) { if (accountedAt == null) accountedAt = began }
-        readAndImport(serial, pump, began).also { finish(it, pump, began) }
+        readAndImport(serial, pump, began, fastIdle).also { finish(it, pump, began) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -140,12 +156,13 @@ class YpsoHistorySync(
         HistoryOutcome.NotRead("failed: ${e.javaClass.simpleName}").also { finish(it, pump, now()) }
     }
 
-    private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long): HistoryOutcome {
+    private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long, knownFastIdle: Boolean?): HistoryOutcome {
         val statusUnder = pump.statusRebootCounter
         importer.register(serial, began)
         var from = ledger.next(serial)
         // Only for a waiting bolus attempt; a scan from the newest row anchors a generation no attempt can settle in.
-        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() && pump.bolusStatus()?.fast?.state == BolusState.IDLE
+        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() &&
+            (knownFastIdle ?: (pump.bolusStatus()?.fast?.state == BolusState.IDLE))
         var scan = pump.scan(from)
         var scans = 1
         while (scan is HistoryScan.Unsettled && scans < MAX_SCANS) {
@@ -175,13 +192,15 @@ class YpsoHistorySync(
             LedgerNote.UNREADABLE in recorded.notes -> board.raise(HistoryProblem.UNREADABLE_ROW)
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
         }
-        val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
-        if (complete && pump.current) afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle))
-        return HistoryOutcome.Read(imported, complete)
+        val boluses = mutableMapOf<Long, BolusEnd>()
+        val (imported, complete) = importWaiting(serial, pump, began, boluses) ?: return HistoryOutcome.Abandoned
+        if (complete && pump.current)
+            afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle)).forEach { boluses[it] = BolusEnd.NotGiven }
+        return HistoryOutcome.Read(imported, complete, boluses)
     }
 
-    /** Null when the read stopped being current. */
-    private suspend fun importWaiting(serial: String, pump: HistoryPump, began: Long): Pair<Int, Boolean>? {
+    /** Null when the read stopped being current. Adds each bolus attempt a row bound to [boluses]. */
+    private suspend fun importWaiting(serial: String, pump: HistoryPump, began: Long, boluses: MutableMap<Long, BolusEnd>): Pair<Int, Boolean>? {
         var imported = 0
         val tried = mutableSetOf<RowKey>()
         while (true) {
@@ -192,7 +211,8 @@ class YpsoHistorySync(
                 if (now() - began > IMPORT_MILLIS) return imported to false
                 val result = importer.import(serial, row, pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
-                pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling, result.boundAttempt) } ?: return null
+                val marked = pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling, result.bound?.temporaryId) } ?: return null
+                result.bound?.takeIf { marked }?.let { boluses[it.temporaryId] = BolusEnd.Bound(it.givenCentiUnits) }
                 imported++
             }
         }
