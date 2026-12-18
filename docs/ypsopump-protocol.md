@@ -28,8 +28,10 @@ are defined under [Evidence](#evidence).
 ## Evidence
 
 Everything observed comes from one pump on firmware V05.00.52 (master and supervisor), with one Samsung phone for
-legacy and one Android 15 phone for this repository's bench sessions (issue 11; no bolus or temporary basal
-command).
+legacy and one Android 15 phone for this repository's bench sessions (issue 11). The vendor's user manual is the
+English edition 2019-09 (document 700015878/10169255-AU-en/V01) and the Polish edition 2020-05 (document
+700018308/10169172-PL-pl/V02), which agree on every figure used here and name no firmware; page numbers are the
+same in both.
 
 In every table the mark is the first column, and each row carries its own mark. A byte-layout
 table has no Mark column: the marked sentence that introduces it gives its mark.
@@ -41,6 +43,7 @@ table has no Mark column: the marked sentence that introduces it gives its mark.
 | `once` | Seen a single time. |
 | `firmware not stated` | Its source does not give the firmware. |
 | `maintainer` | The maintainer's statement, from using this pump daily. Authoritative, though not observed over BLE. |
+| `manual` | Stated by the vendor's user manual, which describes the pump's menu and never the link; page numbers follow. |
 | `legacy code` | In legacy's code, never seen on the pump. |
 | `reported` | Stated by a source, never seen on this pump: the research repositories (static analysis of the vendor apps, never run against a pump), the SDK (verified on V05.02.03), or a legacy issue or note. |
 | `inferred` | Reasoned from the purpose of a mechanism. Neither observed nor stated by the maintainer. |
@@ -125,6 +128,7 @@ Key lifetime is `unknown`, and the sources disagree:
 | `reported` | research | The 28-day limit is the vendor app's alone; the pump does not check a key's age. |
 | `reported` | SDK | About an hour, ended by time, not by another app pairing. |
 | `reported` | research | The vendor app records the key's creation time (`sharedKeyDate`), which the key extractor gives as `created_at`. |
+| `once` | this repository's bench | A key extracted 17 days earlier still opened encrypted reads. |
 
 ## Framing
 
@@ -180,6 +184,7 @@ higher than the last one it accepted and returns 139 on the final frame otherwis
 | `daily use` | Unknown floor | A driver cannot assume it knows the pump's last accepted value: a new key holder does not, and the value was seen to move by an unrecorded cause. |
 | `maintainer` | Reboot | A rise of the reboot counter resets the write counter. |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). |
+| `seen` | After a 139 | Three bolus writes refused with 139 did not move the last accepted value: the next counter above it was accepted at once. |
 | `unknown` | Refusals in a row | Whether a pump tolerates some thirty 139s in a row on one link. |
 | `unknown` | Key exchange | Whether a key exchange resets the last accepted value. |
 | `unknown` | Other writers | Whether another key holder can write while a link is up. |
@@ -194,11 +199,11 @@ observed rejection the pump state and event history were unchanged. Names are th
 |---|---|---|
 | `seen` | 0 | Accepted at the transport. Not proof that the command took effect. |
 | `seen` | 8 `0x08` | Not one of the pump's codes: Bluetooth's own ATT error "insufficient authorization" (`GATT_INSUFFICIENT_AUTHORIZATION`). The answer to every setting value write, in Run and in Stop; the setting kept its value. |
-| `seen` | 130 `0x82` | Value invalid: a temporary basal out of range, with no effect; a standard bolus with its total also in the combination field. |
+| `seen` | 130 `0x82` | Value invalid: a temporary basal out of range, with no effect; a standard bolus with its total also in the combination field; a standard bolus of 30.1 U with a higher level. |
 | `seen` | 131 `0x83` | Invalid ID: returned as an ATT error on a setting value read. |
 | `seen` | 133 `0x85` | Android's generic GATT error; connection attempts failed with it before authentication. |
 | `seen` | 134 `0x86` | Temporary basal start while one runs; not started. Research's "invalid shared key" is wrong here. |
-| `seen` | 135 `0x87` | Temporary basal start while the pump is in Stop; not started. |
+| `seen` | 135 `0x87` | Temporary basal start while the pump is in Stop, set on the menu or by the pump itself at 0 U; standard bolus start in either Stop, or while a standard bolus started on the menu delivers. Not started. |
 | `reported` | 136 | Key exchange blocked or busy. |
 | `seen` | 138 `0x8A` | Decryption error: returned for a write with one tag byte flipped, and for a clock write whose tag was intact and whose body had the wrong length (a checksum appended). Selector, status and clock were unchanged. |
 | `daily use` | 139 `0x8B` | Counter error: write counter below the last accepted; equal to it, seen once (see [Write counter](#write-counter)). The SDK's "busy or timeout" is wrong here. |
@@ -213,7 +218,8 @@ observed rejection the pump state and event history were unchanged. Names are th
 | `seen` | 138's meaning | The SDK's "wrong length" holds here. Research's "counter mismatch" is wrong here: a counter below or equal to the last accepted returns 139. |
 | `inferred` | 8 | The pump does not let this key holder write setting values, which is what the error means. |
 | `unknown` | 140 on the password write | Whether 140 also comes there; legacy handles it there. |
-| `inferred` | 139 | The write was not carried out: a replay that took effect would defeat the counter. Checked on selector writes only. |
+| `inferred` | 139 | The write was not carried out: a replay that took effect would defeat the counter. |
+| `seen` | 139 on a bolus write | Nothing was delivered: 19 status reads over 10 s all idle, the level unchanged, no history row. On selector writes the selector did not move (below). |
 | `daily use` | 139 | It comes on any encrypted write, as legacy's notes record. |
 | `seen` | 139 on selector writes | The selector did not reach the requested index. |
 
@@ -233,16 +239,22 @@ observed rejection the pump state and event history were unchanged. Names are th
 | Mark | Subject | Statement |
 |---|---|---|
 | `seen` | Mode | 3 is Stop, 10 is running; no other value has been seen. The pump has Stop, no Pause. |
+| `seen` | Mode at 0 U | When the level reached 0 during a bolus the pump ended the bolus and read mode 3, as after a Stop on the menu, with level 0 and basal 0; no type 14 row was written for it. |
 | `seen` | Mode | The SDK and research describe a 6-byte status with modes 0–7 and battery percent; that is wrong for V05.00.52. |
 | `seen` | Battery | Bars 0–5; 2 and 3 seen. |
-| `seen` | Basal | The scheduled rate scaled by the temporary percent, rounded to 0.01 U/h; 0 in Stop. |
+| `seen` | Basal | The scheduled rate scaled by the temporary percent, rounded to 0.01 U/h; 0 in Stop. A 0 % temporary basal reads 0 in the first status read after its start. |
 | `seen` | No temporary basal | Percent reads 100 and remaining 0. |
 | `maintainer` | Unknown level | The reservoir reads `0xFFFFFFFF` when the pump does not know its insulin level, because it has not run its detection procedure since a rewind or a hard reboot. |
 | `once` | Unknown level after a rewind | Read `03 ffffffff 03 00000000 64000000 00000000 76be`, which is mode Stop with basal 0. |
 | `maintainer` | Delivery at unknown level | The pump delivers nothing: no basal, and boluses are disabled. |
 | `maintainer` | Empty cartridge | At a level of 0 U the pump delivers no basal and boluses are disabled. It raises an alarm the user has to confirm, and repeats it until the cartridge is changed. |
+| `manual` | Alarms | Every alarm ends all delivery in progress, and a bolus or temporary basal ended by an alarm or by Stop is not resumed: the user programs it again (pp. 61, 157, 161). |
+| `manual` | Low level | The "Cartridge level low" warning comes when the next 12 hours of programmed basal, temporary basal included, plus the rest of a running bolus reach the level (p. 152). It ends no delivery (p. 151). |
+| `manual` | Auto stop | An alarm stops delivery after 24 hours in Run without operation; delivery restarts when it is confirmed (p. 170). |
+| `maintainer` | Auto stop | A Bluetooth link counts as operation, so it does not come while a driver talks to the pump. |
 | `legacy code` | Empty cartridge | A legacy code comment says an empty cartridge reads `0xFFFFFFFF`; nothing else records that. |
-| `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. |
+| `maintainer` | Cartridge | The pump cannot detect whether a cartridge is in it and keeps reporting a level when one is taken out. The level is always its own count, and it delivers with no cartridge in. |
+| `once` | No cartridge | A rewind and priming with no cartridge in left the level reading 49.9 U. |
 | `maintainer` | Cartridge size | 160 U by specification; about 175 U when filled to the maximum. The same for every pump. |
 | `maintainer` | Reading | Depends on how far the user fills the cartridge and on the calibration after the rewind. |
 
@@ -267,12 +279,19 @@ observed rejection the pump state and event history were unchanged. Names are th
 
 | Mark | Subject | Statement |
 |---|---|---|
-| `seen` | Block status | 0 idle, 1 delivering; 3 was seen in the slow block while a combination bolus delivered. |
+| `seen` | Block status | 0 idle, 1 delivering, 3 the extended part of a combination bolus (slow block). |
+| `seen` | Block status 2 | Read three times, each in a single read with the block still carrying its bolus's values (Q36). The protocol module knows 0, 1 and 3 only, so the whole status failed to decode. |
 | `seen` | Blocks | A standard bolus uses the fast block. Square and combination boluses use the slow block; the fast block stays idle for both. |
 | `seen` | Slow block | Its total is the whole amount; for a combination its injected amount includes the immediate part, which offsets 26 and 30 report alone. |
+| `seen` | Immediate part | During a combination's immediate part the slow block reads 1, its injected amount and offset 26 counting up together; it reads 3 once the immediate part is complete. |
 | `seen` | Sequence | That of the bolus's history row. |
+| `seen` | Running block | A delivering fast block reads its sequence, the amount injected so far and the total. Injected equal to total was read once only, on a 0.1 U bolus: the block usually reads idle before it shows the full amount. |
 | `daily use` | Finished block | Reads idle whether it completed or was cancelled, and its sequence and amounts are cleared, so a later read cannot name the bolus. |
+| `seen` | Menu bolus | A bolus given on the pump's menu reads the same in status as one sent over the link. |
 | `seen` | Progress | A captured 0.50 U square bolus over 15 minutes read 0.17 U injected at minute 5. |
+| `seen` | Square bolus start | A square bolus delivers a first portion at once: 9 of 100 cU within 2 s, then nothing more in the first minute (over the link and from the menu). |
+| `seen` | Combination extended part | Its first portion came at minute 3: 10 cU of a 1.0 U extended part over 30 minutes; 7 cU of a 0.7 U one, and 7 more at minute 6. |
+| `seen` | Minutes elapsed | Read 1 about 50 s after a square bolus started. |
 
 ## Bolus and cancel commands
 
@@ -296,17 +315,33 @@ What the pump delivered:
 | Mark | Subject | Statement |
 |---|---|---|
 | `maintainer` | Largest bolus | The vendor app lets a user enter up to 30.0 U and legacy took its limit from there. |
-| `unknown` | Pump maximum | Whether the pump enforces one, and what it returns beyond it (Q24). |
+| `seen` | Pump maximum | A standard bolus of 30.1 U with a higher level returned 130 and delivered nothing. The largest accepted over the link was 5.0 U; 30.0 U was not tried. |
+| `manual` | Menu ranges | Standard and extended bolus 0.1–30.0 U, combination 0.2–30.0 U; extended and combination durations 15 minutes to 12 hours in 15-minute steps. There is no maximum-bolus setting (pp. 71, 73–76, 195). |
 | `reported` | SDK limit | The SDK clamps the total to 0.01–25.00 U. |
 | `unknown` | Other rejections | Which other amounts and durations the pump rejects, and with which code. |
-| `unknown` | Refused states | What a bolus command returns while the pump is in Stop, and while another bolus delivers (Q27, Q28). |
+| `seen` | Refusal | Every refused bolus start returned 0 on frames 1 to 3 and its code on the final frame, and left nothing in bolus status, no history row, the level unchanged and the link usable. |
+| `seen` | In Stop | A standard bolus returns 135, in a Stop set on the menu and in the pump's own Stop at 0 U. |
+| `maintainer` | In Stop | The pump's screen shows nothing for the refusal. |
+| `seen` | During a standard bolus | A standard bolus sent while a standard bolus started on the menu delivers returns 135; the running bolus goes on to its full amount. |
+| `maintainer` | During a standard bolus | The pump then shows its bolus-cancelled message, after the running bolus has finished. |
 | `maintainer` | Standard bolus during a square bolus | A standard bolus starts while a square bolus runs, and both deliver. |
+| `seen` | Standard bolus during a combination | A standard bolus sent during a combination bolus's extended part is accepted and delivered, and the combination bolus goes on. |
+| `seen` | With a message displayed | A standard bolus sent while the pump's bolus-cancelled message waited for confirmation was accepted and delivered; the screen showed the delivery, then the message again. |
+| `manual` | With a message displayed | No bolus function is available on the menu while the pump displays an alarm or a warning (p. 71). Over the link this did not hold for the bolus-cancelled message (the row above). |
 | `maintainer` | More than the level | The vendor app refuses a bolus larger than the level the pump reports. |
-| `unknown` | More than the level | What a bolus command larger than the level returns and how much the pump then delivers, and what commands return at 0 U (Q29, Q30). |
+| `seen` | More than the level | A 5.0 U standard bolus with the level at 2.26 U was accepted with 0. The pump delivered 2.28 U in about 5 s and ended the bolus itself: the row became type 2 with 228 and the fast block read idle. See [System status](#system-status) for the Stop that followed. |
+| `maintainer` | More than the level | The pump showed its bolus-cancelled message, and at the empty level a "no insulin" alarm. |
 | `seen` | Cancel | 13 zero bytes except byte 12, 1 for the fast block and 2 for the slow; checksum appended. |
 | `seen` | Cancel | Stops a standard bolus on the link that started it, and square and combination boluses after a reconnection. |
-| `seen` | Speed | A standard bolus delivers about 1 U per second. |
-| `unknown` | Start in status | How soon after the write the bolus status shows a started bolus (Q34). |
+| `seen` | Cancel at once | A fast-block cancel written right after the bolus write's answer, before any status read, was answered with 0 and stopped the bolus: one status read still showed it delivering, the next idle, and the row read type 2 with what was given. |
+| `seen` | Cancel with nothing running | A fast-block cancel sent after the standard bolus had ended returned 0 on every frame and changed nothing in status or history; the link went on working. |
+| `seen` | Cancel on the pump | A standard bolus cancelled on the pump's screen leaves the ordinary type 2 row with the delivered amount. |
+| `maintainer` | Cancel on the pump | It leaves no message: the bolus-cancelled message is for an end the user did not cause (no insulin, occlusion and the like). |
+| `maintainer` | Stop during a standard bolus | While a standard bolus delivers, the pump's screen can be left only by cancelling the bolus or by waiting for its end, so the menu cannot put the pump in Stop then. |
+| `seen` | Speed | A standard bolus delivers 0.45 to 0.56 U per second: 2 U in about 4.5 s, 5 U in about 9 s. A combination's 3.0 U immediate part took about 6.7 s. |
+| `manual` | Speed | 0.555 U per second during a bolus (p. 179). |
+| `seen` | Answer | The pump answers a standard bolus write about 0.37 to 0.44 s after the write begins. |
+| `seen` | Start in status | The first bolus status read after the answer, 548 to 601 ms after it, showed the fast block delivering in every accepted run, for 0.1 U, 2 U and 5 U; no bolus read idle before it had read delivering. The read cycle was about 0.55 s, so nothing earlier was read. In one run that read did not decode because the slow block read 2; its fast block byte was 1. |
 | `seen` | Acknowledgement | It does not report the delivered amount; the history row does. |
 
 ## Temporary basal command
@@ -316,7 +351,8 @@ its complement.
 
 | Mark | Subject | Statement |
 |---|---|---|
-| `daily use` | Range | 0–500 % in 1 % steps, 15–1440 minutes in 1-minute steps. The pump's menu offers 0–200 % in 10 % steps and 15-minute steps. |
+| `daily use` | Range | 0–500 % in 1 % steps, 15–1440 minutes in 1-minute steps. |
+| `manual` | Menu range | 0–90 % and 110–200 %, 15 minutes to 24 hours in 15-minute steps; no percent step is stated (p. 57). |
 | `seen` | Out of range | 510 %, and durations of 1–14 or 1455 minutes, returned 130 with no effect. Other values were not tried. 0 minutes is a stop (the table below). |
 | `reported` | SDK's range | 0–200 %, in multiples of 15 minutes. |
 | `reported` | Other rejections | The SDK says a centi-percent value is rejected with 130 and a payload of another length with 138. |
@@ -333,6 +369,9 @@ What a command does depends on the pump's state:
 |---|---|---|
 | `daily use` | Change | There is no replace: a change is a stop, then a start. |
 | `daily use` | Status | A started temporary basal shows in system status within one second; remaining minutes may already read one below the request. |
+| `seen` | Status | A system status read begun 3 ms after the start's answer already showed it. |
+| `seen` | At 0 U | In the pump's own Stop at 0 U a start returned 135 and never showed in status; a stop with none running returned 0 and did nothing. |
+| `maintainer` | Screen | A temporary basal started and stopped over the link left no warning or alarm on the pump's screen; neither did a bolus refused with 130. |
 | `daily use` | Pump Stop | A pump Stop ends a running temporary basal, and Run does not restore it. |
 | `daily use` | With a bolus | A temporary basal and a bolus, immediate or extended, run together; stopping the temporary basal leaves an extended bolus running. |
 
@@ -406,8 +445,11 @@ little-endian; alarm rows share the layout.
 | `seen` | Selector | It keeps a position left by an earlier write whose result was unknown. |
 | `seen` | Event selector | Reading a value advances it by one, toward older rows. |
 | `seen` | Ring size | The event ring holds 3000 rows; the count stayed 3000 when a row was added. Alarm and system counts read 200 and 600. |
-| `unknown` | Alarm and system ring sizes | No source records either count read after an alarm or a system event. |
+| `seen` | Alarm and system ring sizes | Event, alarm and system counts read 3000, 200 and 600 before and after an alarm on the pump: the counts are the rings' sizes and cannot show a new row. |
+| `manual` | Ring sizes | The pump stores 3000 therapy events and 200 alarms, overwriting the oldest (p. 113). |
+| `unknown` | Alarm and system rows | Their contents: the protocol module has no value characteristic for either ring yet (Q37). |
 | `seen` | Sequence | One counter shared by all event families, so consecutive boluses have gaps. It continued across reboots, and history was kept. |
+| `seen` | Sequence gaps | Numbers missing from the event ring fell around the pump's messages after a refused bolus start, a Stop, the pump's own Stop at 0 U and its alarms, and a rewind and priming: consistent with the counter being shared with the alarm and system rings. Which event took each number was not read. |
 | `daily use` | Timestamp | The pump's wall clock, not UTC: 842796136 is 2026-09-15 14:02:16, the time the pump showed. |
 | `daily use` | Timestamp | Research reads it as UTC since 2000, the SDK as Unix time; both are wrong here. |
 
@@ -417,39 +459,50 @@ little-endian; alarm rows share the layout.
 
 | Mark | Type | Event | Values |
 |---|---|---|---|
+| `seen` | 19 | standard bolus running | v1 programmed centi-units; v2 and v3 0 |
 | `seen` | 2 | standard bolus done | v1 delivered centi-units, partial after a cancel; no field says menu or BLE |
+| `seen` | 1 | extended bolus running | v1 programmed centi-units, v2 programmed minutes, v3 0 |
 | `daily use` | 3 | extended bolus done | v1 delivered centi-units; v2 elapsed whole minutes, the programmed duration on completion, less when cancelled |
-| `seen` | 18 | combination done | v1 delivered total, v2 immediate part, v3 minutes |
+| `seen` | 17 | combination running | v1 programmed total, v2 immediate part, v3 programmed minutes |
+| `seen` | 18 | combination done | v1 delivered total, v2 immediate part, v3 elapsed minutes |
 | `seen` | 9 | temporary basal started | v1 percent, v2 requested minutes |
 | `seen` | 10 | temporary basal ended | v1 percent kept; v2 elapsed whole minutes |
 | `daily use` | 14 | Stop or Run | v1 3 on Stop, 10 on Run |
 | `seen` | 12 | date set | v1 day, v2 month, v3 year − 2000 of the new date; keeps the time of day |
 | `seen` | 13 | time set | v1 hour, v2 minute, v3 second of the new time; keeps the date |
-| `seen` | 4 | priming finished | |
+| `seen` | 4 | priming finished | v1 read 100 after a priming that fits 1.00 U; v2 and v3 not understood |
 | `legacy code` | 4 | priming finished | v1 primed amount, centi-units |
-| `seen` | 16 | rewind finished | |
+| `seen` | 16 | rewind finished | values not understood |
 | `seen` | 101 | alarm: battery empty | v1 read 65535 or small numbers of unknown meaning |
 | `seen` | 103 | alarm: no cartridge | |
 | `seen` | 104 | alarm: cartridge empty | |
 | `seen` | 6 | basal program changed | v1 the new program, 3 for A, 10 for B; v2 and v3 0 |
-| `unknown` | 23 | daily total | values unknown (Q16) |
-| `unknown` | 29–31 | bolus aborted | values unknown |
-| `unknown` | 32 | temporary basal aborted | values unknown; never observed |
+| `once` | 23 | daily total | v1 the day's total in centi-units, v2 and v3 0; stamped 23:59:59 of that day |
+| `unknown` | 29–31 | bolus aborted | values unknown; never observed (Q38) |
+| `unknown` | 32 | temporary basal aborted | values unknown; never observed (Q38) |
 
 | Mark | Subject | Statement |
 |---|---|---|
 | `seen` | Type 3 | Keeps the start timestamp. The SDK calls value 2 a second amount; that is wrong here. |
+| `seen` | Running row | A bolus's running row (19, 1 or 17) is in history at the first row read after the write's answer, about 0.6 s; a 0.1 U bolus's row already read type 2 there once. When the bolus ends the same row, with the same sequence and the timestamp of the second it began, becomes the done row. |
+| `seen` | Done before idle | The row can read type 2 while the status read just before it still shows the fast block delivering. |
+| `seen` | Menu start | A bolus started on the pump's menu can show its running row one read cycle (status then row, about 1.3 s) before the status shows its block delivering; no gap of more than one cycle was seen, for standard, square and combination boluses. |
+| `seen` | Menu bolus | Leaves the same rows as one sent over the link. |
+| `seen` | Cancel on the pump | Turns the running row into the done row with the delivered amount, for standard (2), square (3) and combination (18) boluses; no type 29 to 31 row. |
+| `seen` | Type 14 | None was written for the pump's own Stop at 0 U. |
 | `seen` | Type 9 | Written at the start, before status shows it running. When the temporary basal ends the same row (same sequence, start timestamp) becomes type 10. |
 | `seen` | Type 10 value 2 | The requested minutes on expiry; fewer after a BLE stop, a menu cancel or a pump Stop; 0 within the first minute. |
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. |
 | `maintainer` | Rejected command | Adds no row: history holds only what the pump carried out. |
 | `daily use` | Rejected command | Seen for rejected temporary basal commands (130, 134, 135). |
-| `seen` | Rejected command | Seen for setting value writes refused with 8 and clock writes refused with 138. |
+| `seen` | Rejected command | Seen for setting value writes refused with 8, clock writes refused with 138, and bolus starts refused with 130, 135 and 139. |
 | `daily use` | Stop during a temporary basal | First rewrites its row, then appends 14. |
 | `seen` | Types 12 and 13 | Stamped with the clock they replaced: a row written when the date was moved back from the next day carries the next day's date. |
 | `once` | Type 12 | A date write of the date the pump already held added no row. |
-| `once` | Type 23 | After the date was moved one day ahead, a type 23 row with values 0 0 0, stamped on the new date, was in history. |
-| `unknown` | System history rows | Their layout. |
+| `once` | Type 23 | After the date was moved one day ahead, a type 23 row with values 0 0 0, stamped on the new date, was in history: the date move did not write the total of the day it ended. |
+| `maintainer` | Type 23 | The pump's screen shows the same daily total, rounded to 0.1 U. |
+| `unknown` | System history rows | Their layout (Q37). |
+| `manual` | Alarm names | The alarm history holds nine alarms: No battery, Battery empty, Battery not suitable, Charge internal rechargeable battery, Occlusion, No insulin, Cartridge empty, Auto stop, Electronic error. None is named "no cartridge"; the nearest is No insulin, raised in Run when no priming follows a rewind within 5 minutes. Warnings are not stored (pp. 120, 151, 160–171). |
 | `reported` | Other types | 5, 7, 8, 20–34; alarms 100, 102, 105–108; 150: from the SDK's and research's code, which agree and may share one ancestor. |
 | `reported` | SDK document | Differs again (8 temporary basal started, 14 date or time set, 102 occlusion), and is wrong for 8 and 14 here. |
 
@@ -474,9 +527,10 @@ little-endian; alarm rows share the layout.
 
 | Mark | Subject | Statement |
 |---|---|---|
-| `once` | Storage mode | Stop, battery out for five minutes, restart (user manual §7.7): reboots the pump. |
+| `once` | Storage mode | Stop, battery out for five minutes, restart (user manual §7.6, p. 138): reboots the pump. |
 | `once` | Storage mode | The reboot counter rose by one, the read counter restarted at 1, the same key kept working, and the pump ran its self-test. |
 | `maintainer` | Storage mode | After the restart the pump shows only the request for date and time. Neither its menu nor Bluetooth works until both are set. |
+| `maintainer` | After a reboot | Setting the date and time adds a history row. Basal programs, history, alarms and settings survive; only date and time do not. |
 | `seen` | Later reboots | Each kept history and sequence. |
 | `seen` | Rewind | Shows the boot screen and self-test but does not change the reboot counter; the read counter continues. |
 | `reported` | Battery removal | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running. |
@@ -490,6 +544,7 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 |---|---|---|
 | `firmware not stated` | GATT traffic | about 60 ms per frame |
 | `firmware not stated` | connection attempts in daily use | many failed, each within 1–4 s, most between 00:00 and 03:00 |
+| `seen` | event history rows, read one after another | about 0.365 s a row (300 rows in 109 s) |
 
 | Mark | Subject | Statement |
 |---|---|---|
@@ -502,22 +557,13 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 ## Bench questions
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
-values. When one is answered, write the answer into the section it concerns and delete the question. Questions 24,
-27, 28, 29 and 30 change what the pump delivers if the pump accepts them.
+values. When one is answered, write the answer into the section it concerns and delete the question. Questions 36
+and 38 need boluses delivered.
 
 Waiting for a later stage:
 
 | Q | Question | Issue | Note |
 |---|---|---|---|
-| Q16 | On a day whose total the pump shows, what are the values of that day's type 23 row, and does moving the date forward write one that closes the day? | 21 | Issue 21 builds daily totals only if this is answered. |
-| Q24 | On a bench pump connected to no one, what code does a 30.1 U standard bolus return? | 17 | Issue 17 is the bolus stage. |
-| Q27 | On a bench pump connected to no one and in Stop, what code does a 0.1 U standard bolus return? | 17 | |
-| Q28 | On a bench pump connected to no one, what code does a 0.1 U standard bolus return while a 5 U standard bolus delivers, and what do the two history rows show? | 17 | |
-| Q29 | On a bench pump connected to no one, what code does a standard bolus larger than the level return, and what do status and history show afterwards? | 17 | |
-| Q30 | On a bench pump connected to no one and at 0 U, what does system status read, and what codes do a 0.1 U standard bolus and a temporary basal start return? | 17 | |
-| Q31 | On a bench pump connected to no one, what code does a cancel of the fast block return when it is sent just after a standard bolus finished, and does history show anything for it? | 17 | The stop of a bolus can arrive after the bolus ended. |
-| Q32 | On a bench pump connected to no one, what are values 1 to 3 of the running row (type 1 and type 17) while a square and a combination bolus deliver: the programmed amount and minutes, or what was delivered so far? | 18 | The driver takes the programmed values from the bolus status and does not use the running row's values. |
-| Q33 | On a bench pump connected to no one, does a standard bolus start while a combination bolus runs after its immediate part has ended, and what do the bolus status and the two history rows show? | 17 | |
-| Q34 | On a bench pump connected to no one, how long after the answer to a standard bolus write does the bolus status first show the fast block delivering, for 0.1 U and for 5 U? | 17 | How long an idle bolus status after the write has to be distrusted before it means that no bolus started. |
-| Q35 | On a bench pump connected to no one, when a square bolus is started on the pump's menu, is its history row (type 1) there before the bolus status shows the slow block delivering, and for how long? | 18 | How long a running square or combination row whose block reads idle has to wait before it is taken as ended. |
-| Q26 | After a storage-mode reboot, does setting the date and time add a type 12 or 13 row? | 14 | If setting the clock after a reboot adds no change row, rows written before the reboot and not yet read cannot be placed in time. |
+| Q36 | On a bench pump connected to no one, what does state 2 of a bolus block mean, and when does a block read it? | 17, 18 | Read three times, each in one read: the slow block while a 0.1 U standard bolus delivered beside a combination bolus's extended part, the same bolus reading 3 before and after; the slow block right after that combination bolus was cancelled on the pump, the next read idle; the fast block right after a standard bolus was cancelled on the pump, the next read idle and the row already type 2. Not seen after a cancel over the link, at a bolus's natural end or during a combination's immediate part. Until it is known, the protocol module cannot decode a bolus status that carries it. |
+| Q37 | What are the layouts and values of the alarm and system history rows, read through their value characteristics? | 21 | The protocol module cannot read either ring's rows yet: their value characteristics are only reported. The counts cannot show a new row. |
+| Q38 | On a bench pump connected to no one, which end of a bolus or temporary basal writes a type 29 to 32 row, and with which values? | 17 | None was seen: not after a cancel on the pump's screen or over the link, the pump's own Stop at 0 U, or any temporary basal end. |
