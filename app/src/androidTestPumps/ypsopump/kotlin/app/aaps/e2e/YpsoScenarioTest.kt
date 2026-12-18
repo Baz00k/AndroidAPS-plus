@@ -12,6 +12,7 @@ import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.di.YpsoAccessors
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.runBlocking
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -23,6 +24,11 @@ import org.junit.runner.RunWith
 class YpsoScenarioTest : AbstractPumpScenarioTest() {
 
     override fun pumpUnderTest(): PumpUnderTest = YpsoPumpUnderTest()
+
+    @Ignore("How a real YpsoPump ends a bolus it stops by itself, as at an occlusion, was never seen")
+    @Test
+    override fun aBolusThePumpStopsCountsWhatItGave() {
+    }
 
     /**
      * The pump takes no basal profile: AAPS sets a profile switch only once the user has programmed its rates on the

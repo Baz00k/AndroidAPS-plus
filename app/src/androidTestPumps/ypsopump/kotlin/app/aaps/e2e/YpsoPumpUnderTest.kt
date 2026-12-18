@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import app.aaps.core.interfaces.configuration.ExternalOptions
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.emulator.PumpEmulatorControl
 import app.aaps.core.interfaces.pump.emulator.PumpEmulators
 import app.aaps.di.testGraphs
@@ -45,8 +46,13 @@ class YpsoPumpUnderTest : PumpUnderTest {
 
     override fun control(): PumpEmulatorControl = transport()
 
-    /** The plugin's start loads the pump it had, if any. */
+    /**
+     * The plugin's start loads the pump it had, if any. The emulator logs each fault it fires under a tag that is off
+     * by default. It is set here: reading the graph before the start would build it before the scenario chose its
+     * database and emulator.
+     */
     override fun awaitStarted(scenario: PumpScenario) {
+        testGraphs.l.findByName(LTag.PUMPEMULATOR.tag).enable(true)
         scenario.awaitTrue("the YpsoPump driver holds the stored pump") { plugin.isEnabled() && plugin.driver.address == plugin.identity?.address }
     }
 
