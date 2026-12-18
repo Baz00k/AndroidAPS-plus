@@ -220,7 +220,7 @@ class YpsoPumpControlTest {
         phone.connect()
         phone.listen()
         phone.bolus(100)
-        delay(1_300)
+        delay(2_100)
         assertThat(phone.notifications).hasSize(1)
         assertThat(phone.transport.state().bolusRunning).isFalse()
         val saved = phone.transport.saveState()

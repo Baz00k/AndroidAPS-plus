@@ -17,7 +17,10 @@ internal class HistoryEntry(
 
 internal enum class BolusKind { STANDARD, SQUARE, COMBINATION }
 
-/** Amounts in centi-units, times on the phone clock. */
+/**
+ * Amounts in centi-units, times on the phone clock. A standard bolus stops at [deliverable], what the count held when
+ * it began, when that is below its total.
+ */
 internal class RunningBolus(
     val sequence: Long,
     val kind: BolusKind,
@@ -26,24 +29,43 @@ internal class RunningBolus(
     val minutes: Int,
     val startedAt: Long,
     val msPerUnit: Long,
-    val notifies: Boolean
+    val notifies: Boolean,
+    val deliverable: Int = immediate
 ) : Serializable {
 
-    private val extended: Int get() = total - immediate
+    val empties: Boolean get() = deliverable < immediate
 
-    val immediateEndsAt: Long get() = startedAt + immediate * msPerUnit / CENTI
+    // One square bolus of 100 cU gave 9 at once; how the portion scales with amount and duration is not known.
+    private val firstPortion: Int get() = if (kind == BolusKind.SQUARE) total * SQUARE_FIRST_PORTION_PERCENT / 100 else 0
+
+    private val stepped: Int get() = total - immediate - firstPortion
+
+    val immediateEndsAt: Long get() = startedAt + (deliverable * msPerUnit + CENTI - 1) / CENTI
 
     val endsAt: Long get() = maxOf(immediateEndsAt, startedAt + minutes * MS_PER_MINUTE)
 
-    fun immediateGiven(at: Long): Int = min(immediate.toLong(), (at - startedAt).coerceAtLeast(0) * CENTI / msPerUnit).toInt()
+    fun immediateGiven(at: Long): Int = min(deliverable.toLong(), (at - startedAt).coerceAtLeast(0) * CENTI / msPerUnit).toInt()
 
-    fun extendedGiven(at: Long): Int =
-        if (minutes == 0) 0 else min(extended.toLong(), extended * (at - startedAt).coerceAtLeast(0) / (minutes * MS_PER_MINUTE)).toInt()
+    /** In [EXTENDED_STEPS] equal steps, one at the end of each step's share of the duration. */
+    fun extendedGiven(at: Long): Int {
+        if (minutes == 0) return 0
+        val steps = min(EXTENDED_STEPS.toLong(), (at - startedAt).coerceAtLeast(0) * EXTENDED_STEPS / (minutes * MS_PER_MINUTE)).toInt()
+        return firstPortion + stepped * steps / EXTENDED_STEPS
+    }
 
     fun given(at: Long): Int = immediateGiven(at) + extendedGiven(at)
 
     fun elapsedMinutes(at: Long): Int = min(minutes.toLong(), (at - startedAt).coerceAtLeast(0) / MS_PER_MINUTE).toInt()
+
+    private companion object {
+
+        const val SQUARE_FIRST_PORTION_PERCENT = 9
+        const val EXTENDED_STEPS = 10
+    }
 }
+
+/** A standard bolus that ended at [endedAt] having given [given]: status shows it for a moment longer. */
+internal class EndedBolus(val bolus: RunningBolus, val given: Int, val endedAt: Long) : Serializable
 
 internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int, val startedAt: Long) : Serializable {
 
@@ -51,9 +73,6 @@ internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int,
 
     fun elapsedMinutes(at: Long): Int = min(minutes.toLong(), (at - startedAt).coerceAtLeast(0) / MS_PER_MINUTE).toInt()
 }
-
-/** A temporary basal change made over Bluetooth at [at], and what ran before it. */
-internal class LaggedChange(val at: Long, val before: TempBasal?) : Serializable
 
 /** A notification the pump sends at [dueAt] on the phone clock, if a phone listens then. */
 internal class Notification(val dueAt: Long, val value: ByteArray) : Serializable
@@ -88,7 +107,7 @@ internal class PumpData(
     var fast: RunningBolus?,
     var slow: RunningBolus?,
     var tempBasal: TempBasal?,
-    val statusLag: ArrayList<LaggedChange>,
+    var fastEnded: EndedBolus?,
     var settledAt: Long,
     var notificationCounter: Int,
     val delivered: ArrayList<Double>,

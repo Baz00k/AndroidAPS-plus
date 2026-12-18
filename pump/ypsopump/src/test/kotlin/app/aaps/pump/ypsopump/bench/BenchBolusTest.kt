@@ -412,7 +412,8 @@ class BenchBolusTest {
 
     @Test
     fun `interlock 2 - a bolus still delivering at the step's deadline is cancelled`() = runTest {
-        val run = run("bolus", "centiUnits" to "100", slowdown = 100)
+        // 1 U then takes 12.6 s against the step's 11 s, and status trails a cancel by 4.2 s, inside the restore's wait.
+        val run = run("bolus", "centiUnits" to "100", slowdown = 7)
         assertThat(run.bench.starts).hasSize(1)
         assertThat(run.bench.cancels).hasSize(1)
         assertThat(run.delivered()).isLessThan(1.0)

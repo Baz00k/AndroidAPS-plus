@@ -231,7 +231,7 @@ class YpsoPumpHistoryPluginTest {
         assertThat(pump.suspendOnPump(true)).isTrue()
         statusAndHistory()
         assertThat(aaps.extended.values).containsExactly(square, cut).inOrder()
-        assertExtended(cut, cutAt, 0.4, 20)
+        assertExtended(cut, cutAt, 0.43, 20)
         verify(notificationManager, never()).post(eq(NotificationId.PUMP_SYNC_ERROR), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
@@ -265,7 +265,7 @@ class YpsoPumpHistoryPluginTest {
         assertThat(aaps.boluses.keys).containsExactly(id, cut).inOrder()
         assertThat(aaps.extended.keys).containsExactly(id, cut).inOrder()
         assertBolus(aaps.boluses.getValue(cut), cutAt, 0.5)
-        assertExtended(aaps.extended.getValue(cut), cutAt, 0.5, 10)
+        assertExtended(aaps.extended.getValue(cut), cutAt, 0.45, 10)
     }
 
     /** The pump id of the newest square or combination bolus row the ledger holds, running or finished. */
@@ -290,6 +290,8 @@ class YpsoPumpHistoryPluginTest {
         statusAndHistory()
         assertThat(ledger.next(pump.serial)).isNotEqualTo(ScanFrom.Newest)
         bolusOnPump(2.0)
+        // Status shows a bolus delivering for a moment after its end.
+        phone += 1_000
 
         runBlocking { plugin.removePump().join() }
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
