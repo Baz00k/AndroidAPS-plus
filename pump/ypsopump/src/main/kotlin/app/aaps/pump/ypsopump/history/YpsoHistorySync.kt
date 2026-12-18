@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.history
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import kotlinx.coroutines.CancellationException
@@ -78,6 +79,13 @@ interface HistoryPump {
     suspend fun bolusStatus(): BolusStatus?
 }
 
+/**
+ * A read that imported every row waiting. It [began] at that phone time; its scan [reachedCursor], so the ledger holds
+ * every row of its generation above the cursor; and with [fastIdle] a bolus status read before the scan, on the same
+ * link, showed no standard bolus delivering.
+ */
+data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdle: Boolean)
+
 sealed interface HistoryOutcome {
 
     /** The scan was recorded; [imported] rows were handled, and [complete] when none is left waiting. */
@@ -101,7 +109,7 @@ class YpsoHistorySync(
     private val alerts: YpsoHistoryAlerts,
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
-    private val afterImport: suspend (serial: String) -> Unit = {},
+    private val afterImport: suspend (serial: String, read: CompleteRead) -> Unit = { _, _ -> },
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -136,6 +144,8 @@ class YpsoHistorySync(
         val statusUnder = pump.statusRebootCounter
         importer.register(serial, began)
         var from = ledger.next(serial)
+        // Only for a waiting bolus attempt; a scan from the newest row anchors a generation no attempt can settle in.
+        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() && pump.bolusStatus()?.fast?.state == BolusState.IDLE
         var scan = pump.scan(from)
         var scans = 1
         while (scan is HistoryScan.Unsettled && scans < MAX_SCANS) {
@@ -166,7 +176,7 @@ class YpsoHistorySync(
             scan.end is ScanEnd.ReachedCursor       -> board.drop(HistoryProblem.UNREADABLE_ROW)
         }
         val (imported, complete) = importWaiting(serial, pump, began) ?: return HistoryOutcome.Abandoned
-        if (complete && pump.current) afterImport(serial)
+        if (complete && pump.current) afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle))
         return HistoryOutcome.Read(imported, complete)
     }
 
@@ -182,7 +192,7 @@ class YpsoHistorySync(
                 if (now() - began > IMPORT_MILLIS) return imported to false
                 val result = importer.import(serial, row, pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
-                pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling) } ?: return null
+                pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling, result.boundAttempt) } ?: return null
                 imported++
             }
         }
