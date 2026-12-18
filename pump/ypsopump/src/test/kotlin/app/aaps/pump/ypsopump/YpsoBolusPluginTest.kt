@@ -623,19 +623,29 @@ class YpsoBolusPluginTest {
         assertThat(rig.given()).containsExactly(1.0, 1.66, 2.0).inOrder()
     }
 
-    /** It cannot be cancelled before the status shows it, so the command reads at its shortest pause until it does. */
+    /**
+     * The cancel follows the answer with no time between, so the pump has given 0.555 U/s × 0 s: nothing. The first
+     * status read after the write does not show the bolus yet.
+     */
     @Test
-    fun `a stop before the pump's status shows the bolus stops it once it shows`() {
+    fun `a stop asked for while the bolus is written is sent once the pump accepts it, before any status read`() {
         rig.ready()
         val firstFollow = rig.radio.readsOf(BOLUS_STATUS) + 2
         rig.radio.rewrite = { c, n, body -> if (c == BOLUS_STATUS && n == firstFollow) YpsoChecksum.append(ByteArray(FAST_BLOCK) + body.copyOfRange(FAST_BLOCK, body.size - YpsoChecksum.SIZE)) else null }
-        rig.radio.afterRead = { c, n -> if (c == BOLUS_STATUS && n == firstFollow) rig.pressStop() }
+        var readsAtCancel: Int? = null
+        rig.radio.afterWrite = { c, _ ->
+            if (c == BOLUS_START_STOP && rig.bolusWrites() == 1) rig.pressStop()
+            if (c == BOLUS_START_STOP && rig.bolusWrites() == 2) readsAtCancel = rig.radio.readsOf(BOLUS_STATUS)
+        }
 
         val result = rig.bolus(3.0)
 
+        assertWithMessage("bolus status reads before the cancel").that(readsAtCancel).isEqualTo(firstFollow - 1)
         assertWithMessage(result.comment).that(result.success).isTrue()
-        assertThat(result.bolusDelivered).isEqualTo(0.25)
-        assertThat(rig.given()).containsExactly(0.25)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped} 0.0 3.0")
+        assertThat(result.bolusDelivered).isEqualTo(0.0)
+        assertThat(rig.given()).containsExactly(0.0)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(0.0)
     }
 
     @Test

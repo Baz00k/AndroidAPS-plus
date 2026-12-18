@@ -92,8 +92,8 @@ sealed interface BolusOutcome {
  * cannot carry out, records the bolus, sends it once, follows it in the pump's bolus status, then reads history, whose
  * row gives the record the amount the pump gave. A write is never sent again by the driver.
  *
- * A stop the user asks for is sent once as the cancel of the fast block, right after a status read on the same link
- * showed that block delivering this bolus: the cancel names no bolus.
+ * A stop the user asks for is sent once as the cancel of the fast block, as soon as the command sees it once the pump
+ * accepted the bolus: the cancel names no bolus, and the pump refuses a second standard bolus while one delivers.
  */
 class YpsoBoluses(
     private val driver: YpsoPumpDriver,
@@ -233,6 +233,15 @@ class YpsoBoluses(
         var wait: Long? = null
         while (true) {
             wait?.let { rest(run, it.coerceIn(MIN_POLL_MILLIS, POLL_MILLIS)) }
+            if (run.stopped && run.cancel == null) {
+                val cancel = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.FAST))
+                run.cancel = cancel
+                if (cancel is EncryptedWrite.Unknown || cancel == EncryptedWrite.KeyRejected) return Followed.Lost("stop: $cancel")
+                if (cancel == EncryptedWrite.Accepted) {
+                    wait = MIN_POLL_MILLIS
+                    continue
+                }
+            }
             val readAt = elapsed()
             val fast = driver.readBolusStatus()?.fast
             if (fast == null || !driver.isCurrent(start)) return Followed.Lost("bolus status not read")
@@ -249,20 +258,13 @@ class YpsoBoluses(
             }
             progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
             wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
-            if (run.stopped && run.cancel == null) {
-                val cancel = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.FAST))
-                run.cancel = cancel
-                if (cancel is EncryptedWrite.Unknown || cancel == EncryptedWrite.KeyRejected) return Followed.Lost("stop: $cancel")
-                if (cancel == EncryptedWrite.Accepted) wait = MIN_POLL_MILLIS
-            }
             if (elapsed() >= until) return Followed.Ended(fastIdle = false)
         }
     }
 
-    /** A stop asked for ends the pause until the cancel is sent; one that waits for the bolus to show reads often. */
+    /** A stop asked for ends the pause until the cancel is sent. */
     private suspend fun rest(run: Run, millis: Long) = when {
         run.cancel != null -> pause(millis)
-        run.stopped        -> pause(MIN_POLL_MILLIS)
         else               -> coroutineScope {
             val pausing = async { pause(millis) }
             select {
