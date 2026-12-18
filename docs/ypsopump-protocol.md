@@ -184,7 +184,7 @@ higher than the last one it accepted and returns 139 on the final frame otherwis
 | `daily use` | Unknown floor | A driver cannot assume it knows the pump's last accepted value: a new key holder does not, and the value was seen to move by an unrecorded cause. |
 | `maintainer` | Reboot | A rise of the reboot counter resets the write counter. |
 | `reported` | Reboot counter change | Apps reset to 0 and must decrypt one response before the first write (research notes and SDK). |
-| `seen` | After a 139 | Three bolus writes refused with 139 did not move the last accepted value: the next counter above it was accepted at once. |
+| `seen` | After a 139 | Three writes refused with 139 (two selector writes and a bolus start) did not move the last accepted value: the next counter above it was accepted at once. |
 | `unknown` | Refusals in a row | Whether a pump tolerates some thirty 139s in a row on one link. |
 | `unknown` | Key exchange | Whether a key exchange resets the last accepted value. |
 | `unknown` | Other writers | Whether another key holder can write while a link is up. |
