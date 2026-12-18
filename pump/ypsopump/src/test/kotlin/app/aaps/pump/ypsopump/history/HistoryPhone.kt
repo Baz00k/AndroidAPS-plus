@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.pump.emulator.EmulatedPumpState
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.TestVault
+import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.driver.KeyOffer
 import app.aaps.pump.ypsopump.driver.RecordingAlerts
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
@@ -74,6 +75,7 @@ class HistoryPhone(
     private val databases = mutableListOf<YpsoHistoryDatabase>()
     var database = open()
     var ledger = YpsoHistoryLedger(database)
+    var bolusRecords = BolusRecords(aaps, ledger)
     var sync = newSync()
     var driver = newDriver()
 
@@ -84,7 +86,10 @@ class HistoryPhone(
     private fun open(): YpsoHistoryDatabase =
         Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build().also { databases += it }
 
-    private fun newSync() = YpsoHistorySync(ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, ::now) { ZoneOffset.UTC }
+    private fun newSync() = YpsoHistorySync(
+        ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, ::now,
+        afterImport = { serial, read -> bolusRecords.settle(serial, read) }
+    ) { ZoneOffset.UTC }
 
     private fun newDriver() = YpsoPumpDriver(
         rig.transport, YpsoSession(store, vault), driverAlerts, rig.logger, StandardTestDispatcher(test.testScheduler),
@@ -134,9 +139,11 @@ class HistoryPhone(
         database.close()
         database = open()
         ledger = YpsoHistoryLedger(database)
+        bolusRecords = BolusRecords(aaps, ledger)
         sync = newSync()
         driver = newDriver()
         driver.start(rig.address)
+        bolusRecords.started(serial, now())
     }
 
     /** A standard bolus on the pump's menu, awaited to its end; the phone time it began. */

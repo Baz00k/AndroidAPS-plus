@@ -73,7 +73,11 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), mock<YpsoHistoryLedger> { on { tempBasalAttempts } doReturn mock() }, mock<PersistenceLayer>(), { FakeResult() }
+        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
+            on { tempBasalAttempts } doReturn mock()
+            on { bolusAttempts } doReturn mock()
+        },
+        mock<PersistenceLayer>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 

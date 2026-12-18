@@ -39,6 +39,7 @@ import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.UnfitProfile
 import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
+import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
@@ -209,8 +210,13 @@ class YpsoPumpPlugin(
 
     private val history = YpsoHistorySync(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
-        now = { now() }, afterImport = { serial -> settleTempBasal(serial) }
+        now = { now() }, afterImport = { serial, read ->
+            settleTempBasal(serial)
+            bolusRecords.settle(serial, read)
+        }
     )
+
+    private val bolusRecords = BolusRecords(pumpSync, ledger)
 
     private val tempBasalRecords = TempBasalRecords(pumpSync, ledger)
 
@@ -248,7 +254,12 @@ class YpsoPumpPlugin(
     override suspend fun onStart() {
         super.onStart()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
-        identity?.serial?.let { serial -> withContext(Dispatchers.IO) { tempBasalRecords.withdrawUnsettled(serial) } }
+        identity?.serial?.let { serial ->
+            withContext(Dispatchers.IO) {
+                tempBasalRecords.withdrawUnsettled(serial)
+                bolusRecords.started(serial, now())
+            }
+        }
         queueScheduleRead()
     }
 

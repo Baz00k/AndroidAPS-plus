@@ -148,7 +148,10 @@ class YpsoPumpPluginTest {
     }
     private val plugin = YpsoPumpPlugin(
         app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> { on { tempBasalAttempts } doReturn mock() }, mock<PersistenceLayer>(), { FakeResult() }
+        transport, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
+            on { tempBasalAttempts } doReturn mock()
+            on { bolusAttempts } doReturn mock()
+        }, mock<PersistenceLayer>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
