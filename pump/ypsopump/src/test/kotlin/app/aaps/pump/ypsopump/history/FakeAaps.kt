@@ -22,7 +22,8 @@ import org.mockito.kotlin.mock
  * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
  * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
  * An extended bolus found by its pump id is found also when removed.
- * Records placed before [registeredFrom] are not taken, as for a pump registered after them. After [connectNewPump] the
+ * Records placed before [registeredFrom] are not taken, as for a pump registered after them, but for an extended bolus
+ * still running then, which is taken from then with the part to come. After [connectNewPump] the
  * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
  * A temporary basal or bolus recorded under a temporary id is found by it until it is given a pump id, and then by both;
  * a bolus is found by its temporary id even when removed.
@@ -238,24 +239,34 @@ class FakeAaps : PumpSync {
     override suspend fun syncExtendedBolusWithPumpId(
         timestamp: Long, rate: PumpRate, duration: Long, isEmulatingTB: Boolean, pumpId: Long, pumpType: PumpType, pumpSerial: String
     ): Boolean {
-        if (!take(timestamp, pumpSerial)) return false
         require(duration > 0) { "AAPS keeps no extended bolus without a duration" }
+        val start = if (take(timestamp, pumpSerial)) timestamp else runningAtRegistration(timestamp, duration, pumpId, pumpSerial) ?: return false
+        val length = duration - (start - timestamp)
+        val amount = rate.cU * length / duration
         extended[pumpId]?.let {
             if (it.endId == null) {
-                it.timestamp = timestamp
-                it.amount = rate.cU
-                it.duration = duration
+                it.timestamp = start
+                it.amount = amount
+                it.duration = length
             }
             return false
         }
-        extendedAt(timestamp)?.takeIf { timestamp > it.timestamp }?.let {
-            it.amount *= (timestamp - it.timestamp) / it.duration.toDouble()
-            it.duration = timestamp - it.timestamp
+        extendedAt(start)?.takeIf { start > it.timestamp }?.let {
+            it.amount *= (start - it.timestamp) / it.duration.toDouble()
+            it.duration = start - it.timestamp
             it.endId = pumpId
         }
-        extended[pumpId] = Extended(pumpSerial, timestamp, rate.cU, duration)
+        extended[pumpId] = Extended(pumpSerial, start, amount, length)
         created += "extended" to pumpId
         return true
+    }
+
+    /** As PumpSyncImplementation takes one still running when the pump was registered: from then, with the part to come. */
+    private fun runningAtRegistration(timestamp: Long, duration: Long, pumpId: Long, serial: String): Long? {
+        val from = registeredFrom ?: return null
+        if (registeredSerial.let { it != null && it != serial } || timestamp >= from || timestamp + duration <= from) return null
+        if (extended[pumpId]?.let { it.valid && it.timestamp >= timestamp && it.timestamp < from } == true) return null
+        return from
     }
 
     override suspend fun insertTherapyEventIfNewWithTimestamp(timestamp: Long, type: TE.Type, note: String?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean {
@@ -324,13 +335,19 @@ class FakeAaps : PumpSync {
         EB(id = id, timestamp = record.timestamp, amount = record.amount, duration = record.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = record.serial, pumpId = id))
 
     /**
-     * As PumpSyncImplementation: with [endRunning] the running temporary basal ends now, and every valid record that
-     * has only a temporary id is kept as a new record with that id as its pump id, the old one invalidated.
+     * As PumpSyncImplementation: with [endRunning] the running temporary basal and extended bolus end now, and every
+     * valid record that has only a temporary id is kept as a new record with that id as its pump id, the old one
+     * invalidated.
      */
     @Synchronized override fun connectNewPump(endRunning: Boolean) {
         if (endRunning) {
             val at = now()
             stopRunning(at, at)
+            extendedAt(at)?.takeIf { it.endId == null && extended.values.none { record -> record.endId == at } }?.let {
+                it.amount *= (at - it.timestamp) / it.duration.toDouble()
+                it.duration = at - it.timestamp
+                it.endId = at
+            }
             tempIdBasals.values.filter { it.valid && it.pumpId == null }.forEach {
                 it.valid = false
                 basals[it.temporaryId!!] = Basal(it.serial, it.timestamp, it.rate, it.duration, it.absolute, it.type, it.endId, pumpId = it.temporaryId)

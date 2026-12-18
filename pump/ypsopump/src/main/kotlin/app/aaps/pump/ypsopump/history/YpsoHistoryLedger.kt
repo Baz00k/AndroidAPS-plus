@@ -111,6 +111,19 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     /** Whether a standard bolus row newer than [key] has no time, or a bolus-aborted row is newer than it: AAPS took neither. */
     fun uncountedBolusAbove(key: RowKey): Boolean = dao.uncountedBolusAbove(key.serial, key.generation, key.sequence) > 0
 
+    /** The newest row, by sequence, of the generation the ledger holds now that a scan before [time] first recorded. */
+    fun newestSeenBefore(serial: String, time: Long): RowKey? =
+        dao.pump(serial)?.let { pump -> dao.newestSeenBefore(serial, pump.generation, time)?.let { RowKey(serial, it.generation, it.sequence) } }
+
+    /** Whether a square, combination or bolus-aborted row is newer than [key]. */
+    fun slowAbove(key: RowKey): Boolean = dao.slowAbove(key.serial, key.generation, key.sequence) > 0
+
+    /**
+     * Whether such a row newer than [key] is not settled in its current revision: settled is imported, or finished having
+     * given 0 U. A bolus-aborted row is never imported.
+     */
+    fun unsettledSlowAbove(key: RowKey): Boolean = dao.unsettledSlowAbove(key.serial, key.generation, key.sequence) > 0
+
     /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
     fun forget(serial: String) {
         database.runInTransaction {

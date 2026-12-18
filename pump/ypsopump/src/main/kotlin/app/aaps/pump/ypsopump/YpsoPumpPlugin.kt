@@ -45,6 +45,7 @@ import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.bolus.BolusRefusal
 import app.aaps.pump.ypsopump.bolus.ExtendedCancelOutcome
+import app.aaps.pump.ypsopump.bolus.ExtendedRecords
 import app.aaps.pump.ypsopump.bolus.YpsoBoluses
 import app.aaps.pump.ypsopump.bolus.YpsoExtendedBoluses
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
@@ -225,11 +226,18 @@ class YpsoPumpPlugin(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
         now = { now() }, afterImport = { serial, read ->
             settleTempBasal(serial)
+            extendedRecords.settle(serial, read, startedAt)
             bolusRecords.settle(serial, read)
-        }
+        },
+        holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() }
     )
 
     private val bolusRecords = BolusRecords(pumpSync, ledger)
+
+    private val extendedRecords = ExtendedRecords(persistenceLayer, ledger) { now() }
+
+    /** When this plugin last started: a write from before then, if it went out, went out before. */
+    @Volatile private var startedAt: Long? = null
 
     private val tempBasalRecords = TempBasalRecords(pumpSync, ledger)
 
@@ -284,6 +292,7 @@ class YpsoPumpPlugin(
 
     override suspend fun onStart() {
         super.onStart()
+        startedAt = now()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
         identity?.serial?.let { serial ->
             withContext(Dispatchers.IO) {

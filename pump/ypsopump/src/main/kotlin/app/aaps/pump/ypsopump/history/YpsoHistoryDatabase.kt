@@ -128,6 +128,14 @@ internal object LedgerSql {
     const val UNCOUNTED_BOLUS_ABOVE =
         "SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above " +
             "AND ((type IN (2, 19) AND placedAt IS NULL) OR type IN (29, 30, 31))"
+    const val NEWEST_SEEN_BEFORE =
+        "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND firstSeenAt < :time ORDER BY sequence DESC LIMIT 1"
+    /** Square and combination bolus rows, running or finished, and bolus-aborted rows. */
+    const val SLOW_ABOVE =
+        "SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type IN (1, 3, 17, 18, 29, 30, 31)"
+    /** Of [SLOW_ABOVE], those whose current revision is neither imported nor a finished row that gave 0 U. */
+    const val UNSETTLED_SLOW_ABOVE = SLOW_ABOVE +
+        " AND NOT COALESCE(handledRevision = revision AND (handling = 'IMPORTED' OR (type IN (3, 18) AND value1 = 0)), 0)"
     const val FORGET_ROWS = "DELETE FROM ypso_history_rows WHERE serial = :serial"
     const val FORGET_PUMP = "DELETE FROM ypso_history_pumps WHERE serial = :serial"
 }
@@ -189,6 +197,15 @@ internal interface LedgerDao {
 
     @Query(LedgerSql.UNCOUNTED_BOLUS_ABOVE)
     fun uncountedBolusAbove(serial: String, generation: Int, above: Long): Int
+
+    @Query(LedgerSql.NEWEST_SEEN_BEFORE)
+    fun newestSeenBefore(serial: String, generation: Int, time: Long): LedgerRowEntity?
+
+    @Query(LedgerSql.SLOW_ABOVE)
+    fun slowAbove(serial: String, generation: Int, above: Long): Int
+
+    @Query(LedgerSql.UNSETTLED_SLOW_ABOVE)
+    fun unsettledSlowAbove(serial: String, generation: Int, above: Long): Int
 
     @Query(LedgerSql.FORGET_ROWS)
     fun forgetRows(serial: String): Int
