@@ -82,9 +82,9 @@ interface HistoryPump {
 /**
  * A read that imported every row waiting. It [began] at that phone time; its scan [reachedCursor], so the ledger holds
  * every row of its generation above the cursor; and with [fastIdle] a bolus status read before the scan, on the same
- * link, showed no standard bolus delivering.
+ * link, showed no standard bolus delivering, and with [slowIdle] no square or combination bolus.
  */
-data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdle: Boolean)
+data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdle: Boolean, val slowIdle: Boolean = false)
 
 /** How a history read ended a bolus attempt. */
 sealed interface BolusEnd {
@@ -123,6 +123,7 @@ class YpsoHistorySync(
     private val aapsLogger: AAPSLogger,
     private val now: () -> Long,
     private val afterImport: suspend (serial: String, read: CompleteRead) -> List<Long> = { _, _ -> emptyList() },
+    private val holdsStartRecord: suspend (serial: String) -> Boolean = { false },
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -160,9 +161,12 @@ class YpsoHistorySync(
         val statusUnder = pump.statusRebootCounter
         importer.register(serial, began)
         var from = ledger.next(serial)
-        // Only for a waiting bolus attempt; a scan from the newest row anchors a generation no attempt can settle in.
-        val fastIdle = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty() &&
-            (knownFastIdle ?: (pump.bolusStatus()?.fast?.state == BolusState.IDLE))
+        // Only for a waiting bolus attempt or start record; a scan from the newest row anchors a generation neither can settle in.
+        val attempts = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty()
+        val startRecord = from != ScanFrom.Newest && holdsStartRecord(serial)
+        val status = if (attempts && knownFastIdle == null || startRecord) pump.bolusStatus() else null
+        val fastIdle = attempts && (knownFastIdle ?: (status?.fast?.state == BolusState.IDLE))
+        val slowIdle = status?.slow?.state == BolusState.IDLE
         var scan = pump.scan(from)
         var scans = 1
         while (scan is HistoryScan.Unsettled && scans < MAX_SCANS) {
@@ -195,7 +199,7 @@ class YpsoHistorySync(
         val boluses = mutableMapOf<Long, BolusEnd>()
         val (imported, complete) = importWaiting(serial, pump, began, boluses) ?: return HistoryOutcome.Abandoned
         if (complete && pump.current)
-            afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle)).forEach { boluses[it] = BolusEnd.NotGiven }
+            afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle, slowIdle)).forEach { boluses[it] = BolusEnd.NotGiven }
         return HistoryOutcome.Read(imported, complete, boluses)
     }
 
