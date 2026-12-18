@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Standard boluses through the plugin on the emulator, with the phone's and the pump's time virtual: what reaches the
- * pump, what AAPS counts at each step, and what the caller is told. The pump gives about 1 U/s.
+ * pump, what AAPS counts at each step, and what the caller is told. The pump gives 0.555 U/s, and its bolus status
+ * shows a standard bolus as it was 0.6 s before, delivering until 0.6 s after its end.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -80,8 +81,9 @@ class YpsoBolusPluginTest {
         assertThat(rig.record().pumpId).isEqualTo(rig.newestRowId())
         assertThat(rig.waiting()).isEqualTo(0)
         assertThat(rig.progress.state.value!!.delivered.cU).isEqualTo(2.3)
-        assertWithMessage("one read before the write, one at once after it, then about one per unit until it ends; none by the history read")
-            .that(rig.radio.readsOf(BOLUS_STATUS) - statusReads).isEqualTo(5)
+        // 2.3 U runs 4.14 s and shows until 4.74 s. The read at 4 s shows 1.88 U, so the rest at 0.555 U/s is due at 4.76 s.
+        assertWithMessage("one read before the write, one a second from the write while it shows, one when the rest is due; none by the history read")
+            .that(rig.radio.readsOf(BOLUS_STATUS) - statusReads).isEqualTo(7)
         assertWithMessage("the command read history itself").that(rig.queuedNames()).isEmpty()
     }
 
@@ -289,6 +291,7 @@ class YpsoBolusPluginTest {
         verify(rig.notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
+    /** Stopped right after the second read, which is a second after the write: 0.555 U, which the pump gives as 0.55 U. */
     @Test
     fun `a pump Stop during the bolus gives a failure with the part the pump gave`() {
         rig.ready()
@@ -300,10 +303,10 @@ class YpsoBolusPluginTest {
         rig.radio.afterRead = { _, _ -> }
         assertThat(result.success).isFalse()
         assertThat(result.enacted).isTrue()
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_partly} 1.0 5.0")
-        assertThat(result.bolusDelivered).isEqualTo(1.0)
-        assertThat(rig.given()).containsExactly(1.0)
-        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(1.0)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_partly} 0.55 5.0")
+        assertThat(result.bolusDelivered).isEqualTo(0.55)
+        assertThat(rig.given()).containsExactly(0.55)
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(0.55)
     }
 
     @Test

@@ -203,10 +203,10 @@ class YpsoBoluses(
 
         private const val CENTI = 100.0
 
-        /** A standard bolus delivers about 1 U/s, the protocol document says. */
-        const val MILLIS_PER_CENTI_UNIT = 10L
+        /** A standard bolus at the manual's 0.555 U/s; a pump gave 0.45 to 0.56 U/s, the protocol document says. */
+        const val MILLIS_PER_CENTI_UNIT = 18L
 
-        /** Chosen: the progress moves about once per unit. */
+        /** Chosen: the progress moves about once a second. */
         const val POLL_MILLIS = 1_000L
 
         /** Chosen: the shortest pause between two reads while a bolus delivers. */

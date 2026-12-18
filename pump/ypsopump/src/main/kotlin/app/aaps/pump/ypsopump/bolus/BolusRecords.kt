@@ -70,8 +70,9 @@ class BolusRecords(private val pumpSync: PumpSync, private val ledger: YpsoHisto
         private const val CENTI = 100.0
 
         /**
-         * Chosen, as for a temporary basal: a change shows in status within one second, the protocol document says of
-         * those; whether a bolus start shows as fast was not seen. The margin covers the transit of the write's answer.
+         * Chosen: the first bolus status read after the write's answer showed the start in every run, the protocol
+         * document says, but none was taken sooner than about 0.55 s after the answer. The margin covers the answer's
+         * transit.
          */
         const val START_SHOWS_MILLIS = 1_500L
     }
