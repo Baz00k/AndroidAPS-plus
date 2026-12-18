@@ -5,6 +5,7 @@ import app.aaps.core.interfaces.pump.ble.BleGatt
 import app.aaps.core.interfaces.pump.ble.BleScanner
 import app.aaps.core.interfaces.pump.ble.BleTransportListener
 import app.aaps.core.interfaces.pump.ble.PairingState
+import app.aaps.core.interfaces.pump.ble.ScannedDevice
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
@@ -55,6 +56,7 @@ class YpsoMessagesTest {
 
         override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
         override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
+        override fun bondedDevices(): List<ScannedDevice> = emptyList()
         override suspend fun connect(address: String): GattConnect = error("unused")
         override val link: StateFlow<GattLink> = linkState
         override val adapter: BleAdapter get() = error("unused")

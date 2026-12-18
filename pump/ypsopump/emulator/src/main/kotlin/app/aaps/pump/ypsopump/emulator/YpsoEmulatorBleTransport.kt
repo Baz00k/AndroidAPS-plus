@@ -205,6 +205,9 @@ class YpsoEmulatorBleTransport(
         override fun removeBond(address: String) = pump.unbond(address)
     }
 
+    override fun bondedDevices(): List<ScannedDevice> =
+        listOfNotNull(ScannedDevice(pump.name, pump.address).takeIf { pump.isBonded(it.address) })
+
     override val scanner: BleScanner = object : BleScanner {
         private val found = MutableSharedFlow<ScannedDevice>(extraBufferCapacity = SCAN_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         override val scannedDevices: SharedFlow<ScannedDevice> = found

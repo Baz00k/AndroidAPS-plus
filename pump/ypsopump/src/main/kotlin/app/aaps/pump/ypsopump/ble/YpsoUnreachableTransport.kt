@@ -29,6 +29,7 @@ class YpsoUnreachableTransport : YpsoBleTransport {
     override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite = GattWrite.NoCallback
     override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.NoCallback
     override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
+    override fun bondedDevices(): List<ScannedDevice> = emptyList()
 
     override val adapter: BleAdapter = object : BleAdapter {
         override fun enable() = Unit
