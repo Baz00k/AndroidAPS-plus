@@ -15,6 +15,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.session.YpsoSession
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
 
@@ -37,8 +38,12 @@ sealed interface ScanFrom {
  */
 data class ResumePoint(val cursor: Long, val headSequence: Long, val rowSequence: Long, val ringIndex: Int)
 
-/** The pump clock read once, at phone time [phoneMillis] give or take [uncertaintyMillis]. */
-data class PumpClockReading(val pumpWallClock: LocalDateTime, val phoneMillis: Long, val uncertaintyMillis: Long)
+/** The pump clock read once, at phone time [phoneMillis] and monotonic time [elapsedMillis], give or take [uncertaintyMillis]. */
+data class PumpClockReading(val pumpWallClock: LocalDateTime, val phoneMillis: Long, val uncertaintyMillis: Long, val elapsedMillis: Long) {
+
+    /** The pump's wall clock at monotonic time [elapsedMillis]: the pump's clock does not move when the phone's does. */
+    fun carriedTo(elapsedMillis: Long): LocalDateTime = pumpWallClock.plus(Duration.ofMillis(elapsedMillis - this.elapsedMillis))
+}
 
 sealed interface ScanEnd {
 
@@ -118,6 +123,7 @@ class YpsoHistoryScanner(
     private val link: YpsoLink,
     private val session: YpsoSession,
     private val now: () -> Long,
+    private val elapsed: () -> Long,
     private val limits: ScanLimits = ScanLimits()
 ) {
 
@@ -273,14 +279,17 @@ class YpsoHistoryScanner(
                     if (clockPart(YpsoCharacteristic.SYSTEM_DATE, YpsoClock::decodeDate) != date) stop(HistoryScan.ClockNotRead("the date changed twice during the clock read"))
                 }
             }
-            val (wall, phone) = time
-            return PumpClockReading(date.atTime(wall), phone.first + (phone.last - phone.first) / 2, (phone.last - phone.first + 1) / 2)
+            val (wall, phone, monotonic) = time
+            return PumpClockReading(
+                date.atTime(wall), phone.first + (phone.last - phone.first) / 2, (phone.last - phone.first + 1) / 2, monotonic.first + (monotonic.last - monotonic.first) / 2
+            )
         }
 
-        private suspend fun timeRead(): Pair<LocalTime, LongRange> {
+        private suspend fun timeRead(): Triple<LocalTime, LongRange, LongRange> {
             val before = now()
+            val elapsedBefore = elapsed()
             val time = clockPart(YpsoCharacteristic.SYSTEM_TIME, YpsoClock::decodeTime)
-            return time to before..now()
+            return Triple(time, before..now(), elapsedBefore..elapsed())
         }
 
         private suspend fun <T> clockPart(characteristic: YpsoCharacteristic, decode: (ByteArray) -> YpsoDecoding<T>): T =

@@ -49,6 +49,7 @@ class YpsoScheduleReader(
     private val link: YpsoLink,
     private val session: YpsoSession,
     private val now: () -> Long,
+    private val elapsed: () -> Long,
     private val deadlineMillis: Long = DEADLINE_MILLIS
 ) {
 
@@ -106,16 +107,19 @@ class YpsoScheduleReader(
                 time = time()
                 if (date() != date) stop(ScheduleRead.NotRead("the pump's date changed twice during the clock read"))
             }
-            val (wall, phone) = time
-            return PumpClockReading(date.atTime(wall), phone.first + (phone.last - phone.first) / 2, (phone.last - phone.first + 1) / 2)
+            val (wall, phone, monotonic) = time
+            return PumpClockReading(
+                date.atTime(wall), phone.first + (phone.last - phone.first) / 2, (phone.last - phone.first + 1) / 2, monotonic.first + (monotonic.last - monotonic.first) / 2
+            )
         }
 
         private suspend fun date(): LocalDate = decoded(body(YpsoCharacteristic.SYSTEM_DATE), "pump date", YpsoClock::decodeDate)
 
-        private suspend fun time(): Pair<LocalTime, LongRange> {
+        private suspend fun time(): Triple<LocalTime, LongRange, LongRange> {
             val before = now()
+            val elapsedBefore = elapsed()
             val time = decoded(body(YpsoCharacteristic.SYSTEM_TIME), "pump time", YpsoClock::decodeTime)
-            return time to before..now()
+            return Triple(time, before..now(), elapsedBefore..elapsed())
         }
 
         private fun <T> decoded(body: ByteArray, what: String, decode: (ByteArray) -> YpsoDecoding<T>): T = when (val decoded = decode(body)) {

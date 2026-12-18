@@ -42,7 +42,7 @@ class YpsoHistoryScanTest {
 
     private class Bench(val rig: Rig, val radio: ScanRadio, val limits: ScanLimits) {
 
-        val scanner: YpsoHistoryScanner get() = YpsoHistoryScanner(rig.link, rig.session, ::phoneNow, limits)
+        val scanner: YpsoHistoryScanner get() = YpsoHistoryScanner(rig.link, rig.session, ::phoneNow, { rig.test.testScheduler.currentTime }, limits)
 
         fun phoneNow(): Long = Rig.PHONE_START + rig.test.testScheduler.currentTime
 
