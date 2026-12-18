@@ -181,6 +181,37 @@ class BenchBolusTest {
         assertThat(run.bench.ops.count { it == "W ${YpsoCharacteristic.EVENT_INDEX}" }).isEqualTo(4)
     }
 
+    // Q28: a 0.1 U bolus while a menu bolus delivers
+
+    @Test
+    fun `without waitForFastSeconds a fast block that delivers is still a refusal`() = runTest {
+        val run = run("bolus", "centiUnits" to "10") { assertThat(pump.bolusOnPump(20.0)).isTrue() }
+        assertThat(run.bench.ops.filter { it == "W $BOLUS_START_STOP" }).isEmpty()
+    }
+
+    @Test
+    fun `waitForFastSeconds sends nothing when the fast block never reads delivering`() = runTest {
+        val run = run("bolus", "centiUnits" to "10", "waitForFastSeconds" to "5")
+        assertThat(run.bench.ops.filter { it == "W $BOLUS_START_STOP" }).isEmpty()
+        assertThat(run.text).contains("REFUSED")
+    }
+
+    @Test
+    fun `waitForFastSeconds refuses any amount but 0_1 U before the first byte`() = runTest {
+        for (amount in listOf("20", "100", "500")) {
+            val run = run("bolus", "centiUnits" to amount, "waitForFastSeconds" to "30") { assertThat(pump.bolusOnPump(5.0)).isTrue() }
+            assertWithMessage(amount).that(run.bench.ops).isEmpty()
+        }
+    }
+
+    @Test
+    fun `waitForFastSeconds sends exactly one 0_1 U bolus once a menu bolus delivers, and the restore stops the menu bolus`() = runTest {
+        val run = run("bolus", "centiUnits" to "10", "waitForFastSeconds" to "30") { assertThat(pump.bolusOnPump(20.0)).isTrue() }
+        assertThat(run.bench.starts.map { it.toList() }).containsExactly(standard(10).toList())
+        assertThat(run.fastIdle()).isTrue()
+        assertThat(run.delivered()).isLessThan(20.0)
+    }
+
     // Interlock 1: one delivery write per run, whatever its answer
 
     @Test

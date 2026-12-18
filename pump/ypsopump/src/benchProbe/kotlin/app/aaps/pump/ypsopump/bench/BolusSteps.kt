@@ -23,6 +23,9 @@ object BolusSteps {
     private val watchSeconds = ArgumentSpec.Number("watchSeconds", 5L..600L, false, "how long to watch", 120)
     private val centiUnits = ArgumentSpec.Number("centiUnits", 10L..500L, true, "the standard bolus in centi-units: 10 to 500 in steps of 10 (0.1 U to 5.0 U)", step = 10)
     private val cancelAfterMillis = ArgumentSpec.Number("cancelAfterMillis", 0L..15_000L, false, "send a cancel of the fast block this many milliseconds after the bolus write's answer")
+    private val waitForFastSeconds = ArgumentSpec.Number(
+        "waitForFastSeconds", 5L..120L, false, "wait this long for a standard bolus started on the pump's menu to read delivering, then send a 0.1 U bolus (centiUnits must be 10)"
+    )
     private val withRows = ArgumentSpec.Choice("rows", listOf("yes", "no"), false, "yes to read the newest history row between bolus status reads", "no")
     private val squareCentiUnits = ArgumentSpec.Number("centiUnits", 10L..200L, true, "the square bolus in centi-units: 10 to 200 in steps of 10 (0.1 U to 2.0 U)", step = 10)
     private val minutes = ArgumentSpec.Number("minutes", 15L..60L, false, "the square bolus's duration: 15 to 60 in steps of 15", 30, step = 15)
@@ -68,19 +71,24 @@ object BolusSteps {
             name = "bolus",
             answers = "Q34 and Q31: one standard bolus; how soon status shows it, whether its row is there by then, and a cancel of the fast block if asked",
             writesTo = setOf(YpsoCharacteristic.BOLUS_START_STOP, YpsoCharacteristic.EVENT_INDEX), counter = CounterNeed.REQUIRED,
-            arguments = listOf(centiUnits, cancelAfterMillis, withRows),
+            arguments = listOf(centiUnits, cancelAfterMillis, withRows, waitForFastSeconds),
             sends = "BOLUS_START_STOP standard bolus of centiUnits, once; a cancel of the fast block at cancelAfterMillis if given; EVENT_INDEX GLB(0)",
             restores = "reads the bolus status and cancels the fast block while it delivers, reconnecting first if needed; a failure is the first line",
             delivers = {
                 val amount = number(centiUnits)
-                "one standard bolus of ${units(amount)} U ($amount cU)" + (numberOrNull(cancelAfterMillis)?.let { ", with a cancel of the fast block $it ms after the pump answers" } ?: "")
-            }
+                "one standard bolus of ${units(amount)} U ($amount cU)" + (numberOrNull(cancelAfterMillis)?.let { ", with a cancel of the fast block $it ms after the pump answers" } ?: "") +
+                    (numberOrNull(waitForFastSeconds)?.let {
+                        ", sent only once a standard bolus started on the pump's menu reads delivering (waiting up to $it s); the run ends by cancelling the fast block, which also stops that menu bolus"
+                    } ?: "")
+            },
+            validate = { onlyTenWhileWaiting() }
         ) {
             checklist += SCREEN_CHECK
+            args.onlyTenWhileWaiting()
             val amount = args.number(centiUnits).toInt()
             val cancelAfter = args.numberOrNull(cancelAfterMillis)
             val plaintext = encoded(YpsoCommands.standardBolus(amount))
-            val before = before(BolusBlock.FAST)
+            val before = before(BolusBlock.FAST, args.numberOrNull(waitForFastSeconds))
             if (before.slow.state != BolusState.IDLE) observe("the slow block reads ${before.slow.state}; the standard bolus is sent anyway")
             val delivery = Delivery(BolusBlock.FAST, settleMillis = (amount / 100 + SETTLE_EXTRA_SECONDS) * 1000L)
             deliver(delivery, plaintext, "standard bolus of ${units(amount.toLong())} U")
@@ -138,13 +146,31 @@ object BolusSteps {
 
     class BolusRead(val status: BolusStatus?, val text: String)
 
-    private suspend fun StepRun.before(block: BolusBlock): BolusStatus {
+    private fun BenchArguments.onlyTenWhileWaiting() {
+        if (numberOrNull(waitForFastSeconds) != null && number(centiUnits) != Q28_CENTI_UNITS)
+            throw ProbeRefusal("-e ${waitForFastSeconds.name} needs -e ${centiUnits.name} $Q28_CENTI_UNITS")
+    }
+
+    /** With [waitForFastSeconds], the fast block must read delivering within that time; without, the block must read idle. */
+    private suspend fun StepRun.before(block: BolusBlock, waitForFastSeconds: Long? = null): BolusStatus {
         status("system status before the bolus")
         val before = bolusStatus("bolus status before the bolus") ?: throw ProbeRefusal("the bolus status did not read or decode, so no bolus was sent")
         val state = before.state(block)
-        if (state != BolusState.IDLE) throw ProbeRefusal("the ${name(block)} block reads $state, so no bolus was sent")
+        if (waitForFastSeconds == null && state != BolusState.IDLE) throw ProbeRefusal("the ${name(block)} block reads $state, so no bolus was sent")
         newestEvents(2)
-        return before
+        if (waitForFastSeconds == null) return before
+        say("NOW: start a standard bolus on the pump's menu; waiting up to $waitForFastSeconds s for the fast block to read delivering")
+        val start = phone.elapsedMillis()
+        while (phone.elapsedMillis() - start < waitForFastSeconds * 1000) {
+            currentCoroutineContext().ensureActive()
+            if (!session.linkReady) throw ProbeRefusal("the link went down while waiting for the menu bolus, so no bolus was sent")
+            val read = bolusStatusQuietly()
+            say("+${phone.elapsedMillis() - start} ms waiting: bolus status ${read.text}")
+            val status = read.status
+            if (status == null) delay(FAILED_READ_PAUSE_MILLIS)
+            else if (status.fast.state != BolusState.IDLE) return status
+        }
+        throw ProbeRefusal("the fast block did not read delivering within $waitForFastSeconds s, so no bolus was sent")
     }
 
     private suspend fun StepRun.deliver(delivery: Delivery, plaintext: ByteArray, label: String) {
@@ -288,6 +314,7 @@ object BolusSteps {
 
     private fun units(centiUnits: Long): String = "%d.%02d".format(centiUnits / 100, centiUnits % 100)
 
+    private const val Q28_CENTI_UNITS = 10L
     private const val SETTLE_EXTRA_SECONDS = 10
     private const val IDLE_MILLIS = 3_000L
     private const val AFTER_CANCEL_MILLIS = 10_000L

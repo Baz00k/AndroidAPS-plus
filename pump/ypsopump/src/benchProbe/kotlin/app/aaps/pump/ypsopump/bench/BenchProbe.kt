@@ -69,6 +69,7 @@ class BenchProbe(
         if (step.counter == CounterNeed.REQUIRED && startCounter == null)
             throw ProbeRefusal("step ${step.name} needs -e ${BenchArgumentNames.START_COUNTER}: the last write counter a run printed plus one, or what counter-floor established")
         step.arguments.forEach { args.check(it) }
+        step.validate?.invoke(args)
         return BenchSession(transport, key, address, report, phone, step.writesTo, startCounter.takeIf { step.counter != CounterNeed.NONE })
     }
 

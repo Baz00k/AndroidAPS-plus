@@ -32,6 +32,8 @@ class BenchStep(
     val provokes139: Boolean = false,
     /** What insulin the run is about to deliver, from its checked arguments; null for a step that delivers none. */
     val delivers: (BenchArguments.() -> String)? = null,
+    /** A check across arguments, run with the others before anything is sent. */
+    val validate: (BenchArguments.() -> Unit)? = null,
     val run: suspend StepRun.() -> Unit
 ) {
 
