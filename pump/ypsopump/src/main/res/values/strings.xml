@@ -106,4 +106,11 @@
     <string name="ypsopump_bolus_out_of_range">The pump takes %1$s to %2$s U in steps of %1$s U, not %3$s U. Nothing was sent.</string>
     <string name="ypsopump_bolus_above_level">The pump holds %1$.2f U, less than the bolus. Nothing was sent.</string>
     <string name="ypsopump_bolus_running">The pump is giving a bolus. Nothing was sent.</string>
+    <string name="ypsopump_extended_check_status">CHECK YPSOPUMP EXTENDED BOLUS</string>
+    <string name="ypsopump_extended_stopped">The pump stopped its extended bolus.</string>
+    <string name="ypsopump_extended_nothing_running">The pump was giving no extended bolus, so nothing was sent.</string>
+    <string name="ypsopump_extended_still_held">AAPS counts one as running until the pump\'s history shows its end.</string>
+    <string name="ypsopump_extended_not_stopped">The pump still gives its extended bolus: %1$s</string>
+    <string name="ypsopump_extended_stop_unknown">The pump\'s answer was lost, so its extended bolus may have stopped. AAPS counts it as running until the pump\'s history says. %1$s</string>
+    <string name="ypsopump_extended_not_read">The pump could not be read; nothing was sent. %1$s</string>
 </resources>
