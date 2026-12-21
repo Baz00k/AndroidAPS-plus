@@ -44,13 +44,15 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     /**
      * A change to the pump and how to undo it. [read] says whether the pump holds what the restore wants (null when it
      * did not read); [write] puts it there. The first restore write is unconditional when [writeFirst]; any later one
-     * follows a read that shows it is needed. [probable] is what the pump most probably holds now.
+     * follows a read that shows it is needed. [probable] is what the pump most probably holds now. The failure of an
+     * [urgent] restore heads the report.
      */
     class Restore(
         val subject: String,
         val held: String,
         val manual: String,
         val writeFirst: Boolean,
+        val urgent: Boolean = false,
         val read: suspend StepRun.(Restore) -> Boolean?,
         val write: suspend StepRun.() -> Unit
     ) {
@@ -61,10 +63,11 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
 
     /**
      * Records [restore], writes and syncs the line that says what the pump held and is about to hold, then makes the
-     * change once. The restore runs in [restoreAll], which cancellation and exceptions cannot skip.
+     * change once. The restore runs in [restoreAll], which cancellation and exceptions cannot skip, before the
+     * restores recorded earlier when [first].
      */
-    suspend fun change(restore: Restore, intended: String, write: suspend () -> MessageWrite): MessageWrite {
-        restores += restore
+    suspend fun change(restore: Restore, intended: String, first: Boolean = false, write: suspend () -> MessageWrite): MessageWrite {
+        if (first) restores.add(0, restore) else restores += restore
         report.pending("${restore.subject} holds ${restore.held}, about to hold $intended. If no line \"RESTORED: ${restore.subject}\" follows, ${restore.manual.replaceFirstChar { it.lowercase() }}")
         val written = try {
             write()
@@ -91,43 +94,49 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
      * written again. No reconnect starts after [RESTORE_RECONNECT_MILLIS].
      */
     suspend fun restoreAll() = withContext(NonCancellable) {
-        while (restores.isNotEmpty()) {
-            val restore = restores.removeAt(0)
-            say("RESTORING ${restore.subject}: this may take up to 5 minutes (no reconnect starts after ${RESTORE_RECONNECT_MILLIS / 60_000}); do not interrupt")
-            val deadline = phone.elapsedMillis() + RESTORE_RECONNECT_MILLIS
-            var wrote = false
-            var outcome = Undo.LINK_LOST
-            for (attempt in 1..RESTORE_ATTEMPTS) {
-                if (!session.linkReady) {
-                    say("restore of ${restore.subject}: reconnecting, attempt $attempt, at most ${(deadline - phone.elapsedMillis()).coerceAtLeast(0) / 1000} s left")
-                    if (!session.reopen(deadline)) break
-                }
-                outcome = try {
-                    if (!(restore.writeFirst && !wrote) && restore.read(this@StepRun, restore) == true) Undo.RESTORED
-                    else if (!session.linkReady) Undo.LINK_LOST
-                    else {
-                        wrote = true
-                        restore.write(this@StepRun)
-                        when {
-                            restore.read(this@StepRun, restore) == true -> Undo.RESTORED
-                            session.linkReady                           -> Undo.FAILED
-                            else                                        -> Undo.LINK_LOST
-                        }
-                    }
-                } catch (e: LinkDown) {
-                    Undo.LINK_LOST
-                } catch (e: ProbeRefusal) {
-                    say("  restore of ${restore.subject}: ${e.message}")
-                    Undo.FAILED
-                } catch (e: Exception) {
-                    say("  restore of ${restore.subject} stopped by ${e::class.simpleName}")
-                    if (session.linkReady) Undo.FAILED else Undo.LINK_LOST
-                }
-                if (outcome != Undo.LINK_LOST) break
+        while (restores.isNotEmpty()) undo(restores.removeAt(0))
+    }
+
+    /** Undoes [restore] now, as [restoreAll] would, if it is still recorded. */
+    suspend fun restoreNow(restore: Restore) = withContext(NonCancellable) {
+        if (restores.remove(restore)) undo(restore)
+    }
+
+    private suspend fun undo(restore: Restore) {
+        say("RESTORING ${restore.subject}: this may take up to 5 minutes (no reconnect starts after ${RESTORE_RECONNECT_MILLIS / 60_000}); do not interrupt")
+        val deadline = phone.elapsedMillis() + RESTORE_RECONNECT_MILLIS
+        var wrote = false
+        var outcome = Undo.LINK_LOST
+        for (attempt in 1..RESTORE_ATTEMPTS) {
+            if (!session.linkReady) {
+                say("restore of ${restore.subject}: reconnecting, attempt $attempt, at most ${(deadline - phone.elapsedMillis()).coerceAtLeast(0) / 1000} s left")
+                if (!session.reopen(deadline)) break
             }
-            if (outcome == Undo.RESTORED) report.restored(restore.restoredText)
-            else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}")
+            outcome = try {
+                if (!(restore.writeFirst && !wrote) && restore.read(this@StepRun, restore) == true) Undo.RESTORED
+                else if (!session.linkReady) Undo.LINK_LOST
+                else {
+                    wrote = true
+                    restore.write(this@StepRun)
+                    when {
+                        restore.read(this@StepRun, restore) == true -> Undo.RESTORED
+                        session.linkReady                           -> Undo.FAILED
+                        else                                        -> Undo.LINK_LOST
+                    }
+                }
+            } catch (e: LinkDown) {
+                Undo.LINK_LOST
+            } catch (e: ProbeRefusal) {
+                say("  restore of ${restore.subject}: ${e.message}")
+                Undo.FAILED
+            } catch (e: Exception) {
+                say("  restore of ${restore.subject} stopped by ${e::class.simpleName}")
+                if (session.linkReady) Undo.FAILED else Undo.LINK_LOST
+            }
+            if (outcome != Undo.LINK_LOST) break
         }
+        if (outcome == Undo.RESTORED) report.restored(restore.restoredText)
+        else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}", top = restore.urgent)
     }
 
     /** Waits [seconds] while reading status every few seconds, because how long the pump keeps an idle link is unknown. */
@@ -247,23 +256,25 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         return Witness(second, target, after, write).also { observe("$label: ${SessionText.write(write)}; ${it.classify()}") }
     }
 
-    /** Selects the newest event and reads [rows] rows; each value read moves the selector one row older. */
-    suspend fun newestEvents(rows: Int) {
+    /** Selects the newest event and reads [rows] rows, returning those that decode; each value read moves the selector one row older. */
+    suspend fun newestEvents(rows: Int): List<HistoryRow> {
+        val read = mutableListOf<HistoryRow>()
         val plaintext = (YpsoCommands.selectEvent(0) as YpsoEncoding.Ok).value
         session.write(YpsoCharacteristic.EVENT_INDEX, plaintext, "select newest event")
         if (glb(YpsoCharacteristic.EVENT_INDEX, "event index") != 0L) {
             say("  the event selector is not on 0; no rows read")
-            return
+            return read
         }
         repeat(rows) { row ->
-            val body = session.read(YpsoCharacteristic.EVENT_VALUE, "event row $row") ?: return
+            val body = session.read(YpsoCharacteristic.EVENT_VALUE, "event row $row") ?: return read
             say(
                 when (val decoded = YpsoHistory.decodeRow(body)) {
-                    is YpsoDecoding.Ok      -> "  event row $row: ${describe(decoded.value)}"
+                    is YpsoDecoding.Ok      -> "  event row $row: ${describe(decoded.value)}".also { read += decoded.value }
                     is YpsoDecoding.Failure -> "  event row $row does not decode: ${decoded.reason}"
                 }
             )
         }
+        return read
     }
 
     /** Milliseconds from now until the pump is first seen advertising, or null within [seconds]. */
