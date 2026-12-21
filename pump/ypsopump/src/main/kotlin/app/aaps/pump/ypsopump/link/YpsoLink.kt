@@ -286,7 +286,7 @@ class YpsoLink(
      * with a status that decodes. The installed key is not used and not changed; a 140 closes the link and leaves it to
      * meet its own 140 when it is next used.
      */
-    suspend fun checkKey(address: String, candidate: ByteArray): KeyCheck = exclusive {
+    suspend fun checkKey(address: String, candidate: ByteArray, createdAt: Long? = null): KeyCheck = exclusive {
         if (!isReady) return@exclusive KeyCheck.NotChecked("not connected")
         val message = when (val read = message(YpsoCharacteristic.SYSTEM_STATUS)) {
             is Raw.Message     -> read.bytes
@@ -306,7 +306,7 @@ class YpsoLink(
             is YpsoDecoding.Failure -> return@exclusive KeyCheck.NotChecked(decoded.reason)
         }
         verifiedUnder = null
-        if (!session.install(address, candidate, opened.tail)) return@exclusive KeyCheck.NotChecked("key not stored")
+        if (!session.install(address, candidate, opened.tail, createdAt)) return@exclusive KeyCheck.NotChecked("key not stored")
         decryptedOnLink = true
         KeyCheck.Verified(status)
     }
