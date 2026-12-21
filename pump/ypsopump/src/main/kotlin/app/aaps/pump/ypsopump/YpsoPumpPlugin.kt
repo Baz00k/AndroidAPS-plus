@@ -5,6 +5,7 @@ import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.pump.defs.ManufacturerType
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.data.pump.defs.TimeChangeType
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -95,6 +96,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.ZoneId
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -192,6 +194,9 @@ class YpsoPumpPlugin(
     /** Time since boot, deep sleep included, which a change of the phone's clock does not move. Only tests replace it, as [now]. */
     internal var elapsed: () -> Long = SystemClock::elapsedRealtime
 
+    /** The phone's time zone, read at each use. Only tests replace it, as [now]. */
+    internal var zone: () -> ZoneId = ZoneId::systemDefault
+
     val driver: YpsoPumpDriver = YpsoPumpDriver(
         transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
         elapsed = { elapsed() }, wallClock = { now() }
@@ -230,7 +235,8 @@ class YpsoPumpPlugin(
             extendedRecords.settle(serial, read, startedAt)
             bolusRecords.settle(serial, read)
         },
-        holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() }
+        holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() },
+        zone = { zone() }
     )
 
     private val bolusRecords = BolusRecords(pumpSync, ledger)
@@ -267,7 +273,7 @@ class YpsoPumpPlugin(
         },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
+        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }, zone = { zone() }
     )
 
     /** After an import that left nothing waiting, the last status read settles what AAPS counts now. */
@@ -756,6 +762,10 @@ class YpsoPumpPlugin(
     override val isFakingTempsByExtendedBoluses: Boolean = false
     override suspend fun loadTDDs(): PumpEnactResult = pumpEnactResultProvider().success(false)
     override fun canHandleDST(): Boolean = false
+
+    override suspend fun timezoneOrDSTChanged(timeChangeType: TimeChangeType) {
+        driver.basal.clockReading()?.let(history::checkClock)
+    }
 
     private companion object {
 
