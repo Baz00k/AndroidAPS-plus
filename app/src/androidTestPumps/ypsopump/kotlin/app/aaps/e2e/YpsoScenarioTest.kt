@@ -30,6 +30,11 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
     override fun aBolusThePumpStopsCountsWhatItGave() {
     }
 
+    @Ignore("No occlusion was seen on a real YpsoPump: neither its status nor its row")
+    @Test
+    override fun anOcclusionRaisesAnAlarm() {
+    }
+
     /**
      * The pump takes no basal profile: AAPS sets a profile switch only once the user has programmed its rates on the
      * pump. Until then the switch is refused with the driver's reason, and AAPS keeps the profile it ran.
