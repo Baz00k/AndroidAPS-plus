@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.driver
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.interfaces.pump.emulator.EmulatedAlarm
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.TestVault
@@ -47,6 +48,10 @@ class RecordingAlerts : YpsoAlerts {
 
     override fun notReachedOnRemoval() {
         raised += "not reached"
+    }
+
+    override fun cartridgeEmpty() {
+        raised += "cartridge empty"
     }
 }
 
@@ -248,6 +253,44 @@ class YpsoPumpDriverTest {
         assertThat(YpsoReading(running.copy(reservoir = Reservoir.Level(0)), 0).delivering).isFalse()
         assertThat(YpsoReading(running.copy(reservoir = Reservoir.Level(1)), 0).delivering).isTrue()
         assertThat(YpsoReading(running.copy(mode = app.aaps.pump.ypsopump.protocol.PumpMode.STOPPED), 0).delivering).isFalse()
+    }
+
+    @Test
+    fun `a read at 0 U after one above sounds the cartridge alarm, and the next read at 0 U does not`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        phone.driver.readStatus()
+        assertThat(phone.alerts.raised).isEmpty()
+
+        assertThat(phone.rig.emulator.raise(EmulatedAlarm.EMPTY_RESERVOIR)).isTrue()
+        phone.driver.readStatus()
+        assertThat(phone.driver.reading.value!!.status.reservoir).isEqualTo(Reservoir.Level(0))
+        assertThat(phone.alerts.raised).containsExactly("cartridge empty")
+
+        phone.driver.readStatus()
+        assertThat(phone.alerts.raised).containsExactly("cartridge empty")
+    }
+
+    @Test
+    fun `a pump paired at 0 U sounds the cartridge alarm at its key check, and its next read does not`() = runTest {
+        val phone = Phone(this)
+        assertThat(phone.rig.emulator.raise(EmulatedAlarm.EMPTY_RESERVOIR)).isTrue()
+        phone.pair()
+        assertThat(phone.alerts.raised).containsExactly("cartridge empty")
+
+        phone.driver.readStatus()
+        assertThat(phone.alerts.raised).containsExactly("cartridge empty")
+    }
+
+    @Test
+    fun `a level the pump does not know sounds no cartridge alarm`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        phone.rig.emulator.reboot()
+        phone.connect()
+        phone.driver.readStatus()
+        assertThat(phone.driver.reading.value!!.status.reservoir).isEqualTo(Reservoir.Unknown)
+        assertThat(phone.alerts.raised).isEmpty()
     }
 
     @Test
