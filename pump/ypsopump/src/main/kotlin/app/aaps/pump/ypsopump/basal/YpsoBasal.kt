@@ -208,6 +208,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
     }
 
+    /** The newest clock reading; null before any. */
+    fun clockReading(): PumpClockReading? = synchronized(lock) { clock }
+
     /** The pump's wall clock now, from the newest clock reading; null before any. */
     fun pumpWallClock(): LocalDateTime? = synchronized(lock) { clock?.carriedTo(elapsed()) }
 
