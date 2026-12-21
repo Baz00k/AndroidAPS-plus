@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.compose
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -39,7 +40,7 @@ import kotlinx.coroutines.launch
 import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
 
-enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR }
+enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, HISTORY }
 
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 @ViewModelKey
@@ -124,7 +125,8 @@ class YpsoOverviewViewModel(
             },
             ScreenAction(rh.gs(R.string.ypsopump_read_basal_program), Icons.Filled.Schedule, visible = paired && driver.hasKey) {
                 if (plugin.isEnabled()) plugin.readScheduleNow()
-            }
+            },
+            ScreenAction(rh.gs(CoreUiR.string.pump_history), Icons.Filled.History, visible = paired) { _events.tryEmit(YpsoOverviewEvent.HISTORY) }
         )
         val management = when {
             removing -> emptyList()

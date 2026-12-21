@@ -40,17 +40,23 @@ class YpsoComposeContent(
         var wizard by rememberSaveable { mutableStateOf<YpsoWizardMode?>(null) }
         var bleReady by rememberSaveable { mutableStateOf(false) }
         var confirmUnpair by rememberSaveable { mutableStateOf(false) }
+        var history by rememberSaveable { mutableStateOf(false) }
         val pairingTitle = stringResource(R.string.ypsopump_pairing)
         val back = stringResource(app.aaps.core.ui.R.string.back)
+        val historyTitle = stringResource(app.aaps.core.ui.R.string.pump_history)
         val leaveWizard = {
             pairing.end()
             wizard = null
             bleReady = false
         }
 
-        LaunchedEffect(wizard) {
+        LaunchedEffect(wizard, history) {
             setToolbarConfig(
-                if (wizard == null) ToolbarConfig(
+                if (wizard == null && history) ToolbarConfig(
+                    title = historyTitle,
+                    navigationIcon = { IconButton(onClick = { history = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
+                    actions = {}
+                ) else if (wizard == null) ToolbarConfig(
                     title = pluginName,
                     navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
                     actions = { onSettings?.let { IconButton(onClick = it) { Icon(Icons.Filled.Settings, contentDescription = null) } } }
@@ -66,6 +72,11 @@ class YpsoComposeContent(
             isBackEnabled = wizard != null,
             onBackCompleted = leaveWizard
         )
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = wizard == null && history,
+            onBackCompleted = { history = false }
+        )
         LaunchedEffect(overview) {
             overview.events.collect { event ->
                 when (event) {
@@ -73,6 +84,7 @@ class YpsoComposeContent(
                     YpsoOverviewEvent.IMPORT_KEY     -> wizard = YpsoWizardMode.IMPORT_KEY
                     YpsoOverviewEvent.BOND_AGAIN     -> wizard = YpsoWizardMode.BOND_AGAIN
                     YpsoOverviewEvent.CONFIRM_UNPAIR -> confirmUnpair = true
+                    YpsoOverviewEvent.HISTORY        -> history = true
                 }
             }
         }
@@ -88,7 +100,7 @@ class YpsoComposeContent(
         )
 
         when (val mode = wizard) {
-            null -> {
+            null -> if (history) YpsoHistoryScreen(viewModel = metroViewModel()) else {
                 val state by overview.uiState.collectAsStateWithLifecycle()
                 PumpOverviewScreen(state = state)
             }
