@@ -16,6 +16,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 enum class ClockPart { TIME, DATE }
 
@@ -38,8 +39,11 @@ sealed interface ClockRefusal {
 /** How a set of the pump's clock to the phone's ended. A clock write delivers no insulin. */
 sealed interface ClockSetOutcome {
 
-    /** The pump accepted the write. [pumpAfter]: its clock as the history read after the write gave it, null when that read gave none. */
-    data class Set(val pumpBefore: LocalDateTime?, val pumpAfter: LocalDateTime?) : ClockSetOutcome
+    /**
+     * The pump accepted the write of [written]. [pumpBefore]: its clock just before; [pumpAfter]: its clock as the
+     * history read after the write gave it, null when that read gave none.
+     */
+    data class Set(val pumpBefore: LocalDateTime?, val pumpAfter: LocalDateTime?, val written: LocalDateTime) : ClockSetOutcome
 
     data class Refused(val refusal: ClockRefusal) : ClockSetOutcome
 
@@ -54,6 +58,9 @@ sealed interface ClockSetOutcome {
 
     /** The driver changed during the command: nothing more was done. */
     data object Abandoned : ClockSetOutcome
+
+    /** An automatic set that its own read, or the phone's clock at the write, no longer called for; nothing was sent. */
+    data object NotDue : ClockSetOutcome
 
     val success: Boolean get() = this is Set
 }
@@ -72,22 +79,36 @@ class YpsoClockSet(
     private val zone: () -> ZoneId
 ) {
 
-    suspend fun set(part: ClockPart): ClockSetOutcome = run(part).also { aapsLogger.info(LTag.PUMP, "YpsoPump clock set of the $part: $it") }
+    suspend fun set(part: ClockPart): ClockSetOutcome = run(part, null).also { aapsLogger.info(LTag.PUMP, "YpsoPump clock set of the $part: $it") }
 
-    private suspend fun run(part: ClockPart): ClockSetOutcome {
+    /**
+     * The pump's time, never its date, set to the phone's while [DstStep] is due on the reading this command's own read
+     * gives and again at the write, and while [attempts] allows another write for the transition.
+     */
+    suspend fun followDst(attempts: DstAttempts): ClockSetOutcome =
+        run(ClockPart.TIME, attempts).also { aapsLogger.info(LTag.PUMP, "YpsoPump clock set after a change of the phone's local time: $it") }
+
+    private suspend fun run(part: ClockPart, dst: DstAttempts?): ClockSetOutcome {
         val pump = serial() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
         val start = driver.beginCommand() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
-        if (part == ClockPart.DATE) phoneClock().toLocalDate().takeIf { it.year !in YpsoLimits.PUMP_YEARS }?.let { return ClockSetOutcome.Refused(ClockRefusal.OutOfRange(it)) }
+        if (part == ClockPart.DATE) phoneClock(now()).toLocalDate().takeIf { it.year !in YpsoLimits.PUMP_YEARS }?.let { return ClockSetOutcome.Refused(ClockRefusal.OutOfRange(it)) }
         val read = readHistory(pump)
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
         if (read !is HistoryOutcome.Read) return ClockSetOutcome.NotRead("history: $read")
-        if (driver.restartSeen) return ClockSetOutcome.Refused(ClockRefusal.RestartNotAcknowledged)
+        val transition = dst?.let { dueAt(now()) ?: return ClockSetOutcome.NotDue }
+        fun refused(refusal: ClockRefusal): ClockSetOutcome {
+            if (dst != null && transition != null) dst.refused(transition)
+            return ClockSetOutcome.Refused(refusal)
+        }
+        if (driver.restartSeen) return refused(ClockRefusal.RestartNotAcknowledged)
         val bolus = driver.readBolusStatus()
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
         if (bolus == null) return ClockSetOutcome.NotRead("bolus status not read")
-        if (bolus.fast.state != BolusState.IDLE) return ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.FAST))
-        if (bolus.slow.state != BolusState.IDLE) return ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.SLOW))
-        val phone = phoneClock()
+        if (bolus.fast.state != BolusState.IDLE) return refused(ClockRefusal.BolusRunning(BolusBlock.FAST))
+        if (bolus.slow.state != BolusState.IDLE) return refused(ClockRefusal.BolusRunning(BolusBlock.SLOW))
+        val snapshot = now()
+        if (dst != null && transition != null && (dueAt(snapshot) != transition || !dst.take(transition))) return ClockSetOutcome.NotDue
+        val phone = phoneClock(snapshot)
         val (characteristic, encoded) = when (part) {
             ClockPart.TIME -> YpsoCharacteristic.SYSTEM_TIME to YpsoClock.encodeTime(phone.toLocalTime())
             ClockPart.DATE -> YpsoCharacteristic.SYSTEM_DATE to YpsoClock.encodeDate(phone.toLocalDate())
@@ -109,7 +130,7 @@ class YpsoClockSet(
             EncryptedWrite.Accepted                               -> {
                 driver.basal.clockChanged()
                 readHistory(pump)
-                if (!driver.isCurrent(start)) ClockSetOutcome.Abandoned else ClockSetOutcome.Set(before, driver.basal.pumpWallClock())
+                if (!driver.isCurrent(start)) ClockSetOutcome.Abandoned else ClockSetOutcome.Set(before, driver.basal.pumpWallClock(), phone.truncatedTo(ChronoUnit.SECONDS))
             }
 
             is EncryptedWrite.Unknown, EncryptedWrite.KeyRejected -> {
@@ -122,5 +143,8 @@ class YpsoClockSet(
         }
     }
 
-    private fun phoneClock(): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(now()), zone())
+    private fun dueAt(phoneMillis: Long): Instant? =
+        driver.basal.pumpWallClock()?.let { (DstStep.of(it, phoneMillis, zone()) as? DstStep.Due)?.transition }
+
+    private fun phoneClock(millis: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone())
 }

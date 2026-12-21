@@ -55,6 +55,8 @@ import app.aaps.pump.ypsopump.bolus.YpsoExtendedBoluses
 import app.aaps.pump.ypsopump.clock.ClockPart
 import app.aaps.pump.ypsopump.clock.ClockRefusal
 import app.aaps.pump.ypsopump.clock.ClockSetOutcome
+import app.aaps.pump.ypsopump.clock.DstAttempts
+import app.aaps.pump.ypsopump.clock.DstStep
 import app.aaps.pump.ypsopump.clock.YpsoClockSet
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
@@ -65,6 +67,7 @@ import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryProblem
+import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.history.YpsoHistoryAlerts
 import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
@@ -103,6 +106,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -150,6 +154,9 @@ sealed class YpsoSetClock(val part: ClockPart) : YpsoRecordingCommand {
 class YpsoSetTime(override val statusDescription: String) : YpsoSetClock(ClockPart.TIME)
 
 class YpsoSetDate(override val statusDescription: String) : YpsoSetClock(ClockPart.DATE)
+
+/** Queued by a read that finds the pump on the phone's time from before a change of the phone's local time. */
+class YpsoFollowDst(override val statusDescription: String) : YpsoSetClock(ClockPart.TIME)
 
 @ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
 @PumpDriver
@@ -258,8 +265,29 @@ class YpsoPumpPlugin(
             bolusRecords.settle(serial, read)
         },
         holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() },
-        zone = { zone() }
+        zone = { zone() },
+        clockDeferred = { reading -> dstSetComing(reading) },
+        clockRead = { reading -> followDstIfDue(reading) }
     )
+
+    private val dstAttempts = DstAttempts()
+
+    private fun dstStep(reading: PumpClockReading): DstStep = DstStep.of(reading.carriedTo(elapsed()), now(), zone())
+
+    private fun dstSetComing(reading: PumpClockReading): Boolean = when (val step = dstStep(reading)) {
+        is DstStep.Due     -> dstAttempts.defers(step.transition)
+        is DstStep.Waiting -> dstAttempts.defers(step.transition)
+        DstStep.NotDue     -> false
+    }
+
+    /** Queued, not run, as this runs inside a read on the queue. The command asks again on its own read. */
+    private fun followDstIfDue(reading: PumpClockReading) {
+        val step = dstStep(reading) as? DstStep.Due ?: return
+        if (identity == null || !dstAttempts.mayWrite(step.transition)) return
+        if (commandQueue.isCustomCommandInQueue(YpsoSetClock::class) || commandQueue.isCustomCommandRunning(YpsoSetClock::class)) return
+        val command = YpsoFollowDst(rh.gs(R.string.ypsopump_clock_following))
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
+    }
 
     private val bolusRecords = BolusRecords(pumpSync, ledger)
 
@@ -556,7 +584,10 @@ class YpsoPumpPlugin(
 
     private suspend fun readSchedule(): ScheduleRead {
         val outcome = if (identity == null) ScheduleRead.NotRead("no pump") else driver.readSchedule()
-        if (outcome is ScheduleRead.Read) history.checkClock(outcome.schedule.clock)
+        if (outcome is ScheduleRead.Read) {
+            history.checkClock(outcome.schedule.clock)
+            followDstIfDue(outcome.schedule.clock)
+        }
         asked?.let { mismatch.review(driver.basal.check(it)) }
         return outcome
     }
@@ -587,18 +618,33 @@ class YpsoPumpPlugin(
             pumpEnactResultProvider().success(outcome == null || outcome is ScheduleRead.Read).comment(outcome?.toString() ?: "not wanted")
         }
 
+        is YpsoFollowDst       -> {
+            val outcome = setClock { clockSet.followDst(dstAttempts) }
+            customCommand.outcome = outcome
+            if (outcome is ClockSetOutcome.Set && outcome.pumpBefore != null) clockFollowed(outcome.pumpBefore, outcome.written)
+            driver.basal.clockReading()?.let(history::checkClock)
+            pumpEnactResultProvider().success(outcome.success).enacted(outcome is ClockSetOutcome.Set).comment(outcome.toString())
+        }
+
         is YpsoSetClock        -> {
-            val outcome = try {
-                runBlocking { clockSet.set(customCommand.part) }
-            } finally {
-                if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
-                queueScheduleRead()
-            }
+            val outcome = setClock { clockSet.set(customCommand.part) }
             customCommand.outcome = outcome
             clockResult(customCommand.part, outcome)
         }
 
         else                   -> null
+    }
+
+    private fun setClock(set: suspend () -> ClockSetOutcome): ClockSetOutcome = try {
+        runBlocking { set() }
+    } finally {
+        if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
+        queueScheduleRead()
+    }
+
+    private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
+        val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))
+        notificationManager.post(NotificationId.INSIGHT_DATE_TIME_UPDATED, text, NotificationLevel.INFO, validMinutes = 60)
     }
 
     private fun clockResult(part: ClockPart, outcome: ClockSetOutcome): PumpEnactResult {
@@ -619,6 +665,7 @@ class YpsoPumpPlugin(
                 is ClockSetOutcome.NotSet   -> rh.gs(R.string.ypsopump_clock_not_set, outcome.reason)
                 is ClockSetOutcome.Unknown  -> rh.gs(R.string.ypsopump_clock_unknown, outcome.reason)
                 ClockSetOutcome.Abandoned   -> rh.gs(R.string.ypsopump_tbr_abandoned)
+                ClockSetOutcome.NotDue      -> outcome.toString()
             }
         )
     }
@@ -862,7 +909,7 @@ class YpsoPumpPlugin(
     override fun serialNumber(): String = identity?.serial ?: ""
     override val isFakingTempsByExtendedBoluses: Boolean = false
     override suspend fun loadTDDs(): PumpEnactResult = pumpEnactResultProvider().success(false)
-    override fun canHandleDST(): Boolean = false
+    override fun canHandleDST(): Boolean = true
 
     override suspend fun timezoneOrDSTChanged(timeChangeType: TimeChangeType) {
         driver.basal.clockReading()?.let(history::checkClock)
@@ -880,5 +927,6 @@ class YpsoPumpPlugin(
         const val STATUS_OUTDATED_MILLIS = 15 * 60_000L
 
         val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     }
 }
