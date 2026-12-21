@@ -125,6 +125,8 @@ class YpsoHistorySync(
     private val elapsed: () -> Long,
     private val afterImport: suspend (serial: String, read: CompleteRead) -> List<Long> = { _, _ -> emptyList() },
     private val holdsStartRecord: suspend (serial: String) -> Boolean = { false },
+    private val clockDeferred: (PumpClockReading) -> Boolean = { false },
+    private val clockRead: (PumpClockReading) -> Unit = {},
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -191,6 +193,7 @@ class YpsoHistorySync(
         pump.recorded(recorded.new.map { it.row }, scan.clock, LedgerNote.GENERATION_CHANGED in recorded.notes)
         if (pump.restartSeen && statusUnder != null) pump.acknowledgeRestart(statusUnder)
         checkClock(scan.clock)
+        clockRead(scan.clock)
         if (LedgerNote.GENERATION_CHANGED in recorded.notes) board.event(HistoryProblem.GENERATION_CHANGED)
         if (LedgerNote.BOLUS_BELOW_ANCHOR in recorded.notes) board.event(HistoryProblem.BOLUS_BELOW_ANCHOR)
         when {
@@ -235,10 +238,14 @@ class YpsoHistorySync(
         board.flush()
     }
 
-    /** Also given the clock a schedule read took, so that one alert stands for the pump clock. Compared as it is now. */
+    /**
+     * Also given the clock a schedule read took, so that one alert stands for the pump clock. Compared as it is now. A
+     * clock that is off while the driver is about to set it is not told, and an alert already shown stays.
+     */
     internal fun checkClock(clock: PumpClockReading) {
         val ahead = clockAheadMillis(clock.carriedTo(elapsed()), now(), zone())
         val off = isClockOff(ahead)
+        if (off && clockDeferred(clock)) return
         synchronized(lock) {
             if (off && !clockOff) alerts.pumpClockOff(Math.round(ahead / 60_000.0))
             if (!off && clockOff) alerts.pumpClockRight()

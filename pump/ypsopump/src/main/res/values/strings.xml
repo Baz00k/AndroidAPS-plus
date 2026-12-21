@@ -75,6 +75,8 @@
     <string name="ypsopump_priming_finished">YpsoPump: priming finished</string>
     <string name="ypsopump_tbr_check_status">CHECK YPSOPUMP TEMPORARY BASAL</string>
     <string name="ypsopump_clock_check_status">CHECK YPSOPUMP CLOCK</string>
+    <string name="ypsopump_clock_following">SET YPSOPUMP CLOCK</string>
+    <string name="ypsopump_clock_followed">YpsoPump clock set from %1$s to %2$s, the phone\'s time. The pump\'s history shows the change.</string>
     <string name="ypsopump_clock_time_set">Pump time set. The pump\'s clock now reads %1$s.</string>
     <string name="ypsopump_clock_date_set">Pump date set. The pump\'s clock now reads %1$s.</string>
     <string name="ypsopump_clock_time_set_not_read">Pump time set. AAPS reads the pump\'s clock at the next connection.</string>

@@ -55,10 +55,12 @@ import kotlin.random.Random
 /**
  * The plugin on the emulator with the phone's and the pump's time virtual and the frames instant, for the temporary basal
  * and bolus commands. The command queue is a stand-in: it runs a delivery command on the link it opened, and keeps what
- * the commands queue (history, schedule and status reads) until [runQueue] runs them in order, as the queue would.
+ * the commands queue (history, schedule and status reads, and the automatic clock set) until [runQueue] runs them in order,
+ * as the queue would.
  * The plugin's waits move the virtual time. [rates] is program A, the pump's active program, in centi-units per hour.
+ * [zone], when given, is the phone's zone throughout and the one the pump's clock was set in; otherwise the default, at each use.
  */
-class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: Long = START, seed: Int = 61) {
+class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: Long = START, seed: Int = 61, zone: ZoneId? = null) {
 
     private val context = context
     private val file = file
@@ -67,7 +69,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     /** How far the phone's clock was set from the time the pump and [phone] keep. */
     @Volatile var phoneClockSetBy = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val pump = YpsoPumpEmulator(clock = { phone }, random = Random(seed))
+    val pump = YpsoPumpEmulator(clock = { phone }, random = Random(seed), zone = zone ?: ZoneId.systemDefault())
     val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
     val radio = ScanRadio(emulator)
     private val stored = mutableMapOf<String, String>()
@@ -85,12 +87,12 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     private val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { call ->
             when (val command = call.arguments[0] as CustomCommand) {
-                is YpsoReadHistory, is YpsoReadSchedule -> {
+                is YpsoReadHistory, is YpsoReadSchedule, is YpsoFollowDst -> {
                     synchronized(queued) { queued += command }
                     awaitCancellation()
                 }
 
-                else                                    -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
+                else                                                      -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
             }
         }
         // AAPS queues this read 6 s of real time after the plugin starts, at no fixed point of the virtual time.
@@ -99,9 +101,14 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
             awaitCancellation()
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
-        on { isCustomCommandRunning(anyOrNull()) } doAnswer { call -> running(call.arguments[0]) }
+        on { isCustomCommandRunning(anyOrNull()) } doAnswer { call ->
+            performing?.let { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } == true || running(call.arguments[0])
+        }
         on { isRunning(any()) } doAnswer { call -> running(call.arguments[0]) }
     }
+
+    /** The command [runQueue] runs now. */
+    @Volatile private var performing: Any? = null
 
     /** What the queue answers when asked whether a custom command of a class, or a command of a type, runs now. */
     @Volatile var running: (Any) -> Boolean = { false }
@@ -127,6 +134,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         plugin.now = { phone + phoneClockSetBy }
         plugin.elapsed = { phone }
         plugin.pause = { phone += it }
+        zone?.let { fixed -> plugin.zone = { fixed } }
         pump.switchProgramOnPump(BasalProgram.A)
         repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.A, hour, rates[hour] / 100.0) }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
@@ -173,7 +181,12 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         repeat(max) {
             val command = synchronized(queued) { queued.removeFirstOrNull() } ?: return@runBlocking ran
             if (!plugin.isConnected()) connect()
-            if (command === STATUS) plugin.getPumpStatus("queued") else plugin.executeCustomCommand(command as CustomCommand)
+            performing = command
+            try {
+                if (command === STATUS) plugin.getPumpStatus("queued") else plugin.executeCustomCommand(command as CustomCommand)
+            } finally {
+                performing = null
+            }
             ran += if (command === STATUS) "Status" else command::class.simpleName!!
         }
         if (max < MAX_QUEUED) ran else error("the queue did not empty: $ran")
