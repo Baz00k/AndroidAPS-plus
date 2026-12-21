@@ -208,6 +208,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
     }
 
+    /** The pump's clock was set, or may have been: no reading is held until the next history or schedule read gives one. */
+    fun clockChanged() = synchronized(lock) { clock = null }
+
     /** The newest clock reading; null before any. */
     fun clockReading(): PumpClockReading? = synchronized(lock) { clock }
 

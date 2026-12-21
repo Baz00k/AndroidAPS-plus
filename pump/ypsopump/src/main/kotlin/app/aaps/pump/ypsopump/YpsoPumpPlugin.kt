@@ -52,6 +52,10 @@ import app.aaps.pump.ypsopump.bolus.ExtendedRefusal
 import app.aaps.pump.ypsopump.bolus.ExtendedStartOutcome
 import app.aaps.pump.ypsopump.bolus.YpsoBoluses
 import app.aaps.pump.ypsopump.bolus.YpsoExtendedBoluses
+import app.aaps.pump.ypsopump.clock.ClockPart
+import app.aaps.pump.ypsopump.clock.ClockRefusal
+import app.aaps.pump.ypsopump.clock.ClockSetOutcome
+import app.aaps.pump.ypsopump.clock.YpsoClockSet
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
@@ -69,6 +73,7 @@ import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BasalProgram
+import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
@@ -99,6 +104,7 @@ import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
@@ -117,8 +123,11 @@ class YpsoReachForRemoval(override val statusDescription: String) : CustomComman
         internal set
 }
 
+/** A custom command whose history reads write records: a pump removal waits while one runs. */
+sealed interface YpsoRecordingCommand : CustomCommand
+
 /** Queued by a status read: one read of the pump's history and its import into AAPS. The queue takes one at a time. */
-class YpsoReadHistory(override val statusDescription: String) : CustomCommand {
+class YpsoReadHistory(override val statusDescription: String) : YpsoRecordingCommand {
 
     @Volatile var outcome: HistoryOutcome? = null
         internal set
@@ -130,6 +139,17 @@ class YpsoReadSchedule(override val statusDescription: String) : CustomCommand {
     @Volatile var outcome: ScheduleRead? = null
         internal set
 }
+
+/** Sets the pump's clock to the phone's, the time or the date. Only [outcome] counts, as for [YpsoVerifyKey]. */
+sealed class YpsoSetClock(val part: ClockPart) : YpsoRecordingCommand {
+
+    @Volatile var outcome: ClockSetOutcome? = null
+        internal set
+}
+
+class YpsoSetTime(override val statusDescription: String) : YpsoSetClock(ClockPart.TIME)
+
+class YpsoSetDate(override val statusDescription: String) : YpsoSetClock(ClockPart.DATE)
 
 @ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
 @PumpDriver
@@ -269,6 +289,13 @@ class YpsoPumpPlugin(
         aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
     )
 
+    private val clockSet = YpsoClockSet(
+        driver,
+        readHistory = { serial -> driver.readHistory(serial, history) },
+        serial = { identity?.serial },
+        aapsLogger = aapsLogger, now = { now() }, zone = { zone() }
+    )
+
     private val tempBasals = YpsoTempBasals(
         driver, tempBasalRecords,
         object : StartChecks {
@@ -382,12 +409,12 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Waits while a history read, a bolus or a temporary basal command runs. Called once the pump is forgotten, no
-     * command for it can start any more, so what a running one records comes before AAPS is told of a new pump. The
-     * queue tells no other caller when a command ends.
+     * Waits while a history read, a clock set, a bolus or a temporary basal command runs. Called once the pump is
+     * forgotten, no command for it can start any more, so what a running one records comes before AAPS is told of a new
+     * pump. The queue tells no other caller when a command ends.
      */
     private suspend fun awaitRecordingCommand() {
-        while (commandQueue.isCustomCommandRunning(YpsoReadHistory::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
+        while (commandQueue.isCustomCommandRunning(YpsoRecordingCommand::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
     }
 
     fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
@@ -560,7 +587,40 @@ class YpsoPumpPlugin(
             pumpEnactResultProvider().success(outcome == null || outcome is ScheduleRead.Read).comment(outcome?.toString() ?: "not wanted")
         }
 
+        is YpsoSetClock        -> {
+            val outcome = try {
+                runBlocking { clockSet.set(customCommand.part) }
+            } finally {
+                if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
+                queueScheduleRead()
+            }
+            customCommand.outcome = outcome
+            clockResult(customCommand.part, outcome)
+        }
+
         else                   -> null
+    }
+
+    private fun clockResult(part: ClockPart, outcome: ClockSetOutcome): PumpEnactResult {
+        val result = pumpEnactResultProvider().success(outcome.success).enacted(outcome is ClockSetOutcome.Set)
+        return result.comment(
+            when (outcome) {
+                is ClockSetOutcome.Set      -> outcome.pumpAfter?.let { rh.gs(if (part == ClockPart.TIME) R.string.ypsopump_clock_time_set else R.string.ypsopump_clock_date_set, it.format(CLOCK_FORMAT)) }
+                    ?: rh.gs(if (part == ClockPart.TIME) R.string.ypsopump_clock_time_set_not_read else R.string.ypsopump_clock_date_set_not_read)
+
+                is ClockSetOutcome.Refused  -> when (val refusal = outcome.refusal) {
+                    ClockRefusal.NoPump                 -> rh.gs(R.string.ypsopump_clock_no_pump)
+                    ClockRefusal.RestartNotAcknowledged -> rh.gs(R.string.ypsopump_clock_restart)
+                    is ClockRefusal.BolusRunning        -> rh.gs(if (refusal.block == BolusBlock.FAST) R.string.ypsopump_clock_standard_bolus else R.string.ypsopump_clock_extended_bolus)
+                    is ClockRefusal.OutOfRange          -> rh.gs(R.string.ypsopump_clock_year, refusal.date.year)
+                }
+
+                is ClockSetOutcome.NotRead  -> rh.gs(R.string.ypsopump_clock_not_read, outcome.reason)
+                is ClockSetOutcome.NotSet   -> rh.gs(R.string.ypsopump_clock_not_set, outcome.reason)
+                is ClockSetOutcome.Unknown  -> rh.gs(R.string.ypsopump_clock_unknown, outcome.reason)
+                ClockSetOutcome.Abandoned   -> rh.gs(R.string.ypsopump_tbr_abandoned)
+            }
+        )
     }
 
     private fun keyResult(check: KeyCheck): PumpEnactResult = when (check) {
@@ -818,5 +878,7 @@ class YpsoPumpPlugin(
 
         /** KeepAliveWorker's STATUS_UPDATE_FREQUENCY: it reads status when the last read is older than this. */
         const val STATUS_OUTDATED_MILLIS = 15 * 60_000L
+
+        val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     }
 }

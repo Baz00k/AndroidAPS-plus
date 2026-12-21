@@ -255,10 +255,10 @@ class YpsoEmulatorBleTransport(
 
     override fun setListener(listener: BleTransportListener?) = Unit
 
-    private val lostCommands = mutableListOf<EmulatedCommand>()
-    private val lostAnswers = mutableListOf<EmulatedCommand>()
+    private val lostCommands = mutableListOf<YpsoPumpEmulator.Faulted>()
+    private val lostAnswers = mutableListOf<YpsoPumpEmulator.Faulted>()
 
-    private fun takeFault(command: EmulatedCommand): YpsoPumpEmulator.Fault? = synchronized(lostCommands) {
+    private fun takeFault(command: YpsoPumpEmulator.Faulted): YpsoPumpEmulator.Fault? = synchronized(lostCommands) {
         when (command) {
             lostCommands.firstOrNull() -> YpsoPumpEmulator.Fault.LOSE_COMMAND.also { lostCommands.removeAt(0) }
             lostAnswers.firstOrNull()  -> YpsoPumpEmulator.Fault.LOSE_ANSWER.also { lostAnswers.removeAt(0) }
@@ -289,9 +289,16 @@ class YpsoEmulatorBleTransport(
     /** False for [EmulatedCommand.BASAL_PROFILE]: the pump takes no basal program over Bluetooth. */
     override fun loseAnswer(command: EmulatedCommand): Boolean = addFault(lostAnswers, command)
 
-    private fun addFault(faults: MutableList<EmulatedCommand>, command: EmulatedCommand): Boolean = synchronized(lostCommands) {
-        if (command == EmulatedCommand.BASAL_PROFILE) false else faults.add(command)
-    }
+    /** The next write of the pump's date or time is lost before the pump takes it: the clock stays as it was. */
+    fun loseClockWrite(): Boolean = addFault(lostCommands, YpsoPumpEmulator.Faulted.ClockWrite)
+
+    /** The pump carries out the next write of its date or time, and its answer is lost. */
+    fun loseClockAnswer(): Boolean = addFault(lostAnswers, YpsoPumpEmulator.Faulted.ClockWrite)
+
+    private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, command: EmulatedCommand): Boolean =
+        if (command == EmulatedCommand.BASAL_PROFILE) false else addFault(faults, YpsoPumpEmulator.Faulted.Of(command))
+
+    private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, faulted: YpsoPumpEmulator.Faulted): Boolean = synchronized(lostCommands) { faults.add(faulted) }
 
     /**
      * False for every alarm. Only the history rows of an empty battery, a missing and an empty cartridge were seen, not
