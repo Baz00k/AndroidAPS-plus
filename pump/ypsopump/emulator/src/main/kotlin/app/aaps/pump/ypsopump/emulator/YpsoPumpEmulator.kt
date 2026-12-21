@@ -547,6 +547,13 @@ class YpsoPumpEmulator internal constructor(
         d.extendedRead.clear()
     }
 
+    /** The cartridge runs out while the pump runs: it ends every delivery and stops. False in Stop. */
+    fun emptyCartridge(): Boolean = changing {
+        val now = clock()
+        rules.settle(now)
+        rules.emptyCartridge(now)
+    }
+
     /** A rewind and priming in Stop: the pump then knows its level again. False unless the pump is in Stop. */
     fun changeCartridge(units: Double): Boolean = synchronized(lock) {
         val now = clock()

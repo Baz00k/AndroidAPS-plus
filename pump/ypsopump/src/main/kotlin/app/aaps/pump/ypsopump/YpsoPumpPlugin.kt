@@ -14,6 +14,7 @@ import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
@@ -36,6 +37,7 @@ import app.aaps.core.interfaces.queue.Command
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.ypsopump.basal.MismatchBoard
@@ -180,6 +182,7 @@ class YpsoPumpPlugin(
     persistenceLayer: PersistenceLayer,
     private val bolusProgressData: BolusProgressData,
     private val ch: ConcentrationHelper,
+    private val uiInteraction: UiInteraction,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -212,6 +215,10 @@ class YpsoPumpPlugin(
 
         override fun notReachedOnRemoval() {
             notificationManager.post(NotificationId.PUMP_UNREACHABLE, rh.gs(R.string.ypsopump_removed_not_reached), NotificationLevel.URGENT, validMinutes = 0)
+        }
+
+        override fun cartridgeEmpty() {
+            uiInteraction.runAlarm(rh.gs(R.string.ypsopump_cartridge_empty), rh.gs(R.string.ypsopump_cartridge_empty_title), AlarmSound.ALARM)
         }
     }
 

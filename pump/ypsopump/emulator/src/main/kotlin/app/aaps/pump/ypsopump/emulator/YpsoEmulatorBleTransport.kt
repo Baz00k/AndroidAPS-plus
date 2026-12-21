@@ -301,11 +301,10 @@ class YpsoEmulatorBleTransport(
     private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, faulted: YpsoPumpEmulator.Faulted): Boolean = synchronized(lostCommands) { faults.add(faulted) }
 
     /**
-     * False for every alarm. Only the history rows of an empty battery, a missing and an empty cartridge were seen, not
-     * what the pump's status and deliveries do at one; an occlusion, a low reservoir, a low battery and a long stop
-     * were never seen at all.
+     * An empty cartridge stops the pump as a bolus that empties the count does. Every other alarm is false: an occlusion,
+     * a low reservoir, a low battery and a long stop were never seen on the pump, in its status or in its rows.
      */
-    override fun raise(alarm: EmulatedAlarm): Boolean = false
+    override fun raise(alarm: EmulatedAlarm): Boolean = alarm == EmulatedAlarm.EMPTY_RESERVOIR && pump.emptyCartridge()
 
     /** False: how an occlusion ends a bolus, in status and in history, was never seen. */
     override fun stopNextBolusAt(units: Double): Boolean = false

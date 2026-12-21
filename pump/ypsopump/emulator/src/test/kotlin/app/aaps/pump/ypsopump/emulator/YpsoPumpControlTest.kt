@@ -8,6 +8,8 @@ import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.CounterTail
 import app.aaps.pump.ypsopump.protocol.NotifiedState
+import app.aaps.pump.ypsopump.protocol.PumpMode
+import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoStatus
@@ -30,10 +32,41 @@ class YpsoPumpControlTest {
     @Test
     fun `hooks the pump cannot do return false`() = runTest {
         val transport = Phone(this).transport
-        EmulatedAlarm.entries.forEach { assertThat(transport.raise(it)).isFalse() }
+        (EmulatedAlarm.entries - EmulatedAlarm.EMPTY_RESERVOIR).forEach { assertThat(transport.raise(it)).isFalse() }
         assertThat(transport.stopNextBolusAt(0.5)).isFalse()
         assertThat(transport.loseCommand(EmulatedCommand.BASAL_PROFILE)).isFalse()
         assertThat(transport.loseAnswer(EmulatedCommand.BASAL_PROFILE)).isFalse()
+    }
+
+    @Test
+    fun `an empty cartridge ends the standard bolus, the square bolus and the temporary basal with their done rows, and stops with no Stop row`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.send(YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.startTempBasal(150, 30).ok())).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.extendedBolus(100, 30).ok())).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.bolus(200)).isEqualTo(MessageWrite.Accepted)
+        delay(1_000)
+        val rows = phone.rowsWritten()
+
+        assertThat(phone.transport.raise(EmulatedAlarm.EMPTY_RESERVOIR)).isTrue()
+
+        val (standard, square, tempBasal) = phone.rows(3)
+        assertThat(standard.type).isEqualTo(2)
+        assertThat(standard.value1).isIn(1..199)
+        assertThat(square.type).isEqualTo(3)
+        assertThat(tempBasal.type).isEqualTo(10)
+        assertThat(tempBasal.value1).isEqualTo(150)
+        assertThat(phone.rowsWritten()).isEqualTo(rows + 1)
+        val status = phone.systemStatus()
+        assertThat(status.mode).isEqualTo(PumpMode.STOPPED)
+        assertThat(status.reservoir).isEqualTo(Reservoir.Level(0))
+        assertThat(status.tempBasalPercent).isEqualTo(100)
+        val state = phone.transport.state()
+        assertThat(state.bolusRunning).isFalse()
+        assertThat(state.extendedBolus).isNull()
+        assertThat(state.tempBasal).isNull()
+        assertThat(state.boluses).containsExactly(standard.value1 / 100.0)
+        assertThat(phone.transport.raise(EmulatedAlarm.EMPTY_RESERVOIR)).isFalse()
     }
 
     @Test
