@@ -375,7 +375,6 @@ What a command does depends on the pump's state:
 | `daily use` | Pump Stop | A pump Stop ends a running temporary basal, and Run does not restore it. |
 | `daily use` | With a bolus | A temporary basal and a bolus, immediate or extended, run together; stopping the temporary basal leaves an extended bolus running. |
 | `seen` | Clock set | A clock set leaves a running temporary basal running, and its remaining minutes count down in real time: no read showed a jump at any of four sets back and forward by an hour, and a 15-minute 0 % temporary basal counted down from 15 to 11 minutes over 268 s, still running with the clock moved 60 minutes forward past its end. |
-| `seen` | Stop | A stop over the link after clock sets leaves status in mode 10 with no temporary basal. |
 
 ## Bolus notification
 
@@ -523,7 +522,6 @@ little-endian; alarm rows share the layout.
 | `seen` | Time write | Encrypted to `fcbedd3b7bc5`: 3 bytes (hour, minute, second), no checksum. It returns 0, including while a temporary basal runs; a time read right after gives the written time within one second, with its date unchanged. |
 | `seen` | Date write | Encrypted to `fcbedc3b7bc5`: 4 bytes (year u16 LE, month, day), no checksum. It returns 0, including while a temporary basal runs, and the pump then reads that date with its time of day unchanged. |
 | `seen` | Link | A clock write leaves the link ready: status and time reads after it are answered at once, with no reconnect. |
-| `seen` | After a set | After a temporary basal stop and clock sets, status reads mode 10 with no temporary basal, and the clock reads within one second of the phone's. |
 | `seen` | SDK's writes | The SDK writes the same layouts with a checksum appended; that is wrong here. Such a write returns 138 on its final frame and leaves the clock unchanged. |
 | `reported` | Sequence reset | The clock restarts and no change row is written; none happened in legacy's use. |
 
@@ -562,7 +560,7 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
 values. When one is answered, write the answer into the section it concerns and delete the question. Questions 36,
-38 and 43 need boluses delivered.
+38 and 42 need boluses delivered.
 
 Waiting for a later stage:
 
@@ -574,5 +572,4 @@ Waiting for a later stage:
 | Q39 | On a bench pump connected to no one, what does a temporary basal above 100 % do across a clock set? | 16, 20 | |
 | Q40 | On a bench pump connected to no one, what does a date write that changes the date do to a running temporary basal and the clock rows? | 20 | The date writes here wrote the date the pump already held. |
 | Q41 | On a bench pump connected to no one, what does a clock set that moves the pump across midnight do to status and the stamps of a running temporary basal and the change rows? | 20 | |
-| Q42 | On a bench pump connected to no one, what does a clock set do when it falls at the minute a temporary basal ends? | 16, 20 | |
-| Q43 | On a bench pump connected to no one, does an extended bolus keep its real duration across a clock set? | 18, 20 | |
+| Q42 | On a bench pump connected to no one, does an extended bolus keep its real duration across a clock set? | 18, 20 | |
