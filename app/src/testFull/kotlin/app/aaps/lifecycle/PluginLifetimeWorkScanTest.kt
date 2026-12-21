@@ -291,6 +291,12 @@ class PluginLifetimeWorkScanTest {
                 "the status-refresh observer. Pod writes, results unused. Abandoning the result is SAFE; the " +
                 "commands themselves still run, which is what we want here."
         ),
+        "YpsoPumpPlugin.kt#followDstIfDue" to Site(
+            1,
+            "customCommand(YpsoFollowDst), queued by a history or schedule read on the queue's own thread, which cannot " +
+                "await it. A clock write, no dosing; it reads history and checks again before it writes. SAFE to abandon: " +
+                "a cancel only loses the answer, the command still runs once and sends nothing once the driver is stopped."
+        ),
         "YpsoPumpPlugin.kt#queueHistoryRead" to Site(
             1,
             "customCommand(YpsoReadHistory), queued by a status read on the queue's own thread, which cannot await it. It reads " +
