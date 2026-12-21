@@ -16,7 +16,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 
 enum class ClockPart { TIME, DATE }
 
@@ -130,7 +129,7 @@ class YpsoClockSet(
             EncryptedWrite.Accepted                               -> {
                 driver.basal.clockChanged()
                 readHistory(pump)
-                if (!driver.isCurrent(start)) ClockSetOutcome.Abandoned else ClockSetOutcome.Set(before, driver.basal.pumpWallClock(), phone.truncatedTo(ChronoUnit.SECONDS))
+                if (!driver.isCurrent(start)) ClockSetOutcome.Abandoned else ClockSetOutcome.Set(before, driver.basal.pumpWallClock(), phone)
             }
 
             is EncryptedWrite.Unknown, EncryptedWrite.KeyRejected -> {
