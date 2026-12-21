@@ -77,6 +77,7 @@ import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.BolusBlock
+import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
@@ -553,7 +554,16 @@ class YpsoPumpPlugin(
         readStatus()
     }
 
-    private suspend fun readStatus(): Boolean = (driver.readStatus() is StatusRead.Read).also { if (it) queueHistoryRead() }
+    private suspend fun readStatus(): Boolean {
+        val earlier = driver.reading.value
+        if (driver.readStatus() !is StatusRead.Read) return false
+        val reading = driver.reading.value
+        val serial = identity?.serial
+        if (reading != null && serial != null && (reading.status.mode != PumpMode.RUNNING || !TempBasalRecords.runs(reading.status)))
+            tempBasalRecords.noneAt(serial, reading.at, earlier)
+        queueHistoryRead()
+        return true
+    }
 
     /** Queued, not awaited, after a write whose outcome is unknown: the read on the next link decides, and queues the history read. */
     private fun queueStatusRead(description: Int) {

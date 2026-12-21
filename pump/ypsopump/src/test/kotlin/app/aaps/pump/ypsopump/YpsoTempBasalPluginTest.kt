@@ -682,9 +682,17 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `below 100 percent a menu cancel ends the record at the start of its row's minute, and in the first minute as briefly as AAPS takes`() {
+    fun `below 100 percent a menu cancel ends the record at the start of its row's minute, and in the first minute at the start's check that showed it`() {
         rig.ready()
-        assertThat(cancelledOnTheMenu(50, 30_000L).duration).isEqualTo(1L)
+        assertThat(rig.percent(50, 60).success).isTrue()
+        val checkedAt = rig.phone
+        rig.runQueue()
+        rig.seconds(30)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.seconds(10)
+        rig.status()
+        rig.checkTempBasal()
+        assertThat(rig.records().single().end).isEqualTo(checkedAt)
         rig.minutes(5)
         assertThat(cancelledOnTheMenu(0, 2 * 60_000L + 30_000L).duration).isEqualTo(2 * 60_000L)
     }
@@ -701,6 +709,96 @@ class YpsoTempBasalPluginTest {
         rig.status()
         assertWithMessage("the status read inside the row's minute").that(rig.records().single().end).isEqualTo(readAt)
         rig.checkTempBasal()
+    }
+
+    /** A status read that succeeds, and the history read it queues lost with the link. */
+    private fun statusWithHistoryLost() {
+        rig.command { getPumpStatus("test") }
+        rig.radio.afterRead = { c, _ -> if (c != SYSTEM_STATUS) rig.emulator.breakLink() }
+        rig.runQueue()
+        rig.radio.afterRead = { _, _ -> }
+    }
+
+    /** Started by the driver, read running [shownAfter] later, and cancelled on the menu 15.5 min after its start. */
+    private fun shownThenCancelled(percent: Int, shownAfter: Int = 10): Long {
+        started(percent, 60)
+        rig.minutes(shownAfter)
+        val shownAt = rig.phone
+        rig.status()
+        rig.minutes(15 - shownAfter)
+        rig.seconds(30)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.minutes(2)
+        return shownAt
+    }
+
+    @Test
+    fun `below 100 percent ended on the pump, a status read that shows none ends the record at the earlier reading that showed it, the history read lost`() {
+        rig.ready()
+        val shownAt = shownThenCancelled(50)
+
+        statusWithHistoryLost()
+
+        assertThat(rig.records().single().end).isEqualTo(shownAt)
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `below 100 percent ended on the pump, with no earlier reading that showed it, a status read that shows none ends the record at its start, the history read lost`() {
+        rig.ready()
+        started(50, 60)
+        val record = rig.records().single()
+        rig.minutes(10)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        rig.clearQueue()
+        rig.minutes(1)
+
+        statusWithHistoryLost()
+
+        assertThat(rig.records().single().timestamp).isEqualTo(record.timestamp)
+        assertThat(rig.records().single().duration).isEqualTo(1L)
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `above 100 percent ended on the pump, a status read that shows none ends the record at the read, the history read lost`() {
+        rig.ready()
+        shownThenCancelled(150)
+        val readAt = rig.phone
+
+        statusWithHistoryLost()
+
+        assertThat(rig.records().single().end).isEqualTo(readAt)
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `below 100 percent ended on the pump, a request for 100 percent ends the record at the earlier reading that showed it`() {
+        rig.ready()
+        val shownAt = shownThenCancelled(50)
+
+        assertThat(rig.percent(100, 30).success).isTrue()
+
+        assertThat(rig.records().single().end).isEqualTo(shownAt)
+        rig.checkTempBasal()
+    }
+
+    /** Guard: the same ends as when the history is read at the first status read. */
+    @Test
+    fun `after a status read that ended the record, the history read sets the end its row gives`() {
+        rig.ready()
+        for ((percent, rowEnd) in listOf(50 to 15 * 60_000L, 150 to 16 * 60_000L + 1_000L)) {
+            shownThenCancelled(percent)
+            statusWithHistoryLost()
+
+            rig.status()
+
+            assertWithMessage("$percent %").that(rig.records().last().duration).isEqualTo(rowEnd)
+            rig.checkTempBasal("$percent %")
+            rig.minutes(5)
+        }
     }
 
     @Test
