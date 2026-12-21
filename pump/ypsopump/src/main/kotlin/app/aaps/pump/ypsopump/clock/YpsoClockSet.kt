@@ -16,7 +16,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 
 enum class ClockPart { TIME, DATE }
 
@@ -88,8 +87,7 @@ class YpsoClockSet(
         if (bolus == null) return ClockSetOutcome.NotRead("bolus status not read")
         if (bolus.fast.state != BolusState.IDLE) return ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.FAST))
         if (bolus.slow.state != BolusState.IDLE) return ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.SLOW))
-        // Truncated: rounding would write 00:00:00 at 23:59:59.6, on the day before.
-        val phone = phoneClock().truncatedTo(ChronoUnit.SECONDS)
+        val phone = phoneClock()
         val (characteristic, encoded) = when (part) {
             ClockPart.TIME -> YpsoCharacteristic.SYSTEM_TIME to YpsoClock.encodeTime(phone.toLocalTime())
             ClockPart.DATE -> YpsoCharacteristic.SYSTEM_DATE to YpsoClock.encodeDate(phone.toLocalDate())
