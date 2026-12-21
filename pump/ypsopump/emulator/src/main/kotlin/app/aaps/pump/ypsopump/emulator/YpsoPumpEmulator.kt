@@ -158,6 +158,14 @@ class YpsoPumpEmulator internal constructor(
 
     internal enum class Fault { LOSE_COMMAND, LOSE_ANSWER }
 
+    /** What a fault is keyed by: a command the shared scenarios know, or a write of the pump's date or time, which none sends. */
+    internal sealed interface Faulted {
+
+        data class Of(val command: EmulatedCommand) : Faulted
+
+        data object ClockWrite : Faulted
+    }
+
     internal sealed interface Outcome<out T> {
 
         class Answered<T>(val answer: T) : Outcome<T>
@@ -166,7 +174,7 @@ class YpsoPumpEmulator internal constructor(
         data object Lost : Outcome<Nothing>
     }
 
-    internal fun read(characteristic: YpsoCharacteristic, faults: (EmulatedCommand) -> Fault?): Outcome<GattRead> = synchronized(lock) {
+    internal fun read(characteristic: YpsoCharacteristic, faults: (Faulted) -> Fault?): Outcome<GattRead> = synchronized(lock) {
         val now = clock()
         rules.settle(now)
         if (characteristic !in READABLE) return answered(READ_NOT_PERMITTED)
@@ -176,7 +184,7 @@ class YpsoPumpEmulator internal constructor(
             return d.extendedRead.removeFirstOrNull()?.let { Outcome.Answered(GattRead.Value(it)) } ?: answered(UNNAMED_REFUSAL)
         }
         if (!d.keyAccepted) return answered(KEY_NOT_ACCEPTED)
-        val fault = if (characteristic == SYSTEM_STATUS || characteristic == BOLUS_STATUS) faults(EmulatedCommand.STATUS) else null
+        val fault = if (characteristic == SYSTEM_STATUS || characteristic == BOLUS_STATUS) faults(Faulted.Of(EmulatedCommand.STATUS)) else null
         if (fault == Fault.LOSE_COMMAND) return Outcome.Lost
         d.commands++
         val body = when (characteristic) {
@@ -224,7 +232,7 @@ class YpsoPumpEmulator internal constructor(
         else                                                       -> null
     }
 
-    internal fun write(characteristic: YpsoCharacteristic, frame: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> = changing {
+    internal fun write(characteristic: YpsoCharacteristic, frame: ByteArray, faults: (Faulted) -> Fault?): Outcome<GattWrite> = changing {
         val now = clock()
         rules.settle(now)
         if (characteristic !in WRITABLE) return written(WRITE_NOT_PERMITTED)
@@ -262,7 +270,7 @@ class YpsoPumpEmulator internal constructor(
         return command(now, characteristic, message, faults)
     }
 
-    private fun command(now: Long, characteristic: YpsoCharacteristic, message: ByteArray, faults: (EmulatedCommand) -> Fault?): Outcome<GattWrite> {
+    private fun command(now: Long, characteristic: YpsoCharacteristic, message: ByteArray, faults: (Faulted) -> Fault?): Outcome<GattWrite> {
         // An ATT refusal: the value is neither decrypted nor counted.
         if (characteristic == SETTING_VALUE) {
             d.commands++
@@ -276,7 +284,7 @@ class YpsoPumpEmulator internal constructor(
 
             is YpsoDecoding.NotUnderstood  -> return written(UNNAMED_REFUSAL)
         }
-        val fault = commandOf(characteristic, opened.body)?.let(faults)
+        val fault = faultedOf(characteristic, opened.body)?.let(faults)
         if (fault == Fault.LOSE_COMMAND) return Outcome.Lost
         d.commands++
         val status = when {
@@ -290,6 +298,9 @@ class YpsoPumpEmulator internal constructor(
         aapsLogger?.debug(LTag.PUMPEMULATOR, "YpsoPump emulator: write to $characteristic answered $status")
         return if (fault == Fault.LOSE_ANSWER) Outcome.Lost else written(status)
     }
+
+    private fun faultedOf(characteristic: YpsoCharacteristic, body: ByteArray): Faulted? =
+        if (characteristic == SYSTEM_DATE || characteristic == SYSTEM_TIME) Faulted.ClockWrite else commandOf(characteristic, body)?.let(Faulted::Of)
 
     private fun commandOf(characteristic: YpsoCharacteristic, body: ByteArray): EmulatedCommand? = when (characteristic) {
         BOLUS_START_STOP      -> if (body.size != BOLUS_BODY_SIZE) null else {
@@ -501,6 +512,13 @@ class YpsoPumpEmulator internal constructor(
         if (rules.pumpClock(now).plus(Duration.ofMillis(offsetMs)).year !in PumpLimits.YEARS) return false
         rules.driftClock(offsetMs)
         true
+    }
+
+    /** The pump's clock, as its screen shows it. */
+    fun clockOnPump(): LocalDateTime = synchronized(lock) {
+        val now = clock()
+        rules.settle(now)
+        rules.pumpClock(now)
     }
 
     /** The user sets the pump clock to [wall] on the menu: the time, then the date, each writing its row if it changes. */
