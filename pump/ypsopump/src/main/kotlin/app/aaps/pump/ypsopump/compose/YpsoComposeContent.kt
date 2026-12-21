@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.compose
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -22,11 +23,13 @@ import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.ui.compose.ComposablePluginContent
 import app.aaps.core.ui.compose.ToolbarConfig
 import app.aaps.core.ui.compose.dialogs.OkCancelDialog
+import app.aaps.core.ui.compose.dialogs.OkDialog
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.pump.BlePreCheckHost
 import app.aaps.core.ui.compose.pump.KeepScreenOnEffect
 import app.aaps.core.ui.compose.pump.PumpOverviewScreen
 import app.aaps.pump.ypsopump.R
+import app.aaps.pump.ypsopump.clock.ClockPart
 
 class YpsoComposeContent(
     private val pluginName: String,
@@ -40,6 +43,8 @@ class YpsoComposeContent(
         var wizard by rememberSaveable { mutableStateOf<YpsoWizardMode?>(null) }
         var bleReady by rememberSaveable { mutableStateOf(false) }
         var confirmUnpair by rememberSaveable { mutableStateOf(false) }
+        var confirmClock by rememberSaveable { mutableStateOf<ClockPart?>(null) }
+        var clockFailure by rememberSaveable { mutableStateOf<String?>(null) }
         val pairingTitle = stringResource(R.string.ypsopump_pairing)
         val back = stringResource(app.aaps.core.ui.R.string.back)
         val leaveWizard = {
@@ -69,13 +74,16 @@ class YpsoComposeContent(
         LaunchedEffect(overview) {
             overview.events.collect { event ->
                 when (event) {
-                    YpsoOverviewEvent.PAIR           -> wizard = YpsoWizardMode.PAIR
-                    YpsoOverviewEvent.IMPORT_KEY     -> wizard = YpsoWizardMode.IMPORT_KEY
-                    YpsoOverviewEvent.BOND_AGAIN     -> wizard = YpsoWizardMode.BOND_AGAIN
-                    YpsoOverviewEvent.CONFIRM_UNPAIR -> confirmUnpair = true
+                    YpsoOverviewEvent.PAIR             -> wizard = YpsoWizardMode.PAIR
+                    YpsoOverviewEvent.IMPORT_KEY       -> wizard = YpsoWizardMode.IMPORT_KEY
+                    YpsoOverviewEvent.BOND_AGAIN       -> wizard = YpsoWizardMode.BOND_AGAIN
+                    YpsoOverviewEvent.CONFIRM_UNPAIR   -> confirmUnpair = true
+                    YpsoOverviewEvent.CONFIRM_SET_TIME -> confirmClock = ClockPart.TIME
+                    YpsoOverviewEvent.CONFIRM_SET_DATE -> confirmClock = ClockPart.DATE
                 }
             }
         }
+        LaunchedEffect(overview) { overview.failures.collect { clockFailure = it } }
         if (confirmUnpair) OkCancelDialog(
             title = pluginName,
             icon = Icons.Filled.Bluetooth,
@@ -86,6 +94,22 @@ class YpsoComposeContent(
             },
             onDismiss = { confirmUnpair = false }
         )
+
+        confirmClock?.let { part ->
+            val question = remember(part) { overview.clockQuestion(part) }
+            OkCancelDialog(
+                title = stringResource(if (part == ClockPart.TIME) R.string.ypsopump_set_time else R.string.ypsopump_set_date),
+                icon = Icons.Filled.AccessTime,
+                message = question.message,
+                secondMessage = question.dateToo,
+                onConfirm = {
+                    overview.setClock(part)
+                    confirmClock = null
+                },
+                onDismiss = { confirmClock = null }
+            )
+        }
+        clockFailure?.let { OkDialog(title = pluginName, message = it, onDismiss = { clockFailure = null }) }
 
         when (val mode = wizard) {
             null -> {
