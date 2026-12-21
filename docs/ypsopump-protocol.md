@@ -375,6 +375,7 @@ What a command does depends on the pump's state:
 | `daily use` | Pump Stop | A pump Stop ends a running temporary basal, and Run does not restore it. |
 | `daily use` | With a bolus | A temporary basal and a bolus, immediate or extended, run together; stopping the temporary basal leaves an extended bolus running. |
 | `seen` | Clock set | A clock set leaves a running temporary basal running, and its remaining minutes count down in real time: no read showed a jump at any of four sets back and forward by an hour, and a 15-minute 0 % temporary basal counted down from 15 to 11 minutes over 268 s, still running with the clock moved 60 minutes forward past its end. |
+| `unknown` | Rate after a clock set | Whether the basal rate takes the pump's new hour at once when the clock is set into an hour with another rate, or at the pump's next full hour: the temporary basal of those sets was 0 %, whose rate is 0 at any hour. |
 
 ## Bolus notification
 
@@ -559,8 +560,8 @@ Bolus speed, notification delay and temporary basal appearance are in their sect
 ## Bench questions
 
 Each is answered by one observation on a bench pump connected to no one; record the date, firmware and counter
-values. When one is answered, write the answer into the section it concerns and delete the question. Questions 36,
-38 and 42 need boluses delivered.
+values. When one is answered, write the answer into the section it concerns and delete the question. Questions 36
+and 38 need boluses delivered.
 
 Waiting for a later stage:
 
@@ -569,7 +570,3 @@ Waiting for a later stage:
 | Q36 | On a bench pump connected to no one, what does state 2 of a bolus block mean, and when does a block read it? | 17, 18 | Read three times, each in one read: the slow block while a 0.1 U standard bolus delivered beside a combination bolus's extended part, the same bolus reading 3 before and after; the slow block right after that combination bolus was cancelled on the pump, the next read idle; the fast block right after a standard bolus was cancelled on the pump, the next read idle and the row already type 2. Not seen after a cancel over the link, at a bolus's natural end or during a combination's immediate part. Until it is known, the protocol module cannot decode a bolus status that carries it. |
 | Q37 | What are the layouts and values of the alarm and system history rows, read through their value characteristics? | 21 | The protocol module cannot read either ring's rows yet: their value characteristics are only reported. The counts cannot show a new row. |
 | Q38 | On a bench pump connected to no one, which end of a bolus or temporary basal writes a type 29 to 32 row, and with which values? | 17 | None was seen: not after a cancel on the pump's screen or over the link, the pump's own Stop at 0 U, or any temporary basal end. |
-| Q39 | On a bench pump connected to no one, what does a temporary basal above 100 % do across a clock set? | 16, 20 | |
-| Q40 | On a bench pump connected to no one, what does a date write that changes the date do to a running temporary basal and the clock rows? | 20 | The date writes here wrote the date the pump already held. |
-| Q41 | On a bench pump connected to no one, what does a clock set that moves the pump across midnight do to status and the stamps of a running temporary basal and the change rows? | 20 | |
-| Q42 | On a bench pump connected to no one, does an extended bolus keep its real duration across a clock set? | 18, 20 | |
