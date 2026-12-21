@@ -30,12 +30,12 @@ class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () 
         sync()
     }
 
-    fun restoreFailed(text: String) = firstLine("RESTORE FAILED: $text")
+    fun restoreFailed(text: String, top: Boolean = false) = firstLine("RESTORE FAILED: $text", top)
 
     fun alert(text: String) = firstLine(text)
 
-    private fun firstLine(text: String) {
-        first += text
+    private fun firstLine(text: String, top: Boolean = false) {
+        if (top) first.add(0, text) else first += text
         sink(text)
         sync()
     }
