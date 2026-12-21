@@ -153,6 +153,18 @@ internal class PumpRules(private val d: PumpData) {
         if (bolus.empties && given >= bolus.deliverable) stopAtEmptyCount(at)
     }
 
+    /**
+     * The cartridge runs out: the pump's own stop at an empty count, which ends a standard bolus as well. One sequence
+     * number goes to its alarm, as in [PastHistory]. False in Stop, where the count does not fall.
+     */
+    fun emptyCartridge(at: Long): Boolean {
+        if (d.mode != PumpMode.RUNNING) return false
+        d.nextSequence++
+        d.fast?.let { finishBolus(it, at) }
+        stopAtEmptyCount(at)
+        return true
+    }
+
     /** The pump's own stop when a bolus empties the count: it ends every delivery and writes no Stop row. */
     private fun stopAtEmptyCount(at: Long) {
         d.slow?.let { finishBolus(it, at) }

@@ -19,6 +19,7 @@ import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
@@ -127,7 +128,9 @@ class YpsoPumpPluginTest {
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { keyCheckQueued }
     }
     private val notificationManager: NotificationManager = mock()
-    private val pumpSync: PumpSync = mock()
+    private val pumpSync: PumpSync = mock {
+        onBlocking { expectedPumpState() } doReturn PumpSync.PumpState(null, null, null, null, "")
+    }
     private val uel: UserEntryLogger = mock()
     private val store = MemorySessionStore()
     @Volatile private var onCommit: (StoredSession?) -> Unit = {}
@@ -142,7 +145,7 @@ class YpsoPumpPluginTest {
         emulator, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
-        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), { FakeResult() }
+        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 

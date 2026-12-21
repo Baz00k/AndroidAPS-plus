@@ -53,6 +53,8 @@ interface YpsoAlerts {
 
     fun notReachedOnRemoval()
 
+    fun cartridgeEmpty()
+
     /** The key made at [createdAt] nears [endsAt], when the pump may stop taking it. */
     fun keyEndingSoon(createdAt: Long, endsAt: Long)
 
@@ -64,6 +66,8 @@ class YpsoReading(val status: SystemStatus, val at: Long) {
 
     /** The pump gives no insulin in Stop, at 0 U, nor while it does not know its insulin level. */
     val delivering: Boolean get() = status.mode == PumpMode.RUNNING && (status.reservoir as? Reservoir.Level)?.let { it.centiUnits > 0 } == true
+
+    val cartridgeEmpty: Boolean get() = status.reservoir == Reservoir.Level(0)
 }
 
 enum class YpsoProblem { BOND_LOST, KEY_REJECTED, UNSUPPORTED }
@@ -235,12 +239,13 @@ class YpsoPumpDriver(
         val started = synchronized(lock) { connectScope?.takeIf { hasKey } } ?: return StatusRead.NotRead("no usable key")
         val read = link.readStatus()
         val at = wallClock()
+        var emptied = false
         synchronized(lock) {
             if (connectScope !== started) return read
             when (read) {
                 is StatusRead.Read      -> {
                     if (read.rebooted) aapsLogger.info(LTag.PUMP, "YpsoPump restarted; earlier readings dropped")
-                    _reading.value = YpsoReading(read.status, at)
+                    emptied = keep(YpsoReading(read.status, at))
                     statusRebootCounter = session.rebootCounter
                     basal.statusRead(read.status)
                 }
@@ -250,7 +255,15 @@ class YpsoPumpDriver(
                 is StatusRead.NotRead   -> Unit
             }
         }
+        if (emptied) alerts.cartridgeEmpty()
         return read
+    }
+
+    /** True for the first reading at 0 U since one that was not, or since [start]. */
+    private fun keep(reading: YpsoReading): Boolean {
+        val before = _reading.value
+        _reading.value = reading
+        return reading.cartridgeEmpty && before?.cartridgeEmpty != true
     }
 
     /** Holds [candidate], made at [createdAt] if known, for [verifyKey]. A key is offered for the paired pump only. */
@@ -295,6 +308,7 @@ class YpsoPumpDriver(
         } finally {
             start.candidate.fill(0)
         }
+        var emptied = false
         synchronized(lock) {
             if (forgets != start.forgets) {
                 if (check is KeyCheck.Verified) session.erase()
@@ -309,10 +323,11 @@ class YpsoPumpDriver(
             }
             if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {
                 _problem.value = null
-                _reading.value = YpsoReading(check.status, wallClock())
+                emptied = keep(YpsoReading(check.status, wallClock()))
                 statusRebootCounter = session.rebootCounter
             }
         }
+        if (emptied) alerts.cartridgeEmpty()
         return check
     }
 

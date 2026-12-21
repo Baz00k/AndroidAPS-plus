@@ -35,15 +35,15 @@ class YpsoKeyReminderPluginTest {
         val text = reminder("2026-11-25 08:30", "2026-12-23 08:30")
         fixture.pairWithKey(createdAt = Instant.parse("2026-11-25T08:30:00Z").toEpochMilli())
 
-        verify(fixture.notificationManager).post(eq(NotificationId.PATCH_NOT_ACTIVE), eq<String>(text), eq(NotificationLevel.NORMAL), eq<Int>(0), anyOrNull(), any(), anyOrNull())
+        verify(fixture.notificationManager).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), eq<String>(text), eq(NotificationLevel.NORMAL), eq<Int>(0), anyOrNull(), any(), anyOrNull())
         fixture.plugin.getPumpStatus("test")
         fixture.plugin.getPumpStatus("test")
-        verify(fixture.notificationManager).post(eq(NotificationId.PATCH_NOT_ACTIVE), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
-        verify(fixture.notificationManager, never()).dismiss(NotificationId.PATCH_NOT_ACTIVE)
+        verify(fixture.notificationManager).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(fixture.notificationManager, never()).dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
 
         fixture.plugin.removePump().join()
 
-        verify(fixture.notificationManager).dismiss(NotificationId.PATCH_NOT_ACTIVE)
+        verify(fixture.notificationManager).dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
     }
 
     @Test
@@ -51,11 +51,11 @@ class YpsoKeyReminderPluginTest {
         val text = reminder("2026-11-27 12:00", "2026-12-25 12:00")
         fixture.pairWithKey(createdAt = Instant.parse("2026-11-27T12:00:00Z").toEpochMilli())
         fixture.plugin.getPumpStatus("test")
-        verify(fixture.notificationManager, never()).post(eq(NotificationId.PATCH_NOT_ACTIVE), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(fixture.notificationManager, never()).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
 
         now += 24 * 60 * 60_000L
         fixture.plugin.getPumpStatus("test")
 
-        verify(fixture.notificationManager).post(eq(NotificationId.PATCH_NOT_ACTIVE), eq<String>(text), eq(NotificationLevel.NORMAL), eq<Int>(0), anyOrNull(), any(), anyOrNull())
+        verify(fixture.notificationManager).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), eq<String>(text), eq(NotificationLevel.NORMAL), eq<Int>(0), anyOrNull(), any(), anyOrNull())
     }
 }
