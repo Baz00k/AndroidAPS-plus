@@ -91,20 +91,21 @@ class YpsoClockSet(
         val pump = serial() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
         val start = driver.beginCommand() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
         if (part == ClockPart.DATE) phoneClock(now()).toLocalDate().takeIf { it.year !in YpsoLimits.PUMP_YEARS }?.let { return ClockSetOutcome.Refused(ClockRefusal.OutOfRange(it)) }
+        val transition = dst?.let { dueAt(now()) ?: return ClockSetOutcome.NotDue }
+        fun withheld(outcome: ClockSetOutcome): ClockSetOutcome {
+            if (dst != null && transition != null) dst.withheld(transition)
+            return outcome
+        }
         val read = readHistory(pump)
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
-        if (read !is HistoryOutcome.Read) return ClockSetOutcome.NotRead("history: $read")
-        val transition = dst?.let { dueAt(now()) ?: return ClockSetOutcome.NotDue }
-        fun refused(refusal: ClockRefusal): ClockSetOutcome {
-            if (dst != null && transition != null) dst.refused(transition)
-            return ClockSetOutcome.Refused(refusal)
-        }
-        if (driver.restartSeen) return refused(ClockRefusal.RestartNotAcknowledged)
+        if (read !is HistoryOutcome.Read) return withheld(ClockSetOutcome.NotRead("history: $read"))
+        if (dst != null && dueAt(now()) != transition) return ClockSetOutcome.NotDue
+        if (driver.restartSeen) return withheld(ClockSetOutcome.Refused(ClockRefusal.RestartNotAcknowledged))
         val bolus = driver.readBolusStatus()
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
-        if (bolus == null) return ClockSetOutcome.NotRead("bolus status not read")
-        if (bolus.fast.state != BolusState.IDLE) return refused(ClockRefusal.BolusRunning(BolusBlock.FAST))
-        if (bolus.slow.state != BolusState.IDLE) return refused(ClockRefusal.BolusRunning(BolusBlock.SLOW))
+        if (bolus == null) return withheld(ClockSetOutcome.NotRead("bolus status not read"))
+        if (bolus.fast.state != BolusState.IDLE) return withheld(ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.FAST)))
+        if (bolus.slow.state != BolusState.IDLE) return withheld(ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.SLOW)))
         val snapshot = now()
         if (dst != null && transition != null && (dueAt(snapshot) != transition || !dst.take(transition))) return ClockSetOutcome.NotDue
         val phone = phoneClock(snapshot)

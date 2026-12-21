@@ -1,7 +1,9 @@
 package app.aaps.pump.ypsopump
 
 import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_COUNT
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
 import com.google.common.truth.Expect
@@ -222,6 +224,51 @@ class YpsoDstPluginTest {
         expect.withMessage("time writes").that(timeWrites()).isEqualTo(1)
         expectPumpReadsPhone("after the set")
         expect.withMessage("clock notification taken back").that(clockDismissals()).isEqualTo(dismissed + 1)
+    }
+
+    private fun notReadThenRead(unreadable: YpsoCharacteristic) {
+        readyBefore(BERLIN_SPRING, BERLIN)
+        at(BERLIN_SPRING, 5)
+        rig.command { getPumpStatus("test") }
+        expect.that(rig.runQueue(1)).containsExactly("YpsoReadHistory")
+        expect.that(rig.queuedNames()).contains("YpsoFollowDst")
+        expect.withMessage("clock notification before the attempt").that(clockPosts()).isEmpty()
+        rig.radio.rewrite = { characteristic, _, _ -> if (characteristic == unreadable) byteArrayOf(1) else null }
+
+        rig.runQueue()
+
+        expect.withMessage("time writes with $unreadable not read").that(timeWrites()).isEqualTo(0)
+        expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_behind} 60")
+        val dismissed = clockDismissals()
+
+        rig.radio.rewrite = { _, _, _ -> null }
+        rig.minutes(5)
+        rig.status()
+
+        expect.withMessage("time writes").that(timeWrites()).isEqualTo(1)
+        expectPumpReadsPhone("after the set")
+        expect.withMessage("clock notification taken back").that(clockDismissals()).isEqualTo(dismissed + 1)
+    }
+
+    @Test
+    fun `a set whose history cannot be read writes nothing and posts the clock notification, and a later read sets the time`() = notReadThenRead(EVENT_COUNT)
+
+    @Test
+    fun `a set whose bolus status cannot be read writes nothing and posts the clock notification, and a later read sets the time`() = notReadThenRead(BOLUS_STATUS)
+
+    @Test
+    fun `a read of the basal program alone leads to the set`() {
+        readyBefore(BERLIN_SPRING, BERLIN)
+        at(BERLIN_SPRING, 5)
+
+        rig.plugin.readScheduleNow()
+        expect.that(rig.runQueue(1)).containsExactly("YpsoReadSchedule")
+        expect.that(rig.queuedNames()).contains("YpsoFollowDst")
+        rig.runQueue()
+
+        expect.withMessage("time writes").that(timeWrites()).isEqualTo(1)
+        expectPumpReadsPhone("after the set")
+        expect.withMessage("clock notification").that(clockPosts()).isEmpty()
     }
 
     @Test

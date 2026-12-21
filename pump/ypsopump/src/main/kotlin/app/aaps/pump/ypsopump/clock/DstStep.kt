@@ -54,7 +54,7 @@ sealed interface DstStep {
 class DstAttempts {
 
     private val sent = mutableMapOf<Instant, Int>()
-    private val refused = mutableSetOf<Instant>()
+    private val withheld = mutableSetOf<Instant>()
 
     @Synchronized fun mayWrite(transition: Instant): Boolean = (sent[transition] ?: 0) < MAX_WRITES
 
@@ -65,13 +65,13 @@ class DstAttempts {
         return true
     }
 
-    /** An attempt for [transition] was refused before anything was sent: the user is told the clock is off. */
-    @Synchronized fun refused(transition: Instant) {
-        refused += transition
+    /** An attempt for [transition] ended with nothing sent, refused or not read: the user is told the clock is off. */
+    @Synchronized fun withheld(transition: Instant) {
+        withheld += transition
     }
 
     /** A set for [transition] may still come, so the clock notification waits for it. */
-    @Synchronized fun defers(transition: Instant): Boolean = mayWrite(transition) && transition !in refused
+    @Synchronized fun defers(transition: Instant): Boolean = mayWrite(transition) && transition !in withheld
 
     companion object {
 
