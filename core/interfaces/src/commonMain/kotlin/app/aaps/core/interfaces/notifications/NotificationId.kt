@@ -269,7 +269,10 @@ enum class NotificationId(
     // The settings file cannot be written, so settings and pump data are in memory only, and a restart goes back
     // to the old ones (#5828). It removes itself once a save works. IMPORTANT, not URGENT: AAPS and the pump work
     // until then. Appended at the END for the same reason as above.
-    SETTINGS_NOT_SAVED(IMPORTANT, SYSTEM);
+    SETTINGS_NOT_SAVED(IMPORTANT, SYSTEM),
+
+    // The YpsoPump's key nears the age at which the pump may stop taking it. Appended at the END for the same reason as above.
+    YPSOPUMP_KEY_ENDING(NORMAL, PUMP);
 
     companion object {
 

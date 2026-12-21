@@ -424,6 +424,42 @@ class YpsoSessionCountersTest {
         assertThat(store.session!!.restartSeen).isFalse()
     }
 
+    @Test
+    fun `the key's date is stored with the key, and every commit of the session after it keeps it`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        val key = Random(1).nextBytes(32)
+        assertThat(session.install(ADDRESS, key, CounterTail(4, 100), createdAt = MADE)).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE)
+
+        assertThat(session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Message::class.java)
+        assertThat(store.session!!.writeCounter).isEqualTo(1L)
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE)
+        assertThat(session.open(envelope(key, CounterTail(5, 1)))).isInstanceOf(Opened.Body::class.java)
+        assertThat(store.session!!.restartSeen).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE)
+        assertThat(session.acknowledgeRestart(5)).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE)
+        assertThat(session.rejectKey()).isTrue()
+        assertThat(store.session!!.keyRejected).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE)
+    }
+
+    @Test
+    fun `a new key replaces the date of the key before, and a new key with no date clears it`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        session.install(ADDRESS, Random(1).nextBytes(32), CounterTail(4, 100), createdAt = MADE)
+
+        assertThat(session.install(ADDRESS, Random(2).nextBytes(32), CounterTail(4, 101), createdAt = MADE + 1)).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE + 1)
+        assertThat(session.keyCreatedAt).isEqualTo(MADE + 1)
+
+        assertThat(session.install(ADDRESS, Random(3).nextBytes(32), CounterTail(4, 102))).isTrue()
+        assertThat(store.session!!.keyCreatedAt).isNull()
+        assertThat(session.keyCreatedAt).isNull()
+    }
+
     private fun envelope(key: ByteArray, tail: CounterTail): ByteArray =
         (YpsoEnvelope.seal(key, ByteArray(20), tail) as YpsoEncoding.Ok).value
 
@@ -431,6 +467,7 @@ class YpsoSessionCountersTest {
 
         const val ADDRESS = "EC:2A:F0:00:00:01"
         const val OTHER_ADDRESS = "EC:2A:F0:00:00:02"
+        const val MADE = 1_795_000_000_000L
     }
 
     @Test

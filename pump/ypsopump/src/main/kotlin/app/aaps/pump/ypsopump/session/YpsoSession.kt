@@ -108,6 +108,9 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
 
     val writeCounter: Long? get() = synchronized(lock) { stored?.writeCounter }
 
+    /** When the stored key was made, as its source said. */
+    val keyCreatedAt: Long? get() = synchronized(lock) { stored?.keyCreatedAt }
+
     /** The pump's reboot counter as last taken from an authentic response. */
     val rebootCounter: Long? get() = synchronized(lock) { stored?.rebootCounter }
 
@@ -129,9 +132,9 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
      * Installs [candidate] for [address] after the pump answered under it with [tail]. Over a stored session of the
      * same pump the write counter continues unless the stored key is shown to differ: by the key in memory, or by the
      * stored key when the vault opens it. A restart not yet acknowledged, or one [tail] reveals, stays recorded.
-     * Without a stored session of that pump the first write carries 1.
+     * Without a stored session of that pump the first write carries 1. [createdAt] replaces the date of the key before.
      */
-    fun install(address: String, candidate: ByteArray, tail: CounterTail): Boolean = synchronized(lock) {
+    fun install(address: String, candidate: ByteArray, tail: CounterTail, createdAt: Long? = null): Boolean = synchronized(lock) {
         val sealed = vault.seal(candidate) ?: return false
         val previous = store.load()?.takeIf { it.address == address }
         val held = key?.takeIf { stored?.address == address }
@@ -147,7 +150,8 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
             readFloor = tail.counter,
             writeCounter = previous?.takeIf { !differs }?.writeCounter ?: 0L,
             keyRejected = false,
-            restartSeen = previous != null && (previous.restartSeen || tail.reboot > previous.rebootCounter)
+            restartSeen = previous != null && (previous.restartSeen || tail.reboot > previous.rebootCounter),
+            keyCreatedAt = createdAt
         )
         if (!store.commit(next)) return false
         dropKey()

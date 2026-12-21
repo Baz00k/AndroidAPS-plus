@@ -152,7 +152,7 @@ class YpsoPairWizardViewModel(
         val paired = plugin.identity ?: return
         val reason = when (val read = YpsoKeyImport.parse(text, paired)) {
             is KeyImport.Candidate -> {
-                val offer = plugin.offerKey(read.key)
+                val offer = plugin.offerKey(read.key, read.createdAt)
                 read.key.fill(0)
                 when (offer) {
                     KeyOffer.Pending          -> null

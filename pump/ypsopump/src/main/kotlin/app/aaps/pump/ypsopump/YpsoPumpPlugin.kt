@@ -109,6 +109,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -220,6 +221,13 @@ class YpsoPumpPlugin(
         override fun cartridgeEmpty() {
             uiInteraction.runAlarm(rh.gs(R.string.ypsopump_cartridge_empty), rh.gs(R.string.ypsopump_cartridge_empty_title), AlarmSound.ALARM)
         }
+
+        override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
+            val text = rh.gs(R.string.ypsopump_key_ending_soon, dayAndTime(createdAt), dayAndTime(endsAt))
+            notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, text, validMinutes = 0)
+        }
+
+        override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
     }
 
     /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
@@ -453,7 +461,7 @@ class YpsoPumpPlugin(
         while (commandQueue.isCustomCommandRunning(YpsoRecordingCommand::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
     }
 
-    fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
+    fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = driver.offerKey(candidate, createdAt)
 
     /**
      * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
@@ -558,7 +566,7 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        readStatus()
+        if (readStatus()) driver.remindOfKeyAge()
     }
 
     private suspend fun readStatus(): Boolean {
@@ -624,7 +632,10 @@ class YpsoPumpPlugin(
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
         is YpsoVerifyKey       -> runBlocking { driver.verifyKey(customCommand.offer) }.also {
             customCommand.outcome = it
-            if (it is KeyCheck.Verified) queueScheduleRead()
+            if (it is KeyCheck.Verified) {
+                queueScheduleRead()
+                driver.remindOfKeyAge()
+            }
         }.let(::keyResult)
 
         is YpsoReachForRemoval -> {
@@ -670,6 +681,8 @@ class YpsoPumpPlugin(
         if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
         queueScheduleRead()
     }
+
+    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(zone()).format(DAY_TIME_FORMAT)
 
     private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
         val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))
@@ -957,5 +970,6 @@ class YpsoPumpPlugin(
 
         val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        val DAY_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

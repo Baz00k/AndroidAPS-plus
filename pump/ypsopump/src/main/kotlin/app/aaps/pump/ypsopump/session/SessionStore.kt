@@ -4,7 +4,8 @@ package app.aaps.pump.ypsopump.session
  * What the driver keeps of its session with one pump. [sealedKey] is the key as [KeyVault.seal] returned it.
  * [rebootCounter] and [readFloor] are the last ones taken from an authentic response; [writeCounter] is the highest one
  * committed for a write under this key, sent or not, and 0 when none was. [restartSeen]: a rise of the reboot counter
- * was taken and nobody has acknowledged it yet.
+ * was taken and nobody has acknowledged it yet. [keyCreatedAt]: when the key was made, as its source said; null when no
+ * source said.
  */
 class StoredSession(
     val address: String,
@@ -13,7 +14,8 @@ class StoredSession(
     val readFloor: Long,
     val writeCounter: Long,
     val keyRejected: Boolean,
-    val restartSeen: Boolean
+    val restartSeen: Boolean,
+    val keyCreatedAt: Long? = null
 ) {
 
     fun copy(
@@ -22,7 +24,7 @@ class StoredSession(
         writeCounter: Long = this.writeCounter,
         keyRejected: Boolean = this.keyRejected,
         restartSeen: Boolean = this.restartSeen
-    ) = StoredSession(address, sealedKey, rebootCounter, readFloor, writeCounter, keyRejected, restartSeen)
+    ) = StoredSession(address, sealedKey, rebootCounter, readFloor, writeCounter, keyRejected, restartSeen, keyCreatedAt)
 }
 
 /** Plain durable storage, kept out of settings exports. */

@@ -53,6 +53,14 @@ class RecordingAlerts : YpsoAlerts {
     override fun cartridgeEmpty() {
         raised += "cartridge empty"
     }
+
+    override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
+        raised += "key ending soon $createdAt $endsAt"
+    }
+
+    override fun keyEndingSoonWithdrawn() {
+        raised += "key ending soon withdrawn"
+    }
 }
 
 /** The check the command queue would run for the key offered now. */
@@ -69,6 +77,9 @@ class YpsoPumpDriverTest {
 
         /** Runs once, at the next time the driver takes the wall clock. */
         var atClock: (() -> Unit)? = null
+
+        /** Added to the phone's wall clock, which the pump's clock does not follow. */
+        var phoneAhead = 0L
 
         val rig = Rig(test)
         val connects = mutableListOf<String>()
@@ -87,15 +98,15 @@ class YpsoPumpDriverTest {
             transport, YpsoSession(store, vault), alerts, logger, StandardTestDispatcher(test.testScheduler),
             elapsed = { test.testScheduler.currentTime }, wallClock = {
                 atClock?.also { atClock = null }?.invoke()
-                Rig.PHONE_START + test.testScheduler.currentTime
+                Rig.PHONE_START + test.testScheduler.currentTime + phoneAhead
             }
         )
 
         /** Bonded, started for the pump, its key offered and verified through a link of its own. */
-        suspend fun pair() {
+        suspend fun pair(createdAt: Long? = null) {
             rig.bond()
             driver.start(rig.address)
-            assertThat(driver.offerKey(rig.pump.key)).isEqualTo(KeyOffer.Pending)
+            assertThat(driver.offerKey(rig.pump.key, createdAt)).isEqualTo(KeyOffer.Pending)
             assertThat(connect()).isTrue()
             assertThat(driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
         }
@@ -188,6 +199,80 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.problem.value).isNull()
         assertThat(phone.driver.isConfigured).isTrue()
         assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+    }
+
+    @Test
+    fun `the reminder comes at the first check once the key is 25 days old, not at 24, and not again at the next check`() = runTest {
+        val phone = Phone(this)
+        val made = Rig.PHONE_START - 24 * DAY
+        phone.pair(createdAt = made)
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).isEmpty()
+
+        phone.phoneAhead = DAY
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}")
+    }
+
+    @Test
+    fun `the reminder is due from 25 days after the key was made to the millisecond`() {
+        val made = Rig.PHONE_START
+        assertThat(YpsoKeyAge.reminderDue(made, made + 25 * DAY - 1)).isFalse()
+        assertThat(YpsoKeyAge.reminderDue(made, made + 25 * DAY)).isTrue()
+        assertThat(YpsoKeyAge.reminderDue(made, made + 24 * DAY)).isFalse()
+        assertThat(YpsoKeyAge.endsAt(made)).isEqualTo(made + 28 * DAY)
+    }
+
+    @Test
+    fun `a key with no date brings no reminder`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        phone.phoneAhead = 60 * DAY
+
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised).isEmpty()
+    }
+
+    @Test
+    fun `the reminder is withdrawn when a new key is verified, and a new key with no date brings none`() = runTest {
+        val phone = Phone(this)
+        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
+        phone.driver.remindOfKeyAge()
+        val new = phone.rig.pump.exchangeKey(Random(8))
+
+        assertThat(phone.driver.offerKey(new)).isEqualTo(KeyOffer.Pending)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
+    }
+
+    @Test
+    fun `the reminder is withdrawn when the pump rejects the key`() = runTest {
+        val phone = Phone(this)
+        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
+        phone.driver.remindOfKeyAge()
+        phone.rig.pump.expireKey()
+
+        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised.drop(1)).containsExactly("key rejected", "key ending soon withdrawn").inOrder()
+    }
+
+    @Test
+    fun `the reminder is withdrawn when the pump is removed`() = runTest {
+        val phone = Phone(this)
+        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
+        phone.driver.remindOfKeyAge()
+
+        phone.driver.forgetPump()
+
+        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
     }
 
     @Test
@@ -612,5 +697,10 @@ class YpsoPumpDriverTest {
         assertThat(phone.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
         assertThat(phone.driver.offered).isNotNull()
         assertThat(phone.driver.isConfigured).isTrue()
+    }
+
+    private companion object {
+
+        const val DAY = 24 * 60 * 60_000L
     }
 }

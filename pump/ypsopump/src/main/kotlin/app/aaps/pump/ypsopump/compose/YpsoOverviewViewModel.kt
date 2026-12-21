@@ -24,6 +24,7 @@ import app.aaps.core.ui.compose.pump.tickerFlow
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.clock.ClockPart
+import app.aaps.pump.ypsopump.driver.YpsoKeyAge
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.PumpMode
@@ -137,7 +138,8 @@ class YpsoOverviewViewModel(
                     rh.gs(R.string.ypsopump_key),
                     when {
                         problem == YpsoProblem.KEY_REJECTED -> rh.gs(R.string.ypsopump_key_rejected)
-                        driver.hasKey                       -> rh.gs(R.string.ypsopump_key_ok)
+                        driver.hasKey                       -> driver.keyCreatedAt?.let { rh.gs(R.string.ypsopump_key_ok_dated, dateUtil.dateAndTimeString(it), dateUtil.dateAndTimeString(YpsoKeyAge.endsAt(it))) }
+                            ?: rh.gs(R.string.ypsopump_key_ok)
                         else                                -> rh.gs(R.string.ypsopump_key_missing)
                     },
                     if (driver.hasKey) StatusLevel.NORMAL else StatusLevel.CRITICAL
