@@ -44,13 +44,15 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     /**
      * A change to the pump and how to undo it. [read] says whether the pump holds what the restore wants (null when it
      * did not read); [write] puts it there. The first restore write is unconditional when [writeFirst]; any later one
-     * follows a read that shows it is needed. [probable] is what the pump most probably holds now.
+     * follows a read that shows it is needed. [probable] is what the pump most probably holds now. The failure of an
+     * [urgent] restore heads the report.
      */
     class Restore(
         val subject: String,
         val held: String,
         val manual: String,
         val writeFirst: Boolean,
+        val urgent: Boolean = false,
         val read: suspend StepRun.(Restore) -> Boolean?,
         val write: suspend StepRun.() -> Unit
     ) {
@@ -134,7 +136,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
             if (outcome != Undo.LINK_LOST) break
         }
         if (outcome == Undo.RESTORED) report.restored(restore.restoredText)
-        else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}")
+        else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}", top = restore.urgent)
     }
 
     /** Waits [seconds] while reading status every few seconds, because how long the pump keeps an idle link is unknown. */

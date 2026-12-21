@@ -13,7 +13,7 @@ import kotlinx.coroutines.ensureActive
 /** One temporary basal that can only lower delivery, always ended by the step or its restore. */
 object TempBasalStep {
 
-    val percent = ArgumentSpec.Number("percent", 0L..90L, false, "the temporary basal in percent of the basal rate: 0 to 90 in steps of 10", 0, step = 10)
+    private val percent = ArgumentSpec.Number("percent", 0L..90L, false, "the temporary basal in percent of the basal rate: 0 to 90 in steps of 10", 0, step = 10)
     private val holdSeconds = ArgumentSpec.Number("holdSeconds", 5L..60L, false, "seconds the temporary basal runs before the step stops it", 10)
 
     private const val MINUTES = YpsoLimits.TEMP_BASAL_MIN_MINUTES
@@ -27,6 +27,7 @@ object TempBasalStep {
         var stoppedAt: Long? = null
         var handedOver = false
         var stopSent = false
+        var ranOut = false
     }
 
     val step = BenchStep(
@@ -74,8 +75,8 @@ object TempBasalStep {
         )) glb(characteristic, label)
     }
 
-    fun StepRun.restore(run: Start) = StepRun.Restore(
-        "the temporary basal", "none running", "End the temporary basal on the pump's menu.", writeFirst = false,
+    fun StepRun.restore(run: Start, manual: String = "End the temporary basal on the pump's menu.", urgent: Boolean = false) = StepRun.Restore(
+        "the temporary basal", "none running", manual, writeFirst = false, urgent = urgent,
         read = { restore -> stopped(run, restore) },
         write = { stop(run, "restore: stop of the temporary basal") }
     )
@@ -103,7 +104,7 @@ object TempBasalStep {
         while (true) {
             val status = status("system status for the restore") ?: return null
             restore.probable = "${status.tempBasalPercent} % with ${status.tempBasalMinutesRemaining} min left (system status reads so)"
-            if (!status.tempBasalRuns()) return !run.handedOver || run.stopSent
+            if (!status.tempBasalRuns()) return !run.handedOver || run.stopSent || run.ranOut
             if (!run.stopSent || phone.elapsedMillis() - since >= STOP_SHOWS_MILLIS || !session.linkReady) return false
             delay(READ_EVERY_MILLIS)
         }

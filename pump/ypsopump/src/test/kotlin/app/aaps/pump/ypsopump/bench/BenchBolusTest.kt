@@ -469,7 +469,7 @@ class BenchBolusTest {
     fun `temp-basal-clock's summary shows the minutes left in each phase on a pump that keeps real duration`() = runTest {
         val run = run("temp-basal-clock", *clockRun)
         val summary = run.text.lines().dropWhile { !it.startsWith("SUMMARY") }
-        val entry = Regex("""(\d+)\.(\d) s: (\d+) min left, 50 %, running""")
+        val entry = Regex("""(\d+)\.(\d) s: (\d+) min left, 50 %, basal \d+\.\d\d U/h, running""")
         for (phase in listOf("before the set", "after the set", "after the restore")) {
             val line = summary.single { it.startsWith("  $phase: ") }
             val seen = entry.findAll(line).toList()
@@ -482,6 +482,53 @@ class BenchBolusTest {
         }
         val ran = Regex("""it ran \d+ s, (\d+) whole minutes""").find(summary.joinToString("\n"))!!.groupValues[1]
         assertThat(summary.joinToString("\n")).contains("value 2 reads $ran min")
+    }
+
+    @Test
+    fun `temp-basal-clock above 100 percent needs the cartridge statement, runs with it, and a lost link heads the report with its stop`() = runTest {
+        val refused = run("temp-basal-clock", *clockRun, "percent" to "150")
+        assertThat(refused.bench.ops).isEmpty()
+        assertThat(refused.text).contains("-e cartridge removed")
+
+        val raised = run("temp-basal-clock", *clockRun, "percent" to "150", "cartridge" to "removed")
+        assertThat(raised.bench.tempBasalStarts.map { it.toList() }).containsExactly((YpsoCommands.startTempBasal(150, 15) as YpsoEncoding.Ok).value.toList())
+        assertThat(raised.bench.tempBasalStops).hasSize(1)
+        assertThat(raised.tempBasalRuns()).isFalse()
+        assertThat(raised.report.restoreFailed).isFalse()
+        assertThat(raised.text).contains("it RAISES delivery, to at most 150 % of the basal rate for at most 15 min")
+
+        val lost = run("temp-basal-clock", *clockRun, "percent" to "150", "cartridge" to "removed") {
+            afterClockWrite = {
+                emulator.setOutOfRange(true)
+                emulator.breakLink()
+            }
+        }
+        assertThat(lost.text.lines().first()).startsWith("RESTORE FAILED: the temporary basal")
+        assertThat(lost.text.lines().first()).contains("End the temporary basal on the pump's menu now: it raises delivery to 150 %")
+        assertThat(lost.text.lines()[1]).startsWith("RESTORE FAILED: the pump clock")
+    }
+
+    @Test
+    fun `temp-basal-clock's summary gives the basal rate of the reads around the set and the restore`() = runTest {
+        val run = run("temp-basal-clock", *clockRun) { assertThat(pump.programBasalOnPump(List(24) { if (it == 12) 2.0 else 1.0 })).isTrue() }
+        val line = run.text.lines().single { it.startsWith("  basal rate at ") }
+        val rates = Regex("""(the [a-z ]+) \((\d+\.\d) s\): (\d+\.\d\d) U/h""").findAll(line).map { it.groupValues[1] to it.groupValues[3] }.toList()
+        assertThat(rates).containsExactly(
+            "the last read before the set" to "1.00", "the first after it" to "0.50", "the last before the restore" to "0.50", "the first after the restore" to "1.00"
+        ).inOrder()
+    }
+
+    @Test
+    fun `temp-basal-clock with runOut sends no stop to a temporary basal that ended by itself and says when it ended`() = runTest {
+        val run = run("temp-basal-clock", *clockRun, "percent" to "150", "cartridge" to "removed", "runOut" to "yes")
+        assertThat(run.bench.tempBasalStarts).hasSize(1)
+        assertThat(run.bench.tempBasalStops).isEmpty()
+        assertThat(run.tempBasalRuns()).isFalse()
+        assertThat(run.report.restoreFailed).isFalse()
+        val ended = Regex("""run out: first read as not running at (\d+)\.\d s; programmed 15 min, 900 s""").find(run.text)!!.groupValues[1].toLong()
+        assertThat(ended).isIn(Range.closed(900L, 911L))
+        assertThat(run.text).contains("newest type 10 row: value 2 reads 15 min")
+        assertThat(run.text).contains("stop: no stop was answered in this run")
     }
 
     // Interlock 1: one delivery write per run, whatever its answer
