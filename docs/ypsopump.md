@@ -39,10 +39,9 @@ take a rate exactly, set the nearest one it takes: AAPS accepts that, and calcul
 profile does not take effect, and AAPS keeps calculating with the last one that did. It sends no temporary basal above
 100 %, but still sends lower ones and boluses. Correct the pump's rates, or switch AAPS to a profile that has them.
 
-**Percentages and time shifts** work only when the pump's active program has the resulting rates,
-or the nearest ones the pump takes. You can keep a second
-set in the pump's other program, A or B, and switch both the pump and AAPS. The pump does not switch programs during a
-temporary basal, so cancel that first.
+**Percentages and time shifts** work only when the pump's active program has the resulting rates, or the nearest ones the
+pump takes. You can keep a second set in the pump's other program, A or B, and switch both the pump and AAPS. The pump
+does not switch programs during a temporary basal, so cancel that first.
 
 ## When the key gets old
 
