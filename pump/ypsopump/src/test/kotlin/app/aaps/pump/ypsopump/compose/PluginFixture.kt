@@ -75,7 +75,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
+        transport, store, TestVault(), mock<PumpSync> { onBlocking { expectedPumpState() } doReturn PumpSync.PumpState(null, null, null, null, "") }, mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
         },
