@@ -255,8 +255,8 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.success).isFalse()
         assertThat(answer.enacted).isFalse()
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 02:00, 14:00")
-        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A 02:00, 14:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
+        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
     }
 
     @Test
@@ -403,18 +403,34 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a profile at 90 percent, with rates between the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
+    fun `a profile at 90 percent, with rates in every band of the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
         paired()
-        val nearest = A.map { Math.round(it * 0.9).toInt() }
+        val profile = listOf(0.55, 1.17, 2.0, 5.3, 17.0, 20.0)
+        val nearest = List(24) { listOf(49, 106, 180, 480, 1550, 1800)[it / 4] }
         repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
         minutes(20)
-        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 * 0.9 })
+        requested = values(List(24) { hour -> hour * 3600 to profile[hour / 4] * 0.9 })
 
         val answer = keepAlive()!!
 
         assertThat(answer.success).isTrue()
         assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
-        assertThat(nearest).isNotEqualTo(A.map { it * 0.9 })
+    }
+
+    @Test
+    fun `a pump moved from the lower to the upper of two rates as near to the profile's is no longer set, and the lower is named`() {
+        val hour = (pumpHour() + 12) % 24
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.04)).isTrue()
+        paired()
+        requested = values(A.mapIndexed { h, rate -> h * 3600 to if (h == hour) 1.05 else rate / 100.0 })
+        assertThat(request().success).isTrue()
+
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.06)).isTrue()
+        plugin.readScheduleNow()
+        runQueue()
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} %02d:00 1.04".format(hour))
     }
 
     // A mismatch over time.
@@ -587,7 +603,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = requestWhile { deselected = true }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         runBlocking { plugin.onStop() }
         assertThat(plugin.isThisProfileSet(requested)).isFalse()
         assertThat(plugin.driver.basal.schedule).isNull()
@@ -629,7 +645,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = requestWhile { plugin.offerKey(other.key) }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(plugin.driver.reading.value).isNotNull()
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
@@ -644,7 +660,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answers = listOf(runBlocking { plugin.setNewBasalProfile(requested) }, runBlocking { plugin.setNewBasalProfile(requested) })
 
-        assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A 05:00", "${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70", "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(radio.readsOf(SETTING_VALUE) - settings).isEqualTo(SETTINGS_PER_READ)
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
@@ -710,7 +726,7 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
         runQueue()
-        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(scheduleReads).hasSize(1)
     }
 
@@ -739,7 +755,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = runBlocking { plugin.setNewBasalProfile(requested) }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(operations()).isEqualTo(before)
         assertThat(queuedNames()).isEmpty()
     }
@@ -747,7 +763,7 @@ class YpsoProfileAnswerPluginTest {
     private companion object {
 
         const val FILE = "ypso_profile_answer_test.db"
-        val A = List(24) { 50 + 5 * it }
+        val A = List(24) { 50 + 2 * it }
         val B = List(24) { 40 + it }
         const val BASAL_STEP = 0.01
         const val DAY_MILLIS = 24 * 3_600_000L
