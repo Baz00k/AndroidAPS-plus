@@ -88,11 +88,11 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
-    /** Bonded, paired and its key installed, with the link left open. */
-    suspend fun pairWithKey() {
+    /** Bonded, paired and its key, made at [createdAt] if given, installed, with the link left open. */
+    suspend fun pairWithKey(createdAt: Long? = null) {
         emulator.adapter.createBond(pump.address)
         plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        plugin.offerKey(pump.key, createdAt)
         connect()
         check(plugin.verifyOfferedKey().success)
     }

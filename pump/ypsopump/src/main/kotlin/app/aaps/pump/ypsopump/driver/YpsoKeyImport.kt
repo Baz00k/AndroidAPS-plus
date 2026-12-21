@@ -5,11 +5,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import java.time.OffsetDateTime
 
 sealed interface KeyImport {
 
-    /** [pump] is the identity a session file names; null for a bare key. */
-    class Candidate(val key: ByteArray, val pump: YpsoIdentity?) : KeyImport
+    /** [pump] is the identity a session file names and [createdAt] when it says the key was made; both null for a bare key. */
+    class Candidate(val key: ByteArray, val pump: YpsoIdentity?, val createdAt: Long? = null) : KeyImport
 
     data class Invalid(val reason: Reason) : KeyImport
 
@@ -51,10 +52,12 @@ object YpsoKeyImport {
         if (version != 1 || serial == null || mac == null || key == null) return KeyImport.Invalid(KeyImport.Reason.NOT_A_SESSION_FILE)
         val identity = YpsoIdentity.of("YpsoPump_$serial", mac) ?: return KeyImport.Invalid(KeyImport.Reason.IDENTITY_INCONSISTENT)
         return when (val bare = bareKey(key)) {
-            is KeyImport.Candidate -> KeyImport.Candidate(bare.key, identity)
+            is KeyImport.Candidate -> KeyImport.Candidate(bare.key, identity, root.string("created_at")?.let(::epochMillis))
             is KeyImport.Invalid   -> bare
         }
     }
+
+    private fun epochMillis(text: String): Long? = runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
 
     private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 }

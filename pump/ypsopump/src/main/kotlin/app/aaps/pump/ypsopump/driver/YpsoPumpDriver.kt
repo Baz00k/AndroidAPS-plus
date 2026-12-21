@@ -52,6 +52,11 @@ interface YpsoAlerts {
     fun unsupported(reason: String)
 
     fun notReachedOnRemoval()
+
+    /** The key made at [createdAt] nears [endsAt], when the pump may stop taking it. */
+    fun keyEndingSoon(createdAt: Long, endsAt: Long)
+
+    fun keyEndingSoonWithdrawn()
 }
 
 /** A status read and the phone time it was taken. */
@@ -98,12 +103,14 @@ class YpsoPumpDriver(
     /** The pump's basal schedule as read from it since [start]. */
     val basal = YpsoBasal({ session.rebootCounter }, wallClock, elapsed)
 
-    // Guards address, pendingKey, offers, connecting, connectScope, forgets and every change of reading and problem: they are
-    // used from the UI thread, the command queue's thread and the connect scope.
+    // Guards address, pendingKey, offers, connecting, connectScope, forgets, keyReminded and every change of reading and
+    // problem: they are used from the UI thread, the command queue's thread and the connect scope.
     private val lock = Any()
     private var connectScope: CoroutineScope? = null
     private var connecting: Job? = null
     private var pendingKey: ByteArray? = null
+    private var pendingCreatedAt: Long? = null
+    private var keyReminded = false
     private val pumpAddress = MutableStateFlow<String?>(null)
     private var forgets = 0
     private var offers = 0L
@@ -202,6 +209,25 @@ class YpsoPumpDriver(
 
     private fun keyRejected() {
         raise(YpsoProblem.KEY_REJECTED) { alerts.keyRejected() }
+        withdrawKeyReminder()
+    }
+
+    /** When the stored key was made, as its source said; null when it did not say or no key is stored. */
+    val keyCreatedAt: Long? get() = session.keyCreatedAt
+
+    /** Reminds once, from [YpsoKeyAge.reminderDue] on, until the key is replaced or rejected or the pump forgotten. */
+    fun remindOfKeyAge() = synchronized(lock) {
+        if (keyReminded || connectScope == null || !hasKey) return
+        val createdAt = session.keyCreatedAt ?: return
+        if (!YpsoKeyAge.reminderDue(createdAt, wallClock())) return
+        keyReminded = true
+        alerts.keyEndingSoon(createdAt, YpsoKeyAge.endsAt(createdAt))
+    }
+
+    private fun withdrawKeyReminder() = synchronized(lock) {
+        if (!keyReminded) return
+        keyReminded = false
+        alerts.keyEndingSoonWithdrawn()
     }
 
     /** A reading that ends after a [stop] is not kept: it may be of a pump forgotten since. */
@@ -227,13 +253,14 @@ class YpsoPumpDriver(
         return read
     }
 
-    /** Holds [candidate] for [verifyKey]. A key is offered for the paired pump only. */
-    fun offerKey(candidate: ByteArray): KeyOffer = synchronized(lock) {
+    /** Holds [candidate], made at [createdAt] if known, for [verifyKey]. A key is offered for the paired pump only. */
+    fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = synchronized(lock) {
         val pump = pumpAddress.value ?: return KeyOffer.NoPump
         if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
         if (session.isKey(candidate) && !session.keyRejected) return KeyOffer.AlreadyInstalled
         dropOfferedKey()
         pendingKey = candidate.copyOf()
+        pendingCreatedAt = createdAt
         offers++
         KeyOffer.Pending
     }
@@ -249,6 +276,7 @@ class YpsoPumpDriver(
     private fun dropOfferedKey() {
         pendingKey?.fill(0)
         pendingKey = null
+        pendingCreatedAt = null
     }
 
     /**
@@ -260,10 +288,10 @@ class YpsoPumpDriver(
             val pump = pumpAddress.value ?: return KeyCheck.NotChecked("no pump")
             val offered = pendingKey ?: return KeyCheck.NotChecked("no key offered")
             if (offers != offer) return KeyCheck.NotChecked("another key was offered since")
-            CheckStart(pump, offered, offered.copyOf(), connectScope, forgets)
+            CheckStart(pump, offered, offered.copyOf(), pendingCreatedAt, connectScope, forgets)
         }
         val check = try {
-            link.checkKey(start.pump, start.candidate)
+            link.checkKey(start.pump, start.candidate, start.createdAt)
         } finally {
             start.candidate.fill(0)
         }
@@ -273,6 +301,7 @@ class YpsoPumpDriver(
                 return KeyCheck.NotChecked("the pump was removed during the check")
             }
             if (pendingKey === start.offered) dropOfferedKey()
+            if (check is KeyCheck.Verified) withdrawKeyReminder()
             if (connectScope !== start.scope) {
                 if (connectScope == null) session.forget()
                 else if (check is KeyCheck.Verified && pumpAddress.value == start.pump && hasKey && _problem.value == YpsoProblem.KEY_REJECTED) _problem.value = null
@@ -390,6 +419,7 @@ class YpsoPumpDriver(
     /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
     fun forgetPump(): Boolean = synchronized(lock) {
         forgets++
+        withdrawKeyReminder()
         disconnect()
         val erased = session.erase()
         stop()
@@ -401,4 +431,4 @@ class CommandStart internal constructor(internal val scope: CoroutineScope, inte
 
 private class ScheduleStart(val scope: CoroutineScope, val keyGeneration: Long, val trigger: Long)
 
-private class CheckStart(val pump: String, val offered: ByteArray, val candidate: ByteArray, val scope: CoroutineScope?, val forgets: Int)
+private class CheckStart(val pump: String, val offered: ByteArray, val candidate: ByteArray, val createdAt: Long?, val scope: CoroutineScope?, val forgets: Int)

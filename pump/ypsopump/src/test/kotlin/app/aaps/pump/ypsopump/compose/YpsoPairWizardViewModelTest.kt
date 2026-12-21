@@ -27,6 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class YpsoPairWizardViewModelTest {
@@ -327,6 +328,35 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isEqualTo(fixture.pump.address)
         assertThat(fixture.plugin.driver.hasKey).isTrue()
         assertThat(fixture.store.session).isNotNull()
+    }
+
+    @Test
+    fun `a key from a session file is stored with the file's date, and a typed key after it with none`() = runTest {
+        fixture.customCommand = { command ->
+            fixture.connect()
+            fixture.plugin.executeCustomCommand(command)!!
+        }
+        val wizard = wizard()
+        pairToKeyStep(wizard)
+        val file = """{"schema_version": 1, "pump": {"mac": "${fixture.pump.address}", "serial": "${fixture.pump.serial}"},
+            "shared_key": "${fixture.pump.key.hex()}", "created_at": "2026-11-25T08:30:00+01:00"}"""
+
+        submitAndAwaitCheck(wizard, file)
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+        assertThat(fixture.store.session!!.keyCreatedAt).isEqualTo(1_795_591_800_000L)
+
+        submitAndAwaitCheck(wizard, fixture.pump.exchangeKey(Random(3)).hex())
+        assertThat(wizard.uiState.value.done).isEqualTo(fixture.rh.gs(R.string.ypsopump_paired))
+        assertThat(fixture.store.session!!.keyCreatedAt).isNull()
+    }
+
+    private suspend fun TestScope.submitAndAwaitCheck(wizard: YpsoPairWizardViewModel, text: String) {
+        wizard.submitKey(text)
+        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.CHECK)
+        withContext(Dispatchers.Default) {
+            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
+        }
+        runCurrent()
     }
 
     @Test

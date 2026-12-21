@@ -37,6 +37,22 @@ class YpsoKeyImportTest {
     }
 
     @Test
+    fun `a session file gives the date its key was made, and a date that cannot be read gives the key without one`() {
+        val read = YpsoKeyImport.parse(file(), paired) as KeyImport.Candidate
+        assertThat(read.createdAt).isEqualTo(1_767_225_600_000L)
+        val shifted = YpsoKeyImport.parse(file().replace("2026-01-01T00:00:00+00:00\", \"captured", "2026-01-01T02:00:00+02:00\", \"captured"), paired) as KeyImport.Candidate
+        assertThat(shifted.createdAt).isEqualTo(1_767_225_600_000L)
+
+        for (unreadable in listOf("\"created_at\": \"1 January\",", "\"created_at\": 1767225600,", "\"created_at\": null,", "")) {
+            val text = file().replace("\"created_at\": \"2026-01-01T00:00:00+00:00\",", unreadable)
+            val withoutDate = YpsoKeyImport.parse(text, paired) as KeyImport.Candidate
+            assertThat(withoutDate.createdAt).isNull()
+            assertThat(withoutDate.key).isEqualTo(keyHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        }
+        assertThat((YpsoKeyImport.parse(keyHex, paired) as KeyImport.Candidate).createdAt).isNull()
+    }
+
+    @Test
     fun `anything else given as a key is refused`() {
         assertThat(YpsoKeyImport.parse(keyHex.dropLast(1), paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_KEY))
         assertThat(YpsoKeyImport.parse(keyHex + "0", paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_KEY))
