@@ -265,7 +265,11 @@ enum class NotificationId(
     BLUETOOTH_PERMISSION_MISSING(IMPORTANT, PUMP),
 
     // The YpsoPump's key nears the age at which the pump may stop taking it. Appended at the END for the same reason as above.
-    YPSOPUMP_KEY_ENDING(NORMAL, PUMP);
+    YPSOPUMP_KEY_ENDING(NORMAL, PUMP),
+
+    // The YpsoPump was unpaired without being reached and may still give its basal. Not PUMP_UNREACHABLE, which core
+    // dismisses once any pump is read. Appended at the END for the same reason as above.
+    YPSOPUMP_REMOVED_NOT_REACHED(URGENT, PUMP);
 
     companion object {
 

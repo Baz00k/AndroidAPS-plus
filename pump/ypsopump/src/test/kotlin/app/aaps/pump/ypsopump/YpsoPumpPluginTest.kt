@@ -233,7 +233,7 @@ class YpsoPumpPluginTest {
         plugin.removePump().join()
 
         verify(pumpSync).connectNewPump(true)
-        verify(notificationManager, never()).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager, never()).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(store.session).isNull()
         assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
         assertThat(plugin.isConfigured()).isFalse()
@@ -247,7 +247,7 @@ class YpsoPumpPluginTest {
         plugin.removePump().join()
 
         verify(pumpSync).connectNewPump(true)
-        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(store.session).isNull()
         assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
     }
@@ -384,7 +384,7 @@ class YpsoPumpPluginTest {
 
         plugin.removePump().join()
 
-        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(store.session).isNull()
     }
 
@@ -566,7 +566,7 @@ class YpsoPumpPluginTest {
         plugin.removePump().join()
 
         assertThat(reaches).isEqualTo(0)
-        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         verify(pumpSync).connectNewPump(true)
         assertThat(store.session).isNull()
         assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
@@ -586,7 +586,7 @@ class YpsoPumpPluginTest {
         plugin.removePump().join()
 
         assertThat(reaches).isEqualTo(0)
-        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         verify(pumpSync, never()).connectNewPump(any())
         assertThat(store.session).isNull()
         assertThat(stored[YpsoStringNonKey.Address.key]).isNull()
@@ -766,7 +766,7 @@ class YpsoPumpPluginTest {
         plugin.removePump().join()
 
         assertThat(reaches).isEqualTo(0)
-        verify(notificationManager).post(eq(NotificationId.PUMP_UNREACHABLE), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        verify(notificationManager).post(eq(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(store.session).isNull()
     }
 
