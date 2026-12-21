@@ -70,8 +70,8 @@
     <string name="ypsopump_history_row_not_taken">AAPS did not take a bolus from the pump\'s history, or a row in it changed its meaning.</string>
     <string name="ypsopump_history_not_read">The pump\'s history has not been read for more than 30 minutes.</string>
     <string name="ypsopump_history_not_read_after_restart">The pump restarted, and its history could not be read since.</string>
-    <string name="ypsopump_clock_ahead">The YpsoPump\'s clock is %1$d minutes ahead of the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time, and sends no temporary basal above 100 % until the clock is right. Set the clock on the pump.</string>
-    <string name="ypsopump_clock_behind">The YpsoPump\'s clock is %1$d minutes behind the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time, and sends no temporary basal above 100 % until the clock is right. Set the clock on the pump.</string>
+    <string name="ypsopump_clock_ahead">The YpsoPump\'s clock is %1$d minutes ahead of the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time, and sends no temporary basal above 100 %% until the clock is right. Set the clock on the pump.</string>
+    <string name="ypsopump_clock_behind">The YpsoPump\'s clock is %1$d minutes behind the phone. The pump gives its basal rates by its own clock. AAPS still stores what the pump did at the right time, and sends no temporary basal above 100 %% until the clock is right. Set the clock on the pump.</string>
     <string name="ypsopump_priming_finished">YpsoPump: priming finished</string>
     <string name="ypsopump_tbr_check_status">CHECK YPSOPUMP TEMPORARY BASAL</string>
     <string name="ypsopump_tbr_started">The pump runs %1$d %% for %2$d min.</string>
