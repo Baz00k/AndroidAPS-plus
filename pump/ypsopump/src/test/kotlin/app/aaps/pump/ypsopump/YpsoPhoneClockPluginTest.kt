@@ -1,8 +1,10 @@
 package app.aaps.pump.ypsopump
 
+import app.aaps.core.data.pump.defs.TimeChangeType
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import com.google.common.truth.Expect
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +13,9 @@ import org.mockito.kotlin.mockingDetails
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * The phone's clock set back an hour and then right again, while the pump's clock is right and time goes on: the pump's
@@ -69,6 +74,53 @@ class YpsoPhoneClockPluginTest {
         expect.that(clockPosts()).hasSize(1)
         expect.that(rig.pumpHour()).isEqualTo(6)
         expect.that(rig.plugin.baseBasalRate.cU).isEqualTo(1.0)
+    }
+
+    private fun changed(type: TimeChangeType, what: String) {
+        val operations = rig.operations()
+        runBlocking { rig.plugin.timezoneOrDSTChanged(type) }
+        expect.withMessage("$what: link operations").that(rig.operations()).isEqualTo(operations)
+        expect.withMessage("$what: queued").that(rig.queuedNames()).isEmpty()
+    }
+
+    @Test
+    fun `a change of the phone's zone posts the clock notification at once and its return takes it back, with nothing sent`() {
+        rig.ready()
+        rig.minutes(30)
+        rig.status()
+        expect.that(clockPosts()).isEmpty()
+
+        val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(rig.phone)).totalSeconds
+        rig.plugin.zone = { ZoneOffset.ofTotalSeconds(offset + 3600) }
+        rig.minutes(1)
+        changed(TimeChangeType.TimezoneChanged, "zone moved")
+        expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_behind} 60")
+
+        val dismissed = clockDismissals()
+        rig.plugin.zone = ZoneId::systemDefault
+        rig.minutes(1)
+        changed(TimeChangeType.TimezoneChanged, "zone back")
+        expect.that(clockDismissals()).isEqualTo(dismissed + 1)
+    }
+
+    @Test
+    fun `the phone's clock set back an hour posts the clock notification at once, keeps the pump's rate and sends nothing`() {
+        rig.ready()
+        rig.minutes(30)
+        rig.status()
+        expect.that(clockPosts()).isEmpty()
+
+        listOf(TimeChangeType.TimeChanged, TimeChangeType.DSTEnded).forEachIndexed { index, type ->
+            rig.phoneClockSetBy = -HOUR_MILLIS
+            rig.minutes(1)
+            changed(type, "$type")
+            expect.withMessage("$type").that(clockPosts()).hasSize(index + 1)
+            expect.withMessage("$type").that(rig.plugin.baseBasalRate.cU).isEqualTo(1.0)
+
+            rig.phoneClockSetBy = 0
+            changed(type, "$type, set right")
+        }
+        expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_ahead} 60", "${R.string.ypsopump_clock_ahead} 60")
     }
 
     private companion object {
