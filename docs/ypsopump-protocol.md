@@ -375,7 +375,7 @@ What a command does depends on the pump's state:
 | `daily use` | Pump Stop | A pump Stop ends a running temporary basal, and Run does not restore it. |
 | `daily use` | With a bolus | A temporary basal and a bolus, immediate or extended, run together; stopping the temporary basal leaves an extended bolus running. |
 | `seen` | Clock set | A clock set leaves a running temporary basal running, and its remaining minutes count down in real time: no read showed a jump at any of four sets back and forward by an hour, and a 15-minute 0 % temporary basal counted down from 15 to 11 minutes over 268 s, still running with the clock moved 60 minutes forward past its end. |
-| `unknown` | Rate after a clock set | Whether the basal rate takes the pump's new hour at once when the clock is set into an hour with another rate, or at the pump's next full hour: the temporary basal of those sets was 0 %, whose rate is 0 at any hour. |
+| `maintainer` | Rate after a clock set | The basal rate takes the pump's new hour at once when the clock is set into an hour with another rate. |
 
 ## Bolus notification
 
