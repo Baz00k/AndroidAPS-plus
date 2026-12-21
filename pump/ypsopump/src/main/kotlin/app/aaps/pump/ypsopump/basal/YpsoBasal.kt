@@ -277,7 +277,6 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         /**
          * The one rate the user has to type on the pump's menu for a profile's rate, both in centi-units per hour: the
          * nearest the menu takes, and the lower of two as near. A rate above 0 never becomes 0, which would be no basal.
-         * The menu's steps are in docs/ypsopump-protocol.md.
          */
         fun pumpRate(profileRate: Double): Int {
             if (profileRate <= SLACK_CENTI) return 0
