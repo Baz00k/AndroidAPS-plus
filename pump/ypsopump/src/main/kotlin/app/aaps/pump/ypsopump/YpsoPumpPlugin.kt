@@ -582,6 +582,18 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
+    /** Sets the pump's [part] to the phone's through the queue. Fails with the reason when the set did not run. */
+    suspend fun setClock(part: ClockPart): PumpEnactResult {
+        if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
+        val command = when (part) {
+            ClockPart.TIME -> YpsoSetTime(rh.gs(R.string.ypsopump_setting_time))
+            ClockPart.DATE -> YpsoSetDate(rh.gs(R.string.ypsopump_setting_date))
+        }
+        val queued = commandQueue.customCommand(command)
+        return if (command.outcome != null) queued
+        else pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_clock_not_set, queued.comment.ifEmpty { rh.gs(R.string.ypsopump_clock_not_run) }))
+    }
+
     private suspend fun readSchedule(): ScheduleRead {
         val outcome = if (identity == null) ScheduleRead.NotRead("no pump") else driver.readSchedule()
         if (outcome is ScheduleRead.Read) {
@@ -619,7 +631,7 @@ class YpsoPumpPlugin(
         }
 
         is YpsoFollowDst       -> {
-            val outcome = setClock { clockSet.followDst(dstAttempts) }
+            val outcome = settingClock { clockSet.followDst(dstAttempts) }
             customCommand.outcome = outcome
             if (outcome is ClockSetOutcome.Set && outcome.pumpBefore != null) clockFollowed(outcome.pumpBefore, outcome.written)
             driver.basal.clockReading()?.let(history::checkClock)
@@ -627,7 +639,7 @@ class YpsoPumpPlugin(
         }
 
         is YpsoSetClock        -> {
-            val outcome = setClock { clockSet.set(customCommand.part) }
+            val outcome = settingClock { clockSet.set(customCommand.part) }
             customCommand.outcome = outcome
             clockResult(customCommand.part, outcome)
         }
@@ -635,7 +647,7 @@ class YpsoPumpPlugin(
         else                   -> null
     }
 
-    private fun setClock(set: suspend () -> ClockSetOutcome): ClockSetOutcome = try {
+    private fun settingClock(set: suspend () -> ClockSetOutcome): ClockSetOutcome = try {
         runBlocking { set() }
     } finally {
         if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)

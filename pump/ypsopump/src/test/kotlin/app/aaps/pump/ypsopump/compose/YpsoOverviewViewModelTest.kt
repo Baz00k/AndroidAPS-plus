@@ -37,6 +37,16 @@ import org.mockito.kotlin.clearInvocations
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.pump.ypsopump.FakeResult
+import app.aaps.pump.ypsopump.YpsoSetClock
+import app.aaps.pump.ypsopump.YpsoSetDate
+import app.aaps.pump.ypsopump.YpsoSetTime
+import app.aaps.pump.ypsopump.clock.ClockPart
+import app.aaps.pump.ypsopump.history.PumpClockReading
+import app.aaps.core.ui.compose.StatusLevel
+import app.aaps.pump.ypsopump.clock.ClockSetOutcome
+import app.aaps.core.interfaces.queue.CustomCommand
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
@@ -228,5 +238,151 @@ class YpsoOverviewViewModelTest {
 
         fixture.pairWithKey()
         assertThat(overview.unpairQuestion()).isEqualTo(fixture.rh.gs(R.string.ypsopump_unpair_confirm))
+    }
+
+    private val berlin = ZoneId.of("Europe/Berlin")
+
+    /** The phone at [phone] in Berlin, and the pump's clock read as [pump] just now. */
+    private fun clocks(phone: LocalDateTime, pump: LocalDateTime) {
+        val phoneMillis = phone.atZone(berlin).toInstant().toEpochMilli()
+        fixture.plugin.now = { phoneMillis }
+        fixture.plugin.zone = { berlin }
+        fixture.plugin.driver.basal.scanned(emptyList(), PumpClockReading(pump, phoneMillis, 0, fixture.plugin.elapsed()))
+    }
+
+    private val setTime get() = fixture.rh.gs(R.string.ypsopump_set_time)
+    private val setDate get() = fixture.rh.gs(R.string.ypsopump_set_date)
+
+    @Test
+    fun `the clock actions are offered only while a pump is paired with a usable key`() = overviewTest {
+        val overview = overview()
+        assertThat(overview.actions()).containsNoneOf(setTime, setDate)
+
+        fixture.emulator.adapter.createBond(fixture.pump.address)
+        fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
+        runCurrent()
+        assertThat(overview.actions()).containsNoneOf(setTime, setDate)
+
+        fixture.pairWithKey()
+        runCurrent()
+        assertThat(overview.actions()).containsAtLeast(setTime, setDate)
+
+        fixture.pump.expireKey()
+        runBlocking { fixture.plugin.getPumpStatus("test") }
+        runCurrent()
+        assertThat(fixture.plugin.driver.problem.value).isEqualTo(app.aaps.pump.ypsopump.driver.YpsoProblem.KEY_REJECTED)
+        assertThat(overview.actions()).containsNoneOf(setTime, setDate)
+    }
+
+    @Test
+    fun `the time confirmation shows the pump's clock, the phone's and the result, and near midnight asks for the date as well`() = overviewTest {
+        val overview = overview()
+        clocks(phone = LocalDateTime.of(2026, 12, 21, 15, 3), pump = LocalDateTime.of(2026, 12, 21, 14, 3))
+        assertThat(overview.clockQuestion(ClockPart.TIME)).isEqualTo(
+            ClockQuestion(fixture.rh.gs(R.string.ypsopump_clock_confirm_time, "21 Dec 2026 14:03", "21 Dec 2026 15:03", "21 Dec 2026 15:03"), null)
+        )
+
+        clocks(phone = LocalDateTime.of(2026, 12, 22, 0, 3), pump = LocalDateTime.of(2026, 12, 21, 23, 55))
+        assertThat(overview.clockQuestion(ClockPart.TIME)).isEqualTo(
+            ClockQuestion(
+                fixture.rh.gs(R.string.ypsopump_clock_confirm_time, "21 Dec 2026 23:55", "22 Dec 2026 00:03", "21 Dec 2026 00:03"),
+                fixture.rh.gs(R.string.ypsopump_clock_set_date_too)
+            )
+        )
+    }
+
+    @Test
+    fun `the date confirmation keeps the pump's time and puts it on the phone's date`() = overviewTest {
+        val overview = overview()
+        clocks(phone = LocalDateTime.of(2026, 12, 22, 0, 3), pump = LocalDateTime.of(2026, 12, 20, 23, 55))
+
+        assertThat(overview.clockQuestion(ClockPart.DATE)).isEqualTo(
+            ClockQuestion(fixture.rh.gs(R.string.ypsopump_clock_confirm_date, "20 Dec 2026 23:55", "22 Dec 2026 00:03", "22 Dec 2026 23:55"), null)
+        )
+    }
+
+    @Test
+    fun `with no clock read the confirmation says so and gives only the phone's half`() = overviewTest {
+        val overview = overview()
+        fixture.plugin.now = { LocalDateTime.of(2026, 12, 21, 15, 3).atZone(berlin).toInstant().toEpochMilli() }
+        fixture.plugin.zone = { berlin }
+        val notRead = fixture.rh.gs(R.string.ypsopump_clock_not_read_yet)
+
+        assertThat(overview.clockQuestion(ClockPart.TIME)).isEqualTo(
+            ClockQuestion(fixture.rh.gs(R.string.ypsopump_clock_confirm_time, notRead, "21 Dec 2026 15:03", fixture.rh.gs(R.string.ypsopump_clock_after_time_unknown, "15:03")), null)
+        )
+        assertThat(overview.clockQuestion(ClockPart.DATE).message).isEqualTo(
+            fixture.rh.gs(R.string.ypsopump_clock_confirm_date, notRead, "21 Dec 2026 15:03", fixture.rh.gs(R.string.ypsopump_clock_after_date_unknown, "21 Dec 2026"))
+        )
+    }
+
+    @Test
+    fun `each clock action asks for its own confirmation, and OK queues one set of that half`() = overviewTest {
+        fixture.pairWithKey()
+        val queued = mutableListOf<CustomCommand>()
+        fixture.customCommand = { queued += it; FakeResult().success(true) }
+        val overview = overview()
+        val events = mutableListOf<YpsoOverviewEvent>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { overview.events.collect { events += it } }
+
+        for ((label, part, type) in listOf(Triple(setTime, ClockPart.TIME, YpsoSetTime::class), Triple(setDate, ClockPart.DATE, YpsoSetDate::class))) {
+            events.clear()
+            queued.clear()
+            overview.uiState.value.managementActions.single { it.label == label }.onClick()
+            runCurrent()
+            assertThat(events).containsExactly(if (part == ClockPart.TIME) YpsoOverviewEvent.CONFIRM_SET_TIME else YpsoOverviewEvent.CONFIRM_SET_DATE)
+            assertThat(queued).isEmpty()
+
+            overview.setClock(part)
+            runCurrent()
+            assertThat(queued.map { it::class }).containsExactly(type)
+            assertThat((queued.single() as YpsoSetClock).part).isEqualTo(part)
+        }
+    }
+
+    @Test
+    fun `a clock set that fails or never ran is shown with its comment, and one that succeeds is not`() = overviewTest {
+        fixture.pairWithKey()
+        val overview = overview()
+        val failures = mutableListOf<String>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { overview.failures.collect { failures += it } }
+        fixture.plugin.now = { LocalDateTime.of(2100, 1, 1, 6, 0).atZone(berlin).toInstant().toEpochMilli() }
+        fixture.plugin.zone = { berlin }
+
+        overview.setClock(ClockPart.DATE)
+        runCurrent()
+        assertThat(failures).containsExactly(fixture.rh.gs(R.string.ypsopump_clock_year, 2100))
+
+        failures.clear()
+        fixture.customCommand = { FakeResult().success(true) }
+        overview.setClock(ClockPart.TIME)
+        runCurrent()
+        assertThat(failures).containsExactly(fixture.rh.gs(R.string.ypsopump_clock_not_set, fixture.rh.gs(R.string.ypsopump_clock_not_run)))
+
+        failures.clear()
+        fixture.customCommand = { command ->
+            (command as YpsoSetClock).outcome = ClockSetOutcome.Set(null, null, LocalDateTime.of(2100, 1, 1, 6, 0))
+            FakeResult().success(true)
+        }
+        overview.setClock(ClockPart.TIME)
+        runCurrent()
+        assertThat(failures).isEmpty()
+    }
+
+    @Test
+    fun `the pump clock row gives the offset, with a warning beyond 5 minutes`() = overviewTest {
+        fixture.pairWithKey()
+        val phone = LocalDateTime.of(2026, 12, 21, 15, 3)
+
+        clocks(phone, pump = phone.plusMinutes(4))
+        assertThat(overview().row(R.string.ypsopump_pump_clock)).isEqualTo(
+            PumpInfoRow(fixture.rh.gs(R.string.ypsopump_pump_clock), fixture.rh.gs(R.string.ypsopump_pump_clock_ahead, "21 Dec 2026 15:07", 4L), StatusLevel.NORMAL)
+        )
+        viewModels.clear()
+
+        clocks(phone, pump = phone.minusMinutes(6))
+        assertThat(overview().row(R.string.ypsopump_pump_clock)).isEqualTo(
+            PumpInfoRow(fixture.rh.gs(R.string.ypsopump_pump_clock), fixture.rh.gs(R.string.ypsopump_pump_clock_behind, "21 Dec 2026 14:57", 6L), StatusLevel.WARNING)
+        )
     }
 }
