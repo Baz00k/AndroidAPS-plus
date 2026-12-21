@@ -127,7 +127,9 @@ class YpsoPumpPluginTest {
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { keyCheckQueued }
     }
     private val notificationManager: NotificationManager = mock()
-    private val pumpSync: PumpSync = mock()
+    private val pumpSync: PumpSync = mock {
+        onBlocking { expectedPumpState() } doReturn PumpSync.PumpState(null, null, null, null, "")
+    }
     private val uel: UserEntryLogger = mock()
     private val store = MemorySessionStore()
     @Volatile private var onCommit: (StoredSession?) -> Unit = {}

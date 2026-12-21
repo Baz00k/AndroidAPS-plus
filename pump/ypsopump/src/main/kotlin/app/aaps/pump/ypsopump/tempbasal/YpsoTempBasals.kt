@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.driver.CommandStart
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.driver.YpsoReading
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.StatusRead
@@ -137,33 +138,34 @@ class YpsoTempBasals(
             percent > MAX_PERCENT -> Refusal.AboveLimit(percent)
             else                  -> return setPercent(percent.toInt(), minutes, enforceNew, type)
         }
-        return onStatus { _, _, status -> TempBasalOutcome.Refused(undeliverable(status) ?: refusal) }
+        return onStatus { _, _, status, _ -> TempBasalOutcome.Refused(undeliverable(status) ?: refusal) }
     }
 
     suspend fun setPercent(percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
         if (percent !in 0..MAX_PERCENT || minutes !in YpsoCommands.TEMP_BASAL_MINUTES) return TempBasalOutcome.Refused(Refusal.OutOfRange(percent, minutes))
-        return onStatus { pump, start, status -> setPercent(pump, start, status, percent, minutes, enforceNew, type) }
+        return onStatus { pump, start, status, earlier -> setPercent(pump, start, status, earlier, percent, minutes, enforceNew, type) }
     }
 
-    /** Reads status on the queue's link and goes on with it while the command is current. */
-    private suspend fun onStatus(then: suspend (pump: String, start: CommandStart, status: SystemStatus) -> TempBasalOutcome): TempBasalOutcome {
+    /** Reads status on the queue's link and goes on with it, and the reading before it, while the command is current. */
+    private suspend fun onStatus(then: suspend (pump: String, start: CommandStart, status: SystemStatus, earlier: YpsoReading?) -> TempBasalOutcome): TempBasalOutcome {
         val pump = serial() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
         val start = driver.beginCommand() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
+        val earlier = driver.reading.value
         val status = when (val read = readStatus()) {
             is StatusRead.Read -> read.status
             else               -> return TempBasalOutcome.NotRead(read.toString())
         }
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
-        return then(pump, start, status)
+        return then(pump, start, status, earlier)
     }
 
     private suspend fun setPercent(
-        pump: String, start: CommandStart, status: SystemStatus, percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType
+        pump: String, start: CommandStart, status: SystemStatus, earlier: YpsoReading?, percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType
     ): TempBasalOutcome {
         val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
         if (percent == NO_CHANGE) {
             if (running) return stop(pump, start)
-            records.noneAt(pump, now())
+            records.noneAt(pump, now(), earlier)
             return TempBasalOutcome.Stopped(sent = false)
         }
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
@@ -221,12 +223,13 @@ class YpsoTempBasals(
         if (written is EncryptedWrite.Unknown || written == EncryptedWrite.KeyRejected) return TempBasalOutcome.StopUnknown(written.toString())
         val sent = written == EncryptedWrite.Accepted
         if (sent) pause(STATUS_SETTLE_MILLIS)
+        val earlier = driver.reading.value
         val check = readStatus()
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
         val status = (check as? StatusRead.Read)?.status
             ?: return if (sent) TempBasalOutcome.StopUnknown("check: $check") else TempBasalOutcome.NotStopped("$written; check: $check")
         if (status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)) return TempBasalOutcome.NotStopped(if (sent) "the pump still runs ${status.tempBasalPercent} %" else written.toString())
-        if (sent) records.stopped(pump, sentAt, answeredAt) else records.noneAt(pump, now())
+        if (sent) records.stopped(pump, sentAt, answeredAt) else records.noneAt(pump, now(), earlier)
         aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal stopped; sent: $written")
         return TempBasalOutcome.Stopped(sent)
     }

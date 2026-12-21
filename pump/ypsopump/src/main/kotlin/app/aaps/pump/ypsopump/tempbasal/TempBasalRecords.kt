@@ -3,6 +3,7 @@ package app.aaps.pump.ypsopump.tempbasal
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.pump.ypsopump.driver.YpsoReading
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.SystemStatus
@@ -48,13 +49,19 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
     }
 
     /**
-     * A status read at [readAt] showed no temporary basal: the one AAPS has of this pump running then ends at [readAt],
-     * unless it began within [STATUS_LAG_MILLIS] before, when status may not show it yet.
+     * A status read at [readAt] showed no temporary basal: the one AAPS has of this pump running then ends at the bound
+     * that makes AAPS count more insulin than the pump gave: above 100 % at [readAt], below at the last moment the pump
+     * was known to run it, which is [earlier] when that reading showed it and came after its start, and else its start.
+     * One that began within [STATUS_LAG_MILLIS] before [readAt] is left: status may not show it yet.
      */
-    suspend fun noneAt(serial: String, readAt: Long) {
+    suspend fun noneAt(serial: String, readAt: Long, earlier: YpsoReading?) {
         val running = running(serial)?.takeIf { it.timestamp < readAt - STATUS_LAG_MILLIS } ?: return
-        shorten(serial, running, readAt)
+        val end = if (running.rate > NO_CHANGE) readAt else earlier?.takeIf { it.at > running.timestamp && shows(it.status, running.rate) }?.at ?: running.timestamp
+        shorten(serial, running, end)
     }
+
+    private fun shows(status: SystemStatus, percent: Double): Boolean =
+        status.mode == PumpMode.RUNNING && runs(status) && status.tempBasalPercent.toDouble() == percent
 
     /** The temporary basal AAPS has of this pump running now, a pump Stop aside: the history ends that. */
     private suspend fun running(serial: String): PumpSync.PumpState.TemporaryBasal? =
@@ -74,7 +81,7 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
     /**
      * After an import that left no row waiting, the status read at [readAt], before that read of history, settles what
      * its rows could not:
-     * - no temporary basal ran then: see [noneAt];
+     * - no temporary basal ran then: see [noneAt], with no earlier reading;
      * - one ran, the newest temporary basal row the history holds has not ended, and AAPS has none of this pump: AAPS
      *   ended it, as it does at a change of pump, and the rest is recorded from [readAt] under the read's phone time as
      *   its id. Remaining minutes may read one below: above 100 % the minute is added, so AAPS counts more insulin than
@@ -82,7 +89,7 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
      */
     suspend fun settle(serial: String, status: SystemStatus, readAt: Long) {
         if (status.mode != PumpMode.RUNNING || !runs(status)) {
-            noneAt(serial, readAt)
+            noneAt(serial, readAt, null)
             return
         }
         val running = pumpSync.expectedPumpState().temporaryBasal
