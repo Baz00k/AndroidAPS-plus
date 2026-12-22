@@ -396,7 +396,7 @@ class YpsoPumpDriverTest {
         val phone = Phone(this) { rig ->
             object : YpsoBleTransport by rig.emulator {
                 override suspend fun read(characteristic: YpsoCharacteristic): GattRead =
-                    if (characteristic == YpsoCharacteristic.SUPERVISOR_SOFTWARE_VERSION) GattRead.Value("V06.00.00".toByteArray() + 0)
+                    if (characteristic == YpsoCharacteristic.SUPERVISOR_SOFTWARE_VERSION) GattRead.Value("V05.00.51".toByteArray() + 0)
                     else rig.emulator.read(characteristic)
             }
         }
