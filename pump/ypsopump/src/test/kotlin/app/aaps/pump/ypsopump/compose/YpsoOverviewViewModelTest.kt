@@ -153,7 +153,7 @@ class YpsoOverviewViewModelTest {
         fixture.pairWithKey()
         runCurrent()
 
-        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.SUPPORTED_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
+        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.MINIMUM_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
     }
 
     @Test
@@ -182,7 +182,7 @@ class YpsoOverviewViewModelTest {
         runCurrent()
 
         assertThat(fixture.plugin.driver.reading.value).isNull()
-        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.SUPPORTED_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
+        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.MINIMUM_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
     }
 
     private fun YpsoOverviewViewModel.actions() = uiState.value.let { it.primaryActions + it.managementActions }.filter { it.visible }.map { it.label }

@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.link
 
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.protocol.CounterTail
+import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
 import app.aaps.pump.ypsopump.protocol.YpsoFraming
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
@@ -34,7 +35,7 @@ class YpsoLinkTest {
         val rig = Rig(this)
         assertThat(rig.open()).isEqualTo(LinkOpen.NotBonded)
         rig.bond()
-        assertThat(rig.open()).isEqualTo(LinkOpen.Ready(YpsoLink.SUPPORTED_FIRMWARE))
+        assertThat(rig.open()).isEqualTo(LinkOpen.Ready(YpsoLink.MINIMUM_FIRMWARE))
         assertThat(rig.store.session).isNull()
 
         val check = rig.link.checkKey(rig.address, rig.pump.key)
@@ -296,19 +297,23 @@ class YpsoLinkTest {
     }
 
     @Test
-    fun `a pump on firmware this driver was not written for is not used`() = runTest {
-        val rig = Rig(this, wrap = { inner ->
-            object : YpsoBleTransport by inner {
-                override suspend fun read(characteristic: YpsoCharacteristic): GattRead =
-                    if (characteristic == YpsoCharacteristic.MASTER_SOFTWARE_VERSION) GattRead.Value("V05.02.03".toByteArray() + 0)
-                    else inner.read(characteristic)
-            }
-        })
+    fun `a pump on newer firmware is used`() = runTest {
+        val rig = Rig(this, wrap = { it.withFirmware(master = "V05.02.03", supervisor = "V06.00.00") })
         rig.bond()
 
-        assertThat(rig.open()).isInstanceOf(LinkOpen.Unsupported::class.java)
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        assertThat(rig.open()).isEqualTo(LinkOpen.Ready(FirmwareVersion(5, 2, 3)))
+    }
+
+    @Test
+    fun `a pump with either processor on older firmware is not used`() = runTest {
+        for ((master, supervisor) in listOf("V05.00.51" to "V05.00.52", "V05.00.52" to "V05.00.51")) {
+            val rig = Rig(this, wrap = { it.withFirmware(master, supervisor) })
+            rig.bond()
+
+            assertThat(rig.open()).isInstanceOf(LinkOpen.Unsupported::class.java)
+            assertThat(rig.link.isReady).isFalse()
+            assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+        }
     }
 
     @Test
@@ -704,6 +709,14 @@ class YpsoLinkTest {
 
         fun serve(message: ByteArray) {
             (YpsoFraming.split(message) as YpsoEncoding.Ok).value.forEach { served.addLast(GattRead.Value(it)) }
+        }
+    }
+
+    private fun YpsoBleTransport.withFirmware(master: String, supervisor: String): YpsoBleTransport = object : YpsoBleTransport by this {
+        override suspend fun read(characteristic: YpsoCharacteristic): GattRead = when (characteristic) {
+            YpsoCharacteristic.MASTER_SOFTWARE_VERSION     -> GattRead.Value(master.toByteArray() + 0)
+            YpsoCharacteristic.SUPERVISOR_SOFTWARE_VERSION -> GattRead.Value(supervisor.toByteArray() + 0)
+            else                                           -> this@withFirmware.read(characteristic)
         }
     }
 
