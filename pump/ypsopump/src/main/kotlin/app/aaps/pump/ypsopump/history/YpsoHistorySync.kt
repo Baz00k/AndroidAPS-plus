@@ -116,8 +116,8 @@ sealed interface HistoryOutcome {
  * waiting for an import brought into AAPS. It acknowledges a pump restart once status and history were read under its
  * reboot counter. A history problem ends in an alert, never in a refused command. Its work follows the rows new since
  * the last command, in pages, and stops after [IMPORT_MILLIS]; what is left waits for the next one. [backlogLeft] runs
- * when the scan left rows unread and brought in new ones: each such read takes rows off a finite ring, so reads that
- * follow one another on it come to an end.
+ * when the scan left rows unread and got further than the one before: the ring is finite, so reads that follow one
+ * another on it come to an end.
  */
 class YpsoHistorySync(
     private val ledger: YpsoHistoryLedger,
@@ -208,7 +208,8 @@ class YpsoHistorySync(
         val (imported, complete) = importWaiting(serial, pump, began, boluses) ?: return HistoryOutcome.Abandoned
         if (complete && pump.current)
             afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle, slowIdle)).forEach { boluses[it] = BolusEnd.NotGiven }
-        if (scan.end is ScanEnd.Backlog && recorded.new.isNotEmpty() && pump.current) backlogLeft()
+        val left = (scan.end as? ScanEnd.Backlog)?.resume
+        if (left != null && left != (from as? ScanFrom.Resume)?.point && pump.current) backlogLeft()
         return HistoryOutcome.Read(imported, complete, boluses)
     }
 

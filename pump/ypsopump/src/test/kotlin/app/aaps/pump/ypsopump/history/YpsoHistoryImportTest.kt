@@ -860,7 +860,7 @@ class YpsoHistoryImportTest {
     }
 
     @Test
-    fun `a read that leaves a backlog asks for the next one only when it brought in new rows`() = runTest {
+    fun `a read that leaves a backlog asks for the next one only when it got further down`() = runTest {
         val phone = anchored(ScanLimits(maxRows = 1))
         assertThat(phone.backlogsLeft).isEqualTo(0)
         phone.stopAndRun(2)
@@ -870,6 +870,22 @@ class YpsoHistoryImportTest {
         phone.read()
         assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
         assertThat(phone.backlogsLeft).isEqualTo(1)
+    }
+
+    @Test
+    fun `a backlog above one left before is read through to the end, past the rows already read`() = runTest {
+        val phone = anchored(ScanLimits(maxRows = 5))
+        phone.stopAndRun(20)
+        repeat(4) { phone.read() }
+        phone.stopAndRun(8)
+
+        do {
+            val asked = phone.backlogsLeft
+            phone.read()
+        } while (phone.backlogsLeft > asked)
+
+        assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Cursor::class.java)
+        assertThat(phone.aaps.basals).hasSize(28)
     }
 
     @Test
