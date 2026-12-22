@@ -174,6 +174,8 @@
     <string name="ypsopump_history_date_set">Pump date set to %1$s</string>
     <string name="ypsopump_history_time_set">Pump time set to %1$s</string>
     <string name="ypsopump_history_daily_total">Daily total: %1$.2f U</string>
+    <string name="ypsopump_history_other">Other</string>
+    <string name="ypsopump_history_program">Basal program changed to %1$s</string>
     <string name="ypsopump_history_unknown">Type %1$d, values %2$d, %3$d, %4$d</string>
     <string name="ypsopump_history_time_unknown">Pump clock %1$s, time not known</string>
     <string name="ypsopump_history_not_read_now">The pump\'s history could not be read.</string>

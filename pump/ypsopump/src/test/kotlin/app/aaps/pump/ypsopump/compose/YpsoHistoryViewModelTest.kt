@@ -37,6 +37,7 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,11 +69,12 @@ import org.robolectric.annotation.Config
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
 
 /**
  * The history screen's view model over the plugin on the emulator and its ledger on a Room database in a file. The
- * command queue runs a queued history read on the plugin, as the real one does; [rh] answers every string with its
+ * command queue runs a queued history read on the plugin and refuses a second one, as the real one does; [rh] answers every string with its
  * resource id and arguments, and [dateUtil] a time with its milliseconds.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -91,14 +93,21 @@ class YpsoHistoryViewModelTest {
         on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
         on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
     }
+
+    /** While set, a finished bolus is not put into words: the load that reads one does not end. */
+    @Volatile private var wordingHeld: CountDownLatch? = null
     private val rh: ResourceHelper = mock(defaultAnswer = { call ->
+        if (call.arguments.firstOrNull() == R.string.ypsopump_history_bolus && call.arguments.size > 1) wordingHeld?.await()
         if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
     })
     private val dateUtil: DateUtil = mock { on { dateAndTimeString(any<Long>()) } doAnswer { "at ${it.arguments[0]}" } }
     private val historyReads = mutableListOf<HistoryOutcome?>()
+    @Volatile private var driverReads = false
     private val commandQueue: CommandQueue = mock {
+        on { isCustomCommandInQueue(any()) } doAnswer { driverReads }
         onBlocking { customCommand(any()) } doSuspendableAnswer { call ->
-            when (val command = call.arguments[0] as CustomCommand) {
+            if (driverReads) FakeResult().success(false)
+            else when (val command = call.arguments[0] as CustomCommand) {
                 is YpsoReadHistory -> withContext(Dispatchers.Default) {
                     connect()
                     plugin.executeCustomCommand(command)!!.also { synchronized(historyReads) { historyReads += command.outcome } }
@@ -144,7 +153,7 @@ class YpsoHistoryViewModelTest {
     }
 
     private fun screen(): YpsoHistoryViewModel =
-        ViewModelProvider.create(viewModels, viewModelFactory { initializer { YpsoHistoryViewModel(plugin, ledger, rh, commandQueue, dateUtil) } })[YpsoHistoryViewModel::class]
+        ViewModelProvider.create(viewModels, viewModelFactory { initializer { YpsoHistoryViewModel(plugin, ledger, rh, dateUtil) } })[YpsoHistoryViewModel::class]
             .also { viewModelJobs += it.viewModelScope.coroutineContext.job }
 
     private fun pair(key: Boolean) = runBlocking {
@@ -192,7 +201,8 @@ class YpsoHistoryViewModelTest {
 
         assertThat(screen.uiState.value.availableTypes.map { it.name }).containsExactly(
             rh.gs(R.string.ypsopump_history_boluses), rh.gs(R.string.ypsopump_history_temp_basals), rh.gs(R.string.ypsopump_history_stop_run),
-            rh.gs(R.string.ypsopump_history_cartridge), rh.gs(R.string.ypsopump_history_clock), rh.gs(R.string.ypsopump_history_daily_totals)
+            rh.gs(R.string.ypsopump_history_cartridge), rh.gs(R.string.ypsopump_history_clock), rh.gs(R.string.ypsopump_history_daily_totals),
+            rh.gs(R.string.ypsopump_history_other)
         ).inOrder()
         assertThat(screen.show(YpsoHistoryFamily.BOLUSES)).containsExactly("at ${START + 60_000L}" to rh.gs(R.string.ypsopump_history_bolus, 1.5))
         assertThat(screen.show(YpsoHistoryFamily.TEMP_BASALS)).containsExactly(
@@ -228,6 +238,74 @@ class YpsoHistoryViewModelTest {
         assertThat(boluses.first().first).startsWith("${R.string.ypsopump_history_time_unknown} ")
         assertThat(boluses.first().first).contains("${PUMP_WALL.plusMinutes(3).year}")
         assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_unknown, 14, 7, 0, 0))
+    }
+
+    @Test
+    fun `every type a row can have is in exactly one family`() {
+        (0..255).forEach { type -> assertWithMessage("type $type").that(YpsoHistoryFamily.entries.count { type in it.types }).isEqualTo(1) }
+    }
+
+    @Test
+    fun `Other shows a program change in words, and a row of a type no family names by its number and values`() = historyTest {
+        pair(key = false)
+        database.ledgerDao().insert(
+            listOf(
+                row(1, type = 6, value1 = 10),
+                row(2, type = 6, value1 = 7),
+                row(3, type = 150, value1 = 1, value2 = 2, value3 = 3),
+                row(4, type = 2, value1 = 150)
+            )
+        )
+
+        assertThat(screen().show(YpsoHistoryFamily.OTHER).map { it.second }).containsExactly(
+            rh.gs(R.string.ypsopump_history_unknown, 150, 1, 2, 3), rh.gs(R.string.ypsopump_history_unknown, 6, 7, 0, 0), rh.gs(R.string.ypsopump_history_program, "B")
+        ).inOrder()
+    }
+
+    @Test
+    fun `a load that ends after another type was picked does not replace that type's rows`() = historyTest {
+        pair(key = false)
+        database.ledgerDao().insert(listOf(row(1, type = 2, value1 = 150), row(2, type = 14, value1 = 3)))
+        val screen = screen()
+        val stopped = rh.gs(R.string.ypsopump_history_stopped)
+        val held = CountDownLatch(1).also { wordingHeld = it }
+
+        screen.selectType(screen.uiState.value.availableTypes[YpsoHistoryFamily.BOLUSES.ordinal])
+        testScheduler.runCurrent()
+        try {
+            assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(stopped)
+        } finally {
+            held.countDown()
+        }
+        screen.viewModelScope.coroutineContext.job.children.toList().joinAll()
+
+        assertThat(screen.uiState.value.records.map { it.text }).containsExactly(stopped)
+    }
+
+    @Test
+    fun `Refresh while the driver reads the history waits for that read and then reads`() = historyTest {
+        pair(key = true)
+        val screen = screen()
+        driverReads = true
+        screen.reload()
+        testScheduler.advanceTimeBy(5_000)
+        assertThat(screen.uiState.value.isLoading).isTrue()
+        assertThat(historyReads).isEmpty()
+
+        driverReads = false
+        val state = screen.uiState.first { !it.isLoading }
+        assertThat(state.statusMessage).isEmpty()
+        assertThat(historyReads).hasSize(1)
+    }
+
+    @Test
+    fun `a Refresh with no pump says it was not read, until the screen opens again`() = historyTest {
+        val screen = screen()
+        screen.reload()
+        assertThat(screen.uiState.first { !it.isLoading }.statusMessage).isEqualTo(rh.gs(R.string.ypsopump_history_not_read_now))
+
+        screen.open()
+        assertThat(screen.uiState.value.statusMessage).isEmpty()
     }
 
     @Test

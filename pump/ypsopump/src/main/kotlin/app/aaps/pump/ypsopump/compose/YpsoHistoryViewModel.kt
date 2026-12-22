@@ -4,7 +4,6 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.pump.PumpHistoryRecord
@@ -12,7 +11,6 @@ import app.aaps.core.ui.compose.pump.PumpHistoryType
 import app.aaps.core.ui.compose.pump.PumpHistoryUiState
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
-import app.aaps.pump.ypsopump.YpsoReadHistory
 import app.aaps.pump.ypsopump.history.HistoryPlacing
 import app.aaps.pump.ypsopump.history.LedgerRow
 import app.aaps.pump.ypsopump.history.RowKey
@@ -37,14 +35,19 @@ import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** The event types the screen shows together. Types 29 to 32 are listed by number alone: their meaning is not known. */
-enum class YpsoHistoryFamily(@StringRes val title: Int, val types: List<Int>) {
+/** The event types the screen shows together: every type a row can have is in one family. Types 29 to 32 are listed by number alone: their meaning is not known. */
+enum class YpsoHistoryFamily(@StringRes val title: Int, private val named: List<Int>) {
     BOLUSES(R.string.ypsopump_history_boluses, listOf(19, 2, 1, 3, 17, 18, 29, 30, 31)),
     TEMP_BASALS(R.string.ypsopump_history_temp_basals, listOf(9, 10, 32)),
     STOP_RUN(R.string.ypsopump_history_stop_run, listOf(14)),
     CARTRIDGE(R.string.ypsopump_history_cartridge, listOf(4, 16)),
     CLOCK(R.string.ypsopump_history_clock, listOf(12, 13)),
-    DAILY_TOTALS(R.string.ypsopump_history_daily_totals, listOf(HistoryPlacing.DAILY_TOTAL))
+    DAILY_TOTALS(R.string.ypsopump_history_daily_totals, listOf(HistoryPlacing.DAILY_TOTAL)),
+
+    /** Every type, a byte in the row, that no other family names. */
+    OTHER(R.string.ypsopump_history_other, emptyList());
+
+    val types: List<Int> by lazy { if (this == OTHER) (0..0xFF) - entries.flatMap { it.named }.toSet() else named }
 }
 
 /** A history row as the screen shows it: [time] as the driver placed it, or the pump's own stamp when it could not. */
@@ -69,7 +72,6 @@ class YpsoHistoryViewModel(
     private val plugin: YpsoPumpPlugin,
     private val ledger: YpsoHistoryLedger,
     private val rh: ResourceHelper,
-    private val commandQueue: CommandQueue,
     private val dateUtil: DateUtil
 ) : ViewModel() {
 
@@ -80,6 +82,7 @@ class YpsoHistoryViewModel(
 
     /** The screen calls this each time it opens: the view model outlives it, and the ledger changes meanwhile. */
     fun open() {
+        _uiState.update { it.copy(statusMessage = "") }
         viewModelScope.launch { load() }
     }
 
@@ -92,7 +95,7 @@ class YpsoHistoryViewModel(
         if (_uiState.value.isLoading) return
         _uiState.update { it.copy(isLoading = true, statusMessage = "") }
         viewModelScope.launch {
-            val read = plugin.identity != null && plugin.isEnabled() && commandQueue.customCommand(YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))).success
+            val read = plugin.readHistoryNow()
             load()
             _uiState.update { it.copy(isLoading = false, statusMessage = if (read) "" else rh.gs(R.string.ypsopump_history_not_read_now)) }
         }
@@ -101,8 +104,7 @@ class YpsoHistoryViewModel(
     private suspend fun load() {
         val family = YpsoHistoryFamily.entries[_uiState.value.selectedType?.type?.toInt() ?: 0]
         val serial = plugin.identity?.serial
-        val rows = if (serial == null) emptyList() else withContext(Dispatchers.IO) { ledger.ofTypes(serial, family.types) }
-        val records = rows.map(::record)
+        val records = if (serial == null) emptyList() else withContext(Dispatchers.IO) { ledger.ofTypes(serial, family.types).map(::record) }
         _uiState.update { if (it.selectedType?.type?.toInt() == family.ordinal) it.copy(records = records) else it }
     }
 
@@ -126,6 +128,7 @@ class YpsoHistoryViewModel(
         is HistoryEvent.TimeSet              -> rh.gs(R.string.ypsopump_history_time_set, event.time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.MEDIUM)))
         HistoryEvent.PrimingFinished         -> if (row.value1 <= YpsoLimits.HISTORY_MAX_CENTI_UNITS) rh.gs(R.string.ypsopump_history_priming, units(row.value1)) else unknown(row)
         HistoryEvent.RewindFinished          -> rh.gs(R.string.ypsopump_history_rewind)
+        is HistoryEvent.ProgramChanged       -> rh.gs(R.string.ypsopump_history_program, event.program.name)
         else                                 -> if (row.type == HistoryPlacing.DAILY_TOTAL && row.value2 == 0 && row.value3 == 0) rh.gs(R.string.ypsopump_history_daily_total, units(row.value1)) else unknown(row)
     }
 
