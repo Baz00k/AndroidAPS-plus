@@ -280,7 +280,7 @@ observed rejection the pump state and event history were unchanged. Names are th
 | Mark | Subject | Statement |
 |---|---|---|
 | `seen` | Block status | 0 idle, 1 delivering, 3 the extended part of a combination bolus (slow block). |
-| `seen` | Block status 2 | Read three times, each in a single read with the block still carrying its bolus's values (Q36). The protocol module knows 0, 1 and 3 only, so the whole status failed to decode. |
+| `seen` | Block status 2 | Read three times, each in a single read with the block still carrying its bolus's values (Q36). The protocol module decodes it as a block that is not idle. |
 | `seen` | Blocks | A standard bolus uses the fast block. Square and combination boluses use the slow block; the fast block stays idle for both. |
 | `seen` | Slow block | Its total is the whole amount; for a combination its injected amount includes the immediate part, which offsets 26 and 30 report alone. |
 | `seen` | Immediate part | During a combination's immediate part the slow block reads 1, its injected amount and offset 26 counting up together; it reads 3 once the immediate part is complete. |
@@ -537,6 +537,7 @@ little-endian; alarm rows share the layout.
 | `once` | Storage mode | The reboot counter rose by one, the read counter restarted at 1, the same key kept working, and the pump ran its self-test. |
 | `maintainer` | Storage mode | After the restart the pump shows only the request for date and time. Neither its menu nor Bluetooth works until both are set. |
 | `maintainer` | After a reboot | Setting the date and time adds a history row. Basal programs, history, alarms and settings survive; only date and time do not. |
+| `unknown` | Row after a reboot | Its type, and the clock it is stamped with. Rows written before the reboot are placed in time through it, so a driver that had not read them yet depends on both. |
 | `seen` | Later reboots | Each kept history and sequence. |
 | `seen` | Rewind | Shows the boot screen and self-test but does not change the reboot counter; the read counter continues. |
 | `reported` | Battery removal | Removing the battery for a moment does not reboot the pump: an internal rechargeable supply keeps it running. |
@@ -570,6 +571,6 @@ Waiting for a later stage:
 
 | Q | Question | Issue | Note |
 |---|---|---|---|
-| Q36 | On a bench pump connected to no one, what does state 2 of a bolus block mean, and when does a block read it? | 17, 18 | Read three times, each in one read: the slow block while a 0.1 U standard bolus delivered beside a combination bolus's extended part, the same bolus reading 3 before and after; the slow block right after that combination bolus was cancelled on the pump, the next read idle; the fast block right after a standard bolus was cancelled on the pump, the next read idle and the row already type 2. Not seen after a cancel over the link, at a bolus's natural end or during a combination's immediate part. Until it is known, the protocol module cannot decode a bolus status that carries it. |
+| Q36 | On a bench pump connected to no one, what does state 2 of a bolus block mean, and when does a block read it? | 17, 18 | Read three times, each in one read: the slow block while a 0.1 U standard bolus delivered beside a combination bolus's extended part, the same bolus reading 3 before and after; the slow block right after that combination bolus was cancelled on the pump, the next read idle; the fast block right after a standard bolus was cancelled on the pump, the next read idle and the row already type 2. Not seen after a cancel over the link, at a bolus's natural end or during a combination's immediate part. |
 | Q37 | What are the layouts and values of the alarm and system history rows, read through their value characteristics? | 21 | The protocol module cannot read either ring's rows yet: their value characteristics are only reported. The counts cannot show a new row. |
 | Q38 | On a bench pump connected to no one, which end of a bolus or temporary basal writes a type 29 to 32 row, and with which values? | 17 | None was seen: not after a cancel on the pump's screen or over the link, the pump's own Stop at 0 U, or any temporary basal end. |
