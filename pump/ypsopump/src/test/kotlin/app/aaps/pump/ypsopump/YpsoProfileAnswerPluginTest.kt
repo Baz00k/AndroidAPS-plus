@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
+import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -104,13 +105,21 @@ class YpsoProfileAnswerPluginTest {
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
         on { isCustomCommandRunning(anyOrNull()) } doAnswer { false }
     }
-    private val notificationManager: NotificationManager = mock()
+    private val notificationManager: NotificationManager = mock {
+        on { dismiss(NotificationId.FAILED_UPDATE_PROFILE) } doAnswer { urgentAlarm = null }
+    }
+
+    /** The text of core's urgent profile alarm while it is shown: [request] raises and dismisses it as `CommandQueueImplementation.postProfileWriteResult` does. */
+    private var urgentAlarm: String? = null
+    private val profileFunction: ProfileFunction = mock {
+        onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
+    }
     private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileFunction, { FakeResult() }
     )
 
     /** Each schedule read made, by phone time, with what it read; null for one the request made that did not end in a schedule. */
@@ -209,6 +218,7 @@ class YpsoProfileAnswerPluginTest {
         plugin.setNewBasalProfile(requested).also {
             if (radio.readsOf(SETTING_VALUE) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
             if (it.success) effective = requested
+            urgentAlarm = if (it.success) null else it.comment
             runQueue()
         }
     }
@@ -374,6 +384,112 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(keepAlive()!!.success).isTrue()
         assertThat(scheduleReads).hasSize(reads + 2)
+    }
+
+    // Core's urgent alarm for a refused profile.
+
+    /** The user presses the button that reads the pump's rates on the pump's screen in AAPS. */
+    private fun readRatesNow() {
+        plugin.readScheduleNow()
+        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+    }
+
+    /** The profile in force differs from the pump at 05:00 after the user typed another rate there, and AAPS was refused it. */
+    private fun changedOnPump() {
+        paired()
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, (A[5] + 10) / 100.0)).isTrue()
+        readRatesNow()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    private fun correctedOnPump(rate: Int = A[5]) {
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, rate / 100.0)).isTrue()
+        readRatesNow()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force goes away once the user corrects the pump's rate and it is read`() {
+        changedOnPump()
+
+        correctedOnPump()
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force goes away once the pump's history shows the program switched back`() {
+        repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.B, hour, (if (hour == 5) A[hour] + 10 else A[hour]) / 100.0) }
+        paired()
+        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        while (keepAlive() == null) assertThat(phone - START).isLessThan(FOUND_WITHIN_MILLIS)
+        repeat(4) { assertThat(keepAlive()!!.success).isFalse() }
+        assertThat(urgentAlarm).isNotNull()
+
+        assertThat(pump.switchProgramOnPump(BasalProgram.A)).isTrue()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(plugin.driver.basal.schedule!!.schedule.program).isEqualTo(BasalProgram.A)
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused new profile stays while the pump keeps the rates of the profile in force, and while a read confirms them`() {
+        paired()
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+
+        readRatesNow()
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused new profile stays once the pump has its rates, until AAPS takes the profile into force`() {
+        paired()
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+
+        correctedOnPump(A[5] + 10)
+
+        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        assertThat(urgentAlarm).isNotNull()
+        assertThat(keepAlive()!!.success).isTrue()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force stays while the pump's corrected rates are not confirmed`() {
+        changedOnPump()
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, A[5] / 100.0)).isTrue()
+        plugin.readScheduleNow()
+        val base = radio.readsOf(SETTING_VALUE)
+        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) emulator.breakLink() }
+        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
+        radio.afterRead = { _, _ -> }
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused temporary profile goes away once it ends and the profile in force is requested again`() {
+        paired()
+        val inForce = requested
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+
+        requested = inForce
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
     }
 
     // Profiles the pump cannot hold.
