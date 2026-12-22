@@ -5,11 +5,12 @@ import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import java.time.Duration
 import java.time.LocalDateTime
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
  * The event ring of a pump in use, as its own rules would have filled it over the past weeks of looping: temporary
- * basals, boluses, stops, cartridge changes, program switches, clock sets and a row at each midnight. Every delivery
+ * basals, boluses, stops, cartridge changes, program switches, clock sets and each day's total. Every delivery
  * ended before [until], and the pump is left running program A with nothing running.
  *
  * The pump's sequence counter is shared with its alarm and system rings, which leaves gaps in this one. Which events
@@ -17,24 +18,33 @@ import kotlin.random.Random
  */
 internal object PastHistory {
 
-    fun rows(until: LocalDateTime, lastSequence: Long, random: Random): ArrayList<HistoryEntry> {
-        val drafts = Writer(until.minusDays(DAYS_GENERATED), random).apply { fill(until) }.drafts.takeLast(PumpLimits.EVENT_RING_SIZE)
+    /** [dayTotal] is what the pump gave since the last midnight, in centi-units. */
+    class Past(val rows: ArrayList<HistoryEntry>, val dayTotal: Double)
+
+    /** [rates] are the centi-units a program gives in every hour of the day. */
+    fun of(until: LocalDateTime, lastSequence: Long, rates: (BasalProgram) -> Int, random: Random): Past {
+        val writer = Writer(until.minusDays(DAYS_GENERATED), rates, random).apply { fill(until) }
+        val drafts = writer.drafts.takeLast(PumpLimits.EVENT_RING_SIZE)
         check(drafts.size == PumpLimits.EVENT_RING_SIZE)
         var sequence = lastSequence
         val rows = drafts.asReversed().mapTo(ArrayList()) { row ->
             HistoryEntry(row.stamp, row.type, row.value1, row.value2, row.value3, sequence).also { sequence -= 1 + row.numbersBefore }
         }
         rows.reverse()
-        return rows
+        return Past(rows, writer.dayTotal)
     }
 
     private class Draft(val stamp: Long, val type: Int, var value1: Int, var value2: Int, val value3: Int, val numbersBefore: Int)
 
-    private class Writer(private var clock: LocalDateTime, private val random: Random) {
+    private class Writer(private var clock: LocalDateTime, private val rates: (BasalProgram) -> Int, private val random: Random) {
 
         val drafts = ArrayList<Draft>()
         private var program = BasalProgram.A
         private var slowEndsAt: LocalDateTime = clock
+        private var percent = 100
+        private var stopped = false
+        var dayTotal = 0.0
+            private set
 
         fun fill(until: LocalDateTime) {
             val last = until.minus(QUIET_BEFORE_CREATION)
@@ -62,14 +72,21 @@ internal object PastHistory {
             val next = clock.plusSeconds(seconds)
             var midnight = clock.toLocalDate().plusDays(1).atStartOfDay()
             while (midnight <= next) {
-                write(PumpRules.DAILY_TOTAL, at = midnight)
+                giveBasalUntil(midnight)
+                write(PumpRules.DAILY_TOTAL, dayTotal.roundToInt(), at = midnight.minusSeconds(1))
+                dayTotal = 0.0
                 midnight = midnight.plusDays(1)
             }
-            clock = next
+            giveBasalUntil(next)
+        }
+
+        private fun giveBasalUntil(time: LocalDateTime) {
+            if (!stopped) dayTotal += rates(program) * percent / 100.0 * Duration.between(clock, time).seconds / SECONDS_PER_HOUR
+            clock = time
         }
 
         private fun tempBasal() {
-            val percent = TEMP_BASAL_PERCENTS.random(random)
+            percent = TEMP_BASAL_PERCENTS.random(random)
             val minutes = TEMP_BASAL_MINUTES.random(random)
             val ran = if (random.nextInt(4) == 0) minutes * 60L else random.nextLong(30, minutes * 60L)
             val row = write(PumpRules.TEMP_BASAL_ENDED, percent)
@@ -80,6 +97,7 @@ internal object PastHistory {
                 pass(ran - bolusAt)
             } else pass(ran)
             row.value2 = (ran / 60).toInt()
+            percent = 100
             pass(random.nextLong(2, 120))
         }
 
@@ -87,6 +105,7 @@ internal object PastHistory {
             val total = random.nextInt(1, 151) * PumpLimits.BOLUS_STEP_CENTI_UNITS
             val given = if (random.nextInt(20) == 0) random.nextInt(0, total) else total
             write(PumpRules.STANDARD_DONE, given)
+            dayTotal += given
         }
 
         private fun extendedBolus() {
@@ -94,25 +113,36 @@ internal object PastHistory {
             val total = random.nextInt(5, 51) * PumpLimits.BOLUS_STEP_CENTI_UNITS
             if (random.nextBoolean()) write(PumpRules.SQUARE_DONE, total, minutes)
             else write(PumpRules.COMBINATION_DONE, total, random.nextInt(1, total / PumpLimits.BOLUS_STEP_CENTI_UNITS) * PumpLimits.BOLUS_STEP_CENTI_UNITS, minutes)
+            dayTotal += total
             slowEndsAt = clock.plusMinutes(minutes.toLong())
             pass(random.nextLong(5, 60))
         }
 
-        private fun shortStop() {
-            write(PumpRules.STOP_OR_RUN, PumpMode.STOPPED.wire)
-            pass(random.nextLong(60, 45 * 60L))
+        private fun stop(numbersBefore: Int = 0) {
+            write(PumpRules.STOP_OR_RUN, PumpMode.STOPPED.wire, numbersBefore = numbersBefore)
+            stopped = true
+        }
+
+        private fun run() {
             write(PumpRules.STOP_OR_RUN, PumpMode.RUNNING.wire)
+            stopped = false
+        }
+
+        private fun shortStop() {
+            stop()
+            pass(random.nextLong(60, 45 * 60L))
+            run()
             pass(random.nextLong(2, 120))
         }
 
         private fun cartridgeChange() {
-            write(PumpRules.STOP_OR_RUN, PumpMode.STOPPED.wire, numbersBefore = 1)
+            stop(numbersBefore = 1)
             pass(random.nextLong(60, 600))
             write(PumpRules.REWIND_FINISHED)
             pass(random.nextLong(60, 300))
-            write(PumpRules.PRIMING_FINISHED)
+            write(PumpRules.PRIMING_FINISHED, PumpRules.PRIMED_CENTI_UNITS)
             pass(random.nextLong(30, 180))
-            write(PumpRules.STOP_OR_RUN, PumpMode.RUNNING.wire)
+            run()
             pass(random.nextLong(2, 120))
         }
 
@@ -134,6 +164,7 @@ internal object PastHistory {
 
     private const val DAYS_GENERATED = 100L
     private const val BOLUS_SECONDS_MAX = 20L
+    private const val SECONDS_PER_HOUR = 3_600.0
     private val QUIET_BEFORE_CREATION: Duration = Duration.ofHours(4)
     private val TEMP_BASAL_PERCENTS = (0..25).map { it * 10 } - 100
     private val TEMP_BASAL_MINUTES = listOf(30, 60, 120)
