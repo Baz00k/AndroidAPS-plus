@@ -285,7 +285,8 @@ class YpsoPumpPlugin(
         holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() },
         zone = { zone() },
         clockDeferred = { reading -> dstSetComing(reading) },
-        clockRead = { reading -> followDstIfDue(reading) }
+        clockRead = { reading -> followDstIfDue(reading) },
+        backlogLeft = { queueStatusRead(R.string.ypsopump_reading_history) }
     )
 
     private val dstAttempts = DstAttempts()
@@ -580,7 +581,11 @@ class YpsoPumpPlugin(
         return true
     }
 
-    /** Queued, not awaited, after a write whose outcome is unknown: the read on the next link decides, and queues the history read. */
+    /**
+     * Queued, not awaited: the read queues the history read. After a write whose outcome is unknown the read on the next
+     * link decides; after a history read that left a backlog it stands between two history reads, as the queue refuses
+     * a command of the class that runs, and behind the commands already waiting.
+     */
     private fun queueStatusRead(description: Int) {
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(description)) }
     }

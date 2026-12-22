@@ -83,8 +83,8 @@ sealed interface HistoryScan {
     /**
      * [clock] was read before any row was written that [rows] or [head] holds: read before [head] when no row read shows
      * one written later, else again after the rows, with [head] reading the same before and after. [rows] are newest first and every one is
-     * newer than the cursor. They are contiguous in the ring, except after a [ScanFrom.Resume]: there the rows newer
-     * than the earlier head come first, then those below the resume point.
+     * newer than the cursor. They are contiguous in the ring, except after a [ScanFrom.Resume]: there the rows down to the
+     * earlier head, which may have been rewritten since, come first, then those below the resume point.
      */
     class Read(
         val rebootCounter: Long,
@@ -98,7 +98,7 @@ sealed interface HistoryScan {
     /** The ring changed during the scan, or the selector could not be held: nothing read is complete. */
     data class Unsettled(val reason: String) : HistoryScan
 
-    /** The resume point cannot be found from the newest row any more: the next scan starts from its cursor again. */
+    /** The earlier head is not in the ring any more: the next scan starts from the cursor again. */
     data class ResumeLost(val reason: String) : HistoryScan
 
     /** No clock read, so no row is returned. The link is left as the clock read left it. */
@@ -120,10 +120,10 @@ sealed interface HistoryScan {
 
 /**
  * @property maxRows rows read toward the cursor in one scan, the head included.
- * @property walkMillis after this the scan reads no further row and finishes.
+ * @property walkMillis after this the scan reads no further row and finishes, so that a command waiting in the queue goes next.
  * @property deadlineMillis the whole scan; reaching it cancels the step in flight, which closes the link.
  */
-data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 30_000L, val deadlineMillis: Long = 90_000L)
+data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 15_000L, val deadlineMillis: Long = 90_000L)
 
 /**
  * Reads the newest part of the event history and the pump clock over [link], with selector writes and reads only.
@@ -212,17 +212,20 @@ class YpsoHistoryScanner(
             }
         }
 
+        /** With more new rows than the budget the backlog starts again below them, and the earlier head is given up. */
         private suspend fun resume(count: Int, head: HistoryRow, point: ResumePoint): ScanEnd {
             var newer = head
             var index = 0
             while (newer.sequence > point.headSequence) {
                 rows += newer
+                if (budgetSpent()) return ScanEnd.Backlog(ResumePoint(point.cursor, head.sequence, newer.sequence, index))
                 index++
-                if (index >= count || rows.size >= limits.maxRows) stop(HistoryScan.ResumeLost("the earlier head was not found within the budget"))
+                if (index >= count) stop(HistoryScan.ResumeLost("the earlier head is no longer in the ring"))
                 newer = next(index) ?: return ScanEnd.Unreadable(index, "row does not decode")
                 if (newer.sequence >= rows.last().sequence) stop(HistoryScan.Unsettled("a row was added during the scan"))
             }
             if (newer.sequence != point.headSequence) stop(HistoryScan.ResumeLost("the earlier head is no longer in the ring"))
+            rows += newer
             val resumeAt = point.ringIndex + index
             if (resumeAt >= count) return ScanEnd.CursorMissing(null)
             select(resumeAt)
@@ -236,7 +239,7 @@ class YpsoHistoryScanner(
             var previous = newerSequence
             while (true) {
                 if (index >= count) return ScanEnd.CursorMissing(null)
-                if (rows.size >= limits.maxRows || now() - started >= limits.walkMillis)
+                if (budgetSpent())
                     return ScanEnd.Backlog(ResumePoint(cursor, head.sequence, previous, index - 1))
                 val row = next(index) ?: return ScanEnd.Unreadable(index, "row does not decode")
                 when {
@@ -249,6 +252,8 @@ class YpsoHistoryScanner(
                 index++
             }
         }
+
+        private fun budgetSpent(): Boolean = rows.size >= limits.maxRows || now() - started >= limits.walkMillis
 
         /** The row at [index]: the one the selector stands on, or, when that row shows it elsewhere, the one read after selecting [index]. */
         private suspend fun next(index: Int): HistoryRow? {
