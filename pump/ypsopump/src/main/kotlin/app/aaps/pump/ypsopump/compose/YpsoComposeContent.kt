@@ -87,7 +87,7 @@ class YpsoComposeContent(
         if (confirmUnpair) OkCancelDialog(
             title = pluginName,
             icon = Icons.Filled.Bluetooth,
-            message = remember { overview.unpairQuestion() },
+            message = stringResource(R.string.ypsopump_unpair_confirm),
             onConfirm = {
                 overview.unpair()
                 confirmUnpair = false

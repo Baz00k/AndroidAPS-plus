@@ -86,8 +86,6 @@ class YpsoOverviewViewModel(
         plugin.removePump()
     }
 
-    fun unpairQuestion(): String = rh.gs(if (plugin.storesKey()) R.string.ypsopump_unpair_confirm else R.string.ypsopump_unpair_confirm_no_key)
-
     fun clockQuestion(part: ClockPart): ClockQuestion {
         val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(plugin.now()), plugin.zone())
         val pump = plugin.driver.basal.pumpWallClock()
