@@ -508,6 +508,24 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
+    fun `a new key reads the schedule at once after a read the old key was refused for`() {
+        paired()
+        pump.expireKey()
+        plugin.readScheduleNow()
+        runQueue()
+        assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
+
+        plugin.offerKey(pump.exchangeKey())
+        runBlocking {
+            if (!plugin.isConnected()) connect()
+            assertThat(plugin.verifyOfferedKey().success).isTrue()
+        }
+
+        assertThat(runQueue()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
+        assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
+    }
+
+    @Test
     fun `a schedule read during which another pump is selected ends for this pump, and its stop forgets it`() {
         paired()
         val command = queuedAfterProgramSwitch()
