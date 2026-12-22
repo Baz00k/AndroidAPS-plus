@@ -3,7 +3,8 @@
 `main` is an upstream release tag plus one squashed commit per merged pull request.
 
 1. **Find both bases.** Fetch `upstream` with its tags. The new base is the tag the maintainer named, otherwise
-   upstream's latest release; the old base is `git describe --tags --abbrev=0 main`. Done when both resolve locally.
+   upstream's latest release; the old base is `git describe --tags --abbrev=0 --exclude='*-plus.*' main`, which skips
+   AAPS+'s own release tags. Done when both resolve locally.
 2. **Rebase on a branch.** From `main`, create `rebase/<new-tag>` and run `git rebase --onto <new-tag> <old-tag>`.
    Resolve each conflict so the AAPS+ change survives with the smallest upstream edit. Drop a stack commit only when
    the new release contains its change. Done when `git range-diff <old-tag>..main <new-tag>..HEAD` shows every stack
