@@ -9,8 +9,8 @@
   copies it from the mylife App on a rooted Android phone into a pump key file. Its README explains the steps.
 - Do not use AAPS and an official app for the pump at the same time. Official apps make a new key on their own, and
   the key in AAPS then stops working.
-- **Only one phone may control the pump.** Do not pair AAPS on a second phone with a pump that is in use, not even with
-  its loop disabled: it can cancel a temporary basal the first phone set.
+- **Only one phone may control the pump at a time.** To switch phones, turn Bluetooth off on the old one first. Even
+  with its loop disabled, AAPS can cancel a running temporary basal when it starts.
 
 ## Pair the pump
 
