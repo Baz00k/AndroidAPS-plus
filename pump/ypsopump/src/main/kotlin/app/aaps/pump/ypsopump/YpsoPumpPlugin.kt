@@ -41,11 +41,9 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
-import app.aaps.pump.ypsopump.basal.MismatchBoard
 import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.UnfitProfile
-import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
 import app.aaps.pump.ypsopump.basal.text
 import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
@@ -90,7 +88,6 @@ import app.aaps.pump.ypsopump.session.KeyVault
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
 import app.aaps.pump.ypsopump.tempbasal.Refusal
-import app.aaps.pump.ypsopump.tempbasal.StartChecks
 import app.aaps.pump.ypsopump.tempbasal.TempBasalOutcome
 import app.aaps.pump.ypsopump.tempbasal.TempBasalRecords
 import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
@@ -351,9 +348,7 @@ class YpsoPumpPlugin(
 
     private val tempBasals = YpsoTempBasals(
         driver, tempBasalRecords,
-        object : StartChecks {
-            override val profileCheck get() = asked?.let(driver.basal::check)
-        },
+        runningProfileCheck = { runningProfileCheck() },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
         serial = { identity?.serial },
         aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }, zone = { zone() }
@@ -365,17 +360,6 @@ class YpsoPumpPlugin(
         if (identity?.serial != serial) return
         tempBasalRecords.settle(serial, reading, read)
     }
-
-    private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
-        override fun differs(check: ProfileCheck.Differs) {
-            notificationManager.post(NotificationId.PUMP_SETTINGS_FAILED, check.text(rh), NotificationLevel.IMPORTANT, validMinutes = 0)
-        }
-
-        override fun matches() = notificationManager.dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-    })
-
-    /** The profile AAPS last asked about since the start, as seconds from midnight and rate in pump units. */
-    @Volatile private var asked: List<Pair<Int, Double>>? = null
 
     override suspend fun onStart() {
         super.onStart()
@@ -393,8 +377,6 @@ class YpsoPumpPlugin(
 
     override suspend fun onStop() {
         synchronized(this) { driver.stop() }
-        mismatch.reset()
-        asked = null
         super.onStop()
     }
 
@@ -443,7 +425,6 @@ class YpsoPumpPlugin(
         if (pump.address != before) {
             if (before.isNotEmpty()) return Paired.Forgotten(forgetPump())
             driver.forgetPump()
-            mismatch.reset()
             pumpSync.connectNewPump(endRunning = true)
         }
         preferences.put(YpsoStringNonKey.Address, pump.address)
@@ -519,7 +500,6 @@ class YpsoPumpPlugin(
                     serial?.let(ledger::forget)
                     history.reset()
                     lastBolus.value = null
-                    mismatch.reset()
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
                     if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
                     uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
@@ -576,7 +556,9 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        if (readStatus()) driver.remindOfKeyAge()
+        if (!readStatus()) return
+        driver.remindOfKeyAge()
+        withdrawRefusalIfRunning()
     }
 
     private suspend fun readStatus(): Boolean {
@@ -651,8 +633,9 @@ class YpsoPumpPlugin(
         if (outcome is ScheduleRead.Read) {
             history.checkClock(outcome.schedule.clock)
             followDstIfDue(outcome.schedule.clock)
+            unknownAnswers = 0
+            withdrawRefusalIfRunning()
         }
-        asked?.let { mismatch.review(driver.basal.check(it)) }
         return outcome
     }
 
@@ -904,31 +887,36 @@ class YpsoPumpPlugin(
     /**
      * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
      * the pump runs the profile, and otherwise says why not. AAPS asks again about every 5 minutes while the profile is
-     * not set, and reads no status then, so each such request reads status, which queues the history read. A profile
-     * the pump cannot hold is refused whatever the pump holds, so for it status is read only as often as AAPS reads it
-     * while the profile is set. A schedule read that is wanted, or due because the schedule differs, is made here, so
-     * that the answer is of the pump as it is now: a profile switched to after its rates were typed on the pump is then
-     * set at the first request.
+     * not set, and reads no status then, so each such request reads status, which queues the history read. A schedule
+     * read that is wanted, or due because the schedule differs, is made here, so that the answer is of the pump as it
+     * is now: a profile switched to after its rates were typed on the pump is then set at the first request.
+     *
+     * The first answers in a row for want of a schedule are "cancelled", which raises no alarm: one failed read is no
+     * reason for one.
      */
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
-        when (look(profile)) {
-            ProfileCheck.Set      -> Unit
-            is ProfileCheck.Unfit -> if (now() - lastDataTime.value > STATUS_OUTDATED_MILLIS) readStatus()
-            else                  -> if (readStatus() && scheduleReadDue(profile)) readSchedule()
-        }
-        val reason = when (val check = check(profile)) {
+        val rates = basalOf(profile)
+        driver.basal.requested(profileFunction.getRequestedProfile()?.id)
+        if (driver.basal.check(rates) != ProfileCheck.Set && readStatus() && scheduleReadDue(rates)) readSchedule()
+        val check = driver.basal.check(rates)
+        val reason = when (check) {
             ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
             is ProfileCheck.Differs       -> check.text(rh)
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
-        return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
+        val unknown = check == ProfileCheck.NotRead || check == ProfileCheck.NotConfirmed
+        unknownAnswers = if (unknown) unknownAnswers + 1 else 0
+        return pumpEnactResultProvider().success(false).enacted(false).cancelled(unknownAnswers in 1..QUIET_ANSWERS).comment(reason)
     }
 
-    private fun scheduleReadDue(profile: PumpProfile): Boolean = when (look(profile)) {
+    /** Requests in a row answered for want of a schedule. A schedule read ends the row too: core requests nothing while the profile is set. */
+    @Volatile private var unknownAnswers = 0
+
+    private fun scheduleReadDue(rates: List<Pair<Int, Double>>): Boolean = when (driver.basal.check(rates)) {
         ProfileCheck.NotRead, ProfileCheck.NotConfirmed -> driver.basal.wanted
-        is ProfileCheck.Differs                         -> driver.basal.recheckDue(basalOf(profile))
+        is ProfileCheck.Differs                         -> driver.basal.recheckDue(rates)
         ProfileCheck.Set, is ProfileCheck.Unfit         -> false
     }
 
@@ -941,32 +929,20 @@ class YpsoPumpPlugin(
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
     /** Set only while a schedule read from the pump is confirmed and has the pump rate of each of the profile's at the pump's own hours. */
-    override fun isThisProfileSet(profile: PumpProfile): Boolean = look(profile) == ProfileCheck.Set
+    override fun isThisProfileSet(profile: PumpProfile): Boolean = driver.basal.check(basalOf(profile)) == ProfileCheck.Set
 
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }
 
-    private fun check(profile: PumpProfile): ProfileCheck = look(profile).also(mismatch::review)
-
-    /**
-     * The check without the mismatch alert. A schedule that differs may be about to be read again, so only the answer
-     * to a request and a schedule read raise that alert; any other result takes it back here as well.
-     */
-    private fun look(profile: PumpProfile): ProfileCheck {
-        val rates = basalOf(profile)
-        asked = rates
-        return driver.basal.check(rates).also {
-            if (it !is ProfileCheck.Differs) mismatch.review(it)
-            if (it == ProfileCheck.Set) withdrawRefusal()
-        }
-    }
+    /** The profile AAPS calculates with, which can be another than the requested one. */
+    private suspend fun runningProfileCheck(): ProfileCheck? = profileFunction.getProfile()?.let { driver.basal.check(basalOf(it.toPump())) }
 
     /**
      * Core dismisses its alarm for a refused profile only when a later request succeeds, and makes none while the
-     * profile is set. The pump may run a requested profile that is not in force yet: AAPS then still calculates with
-     * other rates, so the alarm stays until core's request for it succeeds.
+     * profile is set, as after the user corrected the pump's rates or a refused temporary profile ended. While a profile
+     * change is pending the alarm is of that profile and stays.
      */
-    private fun withdrawRefusal() {
-        if (!runBlocking { profileFunction.isProfileChangePending() }) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
+    private suspend fun withdrawRefusalIfRunning() {
+        if (runningProfileCheck() == ProfileCheck.Set && !profileFunction.isProfileChangePending()) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
     }
 
     override fun deliveredBasal(): List<Profile.ProfileValue>? =
@@ -1010,11 +986,11 @@ class YpsoPumpPlugin(
         const val QUEUE_POLL_MILLIS = 200L
         const val CENTI = 100.0
 
+        /** Chosen: with a request about every 5 minutes, the alarm comes about 10 minutes after the first. */
+        const val QUIET_ANSWERS = 2
+
         /** Commands whose records must be written before a removal tells AAPS of a new pump. */
         val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS, Command.CommandType.EXTENDEDBOLUS)
-
-        /** KeepAliveWorker's STATUS_UPDATE_FREQUENCY: it reads status when the last read is older than this. */
-        const val STATUS_OUTDATED_MILLIS = 15 * 60_000L
 
         val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")

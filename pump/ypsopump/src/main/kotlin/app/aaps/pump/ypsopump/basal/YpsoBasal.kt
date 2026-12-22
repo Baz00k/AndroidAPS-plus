@@ -70,8 +70,8 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
     private var rechecks = 0
     private var recheckedAt = 0L
-    private var lastAsked: List<Double>? = null
-    private var askedAt = 0L
+    private var lastRequested: Long? = null
+    private var requestedAt = 0L
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
@@ -135,11 +135,22 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     }
 
     /**
+     * AAPS requests the profile of its [profileSwitch] now. The user going back to a profile makes a new switch of it,
+     * while core repeats a refused request with the same one.
+     */
+    fun requested(profileSwitch: Long?) = synchronized(lock) {
+        if (profileSwitch != lastRequested) {
+            lastRequested = profileSwitch
+            requestedAt = now()
+        }
+    }
+
+    /**
      * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
      * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. A
-     * profile asked for since the last read is due at once. The count starts again when a read gives other rates or
-     * another program than the one before, and when another profile is asked for, as either says the user is at work
-     * on the basal.
+     * profile switch [requested] since the last read is due at once. The count starts again when a read gives other
+     * rates or another program than the one before, and when another profile is asked for, as either says the user is
+     * at work on the basal.
      */
     fun recheckDue(profile: List<Pair<Int, Double>>): Boolean = synchronized(lock) {
         val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return false
@@ -150,7 +161,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
             rechecks = 0
         }
         val since = maxOf(confirmed.readAt, recheckedAt)
-        if (since >= askedAt && now() - since < waitBefore(rechecks)) return false
+        if (since >= requestedAt && now() - since < waitBefore(rechecks)) return false
         rechecks++
         recheckedAt = now()
         true
@@ -228,10 +239,6 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         val asked = when (val hourly = hourly(profile)) {
             is Hourly.Rates -> hourly.centi
             is Hourly.Unfit -> return ProfileCheck.Unfit(hourly.reason)
-        }
-        if (asked != lastAsked) {
-            lastAsked = asked
-            askedAt = now()
         }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
@@ -311,38 +318,5 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
          * clock reading's age and drift (tens of seconds were seen) and the time between the read and its phone time.
          */
         const val HOUR_MARGIN_MILLIS = 2 * 60_000L
-    }
-}
-
-/** What the user is told about the pump's basal program, as a notification. */
-interface YpsoBasalAlerts {
-
-    fun differs(check: ProfileCheck.Differs)
-
-    fun matches()
-}
-
-/** Posts a mismatch once for each cause and takes it back once a confirmed schedule matches, or nothing is held. */
-class MismatchBoard(private val alerts: YpsoBasalAlerts) {
-
-    private var shown: ProfileCheck.Differs? = null
-
-    @Synchronized fun review(check: ProfileCheck) {
-        when (check) {
-            is ProfileCheck.Differs                -> if (check != shown) {
-                alerts.differs(check)
-                shown = check
-            }
-
-            ProfileCheck.Set, ProfileCheck.NotRead,
-            is ProfileCheck.Unfit                  -> reset()
-
-            ProfileCheck.NotConfirmed              -> Unit
-        }
-    }
-
-    @Synchronized fun reset() {
-        if (shown != null) alerts.matches()
-        shown = null
     }
 }

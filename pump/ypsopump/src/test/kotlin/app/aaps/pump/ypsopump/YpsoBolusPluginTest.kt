@@ -743,7 +743,7 @@ class YpsoBolusPluginTest {
             rig.ready()
             val runs = AtomicBoolean(true)
             val asked = Channel<Unit>(Channel.UNLIMITED)
-            rig.running = { it == type && runs.get().also { running -> if (running) asked.trySend(Unit) } }
+            rig.runningCommand = { it == type && runs.get().also { running -> if (running) asked.trySend(Unit) } }
 
             val removal = rig.plugin.removePump()
             withTimeout(5_000) { repeat(2) { asked.receive() } }
