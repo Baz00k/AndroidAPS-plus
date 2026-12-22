@@ -13,7 +13,10 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import app.aaps.core.interfaces.logging.AAPSLogger
@@ -91,14 +94,14 @@ internal class YpsoBleTransportImpl(
         data object Closed : Phase
     }
 
-    private class Connection(val gatt: BluetoothGatt, val number: Int) {
+    private class Connection(val gatt: BluetoothGatt, val number: Int, val adapterWatch: AdapterWatch) {
 
         val connected = CompletableDeferred<Phase>()
         val discovered = CompletableDeferred<Phase>()
         var step = GattStep.CONNECTION
         var ready = false
 
-        /** Why a callback ended this link before it was ready. */
+        /** Why a callback, or Bluetooth going off, ended this link before it was ready. */
         var ended: GattConnect? = null
         var found: Map<YpsoCharacteristic, BluetoothGattCharacteristic> = emptyMap()
         val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
@@ -159,17 +162,46 @@ internal class YpsoBleTransportImpl(
             adapter.getRemoteDevice(address).bondState != BluetoothDevice.BOND_BONDED -> Opened.Not(GattConnect.NotBonded)
             else                                                                      -> synchronized(lock) {
                 if (linkOpen()) return Opened.Not(GattConnect.AlreadyOpen)
-                val gatt = adapter.getRemoteDevice(address).connectGattCompat(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-                    ?: return Opened.Not(GattConnect.Refused)
-                val connection = Connection(gatt, ++links)
-                current = connection
-                _link.value = GattLink.Connecting
-                Opened.Yes(connection)
+                val adapterWatch = AdapterWatch()
+                register(adapterWatch)
+                try {
+                    // No broadcast comes for a Bluetooth that went off before the registration.
+                    if (!adapter.isEnabled) return Opened.Not(GattConnect.BluetoothOff)
+                    val gatt = adapter.getRemoteDevice(address).connectGattCompat(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                        ?: return Opened.Not(GattConnect.Refused)
+                    val connection = Connection(gatt, ++links, adapterWatch)
+                    current = connection
+                    _link.value = GattLink.Connecting
+                    Opened.Yes(connection)
+                } finally {
+                    if (current?.adapterWatch !== adapterWatch) context.unregisterReceiver(adapterWatch)
+                }
             }
         }
     } catch (e: Exception) {
         aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump connect could not start", e)
         Opened.Not(GattConnect.Refused)
+    }
+
+    /** Android may report no disconnect when Bluetooth goes off. Registered for one link, from before it opens until it closes. */
+    private inner class AdapterWatch : BroadcastReceiver() {
+
+        override fun onReceive(context: Context, intent: Intent) {
+            val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            if (state != BluetoothAdapter.STATE_TURNING_OFF && state != BluetoothAdapter.STATE_OFF) return
+            synchronized(lock) {
+                val connection = current?.takeIf { it.adapterWatch === this } ?: return
+                if (!connection.ready) connection.ended = GattConnect.BluetoothOff
+                closeLocked(GattLink.Closed)
+            }
+            aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump link closed: Bluetooth went off")
+        }
+    }
+
+    private fun register(adapterWatch: AdapterWatch) {
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) context.registerReceiver(adapterWatch, filter, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(adapterWatch, filter)
     }
 
     private suspend fun finish(connection: Connection): GattConnect {
@@ -283,6 +315,7 @@ internal class YpsoBleTransportImpl(
 
     private fun closeLocked(next: GattLink) {
         current?.let { connection ->
+            context.unregisterReceiver(connection.adapterWatch)
             try {
                 connection.gatt.close()
             } catch (e: Exception) {

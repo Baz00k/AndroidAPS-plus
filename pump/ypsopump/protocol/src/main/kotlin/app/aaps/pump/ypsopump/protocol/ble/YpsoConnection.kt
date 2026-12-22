@@ -11,7 +11,7 @@ sealed interface GattConnect {
     /** A link was already connecting or ready; it was left untouched. */
     data object AlreadyOpen : GattConnect
 
-    /** Bluetooth is off. Checked before the bond, because Android reports no bond while Bluetooth is off. */
+    /** Bluetooth is off, or went off before the link was ready. Checked before the bond, because Android reports no bond while Bluetooth is off. */
     data object BluetoothOff : GattConnect
 
     /** The phone holds no completed Bluetooth bond with the pump; nothing was sent. */
@@ -38,7 +38,7 @@ enum class GattStep { CONNECTION, SERVICE_DISCOVERY }
 /** The state of the link, observable while no operation is in flight. */
 sealed interface GattLink {
 
-    /** No link: never opened, closed by the caller, or a connect that did not end [GattConnect.Ready]. */
+    /** No link: never opened, closed by the caller, ended by Bluetooth going off, or a connect that did not end [GattConnect.Ready]. */
     data object Closed : GattLink
 
     data object Connecting : GattLink
