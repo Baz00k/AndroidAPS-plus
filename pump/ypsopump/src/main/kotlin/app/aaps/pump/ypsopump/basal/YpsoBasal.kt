@@ -134,10 +134,22 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
     }
 
+    /** The last reads in a row failed, so that the user is told. */
+    val unreadable: Boolean get() = synchronized(lock) { failures >= FAILURES_TOLD }
+
+    /** AAPS requests [profile] now; [recheckDue] needs to know when a request for another profile than the last came. */
+    fun requested(profile: List<Pair<Int, Double>>): Unit = synchronized(lock) {
+        val asked = (hourly(profile) as? Hourly.Rates)?.centi ?: return
+        if (asked != lastAsked) {
+            lastAsked = asked
+            askedAt = now()
+        }
+    }
+
     /**
      * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
      * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. A
-     * profile asked for since the last read is due at once. The count starts again when a read gives other rates or
+     * profile [requested] since the last read is due at once. The count starts again when a read gives other rates or
      * another program than the one before, and when another profile is asked for, as either says the user is at work
      * on the basal.
      */
@@ -229,10 +241,6 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
             is Hourly.Rates -> hourly.centi
             is Hourly.Unfit -> return ProfileCheck.Unfit(hourly.reason)
         }
-        if (asked != lastAsked) {
-            lastAsked = asked
-            askedAt = now()
-        }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
         val differs = asked.map(::pumpRate).withIndex().filter { (hour, rate) -> now.schedule.rates[hour] != rate }.associate { (hour, rate) -> hour to rate }
@@ -300,6 +308,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
          */
         val READ_AGAIN_MINUTES = listOf(5L, 5L, 5L, 10L, 20L, 40L, 60L)
 
+        /** Chosen: about ten minutes of failed reads, as they are retried at the first intervals of [READ_AGAIN_MINUTES]. */
+        const val FAILURES_TOLD = 3
+
         /** Chosen: keepalive runs about every 5 minutes, and a read ends some seconds after the request that queued it. */
         const val READ_AGAIN_SLACK_MILLIS = 60_000L
 
@@ -311,38 +322,5 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
          * clock reading's age and drift (tens of seconds were seen) and the time between the read and its phone time.
          */
         const val HOUR_MARGIN_MILLIS = 2 * 60_000L
-    }
-}
-
-/** What the user is told about the pump's basal program, as a notification. */
-interface YpsoBasalAlerts {
-
-    fun differs(check: ProfileCheck.Differs)
-
-    fun matches()
-}
-
-/** Posts a mismatch once for each cause and takes it back once a confirmed schedule matches, or nothing is held. */
-class MismatchBoard(private val alerts: YpsoBasalAlerts) {
-
-    private var shown: ProfileCheck.Differs? = null
-
-    @Synchronized fun review(check: ProfileCheck) {
-        when (check) {
-            is ProfileCheck.Differs                -> if (check != shown) {
-                alerts.differs(check)
-                shown = check
-            }
-
-            ProfileCheck.Set, ProfileCheck.NotRead,
-            is ProfileCheck.Unfit                  -> reset()
-
-            ProfileCheck.NotConfirmed              -> Unit
-        }
-    }
-
-    @Synchronized fun reset() {
-        if (shown != null) alerts.matches()
-        shown = null
     }
 }

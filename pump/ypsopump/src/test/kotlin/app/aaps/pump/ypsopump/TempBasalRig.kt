@@ -102,16 +102,16 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
         on { isCustomCommandRunning(anyOrNull()) } doAnswer { call ->
-            performing?.let { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } == true || running(call.arguments[0])
+            performing?.let { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } == true || runningCommand(call.arguments[0])
         }
-        on { isRunning(any()) } doAnswer { call -> running(call.arguments[0]) }
+        on { isRunning(any()) } doAnswer { call -> runningCommand(call.arguments[0]) }
     }
 
     /** The command [runQueue] runs now. */
     @Volatile private var performing: Any? = null
 
     /** What the queue answers when asked whether a custom command of a class, or a command of a type, runs now. */
-    @Volatile var running: (Any) -> Boolean = { false }
+    @Volatile var runningCommand: (Any) -> Boolean = { false }
     val notificationManager: NotificationManager = mock()
     val aaps = FakeAaps().also { it.now = { phone + phoneClockSetBy } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
@@ -126,9 +126,12 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     private val concentrationHelper: ConcentrationHelper = mock {
         on { fromPump(any<PumpInsulin>(), any()) } doAnswer { (it.arguments[0] as PumpInsulin).iU(concentration) }
     }
+
+    /** The rates of the profile AAPS runs, in the pump's units; null when it runs none. */
+    @Volatile var running: List<Int>? = rates
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce { running?.let { runningProfile(profile(it), concentration) } }, { FakeResult() }
     )
 
     init {
@@ -166,7 +169,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
     }
 
-    /** Paired, the schedule read and confirmed, the history read whole, and the profile AAPS runs the pump's. */
+    /** Paired, the schedule read and confirmed, the history read whole. */
     fun ready() {
         pair()
         runQueue()

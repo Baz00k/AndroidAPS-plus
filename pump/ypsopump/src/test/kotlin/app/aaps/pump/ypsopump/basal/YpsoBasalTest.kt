@@ -470,45 +470,6 @@ class YpsoBasalTest {
         assertThat(basal.recheckDue(asked)).isTrue()
     }
 
-    private class Alerts : YpsoBasalAlerts {
-
-        val posted = mutableListOf<Map<Int, Int>>()
-        var taken = 0
-
-        override fun differs(check: ProfileCheck.Differs) {
-            posted += check.wanted
-        }
-
-        override fun matches() {
-            taken++
-        }
-    }
-
-    @Test
-    fun `the mismatch is posted once per cause and taken back once a confirmed schedule matches or nothing is held`() {
-        val alerts = Alerts()
-        val board = MismatchBoard(alerts)
-        board.review(ProfileCheck.Set)
-        assertThat(alerts.taken).isEqualTo(0)
-        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 100)))
-        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 100)))
-        board.review(ProfileCheck.NotConfirmed)
-        assertThat(alerts.posted).containsExactly(mapOf(3 to 100))
-        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 104)))
-        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 104, 4 to 104)))
-        assertThat(alerts.posted).containsExactly(mapOf(3 to 100), mapOf(3 to 104), mapOf(3 to 104, 4 to 104)).inOrder()
-        board.review(ProfileCheck.Set)
-        board.review(ProfileCheck.Set)
-        assertThat(alerts.taken).isEqualTo(1)
-        board.review(ProfileCheck.Differs(BasalProgram.B, mapOf(1 to 100)))
-        board.review(ProfileCheck.NotRead)
-        assertThat(alerts.taken).isEqualTo(2)
-        assertThat(alerts.posted).hasSize(4)
-        board.review(ProfileCheck.Differs(BasalProgram.B, mapOf(1 to 100)))
-        board.review(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
-        assertThat(alerts.taken).isEqualTo(3)
-    }
-
     private companion object {
 
         val A = List(24) { 50 + 2 * it }

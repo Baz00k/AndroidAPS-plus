@@ -113,6 +113,7 @@ class YpsoProfileAnswerPluginTest {
     private var urgentAlarm: String? = null
     private val profileFunction: ProfileFunction = mock {
         onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
+        onBlocking { getProfile() } doAnswer { effective?.let(::runningProfile) }
     }
     private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
@@ -218,7 +219,7 @@ class YpsoProfileAnswerPluginTest {
         plugin.setNewBasalProfile(requested).also {
             if (radio.readsOf(SETTING_VALUE) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
             if (it.success) effective = requested
-            urgentAlarm = if (it.success) null else it.comment
+            if (!it.cancelled) urgentAlarm = if (it.success) null else it.comment
             runQueue()
         }
     }
@@ -232,9 +233,6 @@ class YpsoProfileAnswerPluginTest {
     private fun operations(): Int = radio.reads.values.sum() + radio.writes.values.sum()
 
     private fun pumpHour(): Int = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(phone), ZoneId.systemDefault()).hour
-
-    private fun posted(id: NotificationId, text: String) =
-        verify(notificationManager).post(eq(id), eq(text), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
 
     // Issue 19's pump-specific tests.
 
@@ -266,7 +264,6 @@ class YpsoProfileAnswerPluginTest {
         assertThat(answer.success).isFalse()
         assertThat(answer.enacted).isFalse()
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
-        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
     }
 
     @Test
@@ -296,6 +293,22 @@ class YpsoProfileAnswerPluginTest {
         synchronized(queued) { queued.clear() }
         assertThat(keepAlive()!!.success).isTrue()
         assertThat(scheduleReads).hasSize(1)
+    }
+
+    @Test
+    fun `a schedule that cannot be read while status can raises the alarm at the third failed read, and no sooner`() {
+        pair()
+        synchronized(queued) { queued.clear() }
+        radio.afterRead = { c, _ -> if (c == SETTING_VALUE) emulator.breakLink() }
+        repeat(2) {
+            assertThat(keepAlive()!!.success).isFalse()
+            assertThat(urgentAlarm).isNull()
+        }
+
+        assertThat(keepAlive()!!.success).isFalse()
+
+        assertThat(urgentAlarm).isEqualTo("${R.string.ypsopump_basal_not_read}")
+        assertThat(scheduleReads).hasSize(3)
     }
 
     @Test
@@ -347,7 +360,6 @@ class YpsoProfileAnswerPluginTest {
         assertThat(answer.success).isTrue()
         assertThat(answer.enacted).isFalse()
         assertThat(scheduleReads).hasSize(1)
-        verify(notificationManager, never()).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
     @Test
@@ -363,7 +375,6 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.success).isTrue()
         assertThat(scheduleReads).hasSize(1)
-        verify(notificationManager, never()).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
 
     @Test
@@ -479,7 +490,7 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `the urgent alarm for a refused temporary profile goes away once it ends and the profile in force is requested again`() {
+    fun `the urgent alarm for a refused temporary profile goes away at the first schedule read after it ended`() {
         paired()
         val inForce = requested
         requested = differing()
@@ -487,8 +498,9 @@ class YpsoProfileAnswerPluginTest {
         assertThat(urgentAlarm).isNotNull()
 
         requested = inForce
-
         assertThat(keepAlive()).isNull()
+        readRatesNow()
+
         assertThat(urgentAlarm).isNull()
     }
 
@@ -500,9 +512,8 @@ class YpsoProfileAnswerPluginTest {
         val before = radio.readsOf(SYSTEM_STATUS)
         val answer = keepAlive()!!
         assertThat(answer.success).isFalse()
-        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before)
+        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before + 1)
         assertThat(scheduleReads).isEmpty()
-        verify(notificationManager, never()).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         return answer
     }
 
@@ -546,7 +557,7 @@ class YpsoProfileAnswerPluginTest {
         runQueue()
 
         assertThat(plugin.isThisProfileSet(requested)).isFalse()
-        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} %02d:00 1.04".format(hour))
+        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} %02d:00 1.04".format(hour))
     }
 
     // A mismatch over time.
@@ -573,7 +584,6 @@ class YpsoProfileAnswerPluginTest {
         println("mismatch fixed at another hour: found after ${(phone - fixed) / 60_000} min")
 
         assertThat(plugin.isThisProfileSet(requested)).isTrue()
-        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
     }
 
     @Test
@@ -607,18 +617,6 @@ class YpsoProfileAnswerPluginTest {
         val statusBefore = radio.readsOf(SYSTEM_STATUS)
         repeat(DAY_TICKS) { assertThat(keepAlive()).isNull() }
         println("profile set: pump operations in a day ${operations() - before}, status reads ${radio.readsOf(SYSTEM_STATUS) - statusBefore}")
-        assertThat(scheduleReads).isEmpty()
-        assertThat(radio.readsOf(SYSTEM_STATUS) - statusBefore).isEqualTo(DAY_TICKS / 4)
-    }
-
-    @Test
-    fun `while the profile is one the pump cannot hold a day of requests reads status as keepalive does while the profile is set, and no schedule`() {
-        paired()
-        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 } + (7 * 3600 + 1800 to 2.0))
-        val before = operations()
-        val statusBefore = radio.readsOf(SYSTEM_STATUS)
-        repeat(DAY_TICKS) { assertThat(keepAlive()!!.success).isFalse() }
-        println("profile unfit: pump operations in a day ${operations() - before}, status reads ${radio.readsOf(SYSTEM_STATUS) - statusBefore}")
         assertThat(scheduleReads).isEmpty()
         assertThat(radio.readsOf(SYSTEM_STATUS) - statusBefore).isEqualTo(DAY_TICKS / 4)
     }

@@ -53,8 +53,6 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
-import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -175,11 +173,8 @@ class YpsoPumpSchedulePluginTest {
         assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
 
-    /** A profile switch AAPS asks for, which tells a mismatch; the history read it queues is left out. */
+    /** A profile switch AAPS asks for, with no queue behind it; the history read it queues is left out. */
     private fun ask(rates: List<Int>): PumpEnactResult = runBlocking { plugin.setNewBasalProfile(profile(rates)) }.also { synchronized(queued) { queued.clear() } }
-
-    private fun verifyMismatch(times: Int) =
-        verify(notificationManager, times(times)).post(eq(NotificationId.PUMP_SETTINGS_FAILED), any<String>(), eq(NotificationLevel.IMPORTANT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
 
     /** The pump's hour now, unless it turns while it is read. */
     private fun pumpHour(drift: Long = 0): Int {
@@ -266,27 +261,6 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `the mismatch is told once with its hours, and taken back when the pump's program matches`() {
-        paired()
-        val other = A.mapIndexed { hour, rate -> if (hour == 4) rate + 10 else rate }
-        repeat(3) { assertThat(plugin.isThisProfileSet(profile(other))).isFalse() }
-        verifyMismatch(0)
-        repeat(3) { assertThat(ask(other).success).isFalse() }
-        verifyMismatch(1)
-        verify(notificationManager).post(eq(NotificationId.PUMP_SETTINGS_FAILED), eq("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 04:00 0.68"), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
-        verify(notificationManager, never()).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.B, 4, other[4] / 100.0)).isTrue()
-        repeat(24) { hour -> if (hour != 4) assertThat(pump.setHourlyRateOnPump(BasalProgram.B, hour, other[hour] / 100.0)).isTrue() }
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        assertThat(status()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
-
-        verify(notificationManager, times(1)).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-        assertThat(plugin.isThisProfileSet(profile(other))).isTrue()
-        verifyMismatch(1)
-    }
-
-    @Test
     fun `a read lost to the link keeps the schedule unconfirmed, with no profile set and no rate`() {
         paired()
         assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
@@ -321,7 +295,6 @@ class YpsoPumpSchedulePluginTest {
         assertThat(hour).isNotEqualTo(pumpHour())
         assertThat(plugin.baseBasalRate.cU).isEqualTo(A[hour] / 100.0)
         verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), eq(NotificationLevel.NORMAL), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
-        verifyMismatch(0)
         assertThat(runBlocking { plugin.setNewBasalProfile(profile(A)) }.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
     }
 
@@ -379,24 +352,6 @@ class YpsoPumpSchedulePluginTest {
         assertThat(radio.readsOf(SETTING_VALUE)).isGreaterThan(values)
     }
 
-    @Test
-    fun `rates corrected on the pump and read from the pump screen take the mismatch back`() {
-        paired()
-        val (hour, other) = mismatchAwayFromNow()
-        assertThat(ask(other).success).isFalse()
-        verifyMismatch(1)
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, other[hour] / 100.0)).isTrue()
-        assertThat(status()).containsExactly("YpsoReadHistory")
-        assertThat(plugin.isThisProfileSet(profile(other))).isFalse()
-
-        plugin.readScheduleNow()
-        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
-
-        verify(notificationManager, times(1)).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-        assertThat(plugin.isThisProfileSet(profile(other))).isTrue()
-        verifyMismatch(1)
-    }
-
     /** A schedule read after a program switch on the pump, with [during] run at its fifth setting; it ends abandoned and keeps nothing. */
     private fun scheduleReadAbandonedBy(before: () -> Unit = {}, during: suspend () -> Unit) {
         paired()
@@ -412,11 +367,10 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a schedule read during which the plugin stops keeps nothing and tells nothing`() {
+    fun `a schedule read during which the plugin stops keeps nothing`() {
         scheduleReadAbandonedBy { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
 
         assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
-        verifyMismatch(0)
     }
 
     @Test
@@ -459,13 +413,11 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a schedule read queued before the pump was removed reads nothing, and the removal takes the mismatch back`() {
+    fun `a schedule read queued before the pump was removed reads nothing`() {
         paired()
-        assertThat(ask(B).success).isFalse()
         val command = queuedAfterProgramSwitch()
         emulator.adapter.removeBond(pump.address)
         runBlocking { plugin.removePump().join() }
-        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
         val reads = radio.readsOf(SETTING_VALUE)
 
         assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
@@ -475,12 +427,10 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a schedule read queued before another pump was paired reads nothing, and the pairing takes the mismatch back`() {
+    fun `a schedule read queued before another pump was paired reads nothing`() {
         paired()
-        assertThat(ask(B).success).isFalse()
         val command = queuedAfterProgramSwitch()
         runBlocking { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
-        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
         val reads = radio.readsOf(SETTING_VALUE)
 
         assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
@@ -552,29 +502,6 @@ class YpsoPumpSchedulePluginTest {
         runBlocking { plugin.setNewBasalProfile(profile(A)) }
 
         assertThat(queuedNames()).isEmpty()
-    }
-
-    @Test
-    fun `AAPS asking whether a profile the pump runs is set takes the mismatch back, with no request`() {
-        paired()
-        assertThat(ask(B).success).isFalse()
-        verifyMismatch(1)
-        verify(notificationManager, never()).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-
-        assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
-
-        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
-    }
-
-    @Test
-    fun `a stop takes the mismatch back`() {
-        paired()
-        assertThat(ask(B).success).isFalse()
-        verifyMismatch(1)
-
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-
-        verify(notificationManager).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
     }
 
     private companion object {
