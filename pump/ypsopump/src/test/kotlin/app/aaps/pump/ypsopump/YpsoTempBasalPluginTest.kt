@@ -254,6 +254,23 @@ class YpsoTempBasalPluginTest {
         refusedWithNothingSent(R.string.ypsopump_tbr_restart, percent = 0)
     }
 
+    @Test
+    fun `an increase AAPS takes no record of is not sent, and a reduction is, recorded from its row`() {
+        rig.ready()
+        rig.aaps.registeredFrom = Long.MAX_VALUE
+        refusedWithNothingSent(R.string.ypsopump_tbr_not_recorded)
+        assertThat(rig.ledger.tempBasalAttempts.unsettled(rig.serial)).isEmpty()
+
+        assertThat(rig.percent(50, 30).success).isTrue()
+
+        assertThat(running()!!.percent).isEqualTo(50)
+        assertThat(rig.records()).isEmpty()
+        rig.aaps.registeredFrom = Long.MIN_VALUE
+        rig.status()
+        rig.checkTempBasal()
+        assertThat(rig.records()).hasSize(1)
+    }
+
     /** The AAPS profile differs from the pump's basal, so an increase is refused. */
     private fun profileNotSet() = assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
 

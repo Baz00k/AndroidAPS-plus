@@ -112,6 +112,7 @@
     <string name="ypsopump_tbr_kept">Already running: temporary basal of %1$d %%, %2$d min left.</string>
     <string name="ypsopump_tbr_stopped">No temporary basal is running.</string>
     <string name="ypsopump_tbr_not_read">AAPS could not read the pump, so it changed nothing on it.</string>
+    <string name="ypsopump_tbr_not_recorded">Not started: AAPS could not save the temporary basal.</string>
     <string name="ypsopump_tbr_not_started">The temporary basal did not start. Check what the pump is giving.</string>
     <string name="ypsopump_tbr_start_unknown">The temporary basal may be running. Check the pump. AAPS counts the normal basal until the pump\'s history shows what happened.</string>
     <string name="ypsopump_tbr_increase_unknown">The temporary basal may be running. Check the pump. AAPS counts it until the pump\'s history shows what happened.</string>

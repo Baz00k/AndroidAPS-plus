@@ -21,11 +21,15 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
 
     private val attempts: TempBasalAttempts get() = ledger.tempBasalAttempts
 
-    /** Recorded before the write goes out, under a temporary id that is the phone time it was sent at. */
-    suspend fun sending(serial: String, percent: Int, minutes: Int, type: PumpSync.TemporaryBasalType, at: Long): Long {
+    /**
+     * Recorded before the write goes out, under a temporary id that is the phone time it was sent at. False when AAPS
+     * took no record, whatever the reason: no attempt is kept for it then.
+     */
+    suspend fun sending(serial: String, percent: Int, minutes: Int, type: PumpSync.TemporaryBasalType, at: Long): Boolean {
         attempts.sending(serial, at, percent, minutes, at)
-        pumpSync.addTemporaryBasalWithTempId(at, PumpRate(percent.toDouble()), minutes * MINUTE_MILLIS, false, at, type, PumpType.YPSOPUMP, serial)
-        return at
+        if (pumpSync.addTemporaryBasalWithTempId(at, PumpRate(percent.toDouble()), minutes * MINUTE_MILLIS, false, at, type, PumpType.YPSOPUMP, serial)) return true
+        attempts.done(serial, at)
+        return false
     }
 
     /** The pump runs it, as a status read on the same link showed. */

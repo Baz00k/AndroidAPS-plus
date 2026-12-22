@@ -70,6 +70,9 @@ sealed interface TempBasalOutcome {
     /** Status could not be read before anything was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
 
+    /** Above 100 % and AAPS took no record of it, so it was not sent. [stoppedFirst] as for [Started]. */
+    data class NotRecorded(val stoppedFirst: Boolean) : TempBasalOutcome
+
     /** The pump did not start it. [stoppedFirst] as for [Started]. */
     data class NotStarted(val reason: String, val stoppedFirst: Boolean) : TempBasalOutcome
 
@@ -236,7 +239,12 @@ class YpsoTempBasals(
         val body = (YpsoCommands.startTempBasal(percent, minutes) as? YpsoEncoding.Ok)?.value
             ?: return TempBasalOutcome.Refused(Refusal.OutOfRange(percent, minutes))
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
-        val id = records.sending(pump, percent, minutes, type, now())
+        val id = now()
+        if (!records.sending(pump, percent, minutes, type, id)) {
+            if (percent > NO_CHANGE) return TempBasalOutcome.NotRecorded(stoppedFirst)
+            // AAPS then counts the pump's own rates, which is more than the pump gives.
+            aapsLogger.warn(LTag.PUMP, "YpsoPump temporary basal of $percent % is sent though AAPS took no record of it")
+        }
         val written = driver.writeCommand(start, YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
         val outcome = when (written) {
             EncryptedWrite.Accepted -> {
