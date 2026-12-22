@@ -15,8 +15,8 @@ class YpsoUiTest : AbstractPumpUiTest() {
 }
 
 /**
- * The YpsoPump pairing wizard (a scan, the pump picked, its key typed and checked on the pump) and the unpair
- * confirmation. The driver has no history screen, and its screens cannot stop or start the insulin.
+ * The YpsoPump pairing wizard (a scan, the pump picked, its key typed and checked on the pump), the history screen and
+ * the unpair confirmation. The driver's screens cannot stop or start the insulin, and save no setting to the pump.
  */
 object YpsoScreens : PumpScreens {
 
@@ -32,6 +32,18 @@ object YpsoScreens : PumpScreens {
         screen.clickButton("Check pump key")
         screen.waitForExactOrThrow("The YpsoPump is paired.", COMMAND_TIMEOUT)
         screen.openVia("OK", expect = pairedMark, exact = true)
+
+        // A row the driver has not read yet, for [visitHistory].
+        scenario.awaitQueueIdle(COMMAND_TIMEOUT)
+        check(scenario.control.bolusOnPump(MENU_BOLUS)) { "The pump took no bolus on its menu" }
+        scenario.awaitTrue("the bolus on the pump has ended", COMMAND_TIMEOUT) { !scenario.control.state().bolusRunning }
+    }
+
+    override fun visitHistory(screen: ScreenDriver): Boolean {
+        screen.openVia("Pump history", expect = "Boluses")
+        screen.click("Refresh")
+        screen.waitForVisibleOrThrow(MENU_BOLUS_SHOWN, COMMAND_TIMEOUT)
+        return true
     }
 
     override fun unpair(screen: ScreenDriver, scenario: PumpScenario) {
@@ -39,4 +51,7 @@ object YpsoScreens : PumpScreens {
         screen.clickButton("OK")
         screen.waitForExactOrThrow(unpairedMark, COMMAND_TIMEOUT)
     }
+
+    private const val MENU_BOLUS = 1.3
+    private const val MENU_BOLUS_SHOWN = "Bolus: 1.30 U given"
 }
