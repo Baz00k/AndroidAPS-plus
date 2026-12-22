@@ -4,6 +4,8 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.pump.PumpHistoryRecord
@@ -35,7 +37,7 @@ import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** The event types the screen shows together: every type a row can have is in one family. Types 29 to 32 are listed by number alone: their meaning is not known. */
+/** The event types the screen shows together: every type a row can have is in one family. Types 29 to 32 are in the log by number alone: their meaning is not known. */
 enum class YpsoHistoryFamily(@StringRes val title: Int, private val named: List<Int>) {
     BOLUSES(R.string.ypsopump_history_boluses, listOf(19, 2, 1, 3, 17, 18, 29, 30, 31)),
     TEMP_BASALS(R.string.ypsopump_history_temp_basals, listOf(9, 10, 32)),
@@ -72,7 +74,8 @@ class YpsoHistoryViewModel(
     private val plugin: YpsoPumpPlugin,
     private val ledger: YpsoHistoryLedger,
     private val rh: ResourceHelper,
-    private val dateUtil: DateUtil
+    private val dateUtil: DateUtil,
+    private val aapsLogger: AAPSLogger
 ) : ViewModel() {
 
     private val types = YpsoHistoryFamily.entries.map { PumpHistoryType(it.ordinal.toByte(), rh.gs(it.title)) }
@@ -142,7 +145,10 @@ class YpsoHistoryViewModel(
         }
     }
 
-    private fun unknown(row: HistoryRow): String = rh.gs(R.string.ypsopump_history_unknown, row.type, row.value1, row.value2, row.value3)
+    private fun unknown(row: HistoryRow): String {
+        aapsLogger.info(LTag.PUMP, "YpsoPump history row shown as unknown: $row")
+        return rh.gs(R.string.ypsopump_history_unknown)
+    }
 
     private fun units(centiUnits: Int): Double = centiUnits / 100.0
 }

@@ -49,7 +49,7 @@ interface YpsoAlerts {
 
     fun bondLost()
 
-    fun unsupported(reason: String)
+    fun unsupported()
 
     fun notReachedOnRemoval()
 
@@ -193,7 +193,7 @@ class YpsoPumpDriver(
                 keyRejected()
             }
 
-            is LinkOpen.Unsupported -> raise(YpsoProblem.UNSUPPORTED) { alerts.unsupported(result.reason) }
+            is LinkOpen.Unsupported -> raise(YpsoProblem.UNSUPPORTED) { alerts.unsupported() }
             is LinkOpen.Failed      -> Unit
         }
     }

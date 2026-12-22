@@ -212,8 +212,8 @@ class YpsoPumpPlugin(
             )
         }
 
-        override fun unsupported(reason: String) {
-            notificationManager.post(NotificationId.UNSUPPORTED_FIRMWARE, rh.gs(R.string.ypsopump_unsupported, reason), validMinutes = 0)
+        override fun unsupported() {
+            notificationManager.post(NotificationId.UNSUPPORTED_FIRMWARE, rh.gs(R.string.ypsopump_unsupported), validMinutes = 0)
         }
 
         override fun notReachedOnRemoval() {
@@ -476,13 +476,13 @@ class YpsoPumpPlugin(
             if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
             if (driver.offered != offer) return result(false, R.string.ypsopump_key_none_offered)
             val queued = commandQueue.customCommand(command)
-            return command.outcome?.let(::keyResult) ?: notChecked(queued.comment.ifEmpty { rh.gs(R.string.ypsopump_key_check_not_run) })
+            command.outcome?.let { return keyResult(it) }
+            aapsLogger.info(LTag.PUMP, "YpsoPump key check did not run: ${queued.comment}")
+            return result(false, R.string.ypsopump_key_not_checked)
         } finally {
             if (command.outcome == null) driver.dropOfferedKey(offer)
         }
     }
-
-    private fun notChecked(reason: String) = pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_key_not_checked, reason))
 
     private var removal: Job? = null
     private val _removing = MutableStateFlow(false)
@@ -626,8 +626,9 @@ class YpsoPumpPlugin(
             ClockPart.DATE -> YpsoSetDate(rh.gs(R.string.ypsopump_setting_date))
         }
         val queued = commandQueue.customCommand(command)
-        return if (command.outcome != null) queued
-        else pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_clock_not_set, queued.comment.ifEmpty { rh.gs(R.string.ypsopump_clock_not_run) }))
+        if (command.outcome != null) return queued
+        aapsLogger.info(LTag.PUMP, "YpsoPump clock set of the $part did not run: ${queued.comment}")
+        return result(false, R.string.ypsopump_clock_not_set)
     }
 
     private suspend fun readSchedule(): ScheduleRead {
@@ -643,6 +644,7 @@ class YpsoPumpPlugin(
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
         is YpsoVerifyKey       -> runBlocking { driver.verifyKey(customCommand.offer) }.also {
             customCommand.outcome = it
+            aapsLogger.info(LTag.PUMP, "YpsoPump key check: $it")
             if (it is KeyCheck.Verified) {
                 queueScheduleRead()
                 driver.remindOfKeyAge()
@@ -714,9 +716,9 @@ class YpsoPumpPlugin(
                     is ClockRefusal.OutOfRange          -> rh.gs(R.string.ypsopump_clock_year, refusal.date.year)
                 }
 
-                is ClockSetOutcome.NotRead  -> rh.gs(R.string.ypsopump_clock_not_read, outcome.reason)
-                is ClockSetOutcome.NotSet   -> rh.gs(R.string.ypsopump_clock_not_set, outcome.reason)
-                is ClockSetOutcome.Unknown  -> rh.gs(R.string.ypsopump_clock_unknown, outcome.reason)
+                is ClockSetOutcome.NotRead  -> rh.gs(R.string.ypsopump_clock_not_read)
+                is ClockSetOutcome.NotSet   -> rh.gs(R.string.ypsopump_clock_not_set)
+                is ClockSetOutcome.Unknown  -> rh.gs(R.string.ypsopump_clock_unknown)
                 ClockSetOutcome.Abandoned   -> rh.gs(R.string.ypsopump_tbr_abandoned)
                 ClockSetOutcome.NotDue      -> outcome.toString()
             }
@@ -726,7 +728,7 @@ class YpsoPumpPlugin(
     private fun keyResult(check: KeyCheck): PumpEnactResult = when (check) {
         is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
         KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
-        is KeyCheck.NotChecked -> notChecked(check.reason)
+        is KeyCheck.NotChecked -> result(false, R.string.ypsopump_key_not_checked)
     }
 
     private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
@@ -739,6 +741,7 @@ class YpsoPumpPlugin(
     override fun stopBolusDelivering() = boluses.stop()
 
     private fun bolusResult(outcome: BolusOutcome): PumpEnactResult {
+        aapsLogger.info(LTag.PUMP, "YpsoPump bolus result: $outcome")
         if (outcome is BolusOutcome.Unknown) queueStatusRead(R.string.ypsopump_bolus_check_status)
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         return when (outcome) {
@@ -750,10 +753,10 @@ class YpsoPumpPlugin(
                 .comment(rh.gs(R.string.ypsopump_bolus_stopped, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
 
             BolusOutcome.StoppedBeforeSent -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_stopped_before_sent))
-            is BolusOutcome.NotGiven       -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given, outcome.reason))
-            is BolusOutcome.Unknown        -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits), outcome.reason))
+            is BolusOutcome.NotGiven       -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given))
+            is BolusOutcome.Unknown        -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits)))
             is BolusOutcome.Refused        -> result.comment(bolusRefusalText(outcome.refusal))
-            is BolusOutcome.NotRead        -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read, outcome.reason))
+            is BolusOutcome.NotRead        -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read))
             BolusOutcome.NotRecorded       -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
             BolusOutcome.Abandoned         -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
         }
@@ -784,6 +787,7 @@ class YpsoPumpPlugin(
     override suspend fun cancelTempBasal(enforceNew: Boolean): PumpEnactResult = tempBasalResult(tempBasals.cancel())
 
     private fun tempBasalResult(outcome: TempBasalOutcome): PumpEnactResult {
+        aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal result: $outcome")
         if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown) queueStatusRead(R.string.ypsopump_tbr_check_status)
         val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
         val stoppedFirst = rh.gs(R.string.ypsopump_tbr_stopped_first)
@@ -796,11 +800,11 @@ class YpsoPumpPlugin(
 
             is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
             is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
-            is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read, outcome.reason))
-            is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_start_unknown, outcome.reason), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.NotStopped   -> result.comment(rh.gs(R.string.ypsopump_tbr_not_stopped, outcome.reason))
-            is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown, outcome.reason))
+            is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read))
+            is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
+            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_start_unknown), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
+            is TempBasalOutcome.NotStopped   -> result.comment(rh.gs(R.string.ypsopump_tbr_not_stopped))
+            is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown))
             TempBasalOutcome.Abandoned       -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
         }
     }
@@ -821,6 +825,7 @@ class YpsoPumpPlugin(
     /** [insulin] in pump units, as the concentration wrapper hands it over. */
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult {
         val outcome = extendedBoluses.start(insulin, durationInMinutes)
+        aapsLogger.info(LTag.PUMP, "YpsoPump extended bolus result: $outcome")
         when (outcome) {
             ExtendedStartOutcome.Started         -> queueHistoryRead()
             is ExtendedStartOutcome.StartUnknown -> queueStatusRead(R.string.ypsopump_extended_check_status)
@@ -830,10 +835,10 @@ class YpsoPumpPlugin(
         return result.comment(
             when (outcome) {
                 ExtendedStartOutcome.Started         -> rh.gs(R.string.ypsopump_extended_started)
-                is ExtendedStartOutcome.NotStarted   -> rh.gs(R.string.ypsopump_extended_not_started, outcome.reason)
-                is ExtendedStartOutcome.StartUnknown -> rh.gs(R.string.ypsopump_extended_start_unknown, insulin(outcome.centiUnits), outcome.minutes, outcome.reason)
+                is ExtendedStartOutcome.NotStarted   -> rh.gs(R.string.ypsopump_extended_not_started)
+                is ExtendedStartOutcome.StartUnknown -> rh.gs(R.string.ypsopump_extended_start_unknown, insulin(outcome.centiUnits), outcome.minutes)
                 is ExtendedStartOutcome.Refused      -> extendedRefusalText(outcome.refusal)
-                is ExtendedStartOutcome.NotRead      -> rh.gs(R.string.ypsopump_extended_not_read, outcome.reason)
+                is ExtendedStartOutcome.NotRead      -> rh.gs(R.string.ypsopump_extended_not_read)
                 ExtendedStartOutcome.NotRecorded     -> rh.gs(R.string.ypsopump_extended_not_recorded)
                 ExtendedStartOutcome.Abandoned       -> rh.gs(R.string.ypsopump_tbr_abandoned)
             }
@@ -856,6 +861,7 @@ class YpsoPumpPlugin(
 
     override suspend fun cancelExtendedBolus(): PumpEnactResult {
         val outcome = extendedBoluses.cancel()
+        aapsLogger.info(LTag.PUMP, "YpsoPump extended bolus cancel result: $outcome")
         when (outcome) {
             is ExtendedCancelOutcome.StopUnknown    -> queueStatusRead(R.string.ypsopump_extended_check_status)
             is ExtendedCancelOutcome.NotStopped     -> queueHistoryRead()
@@ -869,9 +875,9 @@ class YpsoPumpPlugin(
             when (outcome) {
                 is ExtendedCancelOutcome.Stopped        -> listOfNotNull(rh.gs(R.string.ypsopump_extended_stopped), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
                 is ExtendedCancelOutcome.NothingRunning -> listOfNotNull(rh.gs(R.string.ypsopump_extended_nothing_running), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
-                is ExtendedCancelOutcome.NotStopped     -> rh.gs(R.string.ypsopump_extended_not_stopped, outcome.reason)
-                is ExtendedCancelOutcome.StopUnknown    -> rh.gs(R.string.ypsopump_extended_stop_unknown, outcome.reason)
-                is ExtendedCancelOutcome.NotRead        -> rh.gs(R.string.ypsopump_extended_not_read, outcome.reason)
+                is ExtendedCancelOutcome.NotStopped     -> rh.gs(R.string.ypsopump_extended_not_stopped)
+                is ExtendedCancelOutcome.StopUnknown    -> rh.gs(R.string.ypsopump_extended_stop_unknown)
+                is ExtendedCancelOutcome.NotRead        -> rh.gs(R.string.ypsopump_extended_not_read)
                 ExtendedCancelOutcome.Abandoned         -> rh.gs(R.string.ypsopump_tbr_abandoned)
             }
         )

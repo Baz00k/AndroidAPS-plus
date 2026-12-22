@@ -29,7 +29,7 @@ object YpsoScreens : PumpScreens {
         screen.openVia("YpsoPump_", expect = "Enter the pump key")
         val key = (scenario.control as YpsoEmulatorBleTransport).pump.key
         screen.typeIntoTheField(key.joinToString("") { "%02x".format(it) })
-        screen.clickButton("Check key")
+        screen.clickButton("Check pump key")
         screen.waitForExactOrThrow("The YpsoPump is paired.", COMMAND_TIMEOUT)
         screen.openVia("OK", expect = pairedMark, exact = true)
     }

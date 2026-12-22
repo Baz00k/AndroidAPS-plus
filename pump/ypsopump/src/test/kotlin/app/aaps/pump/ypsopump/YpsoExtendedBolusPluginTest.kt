@@ -192,7 +192,8 @@ class YpsoExtendedBolusPluginTest {
         val result = cancel()
 
         assertThat(result.success).isFalse()
-        result.saysThat(R.string.ypsopump_extended_not_stopped)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_extended_not_stopped}")
+        rig.logs("extended bolus cancel result", "NotStopped(reason=")
         assertThat(running()).isNotNull()
         assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
         rig.runQueue()

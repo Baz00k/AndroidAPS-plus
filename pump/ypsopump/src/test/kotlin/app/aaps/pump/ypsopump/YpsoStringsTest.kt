@@ -50,7 +50,7 @@ class YpsoStringsTest {
         }
         fun text(wanted: Map<Int, Int>) = ProfileCheck.Differs(BasalProgram.A, wanted).text(rh)
 
-        expect.that(text(mapOf(5 to 104))).contains("in the pump's units: 05:00 (1.04 U/h). The pump takes")
+        expect.that(text(mapOf(5 to 104))).contains("in program A: 05:00 (1.04 U/h). Or switch")
         expect.that(text(mapOf(2 to 60, 5 to 104, 6 to 104, 7 to 104, 8 to 104, 9 to 210, 11 to 210, 22 to 0, 23 to 0)))
             .contains(": 02:00 (0.60 U/h), 05:00-09:00 (1.04 U/h), 09:00 (2.10 U/h), 11:00 (2.10 U/h), 22:00-24:00 (0.00 U/h). ")
         expect.that(text((0 until 24).associateWith { 1550 })).contains(": 00:00-24:00 (15.50 U/h). ")

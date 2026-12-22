@@ -128,7 +128,8 @@ class YpsoExtendedStartPluginTest {
         val refused = start()
 
         assertThat(refused.success).isFalse()
-        refused.saysThat(R.string.ypsopump_extended_not_started)
+        assertThat(refused.comment).isEqualTo("${R.string.ypsopump_extended_not_started}")
+        rig.logs("extended bolus result", "refused with 135")
         assertThat(bolusWrites()).isEqualTo(1)
         assertThat(running()).isNull()
         assertThat(held()).isNull()
@@ -159,7 +160,8 @@ class YpsoExtendedStartPluginTest {
         val result = start()
 
         assertThat(result.success).isFalse()
-        result.saysThat(R.string.ypsopump_extended_start_unknown)
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_extended_start_unknown} 1.0 30")
+        rig.logs("extended bolus result", "StartUnknown(reason=Unknown")
         assertThat(running()).isNotNull()
         assertThat(held()!!.amount).isEqualTo(1.0)
         assertThat(rig.queuedNames()).containsExactly("Status")
