@@ -5,6 +5,7 @@ import app.aaps.core.interfaces.logging.LTag
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.YpsoBasal
 import app.aaps.pump.ypsopump.basal.YpsoScheduleReader
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryPump
 import app.aaps.pump.ypsopump.history.HistoryScan
@@ -95,17 +96,16 @@ class YpsoPumpDriver(
     private val alerts: YpsoAlerts,
     private val aapsLogger: AAPSLogger,
     private val connectContext: CoroutineContext,
-    private val elapsed: () -> Long,
-    private val wallClock: () -> Long,
+    private val phoneTime: PhoneTime,
     scanLimits: ScanLimits = ScanLimits()
 ) {
 
-    private val link = YpsoLink(transport, session, aapsLogger, elapsed)
-    private val scanner = YpsoHistoryScanner(link, session, wallClock, elapsed, scanLimits)
-    private val scheduleReader = YpsoScheduleReader(link, session, wallClock, elapsed)
+    private val link = YpsoLink(transport, session, aapsLogger, phoneTime)
+    private val scanner = YpsoHistoryScanner(link, session, phoneTime, scanLimits)
+    private val scheduleReader = YpsoScheduleReader(link, session, phoneTime)
 
     /** The pump's basal schedule as read from it since [start]. */
-    val basal = YpsoBasal({ session.rebootCounter }, wallClock, elapsed)
+    val basal = YpsoBasal({ session.rebootCounter }, phoneTime)
 
     // Guards address, pendingKey, offers, connecting, connectScope, forgets, keyReminded and every change of reading and
     // problem: they are used from the UI thread, the command queue's thread and the connect scope.
@@ -223,7 +223,7 @@ class YpsoPumpDriver(
     fun remindOfKeyAge() = synchronized(lock) {
         if (keyReminded || connectScope == null || !hasKey) return
         val createdAt = session.keyCreatedAt ?: return
-        if (!YpsoKeyAge.reminderDue(createdAt, wallClock())) return
+        if (!YpsoKeyAge.reminderDue(createdAt, phoneTime.now())) return
         keyReminded = true
         alerts.keyEndingSoon(createdAt, YpsoKeyAge.endsAt(createdAt))
     }
@@ -238,7 +238,7 @@ class YpsoPumpDriver(
     suspend fun readStatus(): StatusRead {
         val started = synchronized(lock) { connectScope?.takeIf { hasKey } } ?: return StatusRead.NotRead("no usable key")
         val read = link.readStatus()
-        val at = wallClock()
+        val at = phoneTime.now()
         var emptied = false
         synchronized(lock) {
             if (connectScope !== started) return read
@@ -323,7 +323,7 @@ class YpsoPumpDriver(
             }
             if (check is KeyCheck.Verified && pumpAddress.value == start.pump) {
                 _problem.value = null
-                emptied = keep(YpsoReading(check.status, wallClock()))
+                emptied = keep(YpsoReading(check.status, phoneTime.now()))
                 statusRebootCounter = session.rebootCounter
             }
         }

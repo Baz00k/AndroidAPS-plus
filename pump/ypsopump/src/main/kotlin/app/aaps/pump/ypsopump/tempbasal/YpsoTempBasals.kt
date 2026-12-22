@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.basal.ProfileCheck
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.driver.CommandStart
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.driver.YpsoReading
@@ -17,7 +18,6 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
-import java.time.ZoneId
 import kotlin.math.ceil
 
 /** Why a temporary basal was not sent. Nothing went to the pump. */
@@ -104,9 +104,7 @@ class YpsoTempBasals(
     private val readStatus: suspend () -> StatusRead,
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long,
-    private val pause: suspend (Long) -> Unit,
-    private val zone: () -> ZoneId = ZoneId::systemDefault
+    private val phoneTime: PhoneTime
 ) {
 
     /**
@@ -161,7 +159,7 @@ class YpsoTempBasals(
     ): TempBasalOutcome {
         val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
         // Before a new record: one left to run past its successor's end would be counted again from there.
-        if (!running) records.noneAt(pump, now(), earlier)
+        if (!running) records.noneAt(pump, phoneTime.now(), earlier)
         if (percent == NO_CHANGE) return if (running) stop(pump, start) else TempBasalOutcome.Stopped(sent = false)
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
         if (percent > NO_CHANGE) increaseRefusal()?.let { return TempBasalOutcome.Refused(it) }
@@ -199,10 +197,10 @@ class YpsoTempBasals(
      */
     private suspend fun increaseRefusal(): Refusal? {
         val profile = runningProfileCheck()
-        val at = now()
+        val at = phoneTime.now()
         val wall = driver.basal.pumpWallClock()
         val rate = wall?.hour?.let(driver.basal::confirmedRate)
-        val clockOff = wall != null && YpsoHistorySync.isClockOff(YpsoHistorySync.clockAheadMillis(wall, at, zone()))
+        val clockOff = wall != null && YpsoHistorySync.isClockOff(YpsoHistorySync.clockAheadMillis(wall, at, phoneTime.zone()))
         return when {
             rate == null                                                      -> Refusal.ScheduleNotConfirmed
             rate == 0                                                         -> Refusal.NoBaseRate
@@ -213,19 +211,19 @@ class YpsoTempBasals(
     }
 
     private suspend fun stop(pump: String, start: CommandStart): TempBasalOutcome {
-        val sentAt = now()
+        val sentAt = phoneTime.now()
         val written = driver.writeCommand(start, YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.stopTempBasal())
-        val answeredAt = now()
+        val answeredAt = phoneTime.now()
         if (written is EncryptedWrite.Unknown || written == EncryptedWrite.KeyRejected) return TempBasalOutcome.StopUnknown(written.toString())
         val sent = written == EncryptedWrite.Accepted
-        if (sent) pause(STATUS_SETTLE_MILLIS)
+        if (sent) phoneTime.pause(STATUS_SETTLE_MILLIS)
         val earlier = driver.reading.value
         val check = readStatus()
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
         val status = (check as? StatusRead.Read)?.status
             ?: return if (sent) TempBasalOutcome.StopUnknown("check: $check") else TempBasalOutcome.NotStopped("$written; check: $check")
         if (status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)) return TempBasalOutcome.NotStopped(if (sent) "the pump still runs ${status.tempBasalPercent} %" else written.toString())
-        if (sent) records.stopped(pump, sentAt, answeredAt) else records.noneAt(pump, now(), earlier)
+        if (sent) records.stopped(pump, sentAt, answeredAt) else records.noneAt(pump, phoneTime.now(), earlier)
         aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal stopped; sent: $written")
         return TempBasalOutcome.Stopped(sent)
     }
@@ -234,7 +232,7 @@ class YpsoTempBasals(
         val body = (YpsoCommands.startTempBasal(percent, minutes) as? YpsoEncoding.Ok)?.value
             ?: return TempBasalOutcome.Refused(Refusal.OutOfRange(percent, minutes))
         if (!driver.isCurrent(start)) return TempBasalOutcome.Abandoned
-        val id = now()
+        val id = phoneTime.now()
         if (!records.sending(pump, percent, minutes, type, id)) {
             if (percent > NO_CHANGE) return TempBasalOutcome.NotRecorded(stoppedFirst)
             // AAPS then counts the pump's own rates, which is more than the pump gives.
@@ -243,7 +241,7 @@ class YpsoTempBasals(
         val written = driver.writeCommand(start, YpsoCharacteristic.TEMP_BASAL_START_STOP, body)
         val outcome = when (written) {
             EncryptedWrite.Accepted -> {
-                pause(STATUS_SETTLE_MILLIS)
+                phoneTime.pause(STATUS_SETTLE_MILLIS)
                 val check = readStatus()
                 val status = (check as? StatusRead.Read)?.status
                 when {

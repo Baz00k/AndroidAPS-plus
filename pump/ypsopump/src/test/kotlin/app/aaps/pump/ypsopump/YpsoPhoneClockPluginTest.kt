@@ -92,13 +92,13 @@ class YpsoPhoneClockPluginTest {
         expect.that(clockPosts()).isEmpty()
 
         val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(rig.phone)).totalSeconds
-        rig.plugin.zone = { ZoneOffset.ofTotalSeconds(offset + 3600) }
+        rig.phoneTime.zone = { ZoneOffset.ofTotalSeconds(offset + 3600) }
         rig.minutes(1)
         changed(TimeChangeType.TimezoneChanged, "zone moved")
         expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_behind} 60")
 
         val dismissed = clockDismissals()
-        rig.plugin.zone = ZoneId::systemDefault
+        rig.phoneTime.zone = ZoneId::systemDefault
         rig.minutes(1)
         changed(TimeChangeType.TimezoneChanged, "zone back")
         expect.that(clockDismissals()).isEqualTo(dismissed + 1)

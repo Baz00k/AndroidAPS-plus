@@ -24,8 +24,8 @@ class YpsoKeyReminderPluginTest {
     private var now = Instant.parse("2026-12-21T12:00:00Z").toEpochMilli()
 
     init {
-        fixture.plugin.now = { now }
-        fixture.plugin.zone = { ZoneOffset.UTC }
+        fixture.phoneTime.now = { now }
+        fixture.phoneTime.zone = { ZoneOffset.UTC }
     }
 
     private fun reminder(made: String, ends: String) = fixture.rh.gs(R.string.ypsopump_key_ending_soon, made, ends)

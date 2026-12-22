@@ -7,6 +7,7 @@ import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.bolus.BolusRecords
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.KeyOffer
 import app.aaps.pump.ypsopump.driver.RecordingAlerts
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
@@ -72,6 +73,7 @@ class HistoryPhone(
     val alerts = RecordingHistoryAlerts()
     val driverAlerts = RecordingAlerts()
     val aaps = FakeAaps().also { it.now = ::now }
+    private val phoneTime = FakePhoneTime(now = ::now, elapsed = { test.testScheduler.currentTime }, zone = { ZoneOffset.UTC })
     private val databases = mutableListOf<YpsoHistoryDatabase>()
     var backlogsLeft = 0
     var database = open()
@@ -88,14 +90,14 @@ class HistoryPhone(
         Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build().also { databases += it }
 
     private fun newSync() = YpsoHistorySync(
-        ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, ::now, { test.testScheduler.currentTime },
+        ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, phoneTime,
         afterImport = { serial, read -> bolusRecords.settle(serial, read) },
         backlogLeft = { backlogsLeft++ }
-    ) { ZoneOffset.UTC }
+    )
 
     private fun newDriver() = YpsoPumpDriver(
         rig.transport, YpsoSession(store, vault), driverAlerts, rig.logger, StandardTestDispatcher(test.testScheduler),
-        elapsed = { test.testScheduler.currentTime }, wallClock = ::now, scanLimits = limits
+        phoneTime, scanLimits = limits
     )
 
     fun close() = databases.forEach { it.close() }

@@ -335,7 +335,7 @@ class YpsoDstPluginTest {
     fun `travel from New York to Chicago in January posts the clock notification and sets nothing`() {
         readyBefore(Instant.parse("2027-01-15T15:10:00Z"), ZoneId.of("America/New_York"))
         val chicago = ZoneId.of("America/Chicago")
-        rig.plugin.zone = { chicago }
+        rig.phoneTime.zone = { chicago }
         rig.minutes(1)
 
         told(TimeChangeType.TimezoneChanged)

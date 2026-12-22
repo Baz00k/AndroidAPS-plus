@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.history
 
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.link.EncryptedRead
 import app.aaps.pump.ypsopump.link.EncryptedWrite
@@ -42,7 +43,7 @@ class YpsoHistoryScanTest {
 
     private class Bench(val rig: Rig, val radio: ScanRadio, val limits: ScanLimits) {
 
-        val scanner: YpsoHistoryScanner get() = YpsoHistoryScanner(rig.link, rig.session, ::phoneNow, { rig.test.testScheduler.currentTime }, limits)
+        val scanner: YpsoHistoryScanner get() = YpsoHistoryScanner(rig.link, rig.session, FakePhoneTime(::phoneNow, { rig.test.testScheduler.currentTime }), limits)
 
         var phoneSetBy = 0L
 

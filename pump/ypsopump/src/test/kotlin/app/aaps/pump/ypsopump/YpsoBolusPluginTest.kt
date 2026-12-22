@@ -78,7 +78,7 @@ class YpsoBolusPluginTest {
     /** Stop pressed, from another thread, while the command pauses after the pump has given [units]. */
     private fun TempBasalRig.stopInPauseAt(units: Double, whenPressed: () -> Unit = {}) {
         var pressed = false
-        plugin.pause = { millis ->
+        phoneTime.pause = { millis ->
             if (!pressed && progress.state.value!!.delivered.cU >= units) {
                 pressed = true
                 whenPressed()
@@ -501,8 +501,8 @@ class YpsoBolusPluginTest {
     fun `a step of the phone's clock during a bolus does not end its following`() {
         rig.ready()
         var step = 0L
-        rig.plugin.now = { rig.phone + step }
-        rig.plugin.pause = { millis ->
+        rig.phoneTime.now = { rig.phone + step }
+        rig.phoneTime.pause = { millis ->
             rig.phone += millis
             step = 30_000
         }
@@ -599,7 +599,7 @@ class YpsoBolusPluginTest {
         rig.ready()
         rig.radio.answerWrite = { if (it == BOLUS_START_STOP && rig.bolusWrites() == 2) GattWrite.Status(135) else null }
         var stopped = false
-        rig.plugin.pause = { millis ->
+        rig.phoneTime.pause = { millis ->
             if (rig.bolusWrites() == 2) {
                 rig.seconds(10)
                 assertThat(pump.bolusOnPump(2.0)).isTrue()

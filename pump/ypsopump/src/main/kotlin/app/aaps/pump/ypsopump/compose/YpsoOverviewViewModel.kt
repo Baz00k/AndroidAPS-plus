@@ -53,6 +53,7 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
+import app.aaps.pump.ypsopump.clock.PhoneTime
 
 enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE, HISTORY }
 
@@ -70,6 +71,7 @@ class YpsoOverviewViewModel(
     private val dateUtil: DateUtil,
     private val ch: ConcentrationHelper,
     private val pumpSync: PumpSync,
+    private val phoneTime: PhoneTime,
     rxBus: RxBus
 ) : ViewModel() {
 
@@ -94,7 +96,7 @@ class YpsoOverviewViewModel(
     }
 
     fun clockQuestion(part: ClockPart): ClockQuestion {
-        val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(plugin.now()), plugin.zone())
+        val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(phoneTime.now()), phoneTime.zone())
         val pump = plugin.driver.basal.pumpWallClock()
         val after = pump?.let { if (part == ClockPart.TIME) it.toLocalDate().atTime(phone.toLocalTime()) else phone.toLocalDate().atTime(it.toLocalTime()) }
         val afterText = after?.format(CLOCK) ?: when (part) {
@@ -117,7 +119,7 @@ class YpsoOverviewViewModel(
 
     private fun clockRow(): PumpInfoRow? {
         val pump = plugin.driver.basal.pumpWallClock() ?: return null
-        val ahead = YpsoHistorySync.clockAheadMillis(pump, plugin.now(), plugin.zone())
+        val ahead = YpsoHistorySync.clockAheadMillis(pump, phoneTime.now(), phoneTime.zone())
         val minutes = (ahead / 60_000.0).roundToLong()
         val value = when {
             minutes > 0 -> rh.gs(R.string.ypsopump_pump_clock_ahead, pump.format(CLOCK), minutes)

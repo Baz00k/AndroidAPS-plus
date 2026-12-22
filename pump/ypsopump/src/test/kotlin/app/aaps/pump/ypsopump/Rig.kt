@@ -4,6 +4,7 @@ import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.PumpProfile
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.link.KeyCheck
@@ -95,7 +96,7 @@ class Rig(
     val vault = TestVault()
     val logger = AAPSLoggerTest()
     var session = YpsoSession(store, vault)
-    var link = YpsoLink(transport, session, logger) { test.testScheduler.currentTime }
+    var link = YpsoLink(transport, session, logger, FakePhoneTime(elapsed = { test.testScheduler.currentTime }))
 
     val address: String get() = pump.address
 
@@ -104,7 +105,7 @@ class Rig(
         link.close()
         session = YpsoSession(store, vault)
         session.load(address)
-        link = YpsoLink(transport, session, logger) { test.testScheduler.currentTime }
+        link = YpsoLink(transport, session, logger, FakePhoneTime(elapsed = { test.testScheduler.currentTime }))
     }
 
     fun bond() = assertThat(emulator.adapter.createBond(address)).isTrue()
