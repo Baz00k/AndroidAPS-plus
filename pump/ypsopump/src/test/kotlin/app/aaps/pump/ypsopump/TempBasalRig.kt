@@ -117,6 +117,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
     val ledger = YpsoHistoryLedger(database)
     val logger = RecordingLogger()
+    val store = MemorySessionStore()
 
     /** The bolus progress AAPS shows; [bolus] starts it as the command queue does. */
     val progress = BolusProgressData(mock(defaultAnswer = { if (it.method.returnType == String::class.java) "" else RETURNS_DEFAULTS.answer(it) }), scope)
@@ -127,7 +128,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     }
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
 
     init {
