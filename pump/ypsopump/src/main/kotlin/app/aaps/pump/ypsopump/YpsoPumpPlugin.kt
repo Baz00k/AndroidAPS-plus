@@ -278,6 +278,7 @@ class YpsoPumpPlugin(
     private val history = YpsoHistorySync(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
         now = { now() }, elapsed = { elapsed() }, afterImport = { serial, read ->
+            tempBasalRecords.settleUnknown(serial, read, startedAt)
             settleTempBasal(serial)
             extendedRecords.settle(serial, read, startedAt)
             bolusRecords.settle(serial, read)
@@ -315,7 +316,7 @@ class YpsoPumpPlugin(
     /** When this plugin last started: a write from before then, if it went out, went out before. */
     @Volatile private var startedAt: Long? = null
 
-    private val tempBasalRecords = TempBasalRecords(pumpSync, ledger)
+    private val tempBasalRecords = TempBasalRecords(pumpSync, persistenceLayer, ledger)
 
     private val boluses = YpsoBoluses(
         driver, bolusRecords, ledger,
@@ -377,7 +378,7 @@ class YpsoPumpPlugin(
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
         identity?.serial?.let { serial ->
             withContext(Dispatchers.IO) {
-                tempBasalRecords.withdrawUnsettled(serial)
+                tempBasalRecords.interrupted(serial)
                 bolusRecords.started(serial, now())
             }
         }
@@ -810,7 +811,7 @@ class YpsoPumpPlugin(
             is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
             is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read))
             is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_start_unknown), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
+            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(if (outcome.percent > 100) R.string.ypsopump_tbr_increase_unknown else R.string.ypsopump_tbr_start_unknown), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
             is TempBasalOutcome.NotStopped   -> result.comment(rh.gs(R.string.ypsopump_tbr_not_stopped))
             is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown))
             TempBasalOutcome.Abandoned       -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))

@@ -62,8 +62,9 @@ and stops all insulin.
   counts as 20 %.
 - **Other pump alarms, such as an occlusion.** AAPS does not show them. Every pump alarm stops all insulin, so look at
   the pump when it sounds.
-- **A delivery whose outcome is not known.** AAPS counts the whole bolus, but not a temporary basal, until it has read
-  what the pump did. Check the pump before you give more.
+- **A delivery whose outcome is not known.** Until AAPS has read what the pump did, it counts the whole bolus and a
+  temporary basal above 100 %. For a lower temporary basal it counts the normal basal. Check the pump before you give
+  more.
 
 ## The pump's clock
 

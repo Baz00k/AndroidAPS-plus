@@ -180,7 +180,8 @@ class YpsoHistoryImporter(
 
         /**
          * A row seen for the first time takes over the record of the driver's own command for it, if there is one, so
-         * that the two are one record; later revisions find that record by its pump id. It ends no later than the next
+         * that the two are one record; later revisions find that record by its pump id. When AAPS does not take the row on
+         * that record, the row still shows that the pump ran it, so no read removes it. It ends no later than the next
          * temporary basal or Stop began, which a backlog brings in first.
          */
         suspend fun tempBasal(key: RowKey, percent: Int, minutes: Int, ended: Boolean): RowImport = imported {
@@ -193,7 +194,10 @@ class YpsoHistoryImporter(
             val bound = attempt != null &&
                 pumpSync.syncTemporaryBasalWithTempId(time, rate, duration, false, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)
             if (bound) ledger.tempBasalAttempts.done(serial, attempt.temporaryId)
-            else pumpSync.syncTemporaryBasalWithPumpId(time, rate, duration, false, null, id, PumpType.YPSOPUMP, serial)
+            else {
+                attempt?.let { ledger.tempBasalAttempts.confirmed(serial, it.temporaryId) }
+                pumpSync.syncTemporaryBasalWithPumpId(time, rate, duration, false, null, id, PumpType.YPSOPUMP, serial)
+            }
         }
 
         /**

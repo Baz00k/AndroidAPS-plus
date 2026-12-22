@@ -113,7 +113,8 @@
     <string name="ypsopump_tbr_stopped">No temporary basal is running.</string>
     <string name="ypsopump_tbr_not_read">AAPS could not read the pump, so it changed nothing on it.</string>
     <string name="ypsopump_tbr_not_started">The temporary basal did not start. Check what the pump is giving.</string>
-    <string name="ypsopump_tbr_start_unknown">The temporary basal may be running. Check the pump. AAPS counts it only once the pump\'s history shows it.</string>
+    <string name="ypsopump_tbr_start_unknown">The temporary basal may be running. Check the pump. AAPS counts the normal basal until the pump\'s history shows what happened.</string>
+    <string name="ypsopump_tbr_increase_unknown">The temporary basal may be running. Check the pump. AAPS counts it until the pump\'s history shows what happened.</string>
     <string name="ypsopump_tbr_stopped_first">The previous temporary basal has ended.</string>
     <string name="ypsopump_tbr_not_stopped">AAPS could not stop the temporary basal. It may still be running. Check the pump.</string>
     <string name="ypsopump_tbr_stop_unknown">The temporary basal may still be running. Check the pump. AAPS counts it until it can read the pump again.</string>
