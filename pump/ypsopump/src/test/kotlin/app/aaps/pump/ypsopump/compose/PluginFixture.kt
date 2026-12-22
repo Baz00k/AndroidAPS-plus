@@ -32,7 +32,6 @@ import app.aaps.shared.tests.AAPSLoggerTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
@@ -114,8 +113,6 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         verify(commandQueue, never()).customCommand(any())
         verify(commandQueue, never()).readStatus(any())
     }
-
-    fun close() = scope.cancel()
 
     /** Stops the plugin, then cancels and joins what the emulator started. */
     suspend fun stop() {
