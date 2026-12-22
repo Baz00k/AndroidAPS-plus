@@ -16,7 +16,7 @@
     <string name="ypsopump_bond_lost">The phone lost its Bluetooth bond with the YpsoPump. Check that the pump is on and near the phone, then tap Bond again in the YpsoPump screen; the key is kept. If you no longer use this pump, unpair it there.</string>
     <string name="ypsopump_bond_lost_here">Lost. Check that the pump is on and near the phone, then tap Bond again; the key is kept. If you no longer use this pump, tap Unpair.</string>
     <string name="ypsopump_unsupported">This YpsoPump is not supported: %1$s</string>
-    <string name="ypsopump_removed_not_reached">The YpsoPump was unpaired from AAPS without being reached. It may still give its own basal: check it, and stop it on its menu if you take it off.</string>
+    <string name="ypsopump_removed_not_reached">AAPS could not connect to the YpsoPump while unpairing it. The pump may still be giving insulin, and AAPS no longer counts it. Check the pump. If you are taking it off, stop it on the pump\'s own menu.</string>
     <string name="ypsopump_cartridge_empty_title">YpsoPump cartridge empty</string>
     <string name="ypsopump_cartridge_empty">The YpsoPump\'s cartridge is empty, and the pump has stopped all insulin delivery. A bolus or temporary basal that was running does not resume. Change the cartridge.</string>
     <string name="ypsopump_verifying_key">VERIFY YPSOPUMP KEY</string>
@@ -51,8 +51,7 @@
     <string name="ypsopump_bond">Bluetooth bond</string>
     <string name="ypsopump_firmware_version">V%1$02d.%2$02d.%3$02d</string>
     <string name="ypsopump_no_pump">No YpsoPump is paired.</string>
-    <string name="ypsopump_unpair_confirm">Unpair the YpsoPump from AAPS? Its key and counters on this phone are deleted.</string>
-    <string name="ypsopump_unpair_confirm_no_key">Unpair the YpsoPump from AAPS?</string>
+    <string name="ypsopump_unpair_confirm">Unpair the YpsoPump from AAPS?\n\nThis does not stop the pump: it keeps giving insulin by itself. If a temporary basal or an extended bolus is running, cancel it first, because AAPS will no longer count it.\n\nTo use this pump with AAPS again, you will have to pair it from the beginning.</string>
     <string name="ypsopump_unpairing">Unpairing the YpsoPump…</string>
     <string name="ypsopump_not_selected">YpsoPump is not the selected pump, so this screen sends nothing to a pump. Select YpsoPump in Configuration to pair it.</string>
     <string name="ypsopump_not_selected_paired">YpsoPump is not the selected pump, so this screen sends nothing to the pump. Select YpsoPump in Configuration to read it or import a key. Unpairing here does not try to reach the pump.</string>

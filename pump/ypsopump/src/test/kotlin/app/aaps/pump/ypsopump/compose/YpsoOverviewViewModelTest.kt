@@ -253,17 +253,6 @@ class YpsoOverviewViewModelTest {
         fixture.assertNothingQueued()
     }
 
-    @Test
-    fun `the unpair question names the key only when one is stored`() = overviewTest {
-        val overview = overview()
-        fixture.emulator.adapter.createBond(fixture.pump.address)
-        fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
-        assertThat(overview.unpairQuestion()).isEqualTo(fixture.rh.gs(R.string.ypsopump_unpair_confirm_no_key))
-
-        fixture.pairWithKey()
-        assertThat(overview.unpairQuestion()).isEqualTo(fixture.rh.gs(R.string.ypsopump_unpair_confirm))
-    }
-
     private val berlin = ZoneId.of("Europe/Berlin")
 
     /** The phone at [phone] in Berlin, and the pump's clock read as [pump] just now. */

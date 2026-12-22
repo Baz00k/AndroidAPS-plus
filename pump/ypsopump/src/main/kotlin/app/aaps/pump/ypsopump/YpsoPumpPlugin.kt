@@ -215,7 +215,7 @@ class YpsoPumpPlugin(
         }
 
         override fun notReachedOnRemoval() {
-            notificationManager.post(NotificationId.PUMP_UNREACHABLE, rh.gs(R.string.ypsopump_removed_not_reached), NotificationLevel.URGENT, validMinutes = 0)
+            notificationManager.post(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED, rh.gs(R.string.ypsopump_removed_not_reached), validMinutes = 0)
         }
 
         override fun cartridgeEmpty() {
