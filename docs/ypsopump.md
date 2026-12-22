@@ -6,8 +6,9 @@
 
 - The pump must have firmware V05.00.52. AAPS works with no other version.
 - The phone must be paired with the pump over Bluetooth, and AAPS needs the pump's key. The vendor's app and its server
-  make the key. A key extractor gives it to you as a session file, which can also carry the date the key was made, or
-  as 64 characters.
+  make the key. [ypso-keys](https://github.com/Baz00k/ypso-keys) copies it from the mylife App on a rooted Android
+  phone and puts it on the AAPS phone as a session file, which also carries the date the key was made. Its README
+  explains the steps. AAPS also takes a key typed as 64 characters.
 - When another app, such as the vendor's, makes a new key with the pump, the old key stops working. AAPS then needs the
   new one. Use a key on one device only.
 
