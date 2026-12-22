@@ -9,8 +9,8 @@ import androidx.room.Query
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 
 /**
- * A temporary basal the driver recorded in AAPS under [temporaryId] before sending it. [confirmed]: a status read on
- * the same link showed the pump running it. One that is not confirmed was never settled by its command.
+ * A temporary basal the driver recorded in AAPS under [temporaryId] before sending it. [confirmed]: the pump ran it, as
+ * a status read on the same link or its history row showed. For one that is not, the pump may have run it or not.
  */
 @Entity(tableName = "ypso_temp_basal_attempts", primaryKeys = ["serial", "temporaryId"], indices = [Index(value = ["serial", "sentAt"])])
 internal data class TempBasalAttemptEntity(
@@ -30,8 +30,7 @@ internal object AttemptSql {
     const val DELETE = "DELETE FROM ypso_temp_basal_attempts WHERE serial = :serial AND temporaryId = :temporaryId"
     const val UNSETTLED = "SELECT * FROM ypso_temp_basal_attempts WHERE serial = :serial AND confirmed = 0"
     const val BINDABLE =
-        "SELECT * FROM ypso_temp_basal_attempts WHERE serial = :serial AND confirmed = 1 AND percent = :percent AND sentAt BETWEEN :from AND :to " +
-            "ORDER BY sentAt LIMIT 1"
+        "SELECT * FROM ypso_temp_basal_attempts WHERE serial = :serial AND percent = :percent AND sentAt BETWEEN :from AND :to ORDER BY sentAt"
     const val PRUNE_BEFORE = "DELETE FROM ypso_temp_basal_attempts WHERE serial = :serial AND sentAt < :before"
     const val OLDEST_BEYOND = "SELECT sentAt FROM ypso_temp_basal_attempts WHERE serial = :serial ORDER BY sentAt DESC LIMIT 1 OFFSET :keep"
     const val FORGET = "DELETE FROM ypso_temp_basal_attempts WHERE serial = :serial"
@@ -59,7 +58,7 @@ internal interface TempBasalAttemptDao {
     fun unsettled(serial: String): List<TempBasalAttemptEntity>
 
     @Query(AttemptSql.BINDABLE)
-    fun bindable(serial: String, percent: Int, from: Long, to: Long): TempBasalAttemptEntity?
+    fun bindable(serial: String, percent: Int, from: Long, to: Long): List<TempBasalAttemptEntity>
 
     @Query(AttemptSql.PRUNE_BEFORE)
     fun pruneBefore(serial: String, before: Long): Int
@@ -106,9 +105,15 @@ class TempBasalAttempts internal constructor(database: YpsoHistoryDatabase) {
     /** The attempt whose record starts at [sentAt], the start AAPS holds for it. */
     fun at(serial: String, sentAt: Long): TempBasalAttempt? = dao.at(serial, sentAt)?.toAttempt()
 
-    /** The oldest confirmed attempt of [percent] sent within [BIND_WINDOW_MILLIS] of a history row placed at [rowTime]. */
-    fun bindable(serial: String, percent: Int, rowTime: Long): TempBasalAttempt? =
-        dao.bindable(serial, percent, rowTime - BIND_WINDOW_MILLIS, rowTime + BIND_WINDOW_MILLIS)?.toAttempt()
+    /**
+     * The attempt of [percent] a history row placed at [rowTime] is the row of, among those sent within
+     * [BIND_WINDOW_MILLIS] of it: the last sent before it, as one sent earlier may never have started, else the first
+     * sent after it.
+     */
+    fun bindable(serial: String, percent: Int, rowTime: Long): TempBasalAttempt? {
+        val near = dao.bindable(serial, percent, rowTime - BIND_WINDOW_MILLIS, rowTime + BIND_WINDOW_MILLIS)
+        return (near.lastOrNull { it.sentAt <= rowTime + ROW_EARLY_MILLIS } ?: near.firstOrNull())?.toAttempt()
+    }
 
     fun forget(serial: String) {
         dao.forget(serial)
@@ -127,6 +132,12 @@ class TempBasalAttempts internal constructor(database: YpsoHistoryDatabase) {
          * would be taken for the driver's.
          */
         const val BIND_WINDOW_MILLIS = 2 * 60_000L
+
+        /**
+         * Chosen: how far before its command was sent a row may be placed, for whole-second stamps and the clock read's
+         * span. A later start is sent at least two status waits of 1.5 s after the one before it.
+         */
+        const val ROW_EARLY_MILLIS = 2_000L
 
         /** Chosen: an attempt whose row has not come in two days will not come; the record keeps its temporary id. */
         const val KEEP_MILLIS = 2 * 24 * 3_600_000L

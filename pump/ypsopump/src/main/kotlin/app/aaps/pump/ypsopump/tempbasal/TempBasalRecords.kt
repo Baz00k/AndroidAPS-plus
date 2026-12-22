@@ -1,19 +1,23 @@
 package app.aaps.pump.ypsopump.tempbasal
 
 import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.core.data.ue.Sources
+import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.driver.YpsoReading
+import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 
 /**
  * AAPS's records of this pump's temporary basals, as the driver's commands and status reads find them. A record follows
- * what the pump reported on the link, never what was asked; the history row later gives it its pump id and its exact
- * times.
+ * what the pump reported on the link; the history row later gives it its pump id and its exact times. While the outcome
+ * of a start is unknown, AAPS counts the side with more insulin: one above 100 % as it was sent, one below not at all.
  */
-class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoHistoryLedger) {
+class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: PersistenceLayer, private val ledger: YpsoHistoryLedger) {
 
     private val attempts: TempBasalAttempts get() = ledger.tempBasalAttempts
 
@@ -27,15 +31,46 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val ledger: YpsoH
     /** The pump runs it, as a status read on the same link showed. */
     fun started(serial: String, temporaryId: Long) = attempts.confirmed(serial, temporaryId)
 
-    /** The pump did not start it, or may not have: AAPS does not count it. A start the pump did make comes with its row. */
+    /**
+     * The pump may run it or not. Above 100 % the record stays as sent, until its row binds it or [settleUnknown]
+     * removes it; at or below it is withdrawn, and a start the pump did make comes with its row.
+     */
+    suspend fun unknown(serial: String, temporaryId: Long, percent: Int) {
+        if (percent <= NO_CHANGE) withdrawn(serial, temporaryId)
+    }
+
+    /** AAPS does not count it. */
     suspend fun withdrawn(serial: String, temporaryId: Long) {
         pumpSync.invalidateTemporaryBasalWithTempId(temporaryId)
         attempts.done(serial, temporaryId)
     }
 
-    /** What a process that died during a command left unsettled is withdrawn. */
-    suspend fun withdrawUnsettled(serial: String) {
-        attempts.unsettled(serial).forEach { withdrawn(serial, it.temporaryId) }
+    /** What a process that died during a command left unsettled has an [unknown] outcome. */
+    suspend fun interrupted(serial: String) {
+        attempts.unsettled(serial).forEach { unknown(serial, it.temporaryId, it.percent) }
+    }
+
+    /**
+     * Removes the record of each start with an unknown outcome that [read] proves the pump never made: no row bound it,
+     * though the read brought in every row above the newest one the ledger saw before the start was sent. A temporary
+     * basal row above that without a time, or a temporary-basal-aborted one, may be its row. [startedAt] is when the
+     * plugin started, or null: a write from before then, if it went out, went out before.
+     */
+    suspend fun settleUnknown(serial: String, read: CompleteRead, startedAt: Long?) {
+        if (!read.reachedCursor || startedAt == null || read.began < startedAt + BolusRecords.START_SHOWS_MILLIS) return
+        for (attempt in attempts.unsettled(serial)) {
+            val baseline = ledger.newestSeenBefore(serial, attempt.sentAt) ?: continue
+            if (ledger.unboundTempBasalAbove(baseline)) continue
+            remove(attempt)
+            attempts.done(serial, attempt.temporaryId)
+        }
+    }
+
+    /** A change of pump keeps a record under its temporary id as its pump id, so it is found by either. */
+    private suspend fun remove(attempt: TempBasalAttempt) {
+        persistence.getTemporaryBasalsStartingFromTimeToTime(attempt.sentAt, attempt.sentAt, true)
+            .filter { it.ids.pumpType == PumpType.YPSOPUMP && it.ids.pumpSerial == attempt.serial && (it.ids.temporaryId == attempt.temporaryId || it.ids.pumpId == attempt.temporaryId) }
+            .forEach { pumpSync.invalidateTemporaryBasal(it.id, Sources.Pump, it.timestamp) }
     }
 
     /**

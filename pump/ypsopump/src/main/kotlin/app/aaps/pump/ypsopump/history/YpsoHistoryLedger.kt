@@ -124,6 +124,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
      */
     fun unsettledSlowAbove(key: RowKey): Boolean = dao.unsettledSlowAbove(key.serial, key.generation, key.sequence) > 0
 
+    /** Whether a temporary basal row newer than [key] has no time, or a temporary-basal-aborted row is newer: neither is bound to an attempt. */
+    fun unboundTempBasalAbove(key: RowKey): Boolean = dao.unboundTempBasalAbove(key.serial, key.generation, key.sequence) > 0
+
     /** The rows of [types] the ledger holds for [serial], of every generation it keeps, newest first. */
     fun ofTypes(serial: String, types: List<Int>): List<LedgerRow> = dao.ofTypes(serial, types).map { it.toLedgerRow() }
 

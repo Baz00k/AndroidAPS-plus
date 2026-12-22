@@ -73,8 +73,8 @@ sealed interface TempBasalOutcome {
     /** The pump did not start it. [stoppedFirst] as for [Started]. */
     data class NotStarted(val reason: String, val stoppedFirst: Boolean) : TempBasalOutcome
 
-    /** The pump may or may not have started it; its history will say. [stoppedFirst] as for [Started]. */
-    data class StartUnknown(val reason: String, val stoppedFirst: Boolean) : TempBasalOutcome
+    /** The pump may or may not have started [percent]; its history will say. [stoppedFirst] as for [Started]. */
+    data class StartUnknown(val reason: String, val percent: Int, val stoppedFirst: Boolean) : TempBasalOutcome
 
     /** The pump still runs a temporary basal. */
     data class NotStopped(val reason: String) : TempBasalOutcome
@@ -163,11 +163,9 @@ class YpsoTempBasals(
         pump: String, start: CommandStart, status: SystemStatus, earlier: YpsoReading?, percent: Int, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType
     ): TempBasalOutcome {
         val running = status.mode == PumpMode.RUNNING && TempBasalRecords.runs(status)
-        if (percent == NO_CHANGE) {
-            if (running) return stop(pump, start)
-            records.noneAt(pump, now(), earlier)
-            return TempBasalOutcome.Stopped(sent = false)
-        }
+        // Before a new record: one left to run past its successor's end would be counted again from there.
+        if (!running) records.noneAt(pump, now(), earlier)
+        if (percent == NO_CHANGE) return if (running) stop(pump, start) else TempBasalOutcome.Stopped(sent = false)
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
         if (percent > NO_CHANGE) increaseRefusal()?.let { return TempBasalOutcome.Refused(it) }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
@@ -247,7 +245,7 @@ class YpsoTempBasals(
                 val status = (check as? StatusRead.Read)?.status
                 when {
                     !driver.isCurrent(start) -> TempBasalOutcome.Abandoned
-                    status == null           -> TempBasalOutcome.StartUnknown("check: $check", stoppedFirst)
+                    status == null           -> TempBasalOutcome.StartUnknown("check: $check", percent, stoppedFirst)
                     shows(status, percent, minutes) -> TempBasalOutcome.Started(percent, minutes, stoppedFirst)
                     else                     -> TempBasalOutcome.NotStarted("the pump runs ${status.tempBasalPercent} % for ${status.tempBasalMinutesRemaining} min", stoppedFirst)
                 }
@@ -258,10 +256,15 @@ class YpsoTempBasals(
                 if (driver.isCurrent(start)) TempBasalOutcome.NotStarted("refused with ${written.status.code}", stoppedFirst) else TempBasalOutcome.Abandoned
             }
 
-            is EncryptedWrite.Unknown, EncryptedWrite.KeyRejected -> TempBasalOutcome.StartUnknown(written.toString(), stoppedFirst)
+            is EncryptedWrite.Unknown, EncryptedWrite.KeyRejected -> TempBasalOutcome.StartUnknown(written.toString(), percent, stoppedFirst)
             else                      -> TempBasalOutcome.NotStarted("not sent: $written", stoppedFirst)
         }
-        if (outcome is TempBasalOutcome.Started) records.started(pump, id) else records.withdrawn(pump, id)
+        val unknown = outcome is TempBasalOutcome.StartUnknown || outcome == TempBasalOutcome.Abandoned && written == EncryptedWrite.Accepted
+        when {
+            outcome is TempBasalOutcome.Started -> records.started(pump, id)
+            unknown                             -> records.unknown(pump, id, percent)
+            else                                -> records.withdrawn(pump, id)
+        }
         aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal $percent % for $minutes min: $written, $outcome")
         return outcome
     }
