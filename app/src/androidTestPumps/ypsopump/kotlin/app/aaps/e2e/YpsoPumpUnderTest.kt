@@ -65,18 +65,31 @@ class YpsoPumpUnderTest : PumpUnderTest {
             }
             scenario.awaitTrue("the emulated pump is found") { wizard.uiState.value.devices.isNotEmpty() }
             scenario.onMain { wizard.selectDevice(wizard.uiState.value.devices.first()) }
-            scenario.awaitTrue("the wizard asks for the key (${wizard.uiState.value})") { wizard.uiState.value.step == YpsoPairStep.KEY }
-            val key = transport().pump.key
-            val text = key.joinToString("") { "%02x".format(it) }
-            key.fill(0)
-            scenario.onMain { wizard.submitKey(text) }
-            scenario.awaitTrue("the key is checked on the pump (${wizard.uiState.value})", PAIR_TIMEOUT) {
-                wizard.uiState.value.step == YpsoPairStep.DONE && wizard.uiState.value.message == null
-            }
-            scenario.onMain { wizard.end() }
+            pasteKey(scenario, wizard)
         }
         scenario.awaitTrue("the pump is configured") { plugin.isConfigured() }
         scenario.awaitQueueIdle(PAIR_TIMEOUT)
+    }
+
+    /** As the user gives AAPS the pump's new key, from the pump screen. */
+    fun importKey(scenario: PumpScenario) {
+        withViewModel(scenario, YpsoPairWizardViewModel::class.java) { wizard ->
+            scenario.onMain { wizard.begin(YpsoWizardMode.IMPORT_KEY) }
+            pasteKey(scenario, wizard)
+        }
+        scenario.awaitQueueIdle(PAIR_TIMEOUT)
+    }
+
+    private fun pasteKey(scenario: PumpScenario, wizard: YpsoPairWizardViewModel) {
+        scenario.awaitTrue("the wizard asks for the key (${wizard.uiState.value})") { wizard.uiState.value.step == YpsoPairStep.KEY }
+        val key = transport().pump.key
+        val text = key.joinToString("") { "%02x".format(it) }
+        key.fill(0)
+        scenario.onMain { wizard.submitKey(text) }
+        scenario.awaitTrue("the key is checked on the pump (${wizard.uiState.value})", PAIR_TIMEOUT) {
+            wizard.uiState.value.step == YpsoPairStep.DONE && wizard.uiState.value.message == null
+        }
+        scenario.onMain { wizard.end() }
     }
 
     /** As the pump screen removes it, once the user confirmed. */

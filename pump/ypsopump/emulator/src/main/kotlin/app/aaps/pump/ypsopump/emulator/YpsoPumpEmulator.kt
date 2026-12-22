@@ -109,6 +109,8 @@ class YpsoPumpEmulator internal constructor(
     private var passwordGiven = false
     private var pendingWrite: PendingWrite? = null
 
+    private var levelAtNextBolus: Double? = null
+
     private class PendingWrite(val characteristic: YpsoCharacteristic, val total: Int, val frames: MutableList<ByteArray>)
 
     /** The session key a driver imports. It changes only by [exchangeKey] or [replaceWithNewPump]. */
@@ -398,6 +400,11 @@ class YpsoPumpEmulator internal constructor(
         }
         if (total !in PumpLimits.BOLUS_STEP_CENTI_UNITS.toLong()..PumpLimits.BOLUS_MAX_CENTI_UNITS || !onStep(total)) return UNNAMED_REFUSAL
         rules.bolusRefusal(kind, total.toInt(), now)?.let { return it }
+        if (kind == BolusKind.STANDARD) levelAtNextBolus?.let { level ->
+            levelAtNextBolus = null
+            d.reservoir = minOf(level, d.reservoir ?: level)
+            aapsLogger?.debug(LTag.PUMPEMULATOR, "YpsoPump emulator: the count is ${d.reservoir} cU as a bolus of $total cU starts")
+        }
         rules.startBolus(now, kind, total.toInt(), if (kind == BolusKind.STANDARD) total.toInt() else immediate.toInt(), minutes.toInt(), notifies = true)
         return GATT_SUCCESS
     }
@@ -546,6 +553,16 @@ class YpsoPumpEmulator internal constructor(
         d.extendedRead.clear()
     }
 
+    /**
+     * The count holds only [units] when the next standard bolus sent to the pump starts, so a larger one runs it empty:
+     * the pump ends the bolus and stops, as it does for any bolus above its count. The fall of the count is the test's: the
+     * driver read a higher level just before, and sends no bolus above the level it reads.
+     */
+    fun runEmptyInNextBolus(units: Double): Boolean = synchronized(lock) {
+        levelAtNextBolus = units * CENTI
+        true
+    }
+
     /** The cartridge runs out while the pump runs: it ends every delivery and stops. False in Stop. */
     fun emptyCartridge(): Boolean = changing {
         val now = clock()
@@ -583,6 +600,7 @@ class YpsoPumpEmulator internal constructor(
         d = newPump(now, zone, random)
         d.delivered.addAll(delivered)
         d.speed = speed
+        levelAtNextBolus = null
         rules = PumpRules(d)
         logKey()
     }
