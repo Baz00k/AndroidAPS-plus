@@ -11,6 +11,10 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
+import app.aaps.core.interfaces.pump.PumpRate
+import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
@@ -64,6 +68,8 @@ class YpsoOverviewViewModel(
     private val rh: ResourceHelper,
     private val commandQueue: CommandQueue,
     private val dateUtil: DateUtil,
+    private val ch: ConcentrationHelper,
+    private val pumpSync: PumpSync,
     rxBus: RxBus
 ) : ViewModel() {
 
@@ -79,9 +85,9 @@ class YpsoOverviewViewModel(
 
     val uiState: StateFlow<PumpOverviewUiState> =
         combine(
-            listOf(plugin.driver.paired, plugin.driver.reading, plugin.driver.problem, plugin.driver.firmware, plugin.removing, communicationStatus.refreshTrigger, tickerFlow(60_000L))
-        ) { build() }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), build())
+            listOf(plugin.driver.paired, plugin.driver.reading, plugin.driver.problem, plugin.driver.firmware, plugin.removing, plugin.lastBolusTime, plugin.lastBolusAmount, communicationStatus.refreshTrigger, tickerFlow(60_000L))
+        ) { build(pumpSync.expectedPumpState().extendedBolus) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), build(null))
 
     fun unpair() {
         plugin.removePump()
@@ -121,7 +127,7 @@ class YpsoOverviewViewModel(
         return PumpInfoRow(rh.gs(R.string.ypsopump_pump_clock), value, if (YpsoHistorySync.isClockOff(ahead)) StatusLevel.WARNING else StatusLevel.NORMAL)
     }
 
-    private fun build(): PumpOverviewUiState {
+    private fun build(extendedBolus: PumpSync.PumpState.ExtendedBolus?): PumpOverviewUiState {
         val driver = plugin.driver
         val active = plugin.isEnabled()
         val removing = plugin.removing.value
@@ -167,8 +173,18 @@ class YpsoOverviewViewModel(
                     )
                 )
                 add(PumpInfoRow(rh.gs(CoreUiR.string.battery_label), rh.gs(R.string.ypsopump_battery_bars, status.batteryBars)))
-                if (status.tempBasalMinutesRemaining > 0)
-                    add(PumpInfoRow(rh.gs(CoreUiR.string.tempbasal_label), rh.gs(R.string.ypsopump_temp_basal, status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())))
+            }
+            val bolusTime = plugin.lastBolusTime.value
+            val bolusAmount = plugin.lastBolusAmount.value
+            if (bolusTime != null && bolusAmount != null)
+                ch.insulinAmountAgoString(bolusAmount, bolusTime)?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.last_bolus_label), it)) }
+            driver.basal.pumpHour()?.let(driver.basal::confirmedRate)
+                ?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.base_basal_rate_label), ch.basalRateString(PumpRate(it / 100.0), true))) }
+            if (status != null && status.tempBasalMinutesRemaining > 0)
+                add(PumpInfoRow(rh.gs(CoreUiR.string.tempbasal_label), rh.gs(R.string.ypsopump_temp_basal, status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())))
+            extendedBolus?.let {
+                val text = ch.basalTbrString(ch.toPumpRate(it.rate), it.timestamp, T.msecs(it.duration).mins().toInt(), isExtended = true)
+                add(PumpInfoRow(rh.gs(CoreUiR.string.extended_bolus_label), text))
             }
         }
         val primary = if (!active || removing) emptyList() else listOf(
