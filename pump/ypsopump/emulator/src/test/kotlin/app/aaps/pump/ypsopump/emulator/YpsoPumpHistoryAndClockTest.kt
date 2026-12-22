@@ -377,17 +377,27 @@ class YpsoPumpHistoryAndClockTest {
         phone.connect()
         val hour = phone.pump.inspect { rules -> rules.pumpClock(phone.now()).hour }
         val rows = phone.rowsWritten()
-        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.37)).isTrue()
+        assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.38)).isTrue()
         assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.B, 3, 0.25)).isTrue()
         assertThat(phone.rowsWritten()).isEqualTo(rows)
-        assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(137)
+        assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(138)
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, hour).ok())
-        assertThat(phone.setting()).isEqualTo(137)
+        assertThat(phone.setting()).isEqualTo(138)
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.B, 3).ok())
         assertThat(phone.setting()).isEqualTo(25)
         assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 24, 1.0)).isFalse()
         assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 0, 0.005)).isFalse()
         assertThat(phone.pump.setHourlyRateOnPump(BasalProgram.A, 0, -0.1)).isFalse()
+    }
+
+    @Test
+    fun `the menu takes the rates of its steps and no other`() = runTest {
+        val phone = Phone(this)
+        fun takes(rate: Double) = phone.pump.setHourlyRateOnPump(BasalProgram.A, 0, rate)
+        val taken = listOf(0.0, 0.02, 0.03, 0.99, 1.0, 1.02, 1.98, 2.0, 2.1, 14.9, 15.0, 15.5, 39.5, 40.0)
+        val refused = listOf(0.01, 1.01, 1.05, 1.99, 2.02, 2.05, 14.95, 15.1, 15.25, 39.9, 40.5)
+        assertThat(taken.filterNot(::takes)).isEmpty()
+        assertThat(refused.filter(::takes)).isEmpty()
     }
 
     @Test

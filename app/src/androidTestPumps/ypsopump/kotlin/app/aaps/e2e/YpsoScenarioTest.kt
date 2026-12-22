@@ -47,8 +47,9 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
         assertWithMessage("the switch is set while the pump holds the old rates").that(scenario.profileWrittenOnce(SWITCHED_PERCENT)).isFalse()
         assertWithMessage("AAPS runs the profile at").that(runningPercentage()).isEqualTo(PAIRED_PERCENT)
         val program = checkNotNull(plugin.driver.basal.schedule?.schedule?.program) { "The driver holds no schedule" }
-        val hours = (0 until HOURS_PER_DAY).joinToString(", ") { "%02d:00".format(it) }
-        val reason = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.ypsopump_basal_differs, program.name, hours)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val toSet = context.getString(R.string.ypsopump_basal_rate_to_set, "00:00-24:00", "0.60")
+        val reason = context.getString(R.string.ypsopump_basal_differs, program.name, toSet)
         assertWithMessage("the reason AAPS shows").that(shown(NotificationId.FAILED_UPDATE_PROFILE)).isEqualTo(reason)
 
         val rate = PumpScenario.BASAL_RATE * SWITCHED_PERCENT / PERCENT

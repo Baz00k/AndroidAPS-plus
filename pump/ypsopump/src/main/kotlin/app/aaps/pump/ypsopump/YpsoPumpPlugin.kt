@@ -45,6 +45,7 @@ import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.UnfitProfile
 import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
+import app.aaps.pump.ypsopump.basal.text
 import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.bolus.BolusRefusal
@@ -77,7 +78,6 @@ import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
-import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
@@ -358,15 +358,12 @@ class YpsoPumpPlugin(
     }
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
-        override fun differs(program: BasalProgram, hours: List<Int>) {
-            notificationManager.post(NotificationId.PUMP_SETTINGS_FAILED, differsText(program, hours), NotificationLevel.IMPORTANT, validMinutes = 0)
+        override fun differs(check: ProfileCheck.Differs) {
+            notificationManager.post(NotificationId.PUMP_SETTINGS_FAILED, check.text(rh), NotificationLevel.IMPORTANT, validMinutes = 0)
         }
 
         override fun matches() = notificationManager.dismiss(NotificationId.PUMP_SETTINGS_FAILED)
     })
-
-    private fun differsText(program: BasalProgram, hours: List<Int>): String =
-        rh.gs(R.string.ypsopump_basal_differs, program.name, hours.joinToString(", ") { "%02d:00".format(it) })
 
     /** The profile AAPS last asked about, as seconds from midnight and rate in pump units. */
     @Volatile private var asked: List<Pair<Int, Double>>? = null
@@ -885,7 +882,7 @@ class YpsoPumpPlugin(
             ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
-            is ProfileCheck.Differs       -> differsText(check.program, check.hours)
+            is ProfileCheck.Differs       -> check.text(rh)
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
@@ -905,7 +902,7 @@ class YpsoPumpPlugin(
 
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
-    /** Set only while a schedule read from the pump is confirmed and has the profile's rates at the pump's own hours. */
+    /** Set only while a schedule read from the pump is confirmed and has the pump rate of each of the profile's at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = look(profile) == ProfileCheck.Set
 
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }

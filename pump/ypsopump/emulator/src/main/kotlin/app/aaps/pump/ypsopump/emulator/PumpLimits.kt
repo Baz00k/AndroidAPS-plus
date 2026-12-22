@@ -26,6 +26,6 @@ internal object PumpLimits {
     // Chosen: no source records which years the pump takes.
     val YEARS = 2000..2099
 
-    // Chosen for the rates typed on the menu: its own limit is not recorded.
-    const val HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR = 4000
+    // What the menu takes for an hour, in centi-units per hour.
+    val HOURLY_RATES: Set<Int> = setOf(0) + (2..100) + (100..200 step 2) + (200..1500 step 10) + (1500..4000 step 50)
 }

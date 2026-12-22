@@ -121,7 +121,7 @@ class YpsoScheduleReadTest {
 
         assertThat(second.rates[7]).isEqualTo(200)
         assertThat(second.rates.filterIndexed { hour, _ -> hour != 7 }).isEqualTo(A.filterIndexed { hour, _ -> hour != 7 })
-        assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(7)))
+        assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(7 to A[7])))
     }
 
     @Test
@@ -393,6 +393,6 @@ class YpsoScheduleReadTest {
     private companion object {
 
         const val FILE = "ypso_schedule_read_test.db"
-        val A = List(24) { 50 + 5 * it }
+        val A = List(24) { 50 + 2 * it }
     }
 }

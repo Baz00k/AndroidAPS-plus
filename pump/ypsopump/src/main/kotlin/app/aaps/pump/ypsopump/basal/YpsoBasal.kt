@@ -10,6 +10,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import java.time.Duration
 import java.time.LocalDateTime
 import kotlin.math.abs
+import kotlin.math.ceil
 
 /** The schedule the driver holds. [confirmed]: read whole, and nothing since shows that the pump changed it. */
 data class HeldSchedule(val schedule: PumpSchedule, val confirmed: Boolean)
@@ -28,8 +29,8 @@ sealed interface ProfileCheck {
     /** A schedule is held, but the pump may have changed it since. */
     data object NotConfirmed : ProfileCheck
 
-    /** The pump's [program] gives other rates than the profile in [hours] of its clock. */
-    data class Differs(val program: BasalProgram, val hours: List<Int>) : ProfileCheck
+    /** The hours of its clock in which the pump's [program] gives another rate than [wanted], the pump rate of the profile's in centi-units per hour. */
+    data class Differs(val program: BasalProgram, val wanted: Map<Int, Int>) : ProfileCheck
 
     /** The profile asks for a basal the pump cannot hold, so no schedule read from it can match. */
     data class Unfit(val reason: UnfitProfile) : ProfileCheck
@@ -234,7 +235,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
         val now = current() ?: return ProfileCheck.NotRead
         if (!now.confirmed) return ProfileCheck.NotConfirmed
-        val differs = (0 until YpsoScheduleReader.HOURS).filter { abs(now.schedule.rates[it] - asked[it]) > NEAREST_CENTI }
+        val differs = asked.map(::pumpRate).withIndex().filter { (hour, rate) -> now.schedule.rates[hour] != rate }.associate { (hour, rate) -> hour to rate }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
         ProfileCheck.Set
     }
@@ -253,7 +254,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         val offHour = values.zipWithNext().filter { (before, block) -> block.first % HOUR_SECONDS != 0 && abs(block.second - before.second) > REPRESENTATION_SLACK }
         if (offHour.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OffTheHour(offHour.map { it.second.first }))
         val rates = values.map { it.second }.distinct()
-        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + NEAREST_CENTI }
+        val outOfRange = rates.filter { it < -REPRESENTATION_SLACK || it * CENTI > HIGHEST_CENTI }
         if (outOfRange.isNotEmpty()) return Hourly.Unfit(UnfitProfile.OutOfRange(outOfRange))
         return Hourly.Rates((0 until YpsoScheduleReader.HOURS).map { hour -> values.last { it.first <= hour * HOUR_SECONDS }.second * CENTI })
     }
@@ -265,14 +266,31 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         private const val HOUR_MILLIS = HOUR_SECONDS * 1000L
         private const val CENTI = 100.0
 
-        /** What a double adds to a rate typed in U/h: 0.35 is 35.00000000000001 centi-units. Far below the pump's step. */
+        /** What a double adds to a rate typed in U/h: 0.35 is 35.00000000000001 centi-units. Far below the pump's steps. */
         const val REPRESENTATION_SLACK = 1e-6
 
+        private const val SLACK_CENTI = CENTI * REPRESENTATION_SLACK
+
+        /** Chosen: a rate that rounds to the highest the driver reads is taken as that one. */
+        private const val HIGHEST_CENTI = YpsoLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR + 0.5 + SLACK_CENTI
+
         /**
-         * Half of the pump's step of one centi-unit per hour: a profile rate matches the pump rate nearest to it. A
-         * percentage of a profile seldom lands on the step, and the user can only type the nearest rate on the pump.
+         * The one rate the user has to type on the pump's menu for a profile's rate, both in centi-units per hour: the
+         * nearest the menu takes, and the lower of two as near. A rate above 0 never becomes 0, which would be no basal.
          */
-        const val NEAREST_CENTI = 0.5 + CENTI * REPRESENTATION_SLACK
+        fun pumpRate(profileRate: Double): Int {
+            if (profileRate <= SLACK_CENTI) return 0
+            val step = when {
+                profileRate <= 100  -> 1
+                profileRate <= 200  -> 2
+                profileRate <= 1500 -> 10
+                else                -> 50
+            }
+            return maxOf(LOWEST_RATE, step * ceil((profileRate - SLACK_CENTI) / step - 0.5).toInt())
+        }
+
+        /** The menu's lowest rate above 0. */
+        private const val LOWEST_RATE = 2
 
         /**
          * Chosen: the intervals at which a failed read is retried, and a schedule that differs from the profile is read
@@ -299,8 +317,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
 /** What the user is told about the pump's basal program, as a notification. */
 interface YpsoBasalAlerts {
 
-    /** The pump's [program] differs from the AAPS profile in [hours] of the pump's clock. */
-    fun differs(program: BasalProgram, hours: List<Int>)
+    fun differs(check: ProfileCheck.Differs)
 
     fun matches()
 }
@@ -313,7 +330,7 @@ class MismatchBoard(private val alerts: YpsoBasalAlerts) {
     @Synchronized fun review(check: ProfileCheck) {
         when (check) {
             is ProfileCheck.Differs                -> if (check != shown) {
-                alerts.differs(check.program, check.hours)
+                alerts.differs(check)
                 shown = check
             }
 
