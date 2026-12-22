@@ -43,4 +43,5 @@
       and change one interlock at a time to see which test notices.
 - **`activePlugin.activePump` is the insulin-concentration wrapper.** The driver itself is `activePumpInternal`.
 - **YpsoPump:** how the pump behaves over BLE, and how far each statement can be trusted, is in
-  [ypsopump-protocol.md](ypsopump-protocol.md).
+  [ypsopump-protocol.md](ypsopump-protocol.md). The guide for a person who uses the pump is
+  [ypsopump.md](ypsopump.md).

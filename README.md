@@ -5,8 +5,8 @@ everything not listed below works exactly as in AAPS.
 
 ## What's extra
 
-- **YpsoPump support (in development).** It can connect to the pump, read its status and history, and set temporary
-  basals. It can't bolus yet. Don't use it for therapy.
+- **YpsoPump support (in development).** It can connect to the pump, read its status and history, set temporary basals,
+  and give standard and extended boluses. Don't use it for therapy yet. See the [guide](docs/ypsopump.md).
 
 ## Installing
 
