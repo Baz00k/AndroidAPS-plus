@@ -174,6 +174,7 @@ class YpsoPumpHistoryPluginTest {
     @Test
     fun `a status read that did not reach the pump queues no history read`() = runBlocking<Unit> {
         pair()
+        synchronized(queued) { queued.clear() }
         plugin.disconnect("test")
         withTimeout(5_000) { while (plugin.isConnected()) delay(10) }
 

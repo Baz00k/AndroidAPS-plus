@@ -170,7 +170,7 @@ class YpsoPumpSchedulePluginTest {
 
     private fun paired(): Unit = run {
         pair()
-        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+        assertThat(runQueue()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(status()).containsExactly("YpsoReadHistory")
         assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
@@ -192,11 +192,11 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `pairing queues one schedule read, which confirms the pump's program`() {
+    fun `pairing queues one history read and one schedule read, which confirms the pump's program`() {
         assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
         assertThat(plugin.baseBasalRate.cU).isEqualTo(0.0)
         pair()
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
 
         runQueue()
@@ -334,7 +334,7 @@ class YpsoPumpSchedulePluginTest {
             assertThat(first.enacted).isFalse()
             assertThat(first.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
         }
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule", "YpsoReadHistory").inOrder()
+        assertThat(queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         val values = radio.readsOf(SETTING_VALUE)
         runQueue()
         assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(values)
@@ -503,7 +503,7 @@ class YpsoPumpSchedulePluginTest {
             assertThat(plugin.verifyOfferedKey().success).isTrue()
         }
 
-        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+        assertThat(runQueue()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
 

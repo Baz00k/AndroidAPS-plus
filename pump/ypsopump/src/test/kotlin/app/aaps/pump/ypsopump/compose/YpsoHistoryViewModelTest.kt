@@ -165,6 +165,8 @@ class YpsoHistoryViewModelTest {
         plugin.offerKey(pump.key)
         connect()
         assertThat(plugin.verifyOfferedKey().success).isTrue()
+        withTimeout(5_000) { while (synchronized(historyReads) { historyReads.isEmpty() }) delay(10) }
+        synchronized(historyReads) { historyReads.clear() }
     }
 
     private suspend fun connect() {

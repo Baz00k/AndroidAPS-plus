@@ -646,6 +646,8 @@ class YpsoPumpPlugin(
             customCommand.outcome = it
             aapsLogger.info(LTag.PUMP, "YpsoPump key check: $it")
             if (it is KeyCheck.Verified) {
+                // The user may have given boluses on the pump while AAPS had no working key.
+                queueHistoryRead()
                 queueScheduleRead()
                 driver.remindOfKeyAge()
             }
