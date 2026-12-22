@@ -8,9 +8,17 @@ import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -59,19 +67,37 @@ class YpsoPairWizardViewModelTest {
     }
     private val emulator: YpsoEmulatorBleTransport get() = fixture.emulator
 
+    private val viewModels = ViewModelStore()
+    private val viewModelJobs = mutableListOf<Job>()
+
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-        fixture.close()
+    }
+
+    private fun wizardTest(body: suspend TestScope.() -> Unit) = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            body()
+        } finally {
+            viewModels.clear()
+            viewModelJobs.joinAll()
+            fixture.stop()
+        }
     }
 
     private fun TestScope.wizard(): YpsoPairWizardViewModel {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        return YpsoPairWizardViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, fixture.transport).also { runCurrent() }
+        val factory = viewModelFactory {
+            initializer { YpsoPairWizardViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, fixture.transport) }
+        }
+        return ViewModelProvider.create(viewModels, factory)[YpsoPairWizardViewModel::class].also { model ->
+            viewModelJobs += model.viewModelScope.coroutineContext.job
+            runCurrent()
+        }
     }
 
     @Test
-    fun `a pump the scan found before the wizard began is kept`() = runTest {
+    fun `a pump the scan found before the wizard began is kept`() = wizardTest {
         val wizard = wizard()
 
         scan(wizard)
@@ -83,7 +109,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a pump the scan finds after the wizard began is listed, and beginning again on recreation keeps it`() = runTest {
+    fun `a pump the scan finds after the wizard began is listed, and beginning again on recreation keeps it`() = wizardTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
 
@@ -94,7 +120,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a pump the phone is bonded to is listed before any scan`() = runTest {
+    fun `a pump the phone is bonded to is listed before any scan`() = wizardTest {
         emulator.adapter.createBond(fixture.pump.address)
         val wizard = wizard()
 
@@ -105,7 +131,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a bonded pump the scan found too is listed once`() = runTest {
+    fun `a bonded pump the scan found too is listed once`() = wizardTest {
         val wizard = wizard()
         scan(wizard)
         emulator.adapter.createBond(fixture.pump.address)
@@ -116,7 +142,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `of the bonded devices only YpsoPumps whose address belongs to their name are listed, and none is chosen`() = runTest {
+    fun `of the bonded devices only YpsoPumps whose address belongs to their name are listed, and none is chosen`() = wizardTest {
         emulator.adapter.createBond(fixture.pump.address)
         otherBonds = listOf(
             ScannedDevice("YpsoPump_10000002", "EC:2A:F0:00:00:02"),
@@ -134,7 +160,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `choosing a bonded pump asks for no new bond and reaches the key step`() = runTest {
+    fun `choosing a bonded pump asks for no new bond and reaches the key step`() = wizardTest {
         emulator.adapter.createBond(fixture.pump.address)
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
@@ -148,7 +174,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `no step is shown until the wizard began`() = runTest {
+    fun `no step is shown until the wizard began`() = wizardTest {
         val wizard = wizard()
         assertThat(wizard.uiState.value.mode).isNull()
 
@@ -159,7 +185,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `cancelling while the phone bonds stops the scan and pairs nothing, even when the bond completes later`() = runTest {
+    fun `cancelling while the phone bonds stops the scan and pairs nothing, even when the bond completes later`() = wizardTest {
         bondsAccepted = false
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
@@ -180,7 +206,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `entering the wizard again after a cancel starts clean`() = runTest {
+    fun `entering the wizard again after a cancel starts clean`() = wizardTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
         scan(wizard)
@@ -194,7 +220,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `bonding again is asked for once however often the screen begins it`() = runTest {
+    fun `bonding again is asked for once however often the screen begins it`() = wizardTest {
         fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
         bondsAccepted = false
         val wizard = wizard()
@@ -209,7 +235,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `bonding again with no pump paired says so`() = runTest {
+    fun `bonding again with no pump paired says so`() = wizardTest {
         val wizard = wizard()
 
         wizard.begin(YpsoWizardMode.BOND_AGAIN)
@@ -221,7 +247,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a pump found and bonded is paired and the wizard asks for its key`() = runTest {
+    fun `a pump found and bonded is paired and the wizard asks for its key`() = wizardTest {
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
         scan(wizard)
@@ -234,7 +260,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `beginning another mode while the phone bonds stops that bond's pairing`() = runTest {
+    fun `beginning another mode while the phone bonds stops that bond's pairing`() = wizardTest {
         bondsAccepted = false
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
@@ -253,7 +279,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `pairing while YpsoPump is not the selected pump says so and pairs nothing`() = runTest {
+    fun `pairing while YpsoPump is not the selected pump says so and pairs nothing`() = wizardTest {
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.PAIR)
@@ -289,7 +315,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving at the key step removes the pump this wizard paired, quietly`() = runTest {
+    fun `leaving at the key step removes the pump this wizard paired, quietly`() = wizardTest {
         val wizard = wizard()
         pairToKeyStep(wizard)
         clearInvocations(fixture.commandQueue)
@@ -305,7 +331,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving the key step after a key was refused still removes the pump this wizard paired`() = runTest {
+    fun `leaving the key step after a key was refused still removes the pump this wizard paired`() = wizardTest {
         val wizard = wizard()
         pairToKeyStep(wizard)
         wizard.submitKey("zz")
@@ -317,7 +343,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving an import of a key for a pump paired before keeps the pump and its key`() = runTest {
+    fun `leaving an import of a key for a pump paired before keeps the pump and its key`() = wizardTest {
         fixture.pairWithKey()
         val wizard = wizard()
         wizard.begin(YpsoWizardMode.IMPORT_KEY)
@@ -331,7 +357,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a key from a session file is stored with the file's date, and a typed key after it with none`() = runTest {
+    fun `a key from a session file is stored with the file's date, and a typed key after it with none`() = wizardTest {
         fixture.customCommand = { command ->
             fixture.connect()
             fixture.plugin.executeCustomCommand(command)!!
@@ -360,7 +386,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving after the key was verified keeps the pump`() = runTest {
+    fun `leaving after the key was verified keeps the pump`() = wizardTest {
         fixture.customCommand = { command ->
             fixture.connect()
             fixture.plugin.executeCustomCommand(command)!!
@@ -382,7 +408,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving the pair wizard after choosing the pump that is already paired with its key keeps the pump and the key`() = runTest {
+    fun `leaving the pair wizard after choosing the pump that is already paired with its key keeps the pump and the key`() = wizardTest {
         fixture.pairWithKey()
         fixture.plugin.disconnect("test")
         val wizard = wizard()
@@ -398,7 +424,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a wizard cleared at the key step removes the pump it paired`() = runTest {
+    fun `a wizard cleared at the key step removes the pump it paired`() = wizardTest {
         val wizard = wizard()
         pairToKeyStep(wizard)
 
@@ -409,7 +435,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `beginning another mode after this wizard paired a pump without a key removes it`() = runTest {
+    fun `beginning another mode after this wizard paired a pump without a key removes it`() = wizardTest {
         val wizard = wizard()
         pairToKeyStep(wizard)
 
@@ -419,7 +445,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `importing a key while YpsoPump is not the selected pump says so and queues nothing`() = runTest {
+    fun `importing a key while YpsoPump is not the selected pump says so and queues nothing`() = wizardTest {
         fixture.pairWithKey()
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         clearInvocations(fixture.commandQueue)
@@ -434,7 +460,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a key entered after YpsoPump stopped being the selected pump is answered with that`() = runTest {
+    fun `a key entered after YpsoPump stopped being the selected pump is answered with that`() = wizardTest {
         fixture.emulator.adapter.createBond(fixture.pump.address)
         fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
         val wizard = wizard()
@@ -450,7 +476,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `bonding again while YpsoPump is not the selected pump says so, asks for no bond and queues nothing`() = runTest {
+    fun `bonding again while YpsoPump is not the selected pump says so, asks for no bond and queues nothing`() = wizardTest {
         fixture.pairWithKey()
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         clearInvocations(fixture.commandQueue)
@@ -467,7 +493,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a bond made again after YpsoPump stopped being the selected pump queues no status read`() = runTest {
+    fun `a bond made again after YpsoPump stopped being the selected pump queues no status read`() = wizardTest {
         fixture.pairWithKey()
         emulator.adapter.removeBond(fixture.pump.address)
         bondsAccepted = false
@@ -486,7 +512,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving while the key is checked removes the pump this wizard paired, whatever the queued check does later`() = runTest {
+    fun `leaving while the key is checked removes the pump this wizard paired, whatever the queued check does later`() = wizardTest {
         val release = CompletableDeferred<Unit>()
         val ran = CompletableDeferred<Unit>()
         fixture.customCommand = { command ->
