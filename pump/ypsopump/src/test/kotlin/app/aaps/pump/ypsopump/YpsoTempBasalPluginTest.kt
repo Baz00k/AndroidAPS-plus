@@ -210,6 +210,7 @@ class YpsoTempBasalPluginTest {
         reductionsSent()
         assertThat(rig.cancel().success).isTrue()
         rig.runQueue()
+        assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         rig.runQueue()
