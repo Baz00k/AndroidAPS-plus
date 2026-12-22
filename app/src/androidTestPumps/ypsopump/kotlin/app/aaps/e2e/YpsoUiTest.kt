@@ -26,7 +26,7 @@ object YpsoScreens : PumpScreens {
     override fun pair(screen: ScreenDriver, scenario: PumpScenario) {
         // The emulator advertises one pump, "YpsoPump_" and its serial number.
         screen.openVia(unpairedMark, expect = "YpsoPump_")
-        screen.openVia("YpsoPump_", expect = "Enter the pump key")
+        screen.openVia("YpsoPump_", expect = "Open the pump key file")
         val key = (scenario.control as YpsoEmulatorBleTransport).pump.key
         screen.typeIntoTheField(key.joinToString("") { "%02x".format(it) })
         screen.clickButton("Check pump key")
@@ -35,7 +35,7 @@ object YpsoScreens : PumpScreens {
     }
 
     override fun unpair(screen: ScreenDriver, scenario: PumpScenario) {
-        screen.openVia(pairedMark, expect = "Unpair the YpsoPump from AAPS?")
+        screen.openVia(pairedMark, expect = "Unpair the YpsoPump?")
         screen.clickButton("OK")
         screen.waitForExactOrThrow(unpairedMark, COMMAND_TIMEOUT)
     }

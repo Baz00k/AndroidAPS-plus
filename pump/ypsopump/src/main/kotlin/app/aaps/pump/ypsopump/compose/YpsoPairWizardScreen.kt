@@ -46,7 +46,7 @@ fun YpsoPairWizardScreen(viewModel: YpsoPairWizardViewModel, mode: YpsoWizardMod
                 onStopScan = viewModel::stopScan,
                 onCancel = cancel,
                 deviceNameFilter = YpsoIdentity.DEVICE_NAME,
-                subtitle = state.message ?: stringResource(app.aaps.core.ui.R.string.ble_scan_scanning)
+                subtitle = state.message ?: stringResource(R.string.ypsopump_scanning)
             )
 
             YpsoPairStep.BOND  -> Progress(stringResource(R.string.ypsopump_bonding), cancel)
