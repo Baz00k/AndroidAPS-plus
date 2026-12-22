@@ -93,10 +93,13 @@ class YpsoHistoryImporter(
                 }
             }
 
-            is HistoryEvent.TempBasalStarted     -> record.tempBasal(event.percent, event.requestedMinutes, ended = false)
-            is HistoryEvent.TempBasalEnded       -> record.tempBasal(event.percent, event.elapsedMinutes, ended = true)
+            is HistoryEvent.TempBasalStarted     -> record.tempBasal(row.key, event.percent, event.requestedMinutes, ended = false)
+            is HistoryEvent.TempBasalEnded       -> record.tempBasal(row.key, event.percent, event.elapsedMinutes, ended = true)
             HistoryEvent.PumpStopped             -> record.stop(row.key)
-            HistoryEvent.PumpRunning             -> imported { PumpSuspendSync.ended(pumpSync, time, record.id, PumpType.YPSOPUMP, serial) }
+            HistoryEvent.PumpRunning             -> imported {
+                record.endRunning()
+                PumpSuspendSync.ended(pumpSync, time, record.id, PumpType.YPSOPUMP, serial)
+            }
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
             HistoryEvent.PrimingFinished         -> record.therapyEvent(TE.Type.NOTE, primingNote)
             is HistoryEvent.BolusRunning         ->
@@ -165,13 +168,28 @@ class YpsoHistoryImporter(
         }
 
         /**
-         * A row seen for the first time takes over the record of the driver's own command for it, if there is one, so
-         * that the two are one record; later revisions find that record by its pump id.
+         * Ends the temporary basal AAPS has running at this row's time. AAPS would end it itself, but then takes no other
+         * end for it, and in a backlog this row can come in before the one that did end it.
          */
-        suspend fun tempBasal(percent: Int, minutes: Int, ended: Boolean): RowImport = imported {
+        suspend fun endRunning() {
+            val running = persistence.getTemporaryBasalActiveAt(time) ?: return
+            val pumpId = running.ids.pumpId ?: return
+            if (running.ids.pumpType != PumpType.YPSOPUMP || running.ids.pumpSerial != serial || pumpId == id || running.timestamp >= time) return
+            pumpSync.syncTemporaryBasalWithPumpId(running.timestamp, PumpRate(running.rate), time - running.timestamp, running.isAbsolute, null, pumpId, PumpType.YPSOPUMP, serial)
+        }
+
+        /**
+         * A row seen for the first time takes over the record of the driver's own command for it, if there is one, so
+         * that the two are one record; later revisions find that record by its pump id. It ends no later than the next
+         * temporary basal or Stop began, which a backlog brings in first.
+         */
+        suspend fun tempBasal(key: RowKey, percent: Int, minutes: Int, ended: Boolean): RowImport = imported {
             val rate = PumpRate(percent.toDouble())
             val attempt = if (corrects) null else ledger.tempBasalAttempts.bindable(serial, percent, time)
-            val duration = if (ended) endedAfter(percent, minutes, attempt) else atLeastOneMinute(minutes)
+            val next = ledger.nextOfType(key, TEMP_BASAL_RUNNING, TEMP_BASAL_ENDED, STOP_OR_RUN)?.time
+            val duration = (if (ended) endedAfter(percent, minutes, attempt) else atLeastOneMinute(minutes))
+                .coerceAtMost(next?.let { maxOf(it - time, SHORTEST_MILLIS) } ?: Long.MAX_VALUE)
+            endRunning()
             val bound = attempt != null &&
                 pumpSync.syncTemporaryBasalWithTempId(time, rate, duration, false, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial)
             if (bound) ledger.tempBasalAttempts.done(serial, attempt.temporaryId)
@@ -203,6 +221,7 @@ class YpsoHistoryImporter(
          */
         suspend fun stop(key: RowKey): RowImport = imported {
             val run = ledger.nextOfType(key, STOP_OR_RUN)?.takeIf { it.time != null && YpsoHistory.classify(it.row) == YpsoDecoding.Ok(HistoryEvent.PumpRunning) }
+            endRunning()
             if (run == null) PumpSuspendSync.started(pumpSync, time, id, PumpType.YPSOPUMP, serial)
             else pumpSync.syncTemporaryBasalWithPumpId(
                 time, PumpRate(0.0), (run.time!! - time).coerceAtLeast(1L), true, PumpSync.TemporaryBasalType.PUMP_SUSPEND, id, PumpType.YPSOPUMP, serial
@@ -228,6 +247,8 @@ class YpsoHistoryImporter(
     internal companion object {
 
         private const val CENTI = 100.0
+        private const val TEMP_BASAL_RUNNING = 9
+        private const val TEMP_BASAL_ENDED = 10
         private const val STOP_OR_RUN = 14
         private const val MINUTE_MILLIS = 60_000L
 

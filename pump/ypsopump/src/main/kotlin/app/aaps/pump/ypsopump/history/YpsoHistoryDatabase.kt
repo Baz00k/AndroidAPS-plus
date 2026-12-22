@@ -120,7 +120,7 @@ internal object LedgerSql {
         "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence <= :sequence AND pending = 0"
     const val PRUNE_GENERATIONS_BELOW = "DELETE FROM ypso_history_rows WHERE serial = :serial AND generation < :generation AND pending = 0"
     const val NEXT_OF_TYPE =
-        "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type = :type ORDER BY sequence LIMIT 1"
+        "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above AND type IN (:types) ORDER BY sequence LIMIT 1"
     const val NEWEST_OF_TYPES =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND type IN (:types) ORDER BY sequence DESC LIMIT 1"
     const val NEWEST = "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation ORDER BY sequence DESC LIMIT 1"
@@ -188,7 +188,7 @@ internal interface LedgerDao {
     fun pruneGenerationsBelow(serial: String, generation: Int): Int
 
     @Query(LedgerSql.NEXT_OF_TYPE)
-    fun nextOfType(serial: String, generation: Int, above: Long, type: Int): LedgerRowEntity?
+    fun nextOfType(serial: String, generation: Int, above: Long, types: List<Int>): LedgerRowEntity?
 
     @Query(LedgerSql.NEWEST_OF_TYPES)
     fun newestOfTypes(serial: String, generation: Int, types: List<Int>): LedgerRowEntity?

@@ -73,6 +73,7 @@ class HistoryPhone(
     val driverAlerts = RecordingAlerts()
     val aaps = FakeAaps().also { it.now = ::now }
     private val databases = mutableListOf<YpsoHistoryDatabase>()
+    var backlogsLeft = 0
     var database = open()
     var ledger = YpsoHistoryLedger(database)
     var bolusRecords = BolusRecords(aaps, ledger)
@@ -88,7 +89,8 @@ class HistoryPhone(
 
     private fun newSync() = YpsoHistorySync(
         ledger, YpsoHistoryImporter(aaps, aaps.persistence, ledger, PRIMING), alerts, rig.logger, ::now, { test.testScheduler.currentTime },
-        afterImport = { serial, read -> bolusRecords.settle(serial, read) }
+        afterImport = { serial, read -> bolusRecords.settle(serial, read) },
+        backlogLeft = { backlogsLeft++ }
     ) { ZoneOffset.UTC }
 
     private fun newDriver() = YpsoPumpDriver(

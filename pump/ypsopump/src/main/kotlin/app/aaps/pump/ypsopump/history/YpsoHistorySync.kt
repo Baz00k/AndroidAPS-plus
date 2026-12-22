@@ -99,7 +99,8 @@ sealed interface BolusEnd {
 sealed interface HistoryOutcome {
 
     /**
-     * The scan was recorded; [imported] rows were handled, and [complete] when none is left waiting. [boluses]: how the
+     * The scan was recorded; [imported] rows were handled, and [complete] when none the ledger holds is left waiting,
+     * which says nothing of rows a backlog left unread. [boluses]: how the
      * read ended bolus attempts, by temporary id.
      */
     data class Read(val imported: Int, val complete: Boolean, val boluses: Map<Long, BolusEnd> = emptyMap()) : HistoryOutcome
@@ -114,7 +115,9 @@ sealed interface HistoryOutcome {
  * One history command: a scan from where the ledger says, scanned again while the ring moves, recorded, and the rows
  * waiting for an import brought into AAPS. It acknowledges a pump restart once status and history were read under its
  * reboot counter. A history problem ends in an alert, never in a refused command. Its work follows the rows new since
- * the last command, in pages, and stops after [IMPORT_MILLIS]; what is left waits for the next one.
+ * the last command, in pages, and stops after [IMPORT_MILLIS]; what is left waits for the next one. [backlogLeft] runs
+ * when the scan left rows unread and got further than the one before: the ring is finite, so reads that follow one
+ * another on it come to an end.
  */
 class YpsoHistorySync(
     private val ledger: YpsoHistoryLedger,
@@ -127,6 +130,7 @@ class YpsoHistorySync(
     private val holdsStartRecord: suspend (serial: String) -> Boolean = { false },
     private val clockDeferred: (PumpClockReading) -> Boolean = { false },
     private val clockRead: (PumpClockReading) -> Unit = {},
+    private val backlogLeft: () -> Unit = {},
     private val zone: () -> ZoneId = ZoneId::systemDefault
 ) {
 
@@ -204,6 +208,8 @@ class YpsoHistorySync(
         val (imported, complete) = importWaiting(serial, pump, began, boluses) ?: return HistoryOutcome.Abandoned
         if (complete && pump.current)
             afterImport(serial, CompleteRead(began, scan.end is ScanEnd.ReachedCursor, fastIdle, slowIdle)).forEach { boluses[it] = BolusEnd.NotGiven }
+        val left = (scan.end as? ScanEnd.Backlog)?.resume
+        if (left != null && left != (from as? ScanFrom.Resume)?.point && pump.current) backlogLeft()
         return HistoryOutcome.Read(imported, complete, boluses)
     }
 
