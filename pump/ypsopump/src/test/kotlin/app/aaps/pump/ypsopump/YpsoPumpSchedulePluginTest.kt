@@ -273,7 +273,7 @@ class YpsoPumpSchedulePluginTest {
         verifyMismatch(0)
         repeat(3) { assertThat(ask(other).success).isFalse() }
         verifyMismatch(1)
-        verify(notificationManager).post(eq(NotificationId.PUMP_SETTINGS_FAILED), eq("${R.string.ypsopump_basal_differs} A 04:00"), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
+        verify(notificationManager).post(eq(NotificationId.PUMP_SETTINGS_FAILED), eq("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 04:00 0.68"), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
         verify(notificationManager, never()).dismiss(NotificationId.PUMP_SETTINGS_FAILED)
 
         assertThat(pump.setHourlyRateOnPump(BasalProgram.B, 4, other[4] / 100.0)).isTrue()
@@ -562,7 +562,7 @@ class YpsoPumpSchedulePluginTest {
     private companion object {
 
         const val FILE = "ypso_schedule_plugin_test.db"
-        val A = List(24) { 50 + 5 * it }
+        val A = List(24) { 50 + 2 * it }
         val B = List(24) { 40 + it }
     }
 }
