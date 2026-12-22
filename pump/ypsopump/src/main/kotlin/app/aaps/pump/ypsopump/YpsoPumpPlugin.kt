@@ -21,6 +21,7 @@ import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.plugin.PluginDescription
 import app.aaps.core.interfaces.profile.Profile
+import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
@@ -184,6 +185,7 @@ class YpsoPumpPlugin(
     private val bolusProgressData: BolusProgressData,
     private val ch: ConcentrationHelper,
     private val uiInteraction: UiInteraction,
+    private val profileFunction: ProfileFunction,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -919,7 +921,19 @@ class YpsoPumpPlugin(
     private fun look(profile: PumpProfile): ProfileCheck {
         val rates = basalOf(profile)
         asked = rates
-        return driver.basal.check(rates).also { if (it !is ProfileCheck.Differs) mismatch.review(it) }
+        return driver.basal.check(rates).also {
+            if (it !is ProfileCheck.Differs) mismatch.review(it)
+            if (it == ProfileCheck.Set) withdrawRefusal()
+        }
+    }
+
+    /**
+     * Core dismisses its alarm for a refused profile only when a later request succeeds, and makes none while the
+     * profile is set. The pump may run a requested profile that is not in force yet: AAPS then still calculates with
+     * other rates, so the alarm stays until core's request for it succeeds.
+     */
+    private fun withdrawRefusal() {
+        if (!runBlocking { profileFunction.isProfileChangePending() }) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
     }
 
     override fun deliveredBasal(): List<Profile.ProfileValue>? =
