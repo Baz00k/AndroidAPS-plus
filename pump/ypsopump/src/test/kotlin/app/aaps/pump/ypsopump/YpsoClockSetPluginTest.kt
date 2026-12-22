@@ -260,7 +260,8 @@ class YpsoClockSetPluginTest {
         rig.radio.rewrite = { characteristic, _, _ -> if (characteristic == EVENT_COUNT) unreadable else null }
         val history = setTime()
         expect.withMessage(history.comment).that(history.success).isFalse()
-        expectSays(history, R.string.ypsopump_clock_not_read)
+        expect.that(history.comment).isEqualTo("${R.string.ypsopump_clock_not_read}")
+        rig.logs("clock set", "NotRead(reason=history")
         expect.withMessage("clock writes with history not read").that(clockWrites()).isEqualTo(0)
 
         rig.radio.rewrite = { characteristic, _, _ -> if (characteristic == BOLUS_STATUS) unreadable else null }

@@ -106,6 +106,7 @@ class YpsoPumpPluginTest {
         on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
         on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
     }
+    private val logger = RecordingLogger()
     private val rh: ResourceHelper = mock(defaultAnswer = { if (it.method.returnType == String::class.java) "text" else null })
     /** What the queue's CommandCustomCommand does when this plugin is the active pump. */
     private val runByThisPump: suspend (CustomCommand) -> PumpEnactResult = { plugin.executeCustomCommand(it) ?: FakeResult().success(true) }
@@ -141,7 +142,7 @@ class YpsoPumpPluginTest {
         }
     }
     private val plugin = YpsoPumpPlugin(
-        app.aaps.shared.tests.AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
+        logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
         emulator, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
@@ -338,9 +339,14 @@ class YpsoPumpPluginTest {
         emulator.adapter.createBond(pump.address)
         plugin.pairPump(identity, pump.name)
         assertThat(plugin.offerKey(pump.key)).isEqualTo(KeyOffer.Pending)
+        whenever(rh.gs(R.string.ypsopump_key_not_checked)).thenReturn("not checked")
         keyCheck = { FakeResult().success(false).comment("timed out") }
 
-        assertThat(plugin.verifyOfferedKey().success).isFalse()
+        val result = plugin.verifyOfferedKey()
+
+        assertThat(result.success).isFalse()
+        assertThat(result.comment).isEqualTo("not checked")
+        assertThat(logger.lines.single { "key check" in it }).contains("timed out")
 
         assertThat(plugin.isConfigured()).isFalse()
         assertThat(plugin.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
