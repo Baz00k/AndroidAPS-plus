@@ -114,9 +114,12 @@ class YpsoPumpHistoryPluginTest {
     private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
-    private val plugin = YpsoPumpPlugin(
+    private val store = MemorySessionStore()
+    private val plugin = newPlugin()
+
+    private fun newPlugin() = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        emulator, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
 
     init {
@@ -201,6 +204,7 @@ class YpsoPumpHistoryPluginTest {
         assertThat(bolus.amount).isEqualTo(1.5)
         assertThat(bolus.timestamp - at).isIn(-1_000L..1_000L)
         assertThat(bolus.serial).isEqualTo(pump.serial)
+        assertLastBolus(at, 1.5)
     }
 
     @Test
@@ -301,6 +305,56 @@ class YpsoPumpHistoryPluginTest {
         assertExtended(aaps.extended.getValue(cut), cutAt, 0.45, 10)
     }
 
+    private fun assertLastBolus(at: Long, units: Double, of: YpsoPumpPlugin = plugin) {
+        assertThat(of.lastBolusAmount.value?.cU).isEqualTo(units)
+        assertThat(of.lastBolusTime.value!! - at).isIn(-1_000L..1_000L)
+    }
+
+    @Test
+    fun `the last bolus is a combination's immediate part once it is given, not a square bolus, and is known again after a start`() {
+        pair()
+        statusAndHistory()
+        assertThat(plugin.lastBolusTime.value).isNull()
+        assertThat(plugin.lastBolusAmount.value).isNull()
+        bolusOnPump(1.5)
+        statusAndHistory()
+        val at = phone
+        assertThat(pump.combinationBolusOnPump(2.0, 0.5, 30)).isTrue()
+        statusAndHistory()
+        assertLastBolus(at, 0.5)
+        phone += 10 * 60_000L
+        assertThat(pump.suspendOnPump(true)).isTrue()
+        assertThat(pump.suspendOnPump(false)).isTrue()
+        assertThat(pump.squareBolusOnPump(1.0, 15)).isTrue()
+        phone += 16 * 60_000L
+        statusAndHistory()
+        assertLastBolus(at, 0.5)
+
+        val restarted = newPlugin()
+        restarted.now = { phone }
+        restarted.elapsed = { phone }
+        restarted.setPluginEnabledBlocking(PluginType.PUMP, true)
+        assertLastBolus(at, 0.5, restarted)
+    }
+
+    @Test
+    fun `a combination cut short in its immediate part corrects the last bolus to what it gave`() {
+        pair()
+        statusAndHistory()
+        val at = phone
+        assertThat(pump.combinationBolusOnPump(6.0, 5.0, 30)).isTrue()
+        phone += 2_000
+        statusAndHistory()
+        assertLastBolus(at, 5.0)
+        assertThat(pump.suspendOnPump(true)).isTrue()
+        statusAndHistory()
+
+        val given = aaps.boluses.values.single().amount
+        assertThat(given).isGreaterThan(0.0)
+        assertThat(given).isLessThan(5.0)
+        assertLastBolus(at, given)
+    }
+
     /** The pump id of the newest square or combination bolus row the ledger holds, running or finished. */
     private fun runningRowId(): Long = ledger.newestOfTypes(pump.serial, listOf(1, 3, 17, 18))!!.key.pumpId
 
@@ -329,6 +383,7 @@ class YpsoPumpHistoryPluginTest {
         runBlocking { plugin.removePump().join() }
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        assertThat(plugin.lastBolusTime.value).isNull()
 
         pair()
         statusAndHistory()
@@ -460,6 +515,9 @@ class YpsoPumpHistoryPluginTest {
     fun `a pump paired in place of another takes the other's history along, and what it told the user`() {
         pair()
         statusAndHistory()
+        bolusOnPump(1.0)
+        statusAndHistory()
+        assertThat(plugin.lastBolusTime.value).isNotNull()
         aaps.registeredFrom = Long.MAX_VALUE
         assertThat(pump.squareBolusOnPump(1.0, 30)).isTrue()
         statusAndHistory()
@@ -469,6 +527,7 @@ class YpsoPumpHistoryPluginTest {
 
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
         assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        assertThat(plugin.lastBolusTime.value).isNull()
         verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }
 

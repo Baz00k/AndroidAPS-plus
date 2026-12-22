@@ -19,6 +19,9 @@ data class RowKey(val serial: String, val generation: Int, val sequence: Long)
  */
 data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val revision: Int, val importedType: Int? = null)
 
+/** Insulin the pump gave at once, at phone time [time]. */
+data class LastBolus(val time: Long, val centiUnits: Int)
+
 enum class LedgerNote {
 
     /**
@@ -129,6 +132,15 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
     /** The rows of [types] the ledger holds for [serial], of every generation it keeps, newest first. */
     fun ofTypes(serial: String, types: List<Int>): List<LedgerRow> = dao.ofTypes(serial, types).map { it.toLedgerRow() }
+
+    /**
+     * The newest standard bolus, or immediate part of a combination bolus, that gave insulin. A combination bolus still
+     * running counts with the immediate part it was programmed to, as in AAPS, until its finished row corrects it.
+     */
+    fun lastBolus(serial: String): LastBolus? = ofTypes(serial, listOf(STANDARD_BOLUS_DONE, COMBINATION_RUNNING, COMBINATION_DONE)).firstNotNullOfOrNull { (_, row, time) ->
+        val centiUnits = if (row.type == STANDARD_BOLUS_DONE) row.value1 else row.value2
+        time?.takeIf { centiUnits > 0 }?.let { LastBolus(it, centiUnits) }
+    }
 
     /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
     fun forget(serial: String) {
@@ -299,6 +311,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         /** A cursor no row has: the next scan anchors. */
         private const val UNANCHORED = -1L
 
+        private const val STANDARD_BOLUS_DONE = 2
+        private const val COMBINATION_RUNNING = 17
+        private const val COMBINATION_DONE = 18
         private const val TEMP_BASAL_STARTED = 9
         private val RUNNING = setOf(1, TEMP_BASAL_STARTED, 17, 19)
 

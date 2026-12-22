@@ -72,6 +72,7 @@ import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryProblem
+import app.aaps.pump.ypsopump.history.LastBolus
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.history.YpsoHistoryAlerts
 import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
@@ -276,9 +277,12 @@ class YpsoPumpPlugin(
         HistoryProblem.NOT_READ_AFTER_RESTART -> R.string.ypsopump_history_not_read_after_restart
     }
 
+    private val lastBolus = MutableStateFlow<LastBolus?>(null)
+
     private val history = YpsoHistorySync(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
         now = { now() }, elapsed = { elapsed() }, afterImport = { serial, read ->
+            lastBolus.value = ledger.lastBolus(serial)
             tempBasalRecords.settleUnknown(serial, read, startedAt)
             settleTempBasal(serial, read)
             extendedRecords.settle(serial, read, startedAt)
@@ -381,6 +385,7 @@ class YpsoPumpPlugin(
             withContext(Dispatchers.IO) {
                 tempBasalRecords.interrupted(serial)
                 bolusRecords.started(serial, now())
+                lastBolus.value = ledger.lastBolus(serial)
             }
         }
         queueScheduleRead()
@@ -411,6 +416,7 @@ class YpsoPumpPlugin(
                     awaitRecordingCommand()
                     paired.serial?.let { withContext(Dispatchers.IO) { ledger.forget(it) } }
                     history.reset()
+                    lastBolus.value = null
                 }
 
                 Paired.Done            -> return true
@@ -512,6 +518,7 @@ class YpsoPumpPlugin(
                     awaitRecordingCommand()
                     serial?.let(ledger::forget)
                     history.reset()
+                    lastBolus.value = null
                     mismatch.reset()
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
                     if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
@@ -966,8 +973,8 @@ class YpsoPumpPlugin(
         driver.basal.schedule?.takeIf { it.confirmed }?.schedule?.rates?.mapIndexed { hour, rate -> Profile.ProfileValue(hour * 3600, rate / 100.0) }
 
     override val lastDataTime: StateFlow<Long> = driver.reading.mapState { it?.at ?: 0L }
-    override val lastBolusTime: StateFlow<Long?> = driver.reading.mapState { null }
-    override val lastBolusAmount: StateFlow<PumpInsulin?> = driver.reading.mapState { null }
+    override val lastBolusTime: StateFlow<Long?> = lastBolus.mapState { it?.time }
+    override val lastBolusAmount: StateFlow<PumpInsulin?> = lastBolus.mapState { bolus -> bolus?.let { PumpInsulin(it.centiUnits / CENTI) } }
     /** The confirmed schedule's rate at the pump's hour; 0, on which AAPS does not loop, while none is confirmed. */
     override val baseBasalRate: PumpRate
         get() = PumpRate(driver.basal.pumpHour()?.let(driver.basal::confirmedRate)?.div(100.0) ?: 0.0)
