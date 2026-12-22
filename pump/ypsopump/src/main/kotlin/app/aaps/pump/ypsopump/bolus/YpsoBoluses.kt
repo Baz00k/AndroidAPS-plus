@@ -90,10 +90,11 @@ sealed interface BolusOutcome {
 /**
  * The standard bolus command, run by the command queue on a link it opened. It reads status and refuses what the pump
  * cannot carry out, records the bolus, sends it once, follows it in the pump's bolus status, then reads history, whose
- * row gives the record the amount the pump gave. A write is never sent again by the driver.
+ * row gives the record the amount the pump gave. The start is never sent again by the driver.
  *
- * A stop the user asks for is sent once as the cancel of the fast block, as soon as the command sees it once the pump
- * accepted the bolus: the cancel names no bolus, and the pump refuses a second standard bolus while one delivers.
+ * A stop the user asks for is sent as the cancel of the fast block, as soon as the command sees it once the pump
+ * accepted the bolus, and again while the bolus still delivers. A cancel gives no insulin, but it names no bolus: each
+ * one after the first directly follows a status read that showed this bolus delivering.
  */
 class YpsoBoluses(
     private val driver: YpsoPumpDriver,
@@ -114,7 +115,6 @@ class YpsoBoluses(
 
         val stopAsked = CompletableDeferred<Unit>()
         val stopped: Boolean get() = stopAsked.isCompleted
-        var cancel: EncryptedWrite? = null
     }
 
     private val running = AtomicReference<Run?>()
@@ -231,11 +231,14 @@ class YpsoBoluses(
         val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
         var seen: Long? = null
         var wait: Long? = null
+        var mayCancel = true
+        var cancelledAt: Long? = null
         while (true) {
-            wait?.let { rest(run, it.coerceIn(MIN_POLL_MILLIS, POLL_MILLIS)) }
-            if (run.stopped && run.cancel == null) {
+            wait?.let { rest(run, mayCancel, it.coerceIn(MIN_POLL_MILLIS, POLL_MILLIS)) }
+            if (run.stopped && mayCancel) {
+                mayCancel = false
                 val cancel = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.FAST))
-                run.cancel = cancel
+                cancelledAt = elapsed()
                 if (cancel is EncryptedWrite.Unknown || cancel == EncryptedWrite.KeyRejected) return Followed.Lost("stop: $cancel")
                 if (cancel == EncryptedWrite.Accepted) {
                     wait = MIN_POLL_MILLIS
@@ -256,16 +259,17 @@ class YpsoBoluses(
                 seen = fast.sequence
                 records.seen(pump, id, fast.sequence)
             }
+            mayCancel = cancelledAt == null || elapsed() >= cancelledAt + CANCEL_AGAIN_MILLIS
             progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
             wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
             if (elapsed() >= until) return Followed.Ended(fastIdle = false)
         }
     }
 
-    /** A stop asked for ends the pause until the cancel is sent. */
-    private suspend fun rest(run: Run, millis: Long) = when {
-        run.cancel != null -> pause(millis)
-        else               -> coroutineScope {
+    /** A stop asked for ends the pause when a cancel may go out. */
+    private suspend fun rest(run: Run, mayCancel: Boolean, millis: Long) = when {
+        !mayCancel -> pause(millis)
+        else       -> coroutineScope {
             val pausing = async { pause(millis) }
             select {
                 pausing.onAwait { }
@@ -287,6 +291,12 @@ class YpsoBoluses(
 
         /** Chosen: the shortest pause between two reads while a bolus delivers. */
         const val MIN_POLL_MILLIS = 250L
+
+        /**
+         * Chosen: the shortest time from one cancel to the next. The first status read after a cancel that worked still
+         * shows the bolus delivering, the protocol document says.
+         */
+        const val CANCEL_AGAIN_MILLIS = 1_000L
 
         /** Chosen: added to twice the bolus's time before the command stops following it and reads history. */
         const val END_MARGIN_MILLIS = 10_000L

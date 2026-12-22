@@ -37,11 +37,12 @@ class MemorySessionStore : SessionStore {
     var session: StoredSession? = null
     var commits = 0
     var failing = false
+    var failNext = false
 
     override fun load(): StoredSession? = session
 
     override fun commit(session: StoredSession?): Boolean {
-        if (failing) return false
+        if (failing || failNext.also { failNext = false }) return false
         this.session = session
         commits++
         return true
