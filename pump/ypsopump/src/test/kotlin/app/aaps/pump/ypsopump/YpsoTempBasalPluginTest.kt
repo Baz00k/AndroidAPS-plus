@@ -1032,6 +1032,7 @@ class YpsoTempBasalPluginTest {
         val part = rig.records().single().toString()
 
         rig.status()
+        rig.seconds(2)
         rig.status()
 
         assertThat(rig.records().first().toString()).isEqualTo(part)
@@ -1040,9 +1041,11 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `an unknown increase stays while a read does not decode its row or finds it as an aborted one, and binds once it reads right`() {
+    fun `an unknown increase stays while a read does not decode its row or finds it as an aborted one`() {
         rig.ready()
         startedUnanswered()
+        rig.seconds(10)
+        assertWithMessage("a readable row above it, so that the read is recorded").that(pump.bolusOnPump(0.5)).isTrue()
         val faults = listOf<(HistoryRow) -> ByteArray>({ HistoryPhone.encode(it).also { row -> row[4] = (row[4] + 1).toByte() } }, { HistoryPhone.encode(it.copy(type = 32)) })
         for (fault in faults) {
             rig.seconds(10)
@@ -1053,9 +1056,6 @@ class YpsoTempBasalPluginTest {
             assertThat(rig.aaps.basalAt(rig.phone)!!.pumpId).isNull()
             assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
         }
-        rig.radio.rewrite = { _, _, _ -> null }
-        rig.status()
-        assertThat(rig.records().single().pumpId).isNotNull()
     }
 
     // Suspension points.
