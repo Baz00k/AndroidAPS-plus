@@ -169,7 +169,7 @@ class YpsoLink(
         val master = readVersion(YpsoCharacteristic.MASTER_SOFTWARE_VERSION, YpsoVersions::decodeFirmware) ?: return LinkOpen.Failed("no master version")
         val supervisor = readVersion(YpsoCharacteristic.SUPERVISOR_SOFTWARE_VERSION, YpsoVersions::decodeFirmware) ?: return LinkOpen.Failed("no supervisor version")
         val control = readVersion(YpsoCharacteristic.CONTROL_SERVICE_VERSION, YpsoVersions::decodeServiceVersion) ?: return LinkOpen.Failed("no control version")
-        if (master != SUPPORTED_FIRMWARE || supervisor != SUPPORTED_FIRMWARE || control != SUPPORTED_CONTROL_SERVICE)
+        if (master < MINIMUM_FIRMWARE || supervisor < MINIMUM_FIRMWARE || control != SUPPORTED_CONTROL_SERVICE)
             return LinkOpen.Unsupported("firmware $master and $supervisor, control service $control")
         if (transport.link.value != GattLink.Ready(number)) return LinkOpen.Failed("link dropped while opening")
         opened = number
@@ -397,7 +397,7 @@ class YpsoLink(
 
     companion object {
 
-        val SUPPORTED_FIRMWARE = FirmwareVersion(5, 0, 52)
+        val MINIMUM_FIRMWARE = FirmwareVersion(5, 0, 52)
         val SUPPORTED_CONTROL_SERVICE = ServiceVersion(1, 3)
 
         // Above the transport's 8 s callback timeout per step, so the transport ends an operation first.
