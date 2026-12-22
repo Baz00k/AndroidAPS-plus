@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump
 
+import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.link.KeyCheck
@@ -22,8 +23,13 @@ import app.aaps.pump.ypsopump.session.YpsoSession
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.TestScope
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 import java.time.ZoneOffset
 import kotlin.random.Random
+
+/** AAPS with the requested profile in force: no other waits to take effect. */
+fun profileInForce(): ProfileFunction = mock { onBlocking { isProfileChangePending() } doReturn false }
 
 /** Storage that survives a [Rig.restart], as a file does a process. */
 class MemorySessionStore : SessionStore {

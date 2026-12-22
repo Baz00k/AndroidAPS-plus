@@ -128,7 +128,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     }
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
 
     init {

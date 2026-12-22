@@ -145,7 +145,7 @@ class YpsoPumpPluginTest {
         emulator, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
-        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
+        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
