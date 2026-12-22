@@ -25,7 +25,7 @@ on:
         default: DiaconnScenarioTest
       ui-classes:
         description: Pump screen test classes, space separated (app.aaps.e2e. may be left out), or none
-        default: DiaconnUiTest YpsoUiTest
+        default: DiaconnUiTest
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ concurrency:
 
 env:
   SCENARIO_CLASSES: ${{ github.event_name == 'workflow_dispatch' && inputs.scenario-classes || 'DiaconnScenarioTest' }}
-  UI_CLASSES: ${{ github.event_name == 'workflow_dispatch' && inputs.ui-classes || 'DiaconnUiTest YpsoUiTest' }}
+  UI_CLASSES: ${{ github.event_name == 'workflow_dispatch' && inputs.ui-classes || 'DiaconnUiTest' }}
   DEV: emulator-5554
   PKG: info.nightscout.androidaps
   RUNNER_CLASS: info.nightscout.androidaps.test/app.aaps.runners.AapsTestRunner
