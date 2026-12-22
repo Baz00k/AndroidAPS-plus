@@ -323,6 +323,21 @@ class YpsoBolusPluginTest {
     }
 
     @Test
+    fun `a bolus given on the pump while its key did not work is imported once a new key is checked`() {
+        rig.ready()
+        rig.pump.expireKey()
+        rig.status()
+        assertThat(rig.pump.bolusOnPump(5.0)).isTrue()
+        rig.minutes(2)
+
+        rig.plugin.offerKey(rig.pump.exchangeKey())
+        assertThat(rig.command { verifyOfferedKey() }.success).isTrue()
+        rig.runQueue()
+
+        assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(5.0)
+    }
+
+    @Test
     fun `a key rejected while the bolus is followed is reported as for any other read`() {
         rig.ready()
         rig.radio.afterWrite = { c, _ -> if (c == BOLUS_START_STOP) rig.pump.exchangeKey() }
