@@ -75,12 +75,17 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     }
     val store = MemorySessionStore()
     val notificationManager: NotificationManager = mock()
+
+    /** The extended bolus AAPS counts now. */
+    @Volatile var extendedBolus: PumpSync.PumpState.ExtendedBolus? = null
+    val pumpSync: PumpSync = mock { onBlocking { expectedPumpState() } doAnswer { PumpSync.PumpState(null, extendedBolus, null, null, "") } }
+    val ledger: YpsoHistoryLedger = mock {
+        on { tempBasalAttempts } doReturn mock()
+        on { bolusAttempts } doReturn mock()
+    }
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), mock<PumpSync> { onBlocking { expectedPumpState() } doReturn PumpSync.PumpState(null, null, null, null, "") }, mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
-            on { tempBasalAttempts } doReturn mock()
-            on { bolusAttempts } doReturn mock()
-        },
+        transport, store, TestVault(), pumpSync, mock<UserEntryLogger>(), ledger,
         mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)

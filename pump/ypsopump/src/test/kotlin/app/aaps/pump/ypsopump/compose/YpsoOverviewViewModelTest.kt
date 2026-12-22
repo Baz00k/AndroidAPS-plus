@@ -1,5 +1,9 @@
 package app.aaps.pump.ypsopump.compose
 
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
+import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.core.interfaces.pump.PumpRate
+import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.Event
 import app.aaps.core.interfaces.utils.DateUtil
@@ -41,6 +45,7 @@ import app.aaps.pump.ypsopump.YpsoSetClock
 import app.aaps.pump.ypsopump.YpsoSetDate
 import app.aaps.pump.ypsopump.YpsoSetTime
 import app.aaps.pump.ypsopump.clock.ClockPart
+import app.aaps.pump.ypsopump.history.LastBolus
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.core.ui.compose.StatusLevel
 import app.aaps.pump.ypsopump.clock.ClockSetOutcome
@@ -52,6 +57,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import kotlin.reflect.KClass
 import app.aaps.core.ui.R as CoreUiR
 
@@ -68,6 +74,12 @@ class YpsoOverviewViewModelTest {
     private val dateUtil: DateUtil = mock {
         on { timeString(any<Long>()) } doReturn "06:00"
         on { dateAndTimeString(any<Long>()) } doAnswer { "at ${it.arguments[0]}" }
+    }
+    private val ch: ConcentrationHelper = mock {
+        on { insulinAmountAgoString(any(), any()) } doAnswer { "${(it.arguments[0] as PumpInsulin).cU} U at ${it.arguments[1]}" }
+        on { basalRateString(any(), any(), any()) } doAnswer { "${(it.arguments[0] as PumpRate).cU} U/h" }
+        on { toPumpRate(any()) } doAnswer { PumpRate(it.arguments[0] as Double) }
+        on { basalTbrString(any(), any(), any(), any(), any(), any()) } doAnswer { "E ${(it.arguments[0] as PumpRate).cU} U/h at ${it.arguments[1]} for ${it.arguments[2]}" }
     }
     private val viewModels = ViewModelStore()
     private val viewModelJobs = mutableListOf<Job>()
@@ -91,7 +103,7 @@ class YpsoOverviewViewModelTest {
 
     private fun TestScope.overview(): YpsoOverviewViewModel {
         val factory = viewModelFactory {
-            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, dateUtil, rxBus) }
+            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, dateUtil, ch, fixture.pumpSync, rxBus) }
         }
         return ViewModelProvider.create(viewModels, factory)[YpsoOverviewViewModel::class].also { model ->
             viewModelJobs += model.viewModelScope.coroutineContext.job
@@ -221,14 +233,34 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the status card ends with the battery when no temporary basal runs`() = overviewTest {
+    fun `the last bolus, the base basal rate and a running extended bolus have a row each`() = overviewTest {
+        whenever(fixture.ledger.lastBolus(any())).thenReturn(LastBolus(BOLUS_AT, 150))
+        fixture.pairWithKey()
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        fixture.connect()
+        fixture.plugin.driver.readSchedule()
+        fixture.extendedBolus = PumpSync.PumpState.ExtendedBolus(timestamp = BOLUS_AT, duration = 30 * 60_000L, amount = 1.0, rate = 2.0)
+        val overview = overview()
+        runCurrent()
+
+        assertThat(overview.row(CoreUiR.string.last_bolus_label).value).isEqualTo("1.5 U at $BOLUS_AT")
+        assertThat(overview.row(CoreUiR.string.base_basal_rate_label).value).isEqualTo("${fixture.plugin.baseBasalRate.cU} U/h")
+        assertThat(overview.row(CoreUiR.string.extended_bolus_label).value).isEqualTo("E 2.0 U/h at $BOLUS_AT for 30")
+    }
+
+    @Test
+    fun `with no bolus known, no basal program read and nothing running, none of their rows is shown`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
         runBlocking { fixture.plugin.getPumpStatus("test") }
         runCurrent()
 
         assertThat(fixture.plugin.driver.reading.value!!.status.tempBasalMinutesRemaining.toInt()).isEqualTo(0)
-        assertThat(overview.labels().last()).isEqualTo(fixture.rh.gs(CoreUiR.string.battery_label))
+        assertThat(overview.labels()).contains(fixture.rh.gs(CoreUiR.string.battery_label))
+        assertThat(overview.labels()).containsNoneIn(
+            listOf(CoreUiR.string.last_bolus_label, CoreUiR.string.base_basal_rate_label, CoreUiR.string.tempbasal_label, CoreUiR.string.extended_bolus_label).map { fixture.rh.gs(it) }
+        )
     }
 
     @Test
@@ -410,5 +442,10 @@ class YpsoOverviewViewModelTest {
         assertThat(overview().row(R.string.ypsopump_pump_clock)).isEqualTo(
             PumpInfoRow(fixture.rh.gs(R.string.ypsopump_pump_clock), fixture.rh.gs(R.string.ypsopump_pump_clock_behind, "21 Dec 2026 14:57", 6L), StatusLevel.WARNING)
         )
+    }
+
+    private companion object {
+
+        const val BOLUS_AT = 1_797_314_400_000L
     }
 }
