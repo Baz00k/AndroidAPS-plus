@@ -30,7 +30,7 @@ class YpsoPumpHistoryAndClockTest {
     private suspend fun Phone.time(): LocalTime = YpsoClock.decodeTime(read(YpsoCharacteristic.SYSTEM_TIME)).ok()
     private suspend fun Phone.setDate(date: LocalDate): MessageWrite = send(YpsoCharacteristic.SYSTEM_DATE, Bodies.date(date))
     private suspend fun Phone.setTime(time: LocalTime): MessageWrite = send(YpsoCharacteristic.SYSTEM_TIME, Bodies.time(time))
-    private suspend fun Phone.eventIndex(): Long = YpsoHistory.decodeIndex(read(YpsoCharacteristic.EVENT_INDEX)).ok()
+    private suspend fun Phone.eventIndex(): Long = YpsoSettings.decodeValue(read(YpsoCharacteristic.EVENT_INDEX)).ok()
     private suspend fun Phone.selectSetting(id: Int): MessageWrite = send(YpsoCharacteristic.SETTING_ID, YpsoCommands.selectSetting(id).ok())
     private suspend fun Phone.setting(): Long = YpsoSettings.decodeValue(read(YpsoCharacteristic.SETTING_VALUE)).ok()
     private suspend fun Phone.writeSetting(value: Long): MessageWrite = send(YpsoCharacteristic.SETTING_VALUE, YpsoSafeVariable.encode(value).ok())
@@ -284,7 +284,7 @@ class YpsoPumpHistoryAndClockTest {
         }
         phone.connect()
         assertThat(phone.selectSetting(YpsoSettings.ACTIVE_PROGRAM)).isEqualTo(MessageWrite.Accepted)
-        assertThat(YpsoSettings.decodeSelectedId(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(1)
+        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(1)
         assertThat(YpsoSettings.decodeActiveProgram(phone.read(YpsoCharacteristic.SETTING_VALUE)).ok()).isEqualTo(BasalProgram.A)
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, 7).ok())
         assertThat(phone.setting()).isEqualTo(85)
@@ -327,7 +327,7 @@ class YpsoPumpHistoryAndClockTest {
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, 5).ok())
         phone.setting()
         phone.setting()
-        assertThat(YpsoSettings.decodeSelectedId(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(19)
+        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(19)
     }
 
     @Test

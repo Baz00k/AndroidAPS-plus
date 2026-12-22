@@ -25,6 +25,7 @@ import app.aaps.pump.ypsopump.history.FakeAaps
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.ScanFrom
 import app.aaps.pump.ypsopump.history.pumpId
+import app.aaps.pump.ypsopump.history.rowCount
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
@@ -382,7 +383,7 @@ class YpsoPumpHistoryPluginTest {
 
         runBlocking { plugin.removePump().join() }
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
-        assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        assertThat(database.rowCount(pump.serial)).isEqualTo(0)
         assertThat(plugin.lastBolusTime.value).isNull()
 
         pair()
@@ -526,7 +527,7 @@ class YpsoPumpHistoryPluginTest {
         runBlocking { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
 
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
-        assertThat(ledger.rowCount(pump.serial)).isEqualTo(0)
+        assertThat(database.rowCount(pump.serial)).isEqualTo(0)
         assertThat(plugin.lastBolusTime.value).isNull()
         verify(notificationManager).dismiss(NotificationId.PUMP_SYNC_ERROR)
     }

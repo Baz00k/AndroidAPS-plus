@@ -1441,7 +1441,7 @@ class YpsoTempBasalPluginTest {
             val ops = rig.operations()
             val wall = System.nanoTime()
             runs += List(RUNS_PER_DAY) { run -> loopRun(run) }
-            Day(rig.operations() - ops, (System.nanoTime() - wall) / 1_000_000, rig.ledger.tempBasalAttempts.count(rig.serial), rig.ledger.rowCount(rig.serial))
+            Day(rig.operations() - ops, (System.nanoTime() - wall) / 1_000_000, rig.ledger.tempBasalAttempts.count(rig.serial), rig.ledger.ofTypes(rig.serial, (0..255).toList()).size)
         }
         println("YpsoPump temporary basal days: $days")
         val differing = (0 until RUNS_PER_DAY).filter { run -> runs.map { it[run] }.distinct().size > 1 }
