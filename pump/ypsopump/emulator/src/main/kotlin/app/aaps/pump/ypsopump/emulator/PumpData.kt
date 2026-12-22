@@ -98,6 +98,8 @@ internal class PumpData(
     var pumpAtAnchor: Long,
     var phoneAtAnchor: Long,
     var pumpDay: Long,
+    /** Centi-units given on [pumpDay] so far, basal and boluses. */
+    var dayTotal: Double,
     val history: ArrayList<HistoryEntry>,
     var nextSequence: Long,
     var eventIndex: Int,

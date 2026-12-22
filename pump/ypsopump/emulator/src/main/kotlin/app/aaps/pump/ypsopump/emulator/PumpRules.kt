@@ -14,6 +14,7 @@ import java.time.temporal.ChronoUnit
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** What the pump does on its own and on each order, acting on [d]. The caller holds the pump's lock. */
@@ -41,6 +42,7 @@ internal class PumpRules(private val d: PumpData) {
             val from = d.settledAt
             val to = minOf(now, nextBoundaryAfter(from))
             deliverBasal(from, to)
+            d.dayTotal += bolusGiven(to) - bolusGiven(from)
             d.settledAt = to
             endWhatIsDue(to)
         }
@@ -55,16 +57,25 @@ internal class PumpRules(private val d: PumpData) {
         d.tempBasal?.takeIf { it.endsAt <= at }?.let { endTempBasal(it, it.endsAt) }
         val day = pumpClock(at).toLocalDate()
         if (day.toEpochDay() > d.pumpDay) {
-            append(at, DAILY_TOTAL, stamp = secondsOf(day.atStartOfDay()))
-            d.pumpDay = day.toEpochDay()
+            append(at, DAILY_TOTAL, d.dayTotal.roundToInt(), stamp = secondsOf(LocalDate.ofEpochDay(d.pumpDay).atTime(LAST_SECOND)))
+            startDay(day)
         }
     }
+
+    private fun startDay(day: LocalDate) {
+        d.pumpDay = day.toEpochDay()
+        d.dayTotal = 0.0
+    }
+
+    private fun bolusGiven(at: Long): Int = (d.fast?.given(at) ?: 0) + (d.slow?.given(at) ?: 0)
 
     private fun deliverBasal(from: Long, to: Long) {
         val level = d.reservoir ?: return
         if (d.mode != PumpMode.RUNNING) return
         val perHour = scheduledRate(from) * (d.tempBasal?.percent ?: 100) / 100.0
-        d.reservoir = max(0.0, level - perHour * (to - from) / MS_PER_HOUR)
+        val given = min(level, perHour * (to - from) / MS_PER_HOUR)
+        d.reservoir = level - given
+        d.dayTotal += given
     }
 
     fun scheduledRate(at: Long): Int = d.program(d.activeProgram)[pumpClock(at).hour]
@@ -120,6 +131,7 @@ internal class PumpRules(private val d: PumpData) {
         val deliverable = if (kind == BolusKind.STANDARD) minOf(immediate.toLong(), reservoirNow(at) ?: 0).toInt() else immediate
         val bolus = RunningBolus(sequence, kind, total, immediate, minutes, at, msPerUnit(), notifies, deliverable)
         if (kind == BolusKind.STANDARD) d.fast = bolus else d.slow = bolus
+        d.dayTotal += bolus.given(at)
         if (notifies) notify(at, bolus, NotifiedState.STARTED)
     }
 
@@ -255,7 +267,7 @@ internal class PumpRules(private val d: PumpData) {
         if (old.toLocalDate() == date) return
         append(at, DATE_SET, date.dayOfMonth, date.monthValue, date.year - 2000)
         setPumpClock(at, LocalDateTime.of(date, old.toLocalTime()))
-        d.pumpDay = date.toEpochDay()
+        startDay(date)
     }
 
     fun programBasal(at: Long, rates: IntArray) {
@@ -339,6 +351,12 @@ internal class PumpRules(private val d: PumpData) {
         const val COMBINATION_DONE = 18
         const val STANDARD_RUNNING = 19
         const val DAILY_TOTAL = 23
+
+        /** What a priming row holds: every cartridge change here primes the same amount. */
+        const val PRIMED_CENTI_UNITS = 100
+
+        /** A daily total is stamped with the last second of its day. */
+        private val LAST_SECOND: LocalTime = LocalTime.of(23, 59, 59)
 
         private const val DELIVERING = 1
         private const val DELIVERING_COMBINATION = 3

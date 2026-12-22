@@ -540,7 +540,8 @@ class YpsoPumpEmulator internal constructor(
     /**
      * The storage-mode restart: Stop, then a reboot. The reboot counter rises, the write counter resets, the read
      * counter restarts and the pump no longer knows its insulin level. History and its sequence are kept. It stands for
-     * the user's setting of date and time as well, without which the pump answers nothing after a reboot.
+     * the user's setting of date and time as well, without which the pump answers nothing after a reboot. The row that
+     * setting adds is missing here: its type and the clock it is stamped with are not known.
      */
     fun reboot() = changing {
         val now = clock()
@@ -576,7 +577,7 @@ class YpsoPumpEmulator internal constructor(
         rules.settle(now)
         if (d.mode != PumpMode.STOPPED) return false
         rules.append(now, PumpRules.REWIND_FINISHED)
-        rules.append(now, PumpRules.PRIMING_FINISHED)
+        rules.append(now, PumpRules.PRIMING_FINISHED, PumpRules.PRIMED_CENTI_UNITS)
         d.reservoir = units * CENTI
         true
     }
@@ -706,6 +707,7 @@ class YpsoPumpEmulator internal constructor(
             val offset = serialNumber - SERIAL_BASE
             val wall = LocalDateTime.ofInstant(Instant.ofEpochMilli(now), zone)
             val nextSequence = 10_000L + random.nextInt(50_000)
+            val past = PastHistory.of(wall, nextSequence - 1, { if (it == BasalProgram.A) PROGRAM_A_RATE else PROGRAM_B_RATE }, random)
             return PumpData(
                 serial = serialNumber.toString(),
                 address = "EC:2A:F0:%02X:%02X:%02X".format(offset ushr 16, (offset ushr 8) and 0xFF, offset and 0xFF),
@@ -718,13 +720,14 @@ class YpsoPumpEmulator internal constructor(
                 mode = PumpMode.RUNNING,
                 reservoir = 16_000.0,
                 batteryBars = 3,
-                programA = IntArray(HOURS) { 100 },
-                programB = IntArray(HOURS) { 50 },
+                programA = IntArray(HOURS) { PROGRAM_A_RATE },
+                programB = IntArray(HOURS) { PROGRAM_B_RATE },
                 activeProgram = BasalProgram.A,
                 pumpAtAnchor = Duration.between(HistoryRow.PUMP_EPOCH, wall).toMillis(),
                 phoneAtAnchor = now,
                 pumpDay = wall.toLocalDate().toEpochDay(),
-                history = PastHistory.rows(wall, nextSequence - 1, random),
+                dayTotal = past.dayTotal,
+                history = past.rows,
                 nextSequence = nextSequence,
                 eventIndex = 0,
                 settingSelector = 0,
@@ -744,6 +747,8 @@ class YpsoPumpEmulator internal constructor(
             )
         }
 
+        private const val PROGRAM_A_RATE = 100
+        private const val PROGRAM_B_RATE = 50
         private const val SERIAL_BASE = 10_000_000
         private const val SERIAL_SPAN = 1_000_000
     }

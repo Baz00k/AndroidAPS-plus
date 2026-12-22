@@ -233,12 +233,15 @@ class YpsoPumpHistoryAndClockTest {
         assertThat(events.filterIsInstance<HistoryEvent.BolusRunning>()).isEmpty()
         assertThat(events.last { it is HistoryEvent.PumpStopped || it is HistoryEvent.PumpRunning }).isEqualTo(HistoryEvent.PumpRunning)
 
-        val midnights = ring.filter { it.type == PumpRules.DAILY_TOTAL }
-        assertThat(midnights.map { it.pumpWallClock.toLocalTime() }.toSet()).containsExactly(LocalTime.MIDNIGHT)
-        val firstDay = ring.first().pumpWallClock.toLocalDate().plusDays(1)
-        assertThat(midnights.map { it.pumpWallClock.toLocalDate() })
-            .containsExactlyElementsIn(generateSequence(firstDay) { it.plusDays(1) }.takeWhile { it <= created.toLocalDate() }.toList()).inOrder()
-        assertThat(midnights.map { listOf(it.value1, it.value2, it.value3) }.toSet()).containsExactly(listOf(0, 0, 0))
+        val totals = ring.filter { it.type == PumpRules.DAILY_TOTAL }
+        assertThat(totals.map { it.pumpWallClock.toLocalTime() }.toSet()).containsExactly(LocalTime.of(23, 59, 59))
+        val firstDay = ring.first().pumpWallClock.toLocalDate()
+        assertThat(totals.map { it.pumpWallClock.toLocalDate() })
+            .containsExactlyElementsIn(generateSequence(firstDay) { it.plusDays(1) }.takeWhile { it < created.toLocalDate() }.toList()).inOrder()
+        totals.drop(1).forEach { total ->
+            val boluses = ring.filter { it.type == PumpRules.STANDARD_DONE && it.pumpWallClock.toLocalDate() == total.pumpWallClock.toLocalDate() }
+            assertThat(total.value1).isGreaterThan(boluses.sumOf { it.value1 })
+        }
         assertThat(phone.transport.state().boluses).isEmpty()
     }
 
@@ -251,17 +254,25 @@ class YpsoPumpHistoryAndClockTest {
     }
 
     @Test
-    fun `a day that ends adds a row the driver does not know`() = runTest {
+    fun `each day that ends adds a row stamped with its last second, with the basal and boluses given that day`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 23, 59, 0))
-        val sequence = phone.newestRow().sequence
+        phone.setPumpClock(LocalDateTime.of(2026, 12, 14, 23, 59, 0))
         delay(2 * 60_000L)
-        val row = phone.newestRow()
-        assertThat(row.sequence).isEqualTo(sequence + 1)
-        assertThat(row.type).isEqualTo(PumpRules.DAILY_TOTAL)
-        assertThat(row.pumpWallClock).isEqualTo(LocalDateTime.of(2026, 12, 16, 0, 0))
-        assertThat(YpsoHistory.classify(row)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
+        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(200).ok())).isEqualTo(MessageWrite.Accepted)
+        delay(22 * 3_600_000L)
+        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.extendedBolus(300, 240).ok())).isEqualTo(MessageWrite.Accepted)
+        delay(26 * 3_600_000L)
+
+        val (second, first, square) = phone.rows(3)
+        assertThat(square.type).isEqualTo(PumpRules.SQUARE_DONE)
+        assertThat(listOf(first, second).map { it.type }.toSet()).containsExactly(PumpRules.DAILY_TOTAL)
+        assertThat(listOf(first, second).map { it.pumpWallClock })
+            .containsExactly(LocalDateTime.of(2026, 12, 15, 23, 59, 59), LocalDateTime.of(2026, 12, 16, 23, 59, 59)).inOrder()
+        val basal = 24 * 100
+        assertThat(first.value1).isIn(basal + 200 + 1 until basal + 200 + 300)
+        assertThat(first.value1 + second.value1).isEqualTo(2 * basal + 200 + 300)
+        assertThat(YpsoHistory.classify(first)).isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
     }
 
     @Test

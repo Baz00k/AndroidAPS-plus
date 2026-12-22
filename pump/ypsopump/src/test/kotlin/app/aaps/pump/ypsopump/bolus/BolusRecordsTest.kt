@@ -181,6 +181,8 @@ class BolusRecordsTest {
         assertThat(phone.record(id).amount).isEqualTo(1.0)
 
         phone.awaitPump { !it.bolusRunning }
+        // The status shows a bolus delivering for a moment after its end.
+        delay(1_000)
         phone.read()
         assertThat(phone.record(id).amount).isEqualTo(0.0)
     }

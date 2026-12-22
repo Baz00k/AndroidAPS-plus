@@ -267,6 +267,7 @@ class YpsoPumpLinkTest {
         val (priming, rewind) = phone.rows(2)
         assertThat(YpsoHistory.classify(rewind).ok()).isEqualTo(HistoryEvent.RewindFinished)
         assertThat(YpsoHistory.classify(priming).ok()).isEqualTo(HistoryEvent.PrimingFinished)
+        assertThat(priming.value1).isEqualTo(100)
         assertThat(phone.systemStatus().reservoir).isEqualTo(Reservoir.Level(15_000))
         assertThat(phone.pump.suspendOnPump(false)).isTrue()
         assertThat(phone.pump.changeCartridge(150.0)).isFalse()
