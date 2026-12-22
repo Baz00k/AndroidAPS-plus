@@ -23,6 +23,7 @@ import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.pump.ypsopump.FakeResult
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.R
+import app.aaps.pump.ypsopump.RecordingLogger
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.YpsoReadHistory
@@ -36,7 +37,6 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.profileInForce
 import app.aaps.pump.ypsopump.protocol.HistoryRow
-import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
@@ -121,8 +121,9 @@ class YpsoHistoryViewModelTest {
     private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
+    private val logger = RecordingLogger()
     private val plugin = YpsoPumpPlugin(
-        AAPSLoggerTest(), rh, preferences, commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
+        logger, rh, preferences, commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
         emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
     private val viewModels = ViewModelStore()
@@ -154,7 +155,7 @@ class YpsoHistoryViewModelTest {
     }
 
     private fun screen(): YpsoHistoryViewModel =
-        ViewModelProvider.create(viewModels, viewModelFactory { initializer { YpsoHistoryViewModel(plugin, ledger, rh, dateUtil) } })[YpsoHistoryViewModel::class]
+        ViewModelProvider.create(viewModels, viewModelFactory { initializer { YpsoHistoryViewModel(plugin, ledger, rh, dateUtil, logger) } })[YpsoHistoryViewModel::class]
             .also { viewModelJobs += it.viewModelScope.coroutineContext.job }
 
     private fun pair(key: Boolean) = runBlocking {
@@ -223,7 +224,7 @@ class YpsoHistoryViewModelTest {
     }
 
     @Test
-    fun `a row whose meaning is not known shows its type and values, and a row without a time the pump's own stamp`() = historyTest {
+    fun `a row whose meaning is not known says so with its type and values in the log, and a row without a time the pump's own stamp`() = historyTest {
         pair(key = false)
         database.ledgerDao().insert(
             listOf(
@@ -235,10 +236,12 @@ class YpsoHistoryViewModelTest {
         val screen = screen()
 
         val boluses = screen.show(YpsoHistoryFamily.BOLUSES)
-        assertThat(boluses.map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_bolus, 1.2), rh.gs(R.string.ypsopump_history_unknown, 30, 5, 6, 7)).inOrder()
+        assertThat(boluses.map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_bolus, 1.2), rh.gs(R.string.ypsopump_history_unknown)).inOrder()
         assertThat(boluses.first().first).startsWith("${R.string.ypsopump_history_time_unknown} ")
         assertThat(boluses.first().first).contains("${PUMP_WALL.plusMinutes(3).year}")
-        assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_unknown, 14, 7, 0, 0))
+        assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_unknown))
+        assertThat(logger.lines.filter { "shown as unknown" in it }.map { it.substringAfter("type=").substringBefore(", sequence") })
+            .containsExactly("30, value1=5, value2=6, value3=7", "14, value1=7, value2=0, value3=0").inOrder()
     }
 
     @Test
@@ -247,7 +250,7 @@ class YpsoHistoryViewModelTest {
     }
 
     @Test
-    fun `Other shows a program change in words, and a row of a type no family names by its number and values`() = historyTest {
+    fun `Other shows a program change in words, and says of a row of a type no family names that it is not known`() = historyTest {
         pair(key = false)
         database.ledgerDao().insert(
             listOf(
@@ -259,7 +262,7 @@ class YpsoHistoryViewModelTest {
         )
 
         assertThat(screen().show(YpsoHistoryFamily.OTHER).map { it.second }).containsExactly(
-            rh.gs(R.string.ypsopump_history_unknown, 150, 1, 2, 3), rh.gs(R.string.ypsopump_history_unknown, 6, 7, 0, 0), rh.gs(R.string.ypsopump_history_program, "B")
+            rh.gs(R.string.ypsopump_history_unknown), rh.gs(R.string.ypsopump_history_unknown), rh.gs(R.string.ypsopump_history_program, "B")
         ).inOrder()
     }
 

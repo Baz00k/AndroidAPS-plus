@@ -136,7 +136,7 @@ class YpsoOverviewViewModel(
                 PumpInfoRow(
                     rh.gs(R.string.ypsopump_key),
                     when {
-                        problem == YpsoProblem.KEY_REJECTED -> rh.gs(R.string.ypsopump_key_rejected)
+                        problem == YpsoProblem.KEY_REJECTED -> rh.gs(R.string.ypsopump_key_rejected_here)
                         driver.hasKey                       -> driver.keyCreatedAt?.let { rh.gs(R.string.ypsopump_key_ok_dated, dateUtil.dateAndTimeString(it), dateUtil.dateAndTimeString(YpsoKeyAge.endsAt(it))) }
                             ?: rh.gs(R.string.ypsopump_key_ok)
                         else                                -> rh.gs(R.string.ypsopump_key_missing)

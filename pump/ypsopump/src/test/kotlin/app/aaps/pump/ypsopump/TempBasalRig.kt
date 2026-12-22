@@ -31,7 +31,6 @@ import app.aaps.pump.ypsopump.history.ScanRadio
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.BasalProgram
-import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
@@ -117,7 +116,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     val aaps = FakeAaps().also { it.now = { phone + phoneClockSetBy } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
     val ledger = YpsoHistoryLedger(database)
-    val logger = AAPSLoggerTest()
+    val logger = RecordingLogger()
 
     /** The bolus progress AAPS shows; [bolus] starts it as the command queue does. */
     val progress = BolusProgressData(mock(defaultAnswer = { if (it.method.returnType == String::class.java) "" else RETURNS_DEFAULTS.answer(it) }), scope)
@@ -215,6 +214,9 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
 
     fun absolute(rate: Double, minutes: Int, enforceNew: Boolean = true): PumpEnactResult =
         command { setTempBasalAbsolute(rate, minutes, enforceNew, PumpSync.TemporaryBasalType.NORMAL) }
+
+    /** The log has a line with [what] that also gives the technical [reason]. */
+    fun logs(what: String, reason: String) = assertThat(logger.lines.filter { what in it }.joinToString("\n")).contains(reason)
 
     fun cancel(enforceNew: Boolean = true): PumpEnactResult = command { cancelTempBasal(enforceNew) }
 

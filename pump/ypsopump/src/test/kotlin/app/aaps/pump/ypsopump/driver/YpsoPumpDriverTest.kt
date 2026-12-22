@@ -42,7 +42,7 @@ class RecordingAlerts : YpsoAlerts {
         raised += "bond lost"
     }
 
-    override fun unsupported(reason: String) {
+    override fun unsupported() {
         raised += "unsupported"
     }
 

@@ -209,7 +209,7 @@ class YpsoBolusPluginTest {
 
         assertThat(result.success).isFalse()
         result.saysThat(R.string.ypsopump_bolus_unknown)
-        assertThat(result.comment).contains(" 2.0 ")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_unknown} 2.0")
         assertThat(rig.record().amount).isEqualTo(2.0)
         assertThat(rig.record().type).isEqualTo(BS.Type.SMB)
         assertThat(rig.queuedNames()).containsExactly("Status")
@@ -260,8 +260,8 @@ class YpsoBolusPluginTest {
 
         val result = rig.bolus(1.0)
 
-        result.saysThat(R.string.ypsopump_bolus_not_given)
-        assertThat(result.comment).endsWith("refused with 130")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_not_given}")
+        rig.logs("bolus result", "refused with 130")
         assertThat(rig.record().amount).isEqualTo(0.0)
         assertThat(rig.waiting()).isEqualTo(0)
         assertThat(rig.queuedNames()).isEmpty()
@@ -277,8 +277,8 @@ class YpsoBolusPluginTest {
         val result = rig.bolus(1.0)
 
         rig.radio.afterRead = { _, _ -> }
-        result.saysThat(R.string.ypsopump_bolus_not_given)
-        assertThat(result.comment).endsWith("refused with 135")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_not_given}")
+        rig.logs("bolus result", "refused with 135")
         assertThat(rig.record().amount).isEqualTo(0.0)
         assertThat(rig.waiting()).isEqualTo(0)
         rig.seconds(10)
@@ -557,8 +557,8 @@ class YpsoBolusPluginTest {
 
         val result = rig.bolus(5.0)
 
-        result.saysThat(R.string.ypsopump_bolus_unknown)
-        assertThat(result.comment).contains("stop: ")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_bolus_unknown} 5.0")
+        rig.logs("bolus result", "stop: ")
         assertThat(rig.queuedNames()).containsExactly("Status")
         rig.seconds(5)
         rig.runQueue()

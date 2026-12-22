@@ -92,9 +92,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(50, 60)
 
         assertThat(result.success).isFalse()
-        result.saysThat(R.string.ypsopump_tbr_not_started)
-        assertThat(result.comment).contains("refused with 134")
-        assertThat(result.comment).contains("${R.string.ypsopump_tbr_stopped_first}")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_not_started} ${R.string.ypsopump_tbr_stopped_first}")
+        rig.logs("temporary basal result", "refused with 134")
         assertThat(running()!!.percent).isEqualTo(70)
         assertThat(rig.aaps.allBasals.single { it.temporaryId != null && it.rate == 50.0 }.valid).isFalse()
         rig.runQueue()
@@ -111,7 +110,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(150, 60)
 
         assertThat(result.success).isFalse()
-        assertThat(result.comment).contains("refused with 135")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_not_started}")
+        rig.logs("temporary basal result", "refused with 135")
         assertThat(rig.records()).isEmpty()
         rig.runQueue()
         assertThat(rig.aaps.basalAt(rig.phone)!!.type).isEqualTo(PumpSync.TemporaryBasalType.PUMP_SUSPEND)
@@ -126,7 +126,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(150, 60)
 
         assertThat(result.success).isFalse()
-        assertThat(result.comment).contains("refused with 130")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_not_started}")
+        rig.logs("temporary basal result", "refused with 130")
         assertThat(rig.records()).isEmpty()
         assertThat(running()).isNull()
     }
@@ -1189,7 +1190,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(150, 30)
 
         assertThat(result.success).isFalse()
-        assertThat(result.comment).contains("KeyRejected")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_start_unknown}")
+        rig.logs("temporary basal result", "KeyRejected")
         assertThat(rig.plugin.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
         verify(rig.notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
     }
