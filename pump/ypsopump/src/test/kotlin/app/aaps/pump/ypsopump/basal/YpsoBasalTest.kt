@@ -7,6 +7,7 @@ import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -61,11 +62,11 @@ class YpsoBasalTest {
         read()
         assertThat(basal.wanted).isFalse()
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(profile(A.mapIndexed { hour, rate -> if (hour == 3 || hour == 20) rate + 1 else rate }))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(3, 20)))
+        assertThat(basal.check(profile(A.mapIndexed { hour, rate -> if (hour == 3 || hour == 20) rate + 1 else rate }))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to A[3] + 1, 20 to A[20] + 1)))
     }
 
     @Test
-    fun `a profile rate matches the pump rate nearest to it, and no other`() {
+    fun `a rate off the pump's step matches the nearest pump rate, whatever a double adds to it`() {
         read()
         fun off(by: Double) = basal.check(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 + if (hour == 4) by else 0.0 })
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.Set)
@@ -73,10 +74,30 @@ class YpsoBasalTest {
         assertThat(off(0.004)).isEqualTo(ProfileCheck.Set)
         assertThat(off(-0.004)).isEqualTo(ProfileCheck.Set)
         assertThat(off(0.005)).isEqualTo(ProfileCheck.Set)
-        assertThat(off(-0.005)).isEqualTo(ProfileCheck.Set)
-        assertThat(off(0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
-        assertThat(off(-0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
-        assertThat(off(0.01)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, listOf(4)))
+        assertThat(off(-0.005)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(4 to A[4] - 1)))
+        assertThat(off(0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(4 to A[4] + 1)))
+        assertThat(off(-0.006)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(4 to A[4] - 1)))
+        assertThat(off(0.01)).isEqualTo(ProfileCheck.Differs(BasalProgram.A, mapOf(4 to A[4] + 1)))
+    }
+
+    /** Expected from the menu's steps in the vendor's manual: each profile rate with its one pump rate, both in U/h. */
+    @Test
+    fun `in every band and at its edges a profile rate has one pump rate, the nearest and on a tie the lower`() {
+        val pumpRates = listOf(
+            0.0 to 0.0, 0.001 to 0.02, 0.01 to 0.02, 0.02 to 0.02, 0.025 to 0.02, 0.026 to 0.03,
+            0.495 to 0.49, 0.99 * 0.5 to 0.49, 0.995 to 0.99, 0.996 to 1.0, 1.0 to 1.0,
+            1.01 to 1.0, 1.011 to 1.02, 1.05 to 1.04, 2.1 * 0.5 to 1.04, 1.99 to 1.98, 1.991 to 2.0, 2.0 to 2.0,
+            2.05 to 2.0, 2.051 to 2.1, 4.1 * 0.5 to 2.0, 14.95 to 14.9, 14.951 to 15.0, 15.0 to 15.0,
+            15.25 to 15.0, 15.251 to 15.5, 39.75 to 39.5, 39.751 to 40.0, 40.0 to 40.0
+        )
+        for ((rate, pumpRate) in pumpRates) {
+            val centi = Math.round(pumpRate * 100).toInt()
+            for (held in MENU) {
+                read(List(24) { held })
+                val expected = if (held == centi) ProfileCheck.Set else ProfileCheck.Differs(BasalProgram.A, (0 until 24).associateWith { centi })
+                assertWithMessage("$rate U/h, the pump at $held").that(basal.check(listOf(0 to rate))).isEqualTo(expected)
+            }
+        }
     }
 
     @Test
@@ -87,7 +108,7 @@ class YpsoBasalTest {
         assertThat(basal.check(listOf(3600 to 1.0))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
         assertThat(basal.check(emptyList())).isEqualTo(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
         assertThat(basal.check(listOf(0 to 1.0, 1800 to 1.0, 7200 to 1.0))).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(listOf(0 to 1.0, 7200 to 1.2))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, (2 until 24).toList()))
+        assertThat(basal.check(listOf(0 to 1.0, 7200 to 1.2))).isEqualTo(ProfileCheck.Differs(BasalProgram.A, (2 until 24).associateWith { 120 }))
     }
 
     @Test
@@ -357,13 +378,13 @@ class YpsoBasalTest {
 
     @Test
     fun `a status the schedule explains triggers nothing, with or without a temporary basal, whichever way it rounds`() {
-        read(List(24) { 101 })
-        carriedTo(at(9)) { basal.statusRead(status(101)) }
-        carriedTo(at(9)) { basal.statusRead(status(50, percent = 50)) }
-        carriedTo(at(9)) { basal.statusRead(status(51, percent = 50)) }
-        carriedTo(at(9)) { basal.statusRead(status(152, percent = 150)) }
+        read(List(24) { 95 })
+        carriedTo(at(9)) { basal.statusRead(status(95)) }
+        carriedTo(at(9)) { basal.statusRead(status(47, percent = 50)) }
+        carriedTo(at(9)) { basal.statusRead(status(48, percent = 50)) }
+        carriedTo(at(9)) { basal.statusRead(status(143, percent = 150)) }
         assertThat(basal.wanted).isFalse()
-        carriedTo(at(9)) { basal.statusRead(status(153, percent = 150)) }
+        carriedTo(at(9)) { basal.statusRead(status(144, percent = 150)) }
         assertThat(basal.wanted).isTrue()
     }
 
@@ -451,11 +472,11 @@ class YpsoBasalTest {
 
     private class Alerts : YpsoBasalAlerts {
 
-        val posted = mutableListOf<List<Int>>()
+        val posted = mutableListOf<Map<Int, Int>>()
         var taken = 0
 
-        override fun differs(program: BasalProgram, hours: List<Int>) {
-            posted += hours
+        override fun differs(check: ProfileCheck.Differs) {
+            posted += check.wanted
         }
 
         override fun matches() {
@@ -469,27 +490,31 @@ class YpsoBasalTest {
         val board = MismatchBoard(alerts)
         board.review(ProfileCheck.Set)
         assertThat(alerts.taken).isEqualTo(0)
-        board.review(ProfileCheck.Differs(BasalProgram.A, listOf(3)))
-        board.review(ProfileCheck.Differs(BasalProgram.A, listOf(3)))
+        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 100)))
+        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 100)))
         board.review(ProfileCheck.NotConfirmed)
-        assertThat(alerts.posted).containsExactly(listOf(3))
-        board.review(ProfileCheck.Differs(BasalProgram.A, listOf(3, 4)))
-        assertThat(alerts.posted).containsExactly(listOf(3), listOf(3, 4)).inOrder()
+        assertThat(alerts.posted).containsExactly(mapOf(3 to 100))
+        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 104)))
+        board.review(ProfileCheck.Differs(BasalProgram.A, mapOf(3 to 104, 4 to 104)))
+        assertThat(alerts.posted).containsExactly(mapOf(3 to 100), mapOf(3 to 104), mapOf(3 to 104, 4 to 104)).inOrder()
         board.review(ProfileCheck.Set)
         board.review(ProfileCheck.Set)
         assertThat(alerts.taken).isEqualTo(1)
-        board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
+        board.review(ProfileCheck.Differs(BasalProgram.B, mapOf(1 to 100)))
         board.review(ProfileCheck.NotRead)
         assertThat(alerts.taken).isEqualTo(2)
-        assertThat(alerts.posted).hasSize(3)
-        board.review(ProfileCheck.Differs(BasalProgram.B, listOf(1)))
+        assertThat(alerts.posted).hasSize(4)
+        board.review(ProfileCheck.Differs(BasalProgram.B, mapOf(1 to 100)))
         board.review(ProfileCheck.Unfit(UnfitProfile.NotFromMidnight))
         assertThat(alerts.taken).isEqualTo(3)
     }
 
     private companion object {
 
-        val A = List(24) { 50 + 5 * it }
+        val A = List(24) { 50 + 2 * it }
+
+        /** Every rate the pump's menu takes, by the vendor's manual. */
+        val MENU = listOf(0) + (2..100) + (102..200 step 2) + (210..1500 step 10) + (1550..4000 step 50)
 
         /** A monotonic time far from the phone times, as time since boot is. */
         const val MONOTONIC = 7_200_000L

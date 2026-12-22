@@ -501,8 +501,7 @@ class YpsoPumpEmulator internal constructor(
 
     private fun menuRate(units: Double): Int? {
         val centi = units * CENTI
-        if (centi < 0 || centi > PumpLimits.HOURLY_RATE_MAX_CENTI_UNITS_PER_HOUR || Math.abs(centi - Math.round(centi)) > RATE_TOLERANCE) return null
-        return Math.round(centi).toInt()
+        return Math.round(centi).toInt().takeIf { it in PumpLimits.HOURLY_RATES && Math.abs(centi - it) <= RATE_TOLERANCE }
     }
 
     /** The pump clock drifts [offsetMs] further from the phone clock. No row: nobody set it. */
