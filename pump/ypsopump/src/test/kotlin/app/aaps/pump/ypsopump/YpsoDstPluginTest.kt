@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump
 
+import app.aaps.core.data.pump.defs.TimeChangeType
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
@@ -7,6 +8,7 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_COUNT
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_DATE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_TIME
 import com.google.common.truth.Expect
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -271,6 +273,26 @@ class YpsoDstPluginTest {
         expect.withMessage("clock notification").that(clockPosts()).isEmpty()
     }
 
+    /** Android tells the driver of the change, and the queue runs what follows. */
+    private fun told(type: TimeChangeType): List<String> {
+        runBlocking { rig.plugin.timezoneOrDSTChanged(type) }
+        return rig.runQueue()
+    }
+
+    @Test
+    fun `the phone telling of the change leads to one set, also with no clock reading held and told twice`() {
+        readyBefore(BERLIN_SPRING, BERLIN)
+        at(BERLIN_SPRING, 5)
+        rig.plugin.driver.basal.clockChanged()
+
+        expect.withMessage("what ran").that(told(TimeChangeType.DSTStarted)).containsAtLeast("Status", "YpsoReadHistory", "YpsoFollowDst").inOrder()
+        told(TimeChangeType.TimeChanged)
+
+        expect.withMessage("time writes").that(timeWrites()).isEqualTo(1)
+        expectPumpReadsPhone("after the set")
+        expect.withMessage("clock notification").that(clockPosts()).isEmpty()
+    }
+
     @Test
     fun `a set queued for a pump the user then set on its menu writes nothing`() {
         readyBefore(BERLIN_SPRING, BERLIN)
@@ -316,7 +338,7 @@ class YpsoDstPluginTest {
         rig.plugin.zone = { chicago }
         rig.minutes(1)
 
-        rig.status()
+        told(TimeChangeType.TimezoneChanged)
 
         expect.withMessage("time writes").that(timeWrites()).isEqualTo(0)
         expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_ahead} 60")

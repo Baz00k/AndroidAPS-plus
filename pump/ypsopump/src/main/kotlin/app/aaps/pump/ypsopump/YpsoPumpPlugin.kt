@@ -1002,6 +1002,7 @@ class YpsoPumpPlugin(
 
     override suspend fun timezoneOrDSTChanged(timeChangeType: TimeChangeType) {
         driver.basal.clockReading()?.let(history::checkClock)
+        queueStatusRead(R.string.ypsopump_clock_check_status)
     }
 
     private companion object {
