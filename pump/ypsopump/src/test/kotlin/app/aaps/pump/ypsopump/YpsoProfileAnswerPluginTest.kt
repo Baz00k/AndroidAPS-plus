@@ -184,7 +184,7 @@ class YpsoProfileAnswerPluginTest {
     /** Paired, the schedule read at pairing confirmed and the history read once. */
     private fun paired() {
         pair()
-        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+        assertThat(runQueue()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         runBlocking { plugin.getPumpStatus("test") }
         runQueue()
         scheduleReads.clear()
@@ -278,7 +278,7 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.success).isTrue()
         assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule", "YpsoReadHistory").inOrder()
+        assertThat(queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         runQueue()
         assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
         assertThat(scheduleReads).isEmpty()
