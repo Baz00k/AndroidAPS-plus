@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -49,7 +50,7 @@ import kotlin.math.roundToLong
 import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
 
-enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE }
+enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE, HISTORY }
 
 /** What a set of the pump's clock would do, as the user confirms it; [dateToo] when the result lies on another date than the phone's. */
 data class ClockQuestion(val message: String, val dateToo: String?)
@@ -178,7 +179,8 @@ class YpsoOverviewViewModel(
             },
             ScreenAction(rh.gs(R.string.ypsopump_read_basal_program), Icons.Filled.Schedule, visible = paired && driver.hasKey) {
                 if (plugin.isEnabled()) plugin.readScheduleNow()
-            }
+            },
+            ScreenAction(rh.gs(CoreUiR.string.pump_history), Icons.Filled.History, visible = paired) { _events.tryEmit(YpsoOverviewEvent.HISTORY) }
         )
         val management = when {
             removing -> emptyList()

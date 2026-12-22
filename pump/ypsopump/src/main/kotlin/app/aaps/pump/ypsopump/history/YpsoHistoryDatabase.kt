@@ -136,6 +136,7 @@ internal object LedgerSql {
     /** Of [SLOW_ABOVE], those whose current revision is neither imported nor a finished row that gave 0 U. */
     const val UNSETTLED_SLOW_ABOVE = SLOW_ABOVE +
         " AND NOT COALESCE(handledRevision = revision AND (handling = 'IMPORTED' OR (type IN (3, 18) AND value1 = 0)), 0)"
+    const val OF_TYPES = "SELECT * FROM ypso_history_rows WHERE serial = :serial AND type IN (:types) ORDER BY generation DESC, sequence DESC"
     const val FORGET_ROWS = "DELETE FROM ypso_history_rows WHERE serial = :serial"
     const val FORGET_PUMP = "DELETE FROM ypso_history_pumps WHERE serial = :serial"
 }
@@ -206,6 +207,9 @@ internal interface LedgerDao {
 
     @Query(LedgerSql.UNSETTLED_SLOW_ABOVE)
     fun unsettledSlowAbove(serial: String, generation: Int, above: Long): Int
+
+    @Query(LedgerSql.OF_TYPES)
+    fun ofTypes(serial: String, types: List<Int>): List<LedgerRowEntity>
 
     @Query(LedgerSql.FORGET_ROWS)
     fun forgetRows(serial: String): Int

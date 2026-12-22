@@ -595,6 +595,18 @@ class YpsoPumpPlugin(
     }
 
     /**
+     * One read of the pump's history for the user, and whether it was read. A read still queued from before is waited
+     * for, as the queue takes one at a time and would refuse this one.
+     */
+    suspend fun readHistoryNow(): Boolean {
+        if (identity == null || !isEnabled()) return false
+        while (commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
+        val command = YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))
+        commandQueue.customCommand(command)
+        return command.outcome is HistoryOutcome.Read
+    }
+
+    /**
      * Queued, not awaited, when the driver wants a schedule read and has a key to read it with. Called by the commands
      * after which a read is due, and by the start.
      */
