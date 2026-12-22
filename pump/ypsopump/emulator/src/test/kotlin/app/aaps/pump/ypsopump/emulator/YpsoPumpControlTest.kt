@@ -33,7 +33,6 @@ class YpsoPumpControlTest {
     fun `hooks the pump cannot do return false`() = runTest {
         val transport = Phone(this).transport
         (EmulatedAlarm.entries - EmulatedAlarm.EMPTY_RESERVOIR).forEach { assertThat(transport.raise(it)).isFalse() }
-        assertThat(transport.stopNextBolusAt(0.5)).isFalse()
         assertThat(transport.loseCommand(EmulatedCommand.BASAL_PROFILE)).isFalse()
         assertThat(transport.loseAnswer(EmulatedCommand.BASAL_PROFILE)).isFalse()
     }
@@ -67,6 +66,25 @@ class YpsoPumpControlTest {
         assertThat(state.tempBasal).isNull()
         assertThat(state.boluses).containsExactly(standard.value1 / 100.0)
         assertThat(phone.transport.raise(EmulatedAlarm.EMPTY_RESERVOIR)).isFalse()
+    }
+
+    @Test
+    fun `the next bolus stopped at an amount gives that much, ends in its done row and leaves the pump stopped at 0 U`() = runTest {
+        val phone = Phone(this)
+        phone.connect()
+        assertThat(phone.transport.stopNextBolusAt(0.5)).isTrue()
+        assertThat(phone.systemStatus().reservoir).isNotEqualTo(Reservoir.Level(50))
+
+        assertThat(phone.bolus(200)).isEqualTo(MessageWrite.Accepted)
+        delay(5_000)
+
+        val row = phone.rows(1).single()
+        assertThat(row.type).isEqualTo(2)
+        assertThat(row.value1).isEqualTo(50)
+        assertThat(phone.transport.state().boluses).containsExactly(0.5)
+        val status = phone.systemStatus()
+        assertThat(status.mode).isEqualTo(PumpMode.STOPPED)
+        assertThat(status.reservoir).isEqualTo(Reservoir.Level(0))
     }
 
     @Test

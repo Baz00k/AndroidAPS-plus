@@ -306,8 +306,8 @@ class YpsoEmulatorBleTransport(
      */
     override fun raise(alarm: EmulatedAlarm): Boolean = alarm == EmulatedAlarm.EMPTY_RESERVOIR && pump.emptyCartridge()
 
-    /** False: how an occlusion ends a bolus, in status and in history, was never seen. */
-    override fun stopNextBolusAt(units: Double): Boolean = false
+    /** The pump runs empty in it. How an occlusion ends a bolus, in status and in history, was never seen. */
+    override fun stopNextBolusAt(units: Double): Boolean = pump.runEmptyInNextBolus(units)
 
     override fun shiftPumpClock(offsetMs: Long): Boolean = pump.driftClock(offsetMs)
 

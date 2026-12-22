@@ -10,6 +10,7 @@ import app.aaps.e2e.scenario.PumpScenario
 import app.aaps.e2e.scenario.PumpUnderTest
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.di.YpsoAccessors
+import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.runBlocking
 import org.junit.Ignore
@@ -25,12 +26,14 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
 
     override fun pumpUnderTest(): PumpUnderTest = YpsoPumpUnderTest()
 
-    @Ignore("How a real YpsoPump ends a bolus it stops by itself, as at an occlusion, was never seen")
+    /** The pump runs empty in the bolus. Its empty cartridge raises an alarm that would stay into the next test. */
     @Test
     override fun aBolusThePumpStopsCountsWhatItGave() {
+        super.aBolusThePumpStopsCountsWhatItGave()
+        testGraphs.uiInteraction.stopAlarm("scenario end")
     }
 
-    @Ignore("No occlusion was seen on a real YpsoPump: neither its status nor its row")
+    @Ignore("What a YpsoPump's status reads at an occlusion was never seen, and the rows of its alarm history cannot be read yet")
     @Test
     override fun anOcclusionRaisesAnAlarm() {
     }
@@ -61,6 +64,69 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
         scenario.checkStatusShown()
     }
 
+    /**
+     * The pump stops taking the key while it gives a bolus, and goes on alone. The user is told, the queue gives up
+     * instead of waiting for a pump it cannot talk to, and once the new key is in, AAPS has that bolus and the one given
+     * on the pump in between, each once.
+     */
+    @Test
+    fun bolusesWhileThePumpRejectsTheKeyAreCountedOnceTheNewKeyIsIn() {
+        scenario.bringUp()
+        scenario.pair()
+        val answer = scenario.startUserBolus(BOLUS_WITH_KEY_LOST)
+        scenario.awaitGiven(KEY_LOST_AT)
+        emulator.pump.expireKey()
+
+        assertWithMessage("the bolus is reported as given").that(scenario.await(answer)).isFalse()
+        scenario.checkAlarm()
+        scenario.checkAlarm(NotificationId.PUMP_ERROR)
+        assertWithMessage("status read with the rejected key").that(scenario.readStatus().success).isFalse()
+        awaitBolusEnd()
+        scenario.checkBolusRecords()
+        assertWithMessage("a bolus on the pump").that(scenario.control.bolusOnPump(BOLUS)).isTrue()
+        awaitBolusEnd()
+
+        emulator.pump.exchangeKey()
+        YpsoPumpUnderTest().importKey(scenario)
+        assertWithMessage("the pump gave").that(scenario.control.state().boluses).containsExactly(BOLUS_WITH_KEY_LOST, BOLUS).inOrder()
+        scenario.checkBolusRecords()
+    }
+
+    /**
+     * The pump restarts under a temp basal: it comes back in Stop, not knowing its insulin level, and stays there until
+     * the user has changed the cartridge and started it. AAPS must not count the temp basal on, neither while the pump is
+     * stopped nor once it runs again, and must give a bolus again without any help.
+     */
+    @Test
+    fun aPumpRestartStopsTheInsulinUntilTheUserStartsThePump() {
+        scenario.bringUp()
+        scenario.pair()
+        assertWithMessage("temp basal").that(scenario.tempBasal(TEMP_BASAL_RATE, TEMP_BASAL_MINUTES).success).isTrue()
+        scenario.checkTempBasal()
+        emulator.reboot()
+        assertWithMessage("the pump is in Stop").that(scenario.control.state().suspended).isTrue()
+
+        scenario.readStatusOnNewLink()
+        scenario.checkSuspend()
+        assertWithMessage("the insulin level AAPS shows").that(plugin.reservoirLevel.value).isNull()
+        assertWithMessage("bolus while the pump is in Stop").that(scenario.bolus(BOLUS).success).isFalse()
+        scenario.checkBolusRecords()
+
+        assertWithMessage("a new cartridge").that(emulator.pump.changeCartridge(NEW_CARTRIDGE)).isTrue()
+        assertWithMessage("a start on the pump").that(scenario.control.suspendOnPump(false)).isTrue()
+        scenario.readStatusOnNewLink()
+        scenario.checkSuspend()
+        scenario.checkTempBasal()
+        assertWithMessage("bolus after the restart").that(scenario.bolus(BOLUS).success).isTrue()
+        scenario.checkBolusRecords()
+        scenario.checkStatusShown()
+    }
+
+    private fun awaitBolusEnd() =
+        scenario.awaitTrue("the pump ended the bolus", PumpScenario.BOLUS_TIMEOUT) { !scenario.control.state().bolusRunning }
+
+    private val emulator get() = scenario.control as YpsoEmulatorBleTransport
+
     private val plugin get() = (testGraphs.rootGraph as YpsoAccessors).ypsoPumpPlugin
 
     private fun runningPercentage(): Int? =
@@ -69,6 +135,15 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
     private fun shown(id: NotificationId): String? = testGraphs.notificationManager.notifications.value.firstOrNull { it.id == id }?.text
 
     private companion object {
+
+        const val BOLUS = 0.5
+        const val BOLUS_WITH_KEY_LOST = 2.0
+        const val KEY_LOST_AT = 0.2
+
+        /** 200 % of the basal. */
+        const val TEMP_BASAL_RATE = 1.0
+        const val TEMP_BASAL_MINUTES = 30
+        const val NEW_CARTRIDGE = 150.0
 
         const val PAIRED_PERCENT = 100
 
