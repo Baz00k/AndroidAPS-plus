@@ -707,7 +707,7 @@ class YpsoHistoryLedgerTest {
         val statements = listOf(
             LedgerSql.PUMP, LedgerSql.ROW, LedgerSql.ROWS_BETWEEN, LedgerSql.ROWS_ABOVE, LedgerSql.MARK_HANDLED, LedgerSql.PENDING,
             LedgerSql.LOWEST_PLACING_FROM, LedgerSql.FIRST_PRUNABLE_BELOW_CURSOR, LedgerSql.FIRST_PRUNABLE_OLDER, LedgerSql.PRUNE_GENERATION_FROM, LedgerSql.PRUNE_GENERATIONS_BELOW,
-            LedgerSql.NEXT_OF_TYPE, LedgerSql.FORGET_ROWS, LedgerSql.FORGET_PUMP
+            LedgerSql.NEXT_OF_TYPE, LedgerSql.OF_TYPES, LedgerSql.FORGET_ROWS, LedgerSql.FORGET_PUMP
         )
         statements.forEach { sql ->
             val bound = sql.replace(Regex(":[a-z]+"), "1")
