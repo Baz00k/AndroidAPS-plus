@@ -226,7 +226,7 @@ class YpsoPumpSchedulePluginTest {
         assertThat(history.outcome).isInstanceOf(HistoryOutcome.Read::class.java)
         assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
         assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
-        assertThat(plugin.baseBasalRate.cU).isEqualTo(0.0)
+        assertThat(plugin.baseBasalRate.cU).isEqualTo(A[pumpHour()] / 100.0)
 
         assertThat(runQueue()).containsExactly("YpsoReadSchedule")
 
@@ -261,7 +261,7 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a read lost to the link keeps the schedule unconfirmed, with no profile set and no rate`() {
+    fun `a read lost to the link keeps the schedule unconfirmed, with no profile set and the rate last read`() {
         paired()
         assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
         runBlocking { plugin.getPumpStatus("test") }
@@ -276,7 +276,7 @@ class YpsoPumpSchedulePluginTest {
         assertThat(command.outcome).isInstanceOf(ScheduleRead.AnswerLost::class.java)
         assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
         assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
-        assertThat(plugin.baseBasalRate.cU).isEqualTo(0.0)
+        assertThat(plugin.baseBasalRate.cU).isEqualTo(A[pumpHour()] / 100.0)
         assertThat(plugin.deliveredBasal()).isNull()
         assertThat(queuedNames()).isEmpty()
         assertThat(runBlocking { plugin.setNewBasalProfile(profile(B)) }.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")

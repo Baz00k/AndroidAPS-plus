@@ -178,7 +178,7 @@ class YpsoOverviewViewModel(
             val bolusAmount = plugin.lastBolusAmount.value
             if (bolusTime != null && bolusAmount != null)
                 ch.insulinAmountAgoString(bolusAmount, bolusTime)?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.last_bolus_label), it)) }
-            driver.basal.pumpHour()?.let(driver.basal::confirmedRate)
+            driver.basal.pumpHour()?.let(driver.basal::lastRate)
                 ?.let { add(PumpInfoRow(rh.gs(CoreUiR.string.base_basal_rate_label), ch.basalRateString(PumpRate(it / 100.0), true))) }
             if (status != null && status.tempBasalMinutesRemaining > 0)
                 add(PumpInfoRow(rh.gs(CoreUiR.string.tempbasal_label), rh.gs(R.string.ypsopump_temp_basal, status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())))

@@ -951,9 +951,9 @@ class YpsoPumpPlugin(
     override val lastDataTime: StateFlow<Long> = driver.reading.mapState { it?.at ?: 0L }
     override val lastBolusTime: StateFlow<Long?> = lastBolus.mapState { it?.time }
     override val lastBolusAmount: StateFlow<PumpInsulin?> = lastBolus.mapState { bolus -> bolus?.let { PumpInsulin(it.centiUnits / CENTI) } }
-    /** The confirmed schedule's rate at the pump's hour; 0, on which AAPS does not loop, while none is confirmed. */
+    /** The rate at the pump's hour of the schedule last read, confirmed or not; 0, on which AAPS does not loop, before any was read. */
     override val baseBasalRate: PumpRate
-        get() = PumpRate(driver.basal.pumpHour()?.let(driver.basal::confirmedRate)?.div(100.0) ?: 0.0)
+        get() = PumpRate(driver.basal.pumpHour()?.let(driver.basal::lastRate)?.div(100.0) ?: 0.0)
     override val reservoirLevel: StateFlow<PumpInsulin?> =
         driver.reading.mapState { reading -> (reading?.status?.reservoir as? Reservoir.Level)?.let { PumpInsulin(it.centiUnits / 100.0) } }
 

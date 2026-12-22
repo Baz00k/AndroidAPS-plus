@@ -195,6 +195,23 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
+    fun `after a failed read of the schedule a reduction is sent as a percent of the rate last read, and an increase is refused`() {
+        rig.ready()
+        rig.plugin.readScheduleNow()
+        assertThat(rig.emulator.loseSettingRead()).isTrue()
+        rig.runQueue()
+        assertThat(rig.plugin.driver.basal.schedule?.confirmed).isFalse()
+
+        val reduction = rig.absolute(0.4, 30)
+
+        assertWithMessage(reduction.comment).that(reduction.success).isTrue()
+        assertThat(running()!!.percent).isEqualTo(40)
+        rig.checkTempBasal()
+        assertThat(rig.absolute(1.5, 30).comment).isEqualTo("${R.string.ypsopump_tbr_schedule_not_confirmed}")
+        assertThat(running()!!.percent).isEqualTo(40)
+    }
+
+    @Test
     fun `no start while the pump's rate at its hour is 0`() {
         pump.setHourlyRateOnPump(BasalProgram.A, 6, 0.0)
         rig.pair()

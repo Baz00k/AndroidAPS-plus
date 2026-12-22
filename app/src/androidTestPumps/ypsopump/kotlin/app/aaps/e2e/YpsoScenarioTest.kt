@@ -132,6 +132,34 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
         scenario.checkStatusShown()
     }
 
+    /**
+     * A read of the basal schedule fails after a good one, so AAPS no longer knows that the pump still runs its rates. The
+     * loop goes on with the rate last read: its reduction is sent and counted, and an increase is refused.
+     */
+    @Test
+    fun aReductionIsSentWhileTheBasalScheduleIsInDoubt() {
+        scenario.bringUp()
+        scenario.pair()
+        assertWithMessage("a fault on the schedule read").that(emulator.loseSettingRead()).isTrue()
+        plugin.readScheduleNow()
+        scenario.awaitTrue("the schedule read failed", PROFILE_TIMEOUT) { plugin.driver.basal.schedule?.confirmed == false }
+        scenario.awaitQueueIdle()
+
+        assertWithMessage("the base rate AAPS loops with").that(plugin.baseBasalRate.cU).isEqualTo(PumpScenario.BASAL_RATE)
+        val reduction = scenario.loopTempBasal(PumpScenario.BASAL_RATE / 2, TEMP_BASAL_MINUTES)
+        assertWithMessage("reduction: ${reduction.comment}").that(reduction.success).isTrue()
+        assertWithMessage("percent on the pump").that(scenario.control.state().tempBasal?.percent).isEqualTo(50)
+        scenario.checkTempBasal()
+
+        val increase = scenario.loopTempBasal(TEMP_BASAL_RATE, TEMP_BASAL_MINUTES)
+        val reason = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.ypsopump_tbr_schedule_not_confirmed)
+        assertWithMessage("increase").that(increase.success).isFalse()
+        assertWithMessage("the reason").that(increase.comment).isEqualTo(reason)
+        assertWithMessage("percent on the pump").that(scenario.control.state().tempBasal?.percent).isEqualTo(50)
+        scenario.checkTempBasal()
+        assertWithMessage("the schedule is still in doubt").that(plugin.driver.basal.schedule?.confirmed).isFalse()
+    }
+
     private fun awaitBolusEnd() =
         scenario.awaitTrue("the pump ended the bolus", PumpScenario.BOLUS_TIMEOUT) { !scenario.control.state().bolusRunning }
 
