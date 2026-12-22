@@ -4,6 +4,7 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.pump.PumpRate
+import app.aaps.core.interfaces.pump.PumpSuspendSync
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.driver.YpsoReading
@@ -117,20 +118,26 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         }
     }
 
+    /** The last settled status read that showed the pump giving nothing. */
+    @Volatile private var stoppedAt: Long? = null
+
     /**
-     * After an import that left no row waiting, the status read at [readAt], before that read of history, settles what
+     * After an import that left no row waiting, [reading], the status read before that [read] of history, settles what
      * its rows could not:
      * - no temporary basal ran then: see [noneAt], with no earlier reading;
      * - one ran, the newest temporary basal row the history holds has not ended, and AAPS has none of this pump: AAPS
-     *   ended it, as it does at a change of pump, and the rest is recorded from [readAt] under the read's phone time as
+     *   ended it, as it does at a change of pump, and the rest is recorded from the reading under its phone time as
      *   its id. Remaining minutes may read one below: above 100 % the minute is added, so AAPS counts more insulin than
-     *   the pump gives, not less. A newest row that has ended is of the one the status showed, ended since.
+     *   the pump gives, not less. A newest row that has ended is of the one the status showed, ended since;
+     * - the pump stopped or runs again without a Stop or Run row: see [settleStop].
      */
-    suspend fun settle(serial: String, status: SystemStatus, readAt: Long) {
-        if (status.mode != PumpMode.RUNNING || !runs(status)) {
-            noneAt(serial, readAt, null)
-            return
-        }
+    suspend fun settle(serial: String, reading: YpsoReading, read: CompleteRead) {
+        val status = reading.status
+        val readAt = reading.at
+        val runsOne = reading.delivering && runs(status)
+        if (!runsOne) noneAt(serial, readAt, null)
+        settleStop(serial, reading, read)
+        if (!runsOne) return
         val running = pumpSync.expectedPumpState().temporaryBasal
         if (running != null && running.pumpType == PumpType.YPSOPUMP && running.pumpSerial == serial) return
         if (ledger.newestOfTypes(serial, TEMP_BASAL_ROWS)?.row?.type == TEMP_BASAL_ENDED) return
@@ -140,6 +147,23 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         pumpSync.syncTemporaryBasalWithPumpId(readAt, PumpRate(percent.toDouble()), remaining, false, null, readAt, PumpType.YPSOPUMP, serial)
     }
 
+    /**
+     * The pump writes no row for its own stop. It begins at the reading that shows it, once the read of history reached
+     * the cursor, and ends at the last one that showed it, or else its start, so AAPS counts more insulin than the pump
+     * gave. A Stop or Run row no scan before the reading held may be newer than it: its own import then stands until the
+     * next reading. That compares only the phone's times, not the row's, which is the pump's.
+     */
+    private suspend fun settleStop(serial: String, reading: YpsoReading, read: CompleteRead) {
+        if (!reading.delivering) stoppedAt = reading.at
+        val seen = ledger.newestSeenBefore(serial, reading.at) ?: return
+        if (ledger.nextOfType(seen, STOP_OR_RUN) != null) return
+        val running = pumpSync.expectedPumpState().temporaryBasal
+        if (!reading.delivering) {
+            if (running == null && read.reachedCursor) PumpSuspendSync.started(pumpSync, reading.at, reading.at, PumpType.YPSOPUMP, serial)
+        } else if (running?.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND && running.pumpType == PumpType.YPSOPUMP && running.pumpSerial == serial)
+            PumpSuspendSync.ended(pumpSync, maxOf(stoppedAt ?: running.timestamp, running.timestamp), reading.at, PumpType.YPSOPUMP, serial)
+    }
+
     companion object {
 
         private const val MINUTE_MILLIS = 60_000L
@@ -147,6 +171,7 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         private const val NO_CHANGE = 100
         private const val TEMP_BASAL_ENDED = 10
         private val TEMP_BASAL_ROWS = listOf(9, TEMP_BASAL_ENDED)
+        private const val STOP_OR_RUN = 14
 
         /** The shortest duration AAPS keeps a temporary basal with. */
         private const val SHORTEST_MILLIS = 1L

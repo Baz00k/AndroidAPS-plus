@@ -26,10 +26,20 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
 
     override fun pumpUnderTest(): PumpUnderTest = YpsoPumpUnderTest()
 
-    /** The pump runs empty in the bolus. Its empty cartridge raises an alarm that would stay into the next test. */
+    /**
+     * The pump runs empty in the bolus and stops, for which it writes no Stop row: AAPS counts no basal until the user has
+     * changed the cartridge and started it. Its empty cartridge raises an alarm that would stay into the next test.
+     */
     @Test
     override fun aBolusThePumpStopsCountsWhatItGave() {
         super.aBolusThePumpStopsCountsWhatItGave()
+        scenario.awaitQueueIdle()
+        assertWithMessage("the empty pump stopped").that(scenario.control.state().suspended).isTrue()
+        scenario.checkSuspend()
+        assertWithMessage("a new cartridge").that(emulator.pump.changeCartridge(NEW_CARTRIDGE)).isTrue()
+        assertWithMessage("a start on the pump").that(scenario.control.suspendOnPump(false)).isTrue()
+        scenario.readStatusOnNewLink()
+        scenario.checkSuspend()
         testGraphs.uiInteraction.stopAlarm("scenario end")
     }
 
