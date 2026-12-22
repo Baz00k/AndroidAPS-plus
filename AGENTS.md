@@ -61,6 +61,7 @@ lines.
 ## Read first
 
 - Before rebasing `main` onto a new upstream release: [docs/rebasing.md](docs/rebasing.md)
+- Before tagging a release or sharing a build: [docs/releasing.md](docs/releasing.md)
 - Before work on a pump driver or its emulator: [docs/pump-drivers.md](docs/pump-drivers.md)
 - Before work on the overview screen: [docs/overview.md](docs/overview.md)
 
