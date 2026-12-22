@@ -34,7 +34,8 @@ make that program the active one. Then tap **Read basal program** on the YpsoPum
 with another concentration, the pump's rates are not the numbers in your profile.
 
 The profile must start at 00:00, change only on the full hour and stay within 0 to 40 U/h. If the pump's menu does not
-take a rate exactly, set the nearest one it takes: AAPS accepts that, and calculates with the pump's rate.
+take a rate exactly, set the nearest one it takes, or the lower of two that are equally near: AAPS accepts that, and
+calculates with the pump's rate.
 
 **When the two differ,** AAPS sounds an alert that names the hours. The pump goes on giving its own rates. A new
 profile does not take effect, and AAPS keeps calculating with the last one that did. It sends no temporary basal above
