@@ -9,8 +9,13 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.Looper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.ble.BleTransport
@@ -37,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -402,6 +408,145 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         assertEquals(GattLink.Dropped(8), ypso.link.value)
         assertTrue(shadowOf(pump.gatt).isClosed)
         assertTrue(pump.requests.isEmpty())
+    }
+
+    // ---- Bluetooth switched off, with no callback from Android --------------------------------------
+
+    @Test
+    fun bluetoothGoingOffEndsAReadyLinkWithNothingInFlight() = runTest {
+        listOf(BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF).forEach { state ->
+            val pump = ready()
+
+            adapterChanges(state)
+
+            assertEquals(GattLink.Closed, ypso.link.value)
+            assertTrue(shadowOf(pump.gatt).isClosed)
+            assertEquals(GattWrite.NoCallback, ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)))
+            assertTrue(pump.requests.isEmpty())
+            adapterChanges(BluetoothAdapter.STATE_ON)
+        }
+    }
+
+    @Test
+    fun bluetoothGoingOffEndsAWriteInFlightAtOnceAsNoCallback() = runTest {
+        val pump = ready()
+        val write = async { ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)) }
+        runCurrent()
+        val before = currentTime
+
+        adapterChanges(BluetoothAdapter.STATE_TURNING_OFF)
+        runCurrent()
+
+        assertEquals(GattWrite.NoCallback, write.await())
+        assertEquals("waited for the callback timeout", before, currentTime)
+        assertEquals(GattLink.Closed, ypso.link.value)
+        assertTrue(shadowOf(pump.gatt).isClosed)
+        assertEquals(1, pump.requests.size)
+    }
+
+    @Test
+    fun bluetoothGoingOffEndsAConnectAtOnceAsBluetoothOff() = runTest {
+        val pump = FakePump()
+        val connect = connecting()
+        pump.attach()
+        val before = currentTime
+
+        adapterChanges(BluetoothAdapter.STATE_TURNING_OFF)
+        runCurrent()
+
+        assertEquals(GattConnect.BluetoothOff, connect.await())
+        assertEquals("waited for the callback timeout", before, currentTime)
+        assertEquals(GattLink.Closed, ypso.link.value)
+        assertTrue(shadowOf(pump.gatt).isClosed)
+    }
+
+    @Test
+    fun bluetoothGoingOffJustBeforeTheTransportListensOpensNothing() = runTest {
+        val switchedOff = object : ContextWrapper(context) {
+            override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
+                shadowOf(adapter).setEnabled(false)
+                return super.registerReceiver(receiver, filter)
+            }
+
+            override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter, flags: Int): Intent? {
+                shadowOf(adapter).setEnabled(false)
+                return super.registerReceiver(receiver, filter, flags)
+            }
+        }
+        val late = YpsoBleTransportImpl(switchedOff, logger)
+
+        assertEquals(GattConnect.BluetoothOff, late.connect(ADDRESS))
+        assertTrue(shadowOf(device).bluetoothGatts.isEmpty())
+        assertEquals(GattLink.Closed, late.link.value)
+        assertEquals(0, adapterReceivers().size)
+    }
+
+    @Test
+    fun withBluetoothOnAgainANewLinkWorksAndLateCallbacksOfTheOldOneDoNotTouchIt() = runTest {
+        val old = ready()
+        val oldReceiver = adapterReceivers().single()
+        val lost = async { ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)) }
+        runCurrent()
+        adapterChanges(BluetoothAdapter.STATE_TURNING_OFF)
+        adapterChanges(BluetoothAdapter.STATE_OFF)
+        assertEquals(GattConnect.BluetoothOff, ypso.connect(ADDRESS))
+        assertEquals(GattWrite.NoCallback, lost.await())
+
+        adapterChanges(BluetoothAdapter.STATE_ON)
+        val pump = ready()
+        val link = ypso.link.value
+        val next = async { ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(2)) }
+        runCurrent()
+        old.answerWrite(YpsoCharacteristic.BOLUS_START_STOP, BluetoothGatt.GATT_SUCCESS)
+        old.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED)
+        oldReceiver.onReceive(context, adapterChange(BluetoothAdapter.STATE_OFF))
+        runCurrent()
+        assertFalse("answered by the old link", next.isCompleted)
+        assertEquals(link, ypso.link.value)
+
+        pump.answerWrite(YpsoCharacteristic.BOLUS_START_STOP, 130)
+        runCurrent()
+        assertEquals(GattWrite.Status(130), next.await())
+    }
+
+    @Test
+    fun theAdapterBeingOnLeavesTheLinkAlone() = runTest {
+        ready()
+        val link = ypso.link.value
+
+        adapterChanges(BluetoothAdapter.STATE_ON)
+
+        assertEquals(link, ypso.link.value)
+    }
+
+    @Test
+    fun theTransportListensToTheAdapterOncePerLinkAndOnlyWhileItHasOne() = runTest {
+        assertEquals(0, adapterReceivers().size)
+        val dropped = ready()
+        assertEquals(1, adapterReceivers().size)
+        assertEquals(GattConnect.AlreadyOpen, ypso.connect(ADDRESS))
+        assertEquals(1, adapterReceivers().size)
+        dropped.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
+        assertEquals(0, adapterReceivers().size)
+
+        ready()
+        transport.gatt.close()
+        assertEquals(0, adapterReceivers().size)
+
+        ready()
+        adapterChanges(BluetoothAdapter.STATE_TURNING_OFF)
+        assertEquals(0, adapterReceivers().size)
+    }
+
+    private fun adapterReceivers(): List<BroadcastReceiver> =
+        shadowOf(context).registeredReceivers.filter { it.intentFilter.hasAction(BluetoothAdapter.ACTION_STATE_CHANGED) }.map { it.broadcastReceiver }
+
+    private fun adapterChange(state: Int) = Intent(BluetoothAdapter.ACTION_STATE_CHANGED).putExtra(BluetoothAdapter.EXTRA_STATE, state)
+
+    private fun adapterChanges(state: Int) {
+        shadowOf(adapter).setEnabled(state == BluetoothAdapter.STATE_ON)
+        context.sendBroadcast(adapterChange(state))
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     // ---- Reads ------------------------------------------------------------------------------------

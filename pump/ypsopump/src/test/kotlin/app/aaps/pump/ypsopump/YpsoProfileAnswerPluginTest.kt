@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
+import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
@@ -104,13 +105,21 @@ class YpsoProfileAnswerPluginTest {
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
         on { isCustomCommandRunning(anyOrNull()) } doAnswer { false }
     }
-    private val notificationManager: NotificationManager = mock()
+    private val notificationManager: NotificationManager = mock {
+        on { dismiss(NotificationId.FAILED_UPDATE_PROFILE) } doAnswer { urgentAlarm = null }
+    }
+
+    /** The text of core's urgent profile alarm while it is shown: [request] raises and dismisses it as `CommandQueueImplementation.postProfileWriteResult` does. */
+    private var urgentAlarm: String? = null
+    private val profileFunction: ProfileFunction = mock {
+        onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
+    }
     private val aaps = FakeAaps().also { it.now = { phone } }
     private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileFunction, { FakeResult() }
     )
 
     /** Each schedule read made, by phone time, with what it read; null for one the request made that did not end in a schedule. */
@@ -209,6 +218,7 @@ class YpsoProfileAnswerPluginTest {
         plugin.setNewBasalProfile(requested).also {
             if (radio.readsOf(SETTING_VALUE) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
             if (it.success) effective = requested
+            urgentAlarm = if (it.success) null else it.comment
             runQueue()
         }
     }
@@ -255,8 +265,8 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.success).isFalse()
         assertThat(answer.enacted).isFalse()
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 02:00, 14:00")
-        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A 02:00, 14:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
+        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
     }
 
     @Test
@@ -376,6 +386,112 @@ class YpsoProfileAnswerPluginTest {
         assertThat(scheduleReads).hasSize(reads + 2)
     }
 
+    // Core's urgent alarm for a refused profile.
+
+    /** The user presses the button that reads the pump's rates on the pump's screen in AAPS. */
+    private fun readRatesNow() {
+        plugin.readScheduleNow()
+        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+    }
+
+    /** The profile in force differs from the pump at 05:00 after the user typed another rate there, and AAPS was refused it. */
+    private fun changedOnPump() {
+        paired()
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, (A[5] + 10) / 100.0)).isTrue()
+        readRatesNow()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    private fun correctedOnPump(rate: Int = A[5]) {
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, rate / 100.0)).isTrue()
+        readRatesNow()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force goes away once the user corrects the pump's rate and it is read`() {
+        changedOnPump()
+
+        correctedOnPump()
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force goes away once the pump's history shows the program switched back`() {
+        repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.B, hour, (if (hour == 5) A[hour] + 10 else A[hour]) / 100.0) }
+        paired()
+        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        while (keepAlive() == null) assertThat(phone - START).isLessThan(FOUND_WITHIN_MILLIS)
+        repeat(4) { assertThat(keepAlive()!!.success).isFalse() }
+        assertThat(urgentAlarm).isNotNull()
+
+        assertThat(pump.switchProgramOnPump(BasalProgram.A)).isTrue()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(plugin.driver.basal.schedule!!.schedule.program).isEqualTo(BasalProgram.A)
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused new profile stays while the pump keeps the rates of the profile in force, and while a read confirms them`() {
+        paired()
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+
+        readRatesNow()
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused new profile stays once the pump has its rates, until AAPS takes the profile into force`() {
+        paired()
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+
+        correctedOnPump(A[5] + 10)
+
+        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        assertThat(urgentAlarm).isNotNull()
+        assertThat(keepAlive()!!.success).isTrue()
+        assertThat(urgentAlarm).isNull()
+    }
+
+    @Test
+    fun `the urgent alarm for the profile in force stays while the pump's corrected rates are not confirmed`() {
+        changedOnPump()
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, A[5] / 100.0)).isTrue()
+        plugin.readScheduleNow()
+        val base = radio.readsOf(SETTING_VALUE)
+        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) emulator.breakLink() }
+        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
+        radio.afterRead = { _, _ -> }
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+
+        assertThat(urgentAlarm).isNotNull()
+    }
+
+    @Test
+    fun `the urgent alarm for a refused temporary profile goes away once it ends and the profile in force is requested again`() {
+        paired()
+        val inForce = requested
+        requested = differing()
+        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(urgentAlarm).isNotNull()
+
+        requested = inForce
+
+        assertThat(keepAlive()).isNull()
+        assertThat(urgentAlarm).isNull()
+    }
+
     // Profiles the pump cannot hold.
 
     private fun refused(profile: PumpProfile): PumpEnactResult {
@@ -403,18 +519,34 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `a profile at 90 percent, with rates between the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
+    fun `a profile at 90 percent, with rates in every band of the pump's steps, is set when the pump holds the nearest rates, and AAPS is given the pump's`() {
         paired()
-        val nearest = A.map { Math.round(it * 0.9).toInt() }
+        val profile = listOf(0.55, 1.17, 2.0, 5.3, 17.0, 20.0)
+        val nearest = List(24) { listOf(49, 106, 180, 480, 1550, 1800)[it / 4] }
         repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
         minutes(20)
-        requested = values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 * 0.9 })
+        requested = values(List(24) { hour -> hour * 3600 to profile[hour / 4] * 0.9 })
 
         val answer = keepAlive()!!
 
         assertThat(answer.success).isTrue()
         assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
-        assertThat(nearest).isNotEqualTo(A.map { it * 0.9 })
+    }
+
+    @Test
+    fun `a pump moved from the lower to the upper of two rates as near to the profile's is no longer set, and the lower is named`() {
+        val hour = (pumpHour() + 12) % 24
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.04)).isTrue()
+        paired()
+        requested = values(A.mapIndexed { h, rate -> h * 3600 to if (h == hour) 1.05 else rate / 100.0 })
+        assertThat(request().success).isTrue()
+
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.06)).isTrue()
+        plugin.readScheduleNow()
+        runQueue()
+
+        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        posted(NotificationId.PUMP_SETTINGS_FAILED, "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} %02d:00 1.04".format(hour))
     }
 
     // A mismatch over time.
@@ -587,7 +719,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = requestWhile { deselected = true }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         runBlocking { plugin.onStop() }
         assertThat(plugin.isThisProfileSet(requested)).isFalse()
         assertThat(plugin.driver.basal.schedule).isNull()
@@ -629,7 +761,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = requestWhile { plugin.offerKey(other.key) }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(plugin.driver.reading.value).isNotNull()
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
@@ -644,7 +776,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answers = listOf(runBlocking { plugin.setNewBasalProfile(requested) }, runBlocking { plugin.setNewBasalProfile(requested) })
 
-        assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A 05:00", "${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70", "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(radio.readsOf(SETTING_VALUE) - settings).isEqualTo(SETTINGS_PER_READ)
         assertThat(queuedNames()).containsExactly("YpsoReadHistory")
     }
@@ -710,7 +842,7 @@ class YpsoProfileAnswerPluginTest {
 
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
         runQueue()
-        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(scheduleReads).hasSize(1)
     }
 
@@ -739,7 +871,7 @@ class YpsoProfileAnswerPluginTest {
 
         val answer = runBlocking { plugin.setNewBasalProfile(requested) }
 
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A 05:00")
+        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
         assertThat(operations()).isEqualTo(before)
         assertThat(queuedNames()).isEmpty()
     }
@@ -747,7 +879,7 @@ class YpsoProfileAnswerPluginTest {
     private companion object {
 
         const val FILE = "ypso_profile_answer_test.db"
-        val A = List(24) { 50 + 5 * it }
+        val A = List(24) { 50 + 2 * it }
         val B = List(24) { 40 + it }
         const val BASAL_STEP = 0.01
         const val DAY_MILLIS = 24 * 3_600_000L

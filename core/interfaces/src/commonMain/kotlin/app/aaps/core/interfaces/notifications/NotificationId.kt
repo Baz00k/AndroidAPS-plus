@@ -262,7 +262,14 @@ enum class NotificationId(
     // A real pump is selected, but AAPS has no Bluetooth (Nearby devices) permission, so no command can reach the
     // pump and the queue fails them (#5440). It removes itself once the permission is back. IMPORTANT, not URGENT:
     // a bolus that fails because of it raises its own alarm. Appended at the END for the same reason as above.
-    BLUETOOTH_PERMISSION_MISSING(IMPORTANT, PUMP);
+    BLUETOOTH_PERMISSION_MISSING(IMPORTANT, PUMP),
+
+    // The YpsoPump's key nears the age at which the pump may stop taking it. Appended at the END for the same reason as above.
+    YPSOPUMP_KEY_ENDING(NORMAL, PUMP),
+
+    // The YpsoPump was unpaired without being reached and may still give its basal. Not PUMP_UNREACHABLE, which core
+    // dismisses once any pump is read. Appended at the END for the same reason as above.
+    YPSOPUMP_REMOVED_NOT_REACHED(URGENT, PUMP);
 
     companion object {
 

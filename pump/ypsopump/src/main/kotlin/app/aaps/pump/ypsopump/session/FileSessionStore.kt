@@ -11,7 +11,8 @@ import java.util.Base64
 /**
  * A file of its own, outside the app's preferences and backups, so neither a settings export nor a cloud backup
  * carries it. Each commit is written to a temporary file and synced, renamed over the old one, then the folder is
- * synced so the rename holds. A file that is not exactly what a commit writes loads as no session.
+ * synced so the rename holds. A file that is not exactly what a commit writes loads as no session. The key's date is
+ * written only when there is one, so a file written before it existed still loads.
  */
 class FileSessionStore(
     location: () -> File,
@@ -31,7 +32,7 @@ class FileSessionStore(
     private fun parse(text: String): StoredSession? {
         val lines = text.split('\n')
         val fields = lines.associate { it.substringBefore('=', missingDelimiterValue = "") to it.substringAfter('=') }
-        if (lines.size != FIELDS.size || fields.keys != FIELDS.toSet()) return null
+        if (lines.size != fields.size || (fields.keys - KEY_CREATED_AT) != FIELDS.toSet()) return null
         val sealedKey = try {
             Base64.getDecoder().decode(fields.getValue(SEALED_KEY))
         } catch (_: IllegalArgumentException) {
@@ -45,7 +46,8 @@ class FileSessionStore(
             readFloor = fields.getValue(READ_FLOOR).toLongOrNull()?.takeIf { it >= 0 } ?: return null,
             writeCounter = fields.getValue(WRITE).toLongOrNull()?.takeIf { it >= 0 } ?: return null,
             keyRejected = fields.getValue(KEY_REJECTED).toBooleanStrictOrNull() ?: return null,
-            restartSeen = fields.getValue(RESTART_SEEN).toBooleanStrictOrNull() ?: return null
+            restartSeen = fields.getValue(RESTART_SEEN).toBooleanStrictOrNull() ?: return null,
+            keyCreatedAt = fields[KEY_CREATED_AT]?.let { it.toLongOrNull() ?: return null }
         )
     }
 
@@ -62,14 +64,15 @@ class FileSessionStore(
         false
     }
 
-    private fun render(session: StoredSession): String = listOf(
+    private fun render(session: StoredSession): String = listOfNotNull(
         ADDRESS to session.address,
         SEALED_KEY to Base64.getEncoder().encodeToString(session.sealedKey),
         REBOOT to session.rebootCounter,
         READ_FLOOR to session.readFloor,
         WRITE to session.writeCounter,
         KEY_REJECTED to session.keyRejected,
-        RESTART_SEEN to session.restartSeen
+        RESTART_SEEN to session.restartSeen,
+        session.keyCreatedAt?.let { KEY_CREATED_AT to it }
     ).joinToString("\n") { (name, value) -> "$name=$value" }
 
     private companion object {
@@ -81,6 +84,7 @@ class FileSessionStore(
         const val WRITE = "write_counter"
         const val KEY_REJECTED = "key_rejected"
         const val RESTART_SEEN = "restart_seen"
+        const val KEY_CREATED_AT = "key_created_at"
         const val U32_MAX = 0xFFFF_FFFFL
         val FIELDS = listOf(ADDRESS, SEALED_KEY, REBOOT, READ_FLOOR, WRITE, KEY_REJECTED, RESTART_SEEN)
     }

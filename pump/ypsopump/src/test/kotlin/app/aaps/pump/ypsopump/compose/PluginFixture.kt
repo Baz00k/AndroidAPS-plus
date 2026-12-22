@@ -26,6 +26,7 @@ import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
+import app.aaps.pump.ypsopump.profileInForce
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.shared.tests.AAPSLoggerTest
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +81,7 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
         },
-        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
+        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 
@@ -89,11 +90,11 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
-    /** Bonded, paired and its key installed, with the link left open. */
-    suspend fun pairWithKey() {
+    /** Bonded, paired and its key, made at [createdAt] if given, installed, with the link left open. */
+    suspend fun pairWithKey(createdAt: Long? = null) {
         emulator.adapter.createBond(pump.address)
         plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        plugin.offerKey(pump.key, createdAt)
         connect()
         check(plugin.verifyOfferedKey().success)
     }

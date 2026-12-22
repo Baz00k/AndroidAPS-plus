@@ -1,8 +1,9 @@
 name: AAPS+ pump scenarios
 
-# Upstream runs these on its own CircleCI runner. Here one API 31 emulator with upstream's CI screen (no device given
-# to avdmanager: 320 x 640 at 160 dpi) runs the chosen scenario classes with .circleci/scenario-worker.sh, the
-# restart pair of each, then the chosen pump screen tests.
+# Upstream runs these on its own CircleCI runner. Here each scenario class has a job of its own, on an API 31 emulator
+# with upstream's CI screen (no device given to avdmanager: 320 x 640 at 160 dpi), with .circleci/scenario-worker.sh
+# and its restart pair. One more job runs the pump screen tests. The classes are found in the sources, so a new pump
+# needs no change here.
 #
 # Trigger: only a change to this job. To run it for driver work as well, add for example 'pump/**' and
 # 'app/src/androidTest*/**' to both `paths` lists; for every pull request, drop the `paths` lists.
@@ -20,12 +21,9 @@ on:
       - .circleci/scenario-worker.sh
   workflow_dispatch:
     inputs:
-      scenario-classes:
-        description: Scenario classes, space separated (app.aaps.e2e. may be left out)
-        default: DiaconnScenarioTest
-      ui-classes:
-        description: Pump screen test classes, space separated (app.aaps.e2e. may be left out), or none
-        default: DiaconnUiTest
+      classes:
+        description: Only these scenario or screen test classes, space separated. Empty runs every pump's.
+        default: ''
 
 permissions:
   contents: read
@@ -35,18 +33,53 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SCENARIO_CLASSES: ${{ github.event_name == 'workflow_dispatch' && inputs.scenario-classes || 'DiaconnScenarioTest' }}
-  UI_CLASSES: ${{ github.event_name == 'workflow_dispatch' && inputs.ui-classes || 'DiaconnUiTest' }}
   DEV: emulator-5554
   PKG: info.nightscout.androidaps
   RUNNER_CLASS: info.nightscout.androidaps.test/app.aaps.runners.AapsTestRunner
   SYSTEM_IMAGE: system-images;android-31;google_apis_playstore;x86_64
 
 jobs:
-  pump-scenarios:
+  find-classes:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.find.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: find
+        env:
+          ONLY: ${{ inputs.classes }}
+        run: |
+          found() { grep -rhoP "$1" app/src/androidTestPumps --include='*.kt' | sort -u; }
+          scenarios=$(found '^class \K\w+ScenarioTest\b')
+          screens=$(found '^class \K\w+(?= : AbstractPumpUiTest\(\))')
+          if [ -n "$ONLY" ]; then
+            for c in $ONLY; do
+              grep -qx "$c" <<< "$scenarios"$'\n'"$screens" || { echo "::error::$c is not a pump test class"; exit 1; }
+            done
+            wanted() { grep -xF "$(tr ' ' '\n' <<< "$ONLY" | sed '/^$/d')" <<< "$1" || true; }
+            scenarios=$(wanted "$scenarios")
+            screens=$(wanted "$screens")
+          fi
+          jobs=$(jq -cn --arg scenarios "$scenarios" --arg screens "$screens" '
+            [$scenarios | splits("\\s+") | select(. != "") | {name: ., scenario: .}]
+            + if $screens == "" then [] else [{name: "screens", screens: ($screens | gsub("\\s+"; " "))}] end')
+          jq . <<< "$jobs"
+          [ "$jobs" != "[]" ] || { echo "::error::no pump test class found"; exit 1; }
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+
+  pump-scenarios:
+    needs: find-classes
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.find-classes.outputs.jobs) }}
+    env:
+      SCENARIO_CLASS: ${{ matrix.scenario }}
+      SCREEN_CLASSES: ${{ matrix.screens }}
     steps:
       - uses: actions/checkout@v5
       - name: Read the JDK version upstream builds with
@@ -96,7 +129,6 @@ jobs:
         run: ./gradlew --console=plain :app:assembleFullDebug :app:assembleFullDebugAndroidTest
 
       - name: Wait for the emulator, check its screen, install the APKs
-        id: install
         timeout-minutes: 15
         run: |
           for i in $(seq 1 120); do
@@ -128,19 +160,15 @@ jobs:
           adb -s "$DEV" shell pm list instrumentation | grep -q "$RUNNER_CLASS" \
             || { echo "::error::instrumentation $RUNNER_CLASS missing"; exit 1; }
 
-      # The worker's own list is every @ShardD class; this keeps the chosen ones, each with its parts and restart pair.
+      # The worker's own list is every @ShardD class; this keeps the one of this job, with its parts and restart pair.
       - name: Pump scenarios
+        if: ${{ matrix.scenario }}
         run: |
           Q=/tmp/scenarios
           bash .circleci/scenario-worker.sh --make-list "$DEV"
-          want=""
-          for c in $SCENARIO_CLASSES; do
-            case "$c" in *.*) ;; *) c=app.aaps.e2e.$c ;; esac
-            grep -q "^restart $c\$" "$Q/list" || { echo "::error::$c is not a scenario class"; exit 1; }
-            want="$want $c"
-          done
-          awk -v want="$want" 'BEGIN { n = split(want, a, " "); for (i = 1; i <= n; i++) w[a[i]] = 1 } $2 in w' \
-            "$Q/list" > "$Q/list.want"
+          c=app.aaps.e2e.$SCENARIO_CLASS
+          grep -q "^restart $c\$" "$Q/list" || { echo "::error::$c is not in the worker's list"; exit 1; }
+          awk -v c="$c" '$2 == c' "$Q/list" > "$Q/list.want"
           mv "$Q/list.want" "$Q/list"
           wc -l < "$Q/list" | tr -d ' ' > "$Q/count"
           echo "--- items to run ---"
@@ -156,13 +184,11 @@ jobs:
           exit $rc
 
       - name: Pump screen tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && env.UI_CLASSES != 'none' }}
+        if: ${{ matrix.screens }}
         run: |
           classes=""
-          for c in $UI_CLASSES; do
-            case "$c" in *.*) ;; *) c=app.aaps.e2e.$c ;; esac
-            classes="${classes:+$classes,}$c"
-          done
+          for c in $SCREEN_CLASSES; do classes="${classes:+$classes,}app.aaps.e2e.$c"; done
+          mkdir -p /tmp/scenarios
           out=/tmp/scenarios/out-ui.txt
           adb -s "$DEV" logcat -c || true
           adb -s "$DEV" shell am instrument -w -r -e class "$classes" "$RUNNER_CLASS" > "$out" 2>&1 || true
@@ -194,6 +220,6 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
-          name: pump-scenarios-logcat-${{ github.run_id }}-${{ github.run_attempt }}
+          name: pump-scenarios-logcat-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 14
           path: ${{ runner.temp }}/keep/

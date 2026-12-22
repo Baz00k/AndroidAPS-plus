@@ -21,6 +21,7 @@ import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.plugin.PluginDescription
 import app.aaps.core.interfaces.profile.Profile
+import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.DetailedBolusInfo
@@ -45,6 +46,7 @@ import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
 import app.aaps.pump.ypsopump.basal.UnfitProfile
 import app.aaps.pump.ypsopump.basal.YpsoBasalAlerts
+import app.aaps.pump.ypsopump.basal.text
 import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
 import app.aaps.pump.ypsopump.bolus.BolusRefusal
@@ -77,7 +79,6 @@ import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
-import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
@@ -109,6 +110,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -183,6 +185,7 @@ class YpsoPumpPlugin(
     private val bolusProgressData: BolusProgressData,
     private val ch: ConcentrationHelper,
     private val uiInteraction: UiInteraction,
+    private val profileFunction: ProfileFunction,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -214,12 +217,19 @@ class YpsoPumpPlugin(
         }
 
         override fun notReachedOnRemoval() {
-            notificationManager.post(NotificationId.PUMP_UNREACHABLE, rh.gs(R.string.ypsopump_removed_not_reached), NotificationLevel.URGENT, validMinutes = 0)
+            notificationManager.post(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED, rh.gs(R.string.ypsopump_removed_not_reached), validMinutes = 0)
         }
 
         override fun cartridgeEmpty() {
             uiInteraction.runAlarm(rh.gs(R.string.ypsopump_cartridge_empty), rh.gs(R.string.ypsopump_cartridge_empty_title), AlarmSound.ALARM)
         }
+
+        override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
+            val text = rh.gs(R.string.ypsopump_key_ending_soon, dayAndTime(createdAt), dayAndTime(endsAt))
+            notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, text, validMinutes = 0)
+        }
+
+        override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
     }
 
     /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
@@ -350,15 +360,12 @@ class YpsoPumpPlugin(
     }
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
-        override fun differs(program: BasalProgram, hours: List<Int>) {
-            notificationManager.post(NotificationId.PUMP_SETTINGS_FAILED, differsText(program, hours), NotificationLevel.IMPORTANT, validMinutes = 0)
+        override fun differs(check: ProfileCheck.Differs) {
+            notificationManager.post(NotificationId.PUMP_SETTINGS_FAILED, check.text(rh), NotificationLevel.IMPORTANT, validMinutes = 0)
         }
 
         override fun matches() = notificationManager.dismiss(NotificationId.PUMP_SETTINGS_FAILED)
     })
-
-    private fun differsText(program: BasalProgram, hours: List<Int>): String =
-        rh.gs(R.string.ypsopump_basal_differs, program.name, hours.joinToString(", ") { "%02d:00".format(it) })
 
     /** The profile AAPS last asked about, as seconds from midnight and rate in pump units. */
     @Volatile private var asked: List<Pair<Int, Double>>? = null
@@ -453,7 +460,7 @@ class YpsoPumpPlugin(
         while (commandQueue.isCustomCommandRunning(YpsoRecordingCommand::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
     }
 
-    fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
+    fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = driver.offerKey(candidate, createdAt)
 
     /**
      * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
@@ -558,7 +565,7 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        readStatus()
+        if (readStatus()) driver.remindOfKeyAge()
     }
 
     private suspend fun readStatus(): Boolean {
@@ -582,6 +589,18 @@ class YpsoPumpPlugin(
         if (identity == null || commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) return
         val command = YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
+    }
+
+    /**
+     * One read of the pump's history for the user, and whether it was read. A read still queued from before is waited
+     * for, as the queue takes one at a time and would refuse this one.
+     */
+    suspend fun readHistoryNow(): Boolean {
+        if (identity == null || !isEnabled()) return false
+        while (commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
+        val command = YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))
+        commandQueue.customCommand(command)
+        return command.outcome is HistoryOutcome.Read
     }
 
     /**
@@ -624,7 +643,10 @@ class YpsoPumpPlugin(
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
         is YpsoVerifyKey       -> runBlocking { driver.verifyKey(customCommand.offer) }.also {
             customCommand.outcome = it
-            if (it is KeyCheck.Verified) queueScheduleRead()
+            if (it is KeyCheck.Verified) {
+                queueScheduleRead()
+                driver.remindOfKeyAge()
+            }
         }.let(::keyResult)
 
         is YpsoReachForRemoval -> {
@@ -670,6 +692,8 @@ class YpsoPumpPlugin(
         if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
         queueScheduleRead()
     }
+
+    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(zone()).format(DAY_TIME_FORMAT)
 
     private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
         val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))
@@ -872,7 +896,7 @@ class YpsoPumpPlugin(
             ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
             ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
             ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
-            is ProfileCheck.Differs       -> differsText(check.program, check.hours)
+            is ProfileCheck.Differs       -> check.text(rh)
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         return pumpEnactResultProvider().success(false).enacted(false).comment(reason)
@@ -892,7 +916,7 @@ class YpsoPumpPlugin(
 
     private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
-    /** Set only while a schedule read from the pump is confirmed and has the profile's rates at the pump's own hours. */
+    /** Set only while a schedule read from the pump is confirmed and has the pump rate of each of the profile's at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = look(profile) == ProfileCheck.Set
 
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }
@@ -906,7 +930,19 @@ class YpsoPumpPlugin(
     private fun look(profile: PumpProfile): ProfileCheck {
         val rates = basalOf(profile)
         asked = rates
-        return driver.basal.check(rates).also { if (it !is ProfileCheck.Differs) mismatch.review(it) }
+        return driver.basal.check(rates).also {
+            if (it !is ProfileCheck.Differs) mismatch.review(it)
+            if (it == ProfileCheck.Set) withdrawRefusal()
+        }
+    }
+
+    /**
+     * Core dismisses its alarm for a refused profile only when a later request succeeds, and makes none while the
+     * profile is set. The pump may run a requested profile that is not in force yet: AAPS then still calculates with
+     * other rates, so the alarm stays until core's request for it succeeds.
+     */
+    private fun withdrawRefusal() {
+        if (!runBlocking { profileFunction.isProfileChangePending() }) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
     }
 
     override fun deliveredBasal(): List<Profile.ProfileValue>? =
@@ -957,5 +993,6 @@ class YpsoPumpPlugin(
 
         val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        val DAY_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

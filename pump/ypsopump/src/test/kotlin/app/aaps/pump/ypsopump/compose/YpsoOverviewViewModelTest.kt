@@ -49,6 +49,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import kotlin.reflect.KClass
@@ -64,6 +65,10 @@ class YpsoOverviewViewModelTest {
         }
     }
     private val rxBus: RxBus = mock { on { toFlow(any<KClass<Event>>()) } doReturn emptyFlow() }
+    private val dateUtil: DateUtil = mock {
+        on { timeString(any<Long>()) } doReturn "06:00"
+        on { dateAndTimeString(any<Long>()) } doAnswer { "at ${it.arguments[0]}" }
+    }
     private val viewModels = ViewModelStore()
     private val viewModelJobs = mutableListOf<Job>()
 
@@ -86,7 +91,7 @@ class YpsoOverviewViewModelTest {
 
     private fun TestScope.overview(): YpsoOverviewViewModel {
         val factory = viewModelFactory {
-            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, mock<DateUtil> { on { timeString(any<Long>()) } doReturn "06:00" }, rxBus) }
+            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, dateUtil, rxBus) }
         }
         return ViewModelProvider.create(viewModels, factory)[YpsoOverviewViewModel::class].also { model ->
             viewModelJobs += model.viewModelScope.coroutineContext.job
@@ -121,6 +126,25 @@ class YpsoOverviewViewModelTest {
         runCurrent()
         assertThat(overview.uiState.value.infoRows).isEmpty()
         assertThat(overview.uiState.value.statusBanner?.text).isEqualTo(fixture.rh.gs(R.string.ypsopump_no_pump))
+    }
+
+    @Test
+    fun `the key row says when a key with a date was made and when its 28 days end`() = overviewTest {
+        val overview = overview()
+        val made = 1_795_000_000_000L
+        fixture.pairWithKey(createdAt = made)
+        runCurrent()
+
+        assertThat(overview.row(R.string.ypsopump_key).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_ok_dated, "at $made", "at ${made + 28 * 24 * 60 * 60_000L}"))
+    }
+
+    @Test
+    fun `the key row of a key with no date says the date is not known`() = overviewTest {
+        val overview = overview()
+        fixture.pairWithKey()
+        runCurrent()
+
+        assertThat(overview.row(R.string.ypsopump_key).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_ok))
     }
 
     @Test
@@ -227,17 +251,6 @@ class YpsoOverviewViewModelTest {
         runCurrent()
 
         fixture.assertNothingQueued()
-    }
-
-    @Test
-    fun `the unpair question names the key only when one is stored`() = overviewTest {
-        val overview = overview()
-        fixture.emulator.adapter.createBond(fixture.pump.address)
-        fixture.plugin.pairPump(fixture.identity, fixture.pump.name)
-        assertThat(overview.unpairQuestion()).isEqualTo(fixture.rh.gs(R.string.ypsopump_unpair_confirm_no_key))
-
-        fixture.pairWithKey()
-        assertThat(overview.unpairQuestion()).isEqualTo(fixture.rh.gs(R.string.ypsopump_unpair_confirm))
     }
 
     private val berlin = ZoneId.of("Europe/Berlin")

@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -24,6 +25,7 @@ import app.aaps.core.ui.compose.pump.tickerFlow
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.clock.ClockPart
+import app.aaps.pump.ypsopump.driver.YpsoKeyAge
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.protocol.PumpMode
@@ -48,7 +50,7 @@ import kotlin.math.roundToLong
 import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
 
-enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE }
+enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE, HISTORY }
 
 /** What a set of the pump's clock would do, as the user confirms it; [dateToo] when the result lies on another date than the phone's. */
 data class ClockQuestion(val message: String, val dateToo: String?)
@@ -84,8 +86,6 @@ class YpsoOverviewViewModel(
     fun unpair() {
         plugin.removePump()
     }
-
-    fun unpairQuestion(): String = rh.gs(if (plugin.storesKey()) R.string.ypsopump_unpair_confirm else R.string.ypsopump_unpair_confirm_no_key)
 
     fun clockQuestion(part: ClockPart): ClockQuestion {
         val phone = LocalDateTime.ofInstant(Instant.ofEpochMilli(plugin.now()), plugin.zone())
@@ -137,7 +137,8 @@ class YpsoOverviewViewModel(
                     rh.gs(R.string.ypsopump_key),
                     when {
                         problem == YpsoProblem.KEY_REJECTED -> rh.gs(R.string.ypsopump_key_rejected)
-                        driver.hasKey                       -> rh.gs(R.string.ypsopump_key_ok)
+                        driver.hasKey                       -> driver.keyCreatedAt?.let { rh.gs(R.string.ypsopump_key_ok_dated, dateUtil.dateAndTimeString(it), dateUtil.dateAndTimeString(YpsoKeyAge.endsAt(it))) }
+                            ?: rh.gs(R.string.ypsopump_key_ok)
                         else                                -> rh.gs(R.string.ypsopump_key_missing)
                     },
                     if (driver.hasKey) StatusLevel.NORMAL else StatusLevel.CRITICAL
@@ -176,7 +177,8 @@ class YpsoOverviewViewModel(
             },
             ScreenAction(rh.gs(R.string.ypsopump_read_basal_program), Icons.Filled.Schedule, visible = paired && driver.hasKey) {
                 if (plugin.isEnabled()) plugin.readScheduleNow()
-            }
+            },
+            ScreenAction(rh.gs(CoreUiR.string.pump_history), Icons.Filled.History, visible = paired) { _events.tryEmit(YpsoOverviewEvent.HISTORY) }
         )
         val management = when {
             removing -> emptyList()

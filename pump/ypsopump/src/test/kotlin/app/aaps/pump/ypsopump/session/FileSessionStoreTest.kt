@@ -38,6 +38,32 @@ class FileSessionStoreTest {
     }
 
     @Test
+    fun `a session file as written before the key's date was kept loads with its key and counters`() {
+        file.writeText("address=EC:2A:F0:00:00:01\nsealed_key=AQID\nreboot_counter=7\nread_floor=1234\nwrite_counter=4294967301\nkey_rejected=false\nrestart_seen=true")
+
+        val loaded = store().load()!!
+
+        assertThat(loaded.address).isEqualTo("EC:2A:F0:00:00:01")
+        assertThat(loaded.sealedKey).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(listOf(loaded.rebootCounter, loaded.readFloor, loaded.writeCounter)).containsExactly(7L, 1234L, (1L shl 32) + 5).inOrder()
+        assertThat(loaded.keyRejected).isFalse()
+        assertThat(loaded.restartSeen).isTrue()
+    }
+
+    @Test
+    fun `the key's date is read back, and a session with no date writes no line for it`() {
+        val dated = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, 9, keyRejected = false, restartSeen = false, keyCreatedAt = 1_795_000_000_000L)
+        assertThat(store().commit(dated)).isTrue()
+        val loaded = store().load()!!
+        assertThat(loaded.keyCreatedAt).isEqualTo(1_795_000_000_000L)
+        assertThat(loaded.writeCounter).isEqualTo(9L)
+
+        assertThat(store().commit(session)).isTrue()
+        assertThat(file.readText()).doesNotContain("key_created_at")
+        assertThat(store().load()!!.keyCreatedAt).isNull()
+    }
+
+    @Test
     fun `a restart not yet acknowledged is read back apart from a rejected key`() {
         assertThat(store().commit(session.copy(keyRejected = false, restartSeen = true))).isTrue()
 
