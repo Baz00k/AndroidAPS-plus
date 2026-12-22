@@ -295,6 +295,9 @@ class YpsoEmulatorBleTransport(
     /** The pump carries out the next write of its date or time, and its answer is lost. */
     fun loseClockAnswer(): Boolean = addFault(lostAnswers, YpsoPumpEmulator.Faulted.ClockWrite)
 
+    /** The answer to the next read of a setting is lost, and with it the link: the basal schedule is not read whole. */
+    fun loseSettingRead(): Boolean = addFault(lostAnswers, YpsoPumpEmulator.Faulted.SettingRead)
+
     private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, command: EmulatedCommand): Boolean =
         if (command == EmulatedCommand.BASAL_PROFILE) false else addFault(faults, YpsoPumpEmulator.Faulted.Of(command))
 

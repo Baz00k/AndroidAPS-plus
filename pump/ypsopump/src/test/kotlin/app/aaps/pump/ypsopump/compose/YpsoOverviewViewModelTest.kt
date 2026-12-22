@@ -233,13 +233,16 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the last bolus, the base basal rate and a running extended bolus have a row each`() = overviewTest {
+    fun `the last bolus, the base basal rate, also while the schedule is in doubt, and a running extended bolus have a row each`() = overviewTest {
         whenever(fixture.ledger.lastBolus(any())).thenReturn(LastBolus(BOLUS_AT, 150))
         fixture.pairWithKey()
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         fixture.connect()
         fixture.plugin.driver.readSchedule()
+        fixture.emulator.loseSettingRead()
+        fixture.plugin.driver.readSchedule()
+        assertThat(fixture.plugin.driver.basal.schedule?.confirmed).isFalse()
         fixture.extendedBolus = PumpSync.PumpState.ExtendedBolus(timestamp = BOLUS_AT, duration = 30 * 60_000L, amount = 1.0, rate = 2.0)
         val overview = overview()
         runCurrent()

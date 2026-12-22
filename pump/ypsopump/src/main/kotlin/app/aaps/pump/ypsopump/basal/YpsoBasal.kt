@@ -231,7 +231,10 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
 
     fun pumpHour(): Int? = pumpWallClock()?.hour
 
-    /** The question for a percent temporary basal: the rate at [pumpHour] in centi-units per hour, or null unless confirmed. */
+    /** The rate at [pumpHour] of the schedule last read, confirmed or not, in centi-units per hour; null before any was read. */
+    fun lastRate(pumpHour: Int): Int? = synchronized(lock) { held?.schedule?.rates?.getOrNull(pumpHour) }
+
+    /** The question for a temporary basal above 100 %: the rate at [pumpHour] in centi-units per hour, or null unless confirmed. */
     fun confirmedRate(pumpHour: Int): Int? = synchronized(lock) { current()?.takeIf { it.confirmed }?.schedule?.rates?.getOrNull(pumpHour) }
 
     /** [profile] is the profile's rates in U/h of the pump's insulin, as seconds from midnight and rate. */

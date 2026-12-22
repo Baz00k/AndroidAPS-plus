@@ -111,11 +111,12 @@ class YpsoTempBasals(
 
     /**
      * [absolute] U/h of pump insulin, as a percent of the pump's own rate at its hour: rounded to the nearest percent,
-     * a float error away from a step landing on it and a tie going down. Null when no rate is confirmed or it is 0.
+     * a float error away from a step landing on it and a tie going down. The rate is the one AAPS is told as the
+     * pump's, that of the schedule last read. Null when none was read or it is 0.
      */
     fun percentOf(absolute: Double): Long? {
         val hour = driver.basal.pumpHour() ?: return null
-        val rate = driver.basal.confirmedRate(hour)?.takeIf { it > 0 } ?: return null
+        val rate = driver.basal.lastRate(hour)?.takeIf { it > 0 } ?: return null
         if (!absolute.isFinite() || absolute < 0) return -1
         return ceil(absolute * CENTI * CENTI / rate - 0.5 - TIE_TOLERANCE).toLong()
     }
@@ -127,7 +128,7 @@ class YpsoTempBasals(
     suspend fun setAbsolute(absolute: Double, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
         if (absolute == 0.0) return setPercent(0, minutes, enforceNew, type)
         val hour = driver.basal.pumpHour()
-        val rate = hour?.let(driver.basal::confirmedRate)
+        val rate = hour?.let(driver.basal::lastRate)
         val percent = percentOf(absolute)
         val refusal = when {
             percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.ScheduleNotConfirmed
