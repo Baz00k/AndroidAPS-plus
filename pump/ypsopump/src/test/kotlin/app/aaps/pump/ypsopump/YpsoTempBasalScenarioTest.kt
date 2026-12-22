@@ -72,9 +72,9 @@ class YpsoTempBasalScenarioTest {
         val result = rig.absolute(TEMP, TEMP_MINUTES)
 
         assertWithMessage("the fault fired: the answer was lost, and the pump runs it").that(result.success).isFalse()
-        assertThat(result.comment).startsWith("${R.string.ypsopump_tbr_start_unknown}")
+        assertThat(result.comment).startsWith("${R.string.ypsopump_tbr_increase_unknown}")
         assertThat(rig.pump.state(linkUp = false).tempBasal).isNotNull()
-        assertThat(rig.records()).isEmpty()
+        rig.checkTempBasal("before anything was read")
         assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory", "Status").inOrder()
         assertThat(rig.runQueue()).containsExactly("YpsoReadHistory", "Status", "YpsoReadHistory").inOrder()
         rig.checkTempBasal()

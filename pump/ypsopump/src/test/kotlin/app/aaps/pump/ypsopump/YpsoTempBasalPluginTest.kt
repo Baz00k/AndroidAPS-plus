@@ -13,10 +13,15 @@ import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.FakeAaps
+import app.aaps.pump.ypsopump.history.HistoryPhone
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.protocol.BasalProgram
+import app.aaps.pump.ypsopump.protocol.HistoryRow
+import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.EVENT_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
+import app.aaps.pump.ypsopump.protocol.YpsoDecoding
+import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
 import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
@@ -134,19 +139,21 @@ class YpsoTempBasalPluginTest {
 
     /** 139 on a command write is taken as an unknown outcome; the radio answers in the pump's place, which never got it. */
     @Test
-    fun `a start answered 139 is an unknown outcome, nothing is recorded by guess, and a status read is queued`() {
+    fun `an increase answered 139 is an unknown outcome that AAPS counts until the queued reads show the pump never ran it`() {
         rig.ready()
+        rig.minutes(1)
         rig.radio.answerWrite = { if (it == TEMP_BASAL_START_STOP) GattWrite.Status(139) else null }
 
         val result = rig.percent(150, 60)
 
         assertThat(result.success).isFalse()
-        result.saysThat(R.string.ypsopump_tbr_start_unknown)
-        assertThat(rig.records()).isEmpty()
+        result.saysThat(R.string.ypsopump_tbr_increase_unknown)
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
         assertThat(rig.queuedNames()).contains("Status")
         rig.radio.answerWrite = { null }
         rig.runQueue()
-        rig.checkTempBasal()
+        assertWithMessage("not even up to the read").that(rig.records()).isEmpty()
+        assertThat(running()).isNull()
     }
 
     // The interlocks: no increase is sent, and the result says why; a reduction is sent all the same.
@@ -893,27 +900,168 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `what a process that died during a start left unsettled is withdrawn when the plugin starts`() {
+    fun `of what a process that died during a start left unsettled, the restarted plugin keeps an increase and withdraws a reduction`() {
         rig.ready()
-        rig.radio.afterWrite = { c, _ -> if (c == TEMP_BASAL_START_STOP) throw IllegalStateException("the process died") }
-        runCatching { rig.percent(150, 30) }
-        rig.radio.afterWrite = { _, _ -> }
-        assertThat(rig.ledger.tempBasalAttempts.unsettled(rig.serial)).hasSize(1)
-        assertThat(rig.records()).hasSize(1)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        assertThat(rig.ledger.tempBasalAttempts.unsettled(rig.serial)).isEmpty()
-        assertThat(rig.records()).isEmpty()
+        for ((percent, kept) in listOf(150 to 1, 50 to 0)) {
+            rig.radio.afterWrite = { c, _ -> if (c == TEMP_BASAL_START_STOP) throw IllegalStateException("the process died") }
+            runCatching { rig.percent(percent, 30) }
+            rig.radio.afterWrite = { _, _ -> }
+            assertThat(rig.ledger.tempBasalAttempts.unsettled(rig.serial)).hasSize(1)
+            val before = rig.records().size
+            rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+            rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+            assertWithMessage("$percent %").that(rig.records()).hasSize(before - 1 + kept)
+            rig.clearQueue()
+            rig.status()
+            rig.checkTempBasal("$percent %")
+            assertWithMessage("$percent %: one record").that(rig.records()).hasSize(before)
+            rig.minutes(5)
+            rig.cancel()
+            rig.runQueue()
+            rig.minutes(5)
+        }
+    }
+
+    // An increase whose outcome is unknown, and what the pump then says.
+
+    /** 150 % for [minutes] whose command never reached the pump, and no read since: the queue gave up on the pump. */
+    private fun neverStarted(minutes: Int = 60) {
+        rig.minutes(1)
+        assertThat(rig.emulator.loseCommand(EmulatedCommand.TEMP_BASAL_START)).isTrue()
+        rig.percent(150, minutes).saysThat(R.string.ypsopump_tbr_increase_unknown)
+        assertThat(running()).isNull()
         rig.clearQueue()
+    }
+
+    /** As [neverStarted], but the pump runs it: only its answer was lost. */
+    private fun startedUnanswered(minutes: Int = 60) {
+        rig.minutes(1)
+        assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_START)).isTrue()
+        rig.percent(150, minutes).saysThat(R.string.ypsopump_tbr_increase_unknown)
+        assertThat(running()!!.percent).isEqualTo(150)
+        rig.clearQueue()
+    }
+
+    private fun deselectedFor(minutes: Int) {
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        rig.aaps.connectNewPump(endRunning = true)
+        rig.minutes(minutes)
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        rig.clearQueue()
+    }
+
+    @Test
+    fun `an unknown increase out of range counts for its duration and no longer, and the pump's history then keeps or removes it`() {
+        rig.ready()
+        for (ran in listOf(true, false)) {
+            val before = rig.records().size
+            if (ran) startedUnanswered(30) else neverStarted(30)
+            val sent = rig.records().last()
+            rig.minutes(29)
+            assertWithMessage("ran $ran: while it may run").that(rig.aaps.basalAt(rig.phone)).isSameInstanceAs(sent)
+            rig.minutes(2)
+            assertWithMessage("ran $ran: past its duration").that(rig.aaps.basalAt(rig.phone)).isNull()
+
+            rig.status()
+
+            assertWithMessage("ran $ran: ${rig.records()}").that(rig.records()).hasSize(before + if (ran) 1 else 0)
+            if (ran) assertThat(rig.records().last().pumpId).isNotNull()
+        }
+    }
+
+    @Test
+    fun `a further increase sent before anything was read gets its own row, and the one the pump never ran is gone`() {
+        rig.ready()
+        neverStarted()
+        rig.seconds(30)
+        val from = rig.phone
+        assertThat(rig.percent(150, 30).success).isTrue()
+        rig.minutes(5)
+        assertThat(rig.cancel().success).isTrue()
+        val to = rig.phone
+        rig.minutes(1)
+        assertWithMessage("the first does not run on after the second").that(rig.aaps.basalAt(rig.phone)).isNull()
+
+        rig.runQueue()
+
+        val record = rig.records().single()
+        assertThat(record.pumpId).isNotNull()
+        assertThat(record.timestamp).isIn(Range.closed(from - 1_000, from + 1_000))
+        assertThat(record.end).isIn(Range.closed(to - 2_000, to))
+        assertThat(rig.ledger.tempBasalAttempts.count(rig.serial)).isEqualTo(0)
+    }
+
+    @Test
+    fun `a cancel ends an unknown increase the pump ran at its answer, one record`() {
+        rig.ready()
+        startedUnanswered()
+        rig.minutes(5)
+        rig.seconds(10)
+
+        assertThat(rig.cancel().success).isTrue()
+
+        val end = rig.records().single().end
+        assertThat(end).isIn(Range.closed(rig.phone - 2_000, rig.phone))
+        rig.runQueue()
+        assertThat(rig.records().single().pumpId).isNotNull()
+        assertThat(rig.records().single().end).isEqualTo(end)
+    }
+
+    @Test
+    fun `an unknown increase the pump never ran is removed after the pump was deselected and selected again`() {
+        rig.ready()
+        neverStarted()
+        rig.minutes(5)
+        deselectedFor(minutes = 5)
+        assertWithMessage("AAPS ended it at the change").that(rig.records().single().duration).isLessThan(6 * 60_000L)
+
         rig.status()
+        assertWithMessage("this read began too soon after the start of the plugin to prove anything").that(rig.records()).hasSize(1)
+        rig.seconds(2)
+        rig.status()
+
+        assertThat(rig.records()).isEmpty()
+    }
+
+    @Test
+    fun `an unknown increase the pump ran keeps its part after the pump was deselected and selected again`() {
+        rig.ready()
+        startedUnanswered()
+        rig.minutes(5)
+        deselectedFor(minutes = 5)
+        val part = rig.records().single().toString()
+
+        rig.status()
+        rig.status()
+
+        assertThat(rig.records().first().toString()).isEqualTo(part)
+        assertThat(rig.records()).hasSize(2)
         rig.checkTempBasal()
-        assertThat(rig.records()).hasSize(1)
+    }
+
+    @Test
+    fun `an unknown increase stays while a read does not decode its row or finds it as an aborted one, and binds once it reads right`() {
+        rig.ready()
+        startedUnanswered()
+        val faults = listOf<(HistoryRow) -> ByteArray>({ HistoryPhone.encode(it).also { row -> row[4] = (row[4] + 1).toByte() } }, { HistoryPhone.encode(it.copy(type = 32)) })
+        for (fault in faults) {
+            rig.seconds(10)
+            rig.radio.rewrite = { c, _, body ->
+                if (c == EVENT_VALUE) (YpsoHistory.decodeRow(body) as? YpsoDecoding.Ok)?.value?.takeIf { it.type == 9 }?.let(fault) else null
+            }
+            rig.status()
+            assertThat(rig.aaps.basalAt(rig.phone)!!.pumpId).isNull()
+            assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
+        }
+        rig.radio.rewrite = { _, _, _ -> null }
+        rig.status()
+        assertThat(rig.records().single().pumpId).isNotNull()
     }
 
     // Suspension points.
 
     @Test
-    fun `a pump removed while a start waits for its check records nothing more`() {
+    fun `a pump forgotten while an increase waits for its check leaves it counted, as the pump may run it`() {
         rig.ready()
         rig.radio.afterWrite = { c, _ -> if (c == TEMP_BASAL_START_STOP) rig.plugin.driver.forgetPump() }
 
@@ -921,18 +1069,24 @@ class YpsoTempBasalPluginTest {
 
         assertThat(result.success).isFalse()
         result.saysThat(R.string.ypsopump_tbr_abandoned)
-        assertThat(rig.records()).isEmpty()
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
     }
 
     @Test
-    fun `the plugin stopped while a start waits for its check records nothing more`() {
+    fun `the plugin stopped while a start waits for its check leaves an increase counted and a reduction not`() {
         rig.ready()
         rig.radio.afterWrite = { c, _ -> if (c == TEMP_BASAL_START_STOP) rig.plugin.driver.stop() }
+        assertThat(rig.percent(150, 30).success).isFalse()
+        assertThat(rig.records().map { it.rate }).containsExactly(150.0)
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        assertThat(pump.cancelTempBasalOnPump()).isTrue()
+        rig.status()
 
-        val result = rig.percent(150, 30)
+        assertThat(rig.percent(50, 30).success).isFalse()
 
-        assertThat(result.success).isFalse()
-        assertThat(rig.records()).isEmpty()
+        assertThat(running()!!.percent).isEqualTo(50)
+        assertThat(rig.records().map { it.rate }).containsExactly(150.0)
     }
 
     @Test
@@ -943,8 +1097,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(150, 30)
 
         rig.radio.afterWrite = { _, _ -> }
-        result.saysThat(R.string.ypsopump_tbr_start_unknown)
-        assertThat(rig.records()).isEmpty()
+        result.saysThat(R.string.ypsopump_tbr_increase_unknown)
+        rig.checkTempBasal("before anything was read")
         assertThat(running()!!.percent).isEqualTo(150)
         rig.runQueue()
         rig.checkTempBasal()
@@ -1191,7 +1345,8 @@ class YpsoTempBasalPluginTest {
         val result = rig.percent(150, 30)
 
         assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_start_unknown}")
+        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_increase_unknown}")
+        assertThat(rig.aaps.basalAt(rig.phone)!!.rate).isEqualTo(150.0)
         rig.logs("temporary basal result", "KeyRejected")
         assertThat(rig.plugin.driver.problem.value).isEqualTo(YpsoProblem.KEY_REJECTED)
         verify(rig.notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), eq(0), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())

@@ -17,6 +17,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
@@ -41,6 +42,7 @@ class FakeAaps : PumpSync {
         var pumpId: Long? = null, var temporaryId: Long? = null, var valid: Boolean = true
     ) {
 
+        val id: Long = nextId.incrementAndGet()
         val end: Long get() = timestamp + duration
 
         override fun toString() = "Basal($rate${if (absolute) " U/h" else " %"} at $timestamp for $duration ms, pumpId $pumpId, temporaryId $temporaryId, valid $valid, endId $endId)"
@@ -323,6 +325,7 @@ class FakeAaps : PumpSync {
     }
 
     private fun tb(record: Basal) = TB(
+        id = record.id,
         timestamp = record.timestamp, type = record.type.toDbType(), isAbsolute = record.absolute, rate = record.rate, duration = record.duration,
         ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = record.serial, pumpId = record.pumpId, temporaryId = record.temporaryId)
     )
@@ -372,7 +375,13 @@ class FakeAaps : PumpSync {
     override suspend fun syncCarbsWithTimestamp(timestamp: Long, amount: Double, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertFingerBgIfNewWithTimestamp(timestamp: Long, glucose: Double, glucoseUnit: GlucoseUnit, note: String?, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun insertAnnouncement(error: String, pumpId: Long?, pumpType: PumpType, pumpSerial: String) = unexpected()
-    override suspend fun invalidateTemporaryBasal(id: Long, sources: Sources, timestamp: Long): Boolean = unexpected()
+    override suspend fun invalidateTemporaryBasal(id: Long, sources: Sources, timestamp: Long): Boolean {
+        calls++
+        beforeCall()
+        throwing?.let { throw it }
+        val record = allBasals.single { it.id == id }
+        return record.valid.also { record.valid = false }
+    }
     override suspend fun invalidateTemporaryBasalWithPumpId(pumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun syncStopExtendedBolusWithPumpId(timestamp: Long, endPumpId: Long, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
     override suspend fun createOrUpdateTotalDailyDose(timestamp: Long, bolusAmount: Double, basalAmount: Double, totalAmount: Double, pumpId: Long?, pumpType: PumpType, pumpSerial: String): Boolean = unexpected()
@@ -384,5 +393,6 @@ class FakeAaps : PumpSync {
 
         const val NEW_PUMP = "connectNewPump"
         private const val REGISTERED_BACK_MILLIS = 60_000L
+        private val nextId = AtomicLong()
     }
 }
