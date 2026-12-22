@@ -378,7 +378,7 @@ class YpsoHistoryLedgerTest {
         assertThat(first.next).isInstanceOf(ScanFrom.Resume::class.java)
         bench.stopAndRun(3)
 
-        val lost = bench.cycle()
+        val lost = bench.ledger.record(bench.serial, first.next, HistoryScan.ResumeLost("test"))
         assertThat(lost.next).isInstanceOf(ScanFrom.Cursor::class.java)
         val rest = bench.drain()
 

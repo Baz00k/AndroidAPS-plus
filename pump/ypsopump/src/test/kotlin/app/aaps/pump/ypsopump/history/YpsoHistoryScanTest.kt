@@ -234,7 +234,7 @@ class YpsoHistoryScanTest {
 
         val read = bench.scan(ScanFrom.Resume(backlog.resume)).read()
 
-        assertThat(read.rows).isEqualTo(added.take(2))
+        assertThat(read.rows).isEqualTo(added)
         assertThat(read.end).isEqualTo(ScanEnd.Unreadable(backlog.resume.ringIndex + 2, "row does not decode"))
     }
 
@@ -362,14 +362,14 @@ class YpsoHistoryScanTest {
 
         val second = bench.scan(ScanFrom.Resume(backlog.resume)).read()
 
-        assertThat(second.rows.ids()).isEqualTo(added.take(2).ids() + ring.subList(10, 18).ids())
+        assertThat(second.rows.ids()).isEqualTo(added.ids() + ring.subList(10, 17).ids())
         val third = bench.scan(ScanFrom.Resume((second.end as ScanEnd.Backlog).resume)).read()
-        assertThat(third.rows.ids()).isEqualTo(ring.subList(18, 25).ids())
+        assertThat(third.rows.ids()).isEqualTo(added.take(1).ids() + ring.subList(17, 25).ids())
         assertThat(third.end).isEqualTo(ScanEnd.ReachedCursor(ring[25].copy(ringIndex = 27)))
     }
 
     @Test
-    fun `a resume point with a scan's worth of new rows above it is reported lost, and a scan from its cursor works`() = runTest {
+    fun `a scan's worth of new rows above a resume point is returned, with a backlog down to the same cursor`() = runTest {
         val bench = bench(ScanLimits(maxRows = 4))
         val ring = bench.ring(10)
         val cursor = ring[9].sequence
@@ -380,11 +380,10 @@ class YpsoHistoryScanTest {
         }
         val added = bench.ring(4)
 
-        assertThat(bench.scan(ScanFrom.Resume(backlog.resume))).isInstanceOf(HistoryScan.ResumeLost::class.java)
+        val read = bench.scan(ScanFrom.Resume(backlog.resume)).read()
 
-        val again = bench.scan(ScanFrom.Cursor(backlog.resume.cursor)).read()
-        assertThat(again.rows).isEqualTo(added)
-        assertThat(again.end).isInstanceOf(ScanEnd.Backlog::class.java)
+        assertThat(read.rows).isEqualTo(added)
+        assertThat(read.end).isEqualTo(ScanEnd.Backlog(ResumePoint(cursor, added[0].sequence, added[3].sequence, 3)))
     }
 
     @Test

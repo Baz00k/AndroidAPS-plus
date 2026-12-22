@@ -293,14 +293,10 @@ class FakeAaps : PumpSync {
         onBlocking { getTemporaryBasalsStartingFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
             val (from, to) = call.arguments[0] as Long to call.arguments[1] as Long
             synchronized(this@FakeAaps) {
-                validBasals.filter { it.timestamp in from..to }.map {
-                    TB(
-                        timestamp = it.timestamp, type = it.type.toDbType(), isAbsolute = it.absolute, rate = it.rate, duration = it.duration,
-                        ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = it.serial, pumpId = it.pumpId, temporaryId = it.temporaryId)
-                    )
-                }
+                validBasals.filter { it.timestamp in from..to }.map(::tb)
             }
         }
+        onBlocking { getTemporaryBasalActiveAt(any()) } doSuspendableAnswer { call -> basalAt(call.arguments[0] as Long)?.let(::tb) }
         onBlocking { getExtendedBolusesStartingFromTimeToTime(any(), any(), any()) } doSuspendableAnswer { call ->
             extendedRecords(call.arguments[0] as Long, call.arguments[1] as Long)
         }
@@ -325,6 +321,11 @@ class FakeAaps : PumpSync {
             }
         }
     }
+
+    private fun tb(record: Basal) = TB(
+        timestamp = record.timestamp, type = record.type.toDbType(), isAbsolute = record.absolute, rate = record.rate, duration = record.duration,
+        ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = record.serial, pumpId = record.pumpId, temporaryId = record.temporaryId)
+    )
 
     /** Valid records starting from [from] to [to]. The database id of a record is its pump id here. */
     private fun extendedRecords(from: Long, to: Long): List<EB> = synchronized(this) {

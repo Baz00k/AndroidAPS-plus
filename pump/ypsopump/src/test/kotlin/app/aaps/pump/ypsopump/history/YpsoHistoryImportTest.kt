@@ -56,6 +56,11 @@ class YpsoHistoryImportTest {
     private fun assertNear(what: String, actual: Long, expected: Long) =
         assertWithMessage(what).that(actual - expected).isIn(-1_000L..1_000L)
 
+    private fun HistoryPhone.stopAndRun(times: Int) = repeat(times) {
+        assertThat(rig.pump.suspendOnPump(true)).isTrue()
+        assertThat(rig.pump.suspendOnPump(false)).isTrue()
+    }
+
     private fun HistoryPhone.pumpWall(): LocalDateTime = LocalDateTime.ofEpochSecond(Math.floorDiv(now(), 1000L), 0, ZoneOffset.UTC)
 
     // Issue 14's scenarios, on the JVM: the scenario harness has no YpsoPump adapter yet.
@@ -113,7 +118,6 @@ class YpsoHistoryImportTest {
 
         assertThat(phone.aaps.basals.values.single()).isSameInstanceAs(stop)
         assertNear("stop end", stop.timestamp + stop.duration, ranAt)
-        assertThat(stop.endId).isNotNull()
     }
 
     @Test
@@ -840,26 +844,130 @@ class YpsoHistoryImportTest {
     }
 
     @Test
-    fun `a resume point the ring has passed starts again from the cursor and brings everything in once`() = runTest {
+    fun `more new rows than one read takes, above a backlog left before, come in from the first read on, each once`() = runTest {
         val phone = anchored(ScanLimits(maxRows = 10))
-        repeat(8) {
-            assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
-            assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()
-        }
+        phone.stopAndRun(8)
         phone.read()
         assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
-        repeat(8) {
-            assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
-            assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()
-        }
+        phone.stopAndRun(8)
 
-        assertThat(phone.read()).isEqualTo(HistoryOutcome.NotRead(HistoryScan.ResumeLost("the earlier head was not found within the budget").toString()))
-        assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Cursor::class.java)
+        assertThat(phone.read()).isEqualTo(HistoryOutcome.Read(10, true))
         phone.readAll()
 
         assertThat(phone.aaps.basals).hasSize(16)
         assertThat(phone.aaps.created.map { it.second }).containsNoDuplicates()
         assertThat(phone.ledger.unhandled(phone.serial)).isEmpty()
+    }
+
+    @Test
+    fun `a read that leaves a backlog asks for the next one only when it brought in new rows`() = runTest {
+        val phone = anchored(ScanLimits(maxRows = 1))
+        assertThat(phone.backlogsLeft).isEqualTo(0)
+        phone.stopAndRun(2)
+
+        phone.read()
+        assertThat(phone.backlogsLeft).isEqualTo(1)
+        phone.read()
+        assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
+        assertThat(phone.backlogsLeft).isEqualTo(1)
+    }
+
+    @Test
+    fun `a temporary basal read after the one that followed it ends where that one began`() = runTest {
+        val phone = anchored(ScanLimits(maxRows = 3))
+        assertThat(phone.rig.pump.tempBasalOnPump(200, 30)).isTrue()
+        delay(5 * 60_000L + 20_000L)
+        assertThat(phone.rig.pump.cancelTempBasalOnPump()).isTrue()
+        val nextAt = phone.now()
+        assertThat(phone.rig.pump.tempBasalOnPump(50, 30)).isTrue()
+        delay(60_000L)
+        phone.stopAndRun(1)
+
+        phone.read()
+        assertThat(phone.aaps.basals.values.none { it.rate == 200.0 }).isTrue()
+        phone.readAll()
+
+        val basal = phone.aaps.basals.values.single { it.rate == 200.0 }
+        assertNear("end", basal.end, nextAt)
+        assertThat(basal.end).isAtMost(phone.aaps.basals.values.single { it.rate == 50.0 }.timestamp)
+    }
+
+    @Test
+    fun `a temporary basal seen running in a backlog that is resumed hours later ends where the pump ended it`() = runTest {
+        val phone = anchored(ScanLimits(maxRows = 3))
+        phone.stopAndRun(2)
+        delay(60_000L)
+        assertThat(phone.rig.pump.tempBasalOnPump(140, 30)).isTrue()
+        phone.bolus(0.1)
+        phone.read()
+        val basal = phone.aaps.basals.values.single { it.rate == 140.0 }
+        assertThat(basal.duration).isEqualTo(30 * 60_000L)
+        delay(9 * 60_000L)
+        assertThat(phone.rig.pump.cancelTempBasalOnPump()).isTrue()
+        val endedAt = phone.now()
+        delay(3 * 3_600_000L)
+
+        phone.readAll()
+        phone.read()
+
+        assertThat(basal.end - endedAt).isIn(-1_000L..61_000L)
+    }
+
+    @Test
+    fun `a Stop seen before a gap ends at its own Run, also when a later temporary basal comes in first`() =
+        aStopSeenBeforeAGapEndsAtItsOwnRun {
+            assertThat(rig.pump.tempBasalOnPump(50, 30)).isTrue()
+            bolus(0.1)
+            bolus(0.1)
+        }
+
+    @Test
+    fun `a Stop seen before a gap ends at its own Run, also when a later Run comes in first`() =
+        aStopSeenBeforeAGapEndsAtItsOwnRun {
+            stopAndRun(1)
+            bolus(0.1)
+            bolus(0.1)
+        }
+
+    @Test
+    fun `a Stop seen before a gap ends at its own Run, also when a later Stop comes in first`() =
+        aStopSeenBeforeAGapEndsAtItsOwnRun {
+            stopAndRun(1)
+            bolus(0.1)
+        }
+
+    /** The next read takes the three newest rows, which [later] makes: the Run ten minutes after the Stop stays unread. */
+    private fun aStopSeenBeforeAGapEndsAtItsOwnRun(later: suspend HistoryPhone.() -> Unit) = runTest {
+        val phone = anchored(ScanLimits(maxRows = 3))
+        assertThat(phone.rig.pump.suspendOnPump(true)).isTrue()
+        phone.read()
+        val stop = phone.aaps.basals.values.single()
+        delay(10 * 60_000L)
+        assertThat(phone.rig.pump.suspendOnPump(false)).isTrue()
+        val ranAt = phone.now()
+        delay(5 * 3_600_000L)
+        phone.later()
+
+        phone.read()
+        assertThat(stop.end).isGreaterThan(ranAt + 3_600_000L)
+        phone.readAll()
+
+        assertNear("stop end", stop.end, ranAt)
+    }
+
+    @Test
+    fun `a bolus running at the newest row of a backlog is in AAPS with the next read, before the backlog is through`() = runTest {
+        val phone = anchored(ScanLimits(maxRows = 5))
+        phone.stopAndRun(8)
+        assertThat(phone.rig.pump.bolusOnPump(2.0)).isTrue()
+        phone.read()
+        assertThat(phone.aaps.boluses).isEmpty()
+        phone.awaitPump { !it.bolusRunning }
+
+        phone.read()
+
+        assertThat(phone.ledger.next(phone.serial)).isInstanceOf(ScanFrom.Resume::class.java)
+        assertThat(phone.aaps.boluses.values.single().amount).isEqualTo(2.0)
     }
 
     @Test

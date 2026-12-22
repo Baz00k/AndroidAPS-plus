@@ -100,9 +100,14 @@ class YpsoPumpHistoryPluginTest {
                 else               -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
             }
         }
+        onBlocking { readStatus(any()) } doSuspendableAnswer {
+            statusQueued = true
+            awaitCancellation()
+        }
         on { isCustomCommandInQueue(anyOrNull()) } doAnswer { synchronized(queued) { queued.isNotEmpty() } }
         on { isCustomCommandRunning(anyOrNull()) } doAnswer { runningCheck?.invoke() ?: historyRunning }
     }
+    @Volatile private var statusQueued = false
     @Volatile private var historyRunning = false
     @Volatile private var runningCheck: (() -> Boolean)? = null
     private val notificationManager: NotificationManager = mock()
@@ -196,6 +201,29 @@ class YpsoPumpHistoryPluginTest {
         assertThat(bolus.amount).isEqualTo(1.5)
         assertThat(bolus.timestamp - at).isIn(-1_000L..1_000L)
         assertThat(bolus.serial).isEqualTo(pump.serial)
+    }
+
+    @Test
+    fun `history longer than one read takes comes in read after read, and then nothing more is queued`() {
+        pair()
+        statusAndHistory()
+        bolusOnPump(1.5)
+        repeat(ROWS_AWAY / 2) {
+            phone += 60_000
+            assertThat(pump.suspendOnPump(true)).isTrue()
+            assertThat(pump.suspendOnPump(false)).isTrue()
+        }
+
+        var reads = 0
+        do {
+            statusQueued = false
+            assertThat(statusAndHistory()).isInstanceOf(HistoryOutcome.Read::class.java)
+            reads++
+        } while (statusQueued)
+
+        assertThat(reads).isEqualTo(3)
+        assertThat(aaps.boluses.values.single().amount).isEqualTo(1.5)
+        assertThat(aaps.basals).hasSize(ROWS_AWAY / 2)
     }
 
     @Test
@@ -462,6 +490,7 @@ class YpsoPumpHistoryPluginTest {
     private companion object {
 
         const val FILE = "ypso_history_plugin_test.db"
+        const val ROWS_AWAY = 250
         const val MAX_BOLUS_SECONDS = 60
         val START: Long = LocalDateTime.of(2026, 12, 15, 6, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }

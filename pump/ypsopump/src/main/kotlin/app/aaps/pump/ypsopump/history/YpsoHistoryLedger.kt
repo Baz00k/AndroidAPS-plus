@@ -97,8 +97,8 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         marked
     }
 
-    /** The oldest row of [type] newer than [key] in its generation. */
-    fun nextOfType(key: RowKey, type: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, type)?.toLedgerRow()
+    /** The oldest row of any of [types] newer than [key] in its generation. */
+    fun nextOfType(key: RowKey, vararg types: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, types.toList())?.toLedgerRow()
 
     /** The newest row of any of [types] in the generation the ledger holds now. */
     fun newestOfTypes(serial: String, types: List<Int>): LedgerRow? =
@@ -211,7 +211,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             dao.insert(inserted)
             dao.update(updated)
 
-            val cursor = if (advance) advanceCursor(saved) else saved.cursor
+            val cursor = if (advance) advanceCursor(saved, rows) else saved.cursor
             val next = saved.copy(cursor = cursor)
             dao.savePump(next)
             prune(next)
@@ -221,23 +221,27 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             return Recorded(new, changed, nextOf(next), notes.toSet() + timeUnknown(new + changed))
         }
 
-        /** After a resume, the rows below the earlier head go on from the row the earlier scan stopped at. */
+        /** After a resume, the rows below the resume row go on from the row the earlier scan stopped at. */
         private fun placements(rows: List<HistoryRow>): List<Placement> {
             val clockOffset = HistoryPlacing.offsetOf(scan.clock)
             val point = (from as? ScanFrom.Resume)?.point ?: return HistoryPlacing.place(rows, clockOffset, null, notAfter)
-            val (above, below) = rows.partition { it.sequence > point.headSequence }
+            val (above, below) = rows.partition { it.sequence >= point.headSequence }
             val resumed = dao.row(serial, pump!!.generation, point.rowSequence)
             val newer = dao.lowestPlacingFrom(serial, pump.generation, point.rowSequence)
             return HistoryPlacing.place(above, clockOffset, null, notAfter) +
                 HistoryPlacing.place(below, resumed?.offsetMillis, newer?.placedAt, notAfter)
         }
 
-        /** The cursor stays at a row that can still change: only the anchor can be one. */
-        private fun advanceCursor(pump: LedgerPumpEntity): Long {
+        /**
+         * The cursor stays at a row that can still change: only the anchor can be one. It passes a running row only when
+         * [read] holds it: what an earlier scan of the same backlog read may have been rewritten since.
+         */
+        private fun advanceCursor(pump: LedgerPumpEntity, read: List<HistoryRow>): Long {
+            val sequences = read.mapTo(HashSet()) { it.sequence }
             if (dao.row(serial, pump.generation, pump.cursor)?.let { settled(it, now) } == false) return pump.cursor
             var cursor = pump.cursor
             for (row in dao.rowsAbove(serial, pump.generation, pump.cursor, ROWS_ABOVE_LIMIT)) {
-                if (!settled(row, now)) break
+                if (!settled(row, now) || row.type in RUNNING && row.sequence !in sequences) break
                 cursor = row.sequence
             }
             return cursor
