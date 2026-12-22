@@ -124,6 +124,9 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
      */
     fun unsettledSlowAbove(key: RowKey): Boolean = dao.unsettledSlowAbove(key.serial, key.generation, key.sequence) > 0
 
+    /** The rows of [types] the ledger holds for [serial], of every generation it keeps, newest first. */
+    fun ofTypes(serial: String, types: List<Int>): List<LedgerRow> = dao.ofTypes(serial, types).map { it.toLedgerRow() }
+
     /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
     fun forget(serial: String) {
         database.runInTransaction {
