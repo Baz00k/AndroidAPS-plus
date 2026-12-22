@@ -160,12 +160,16 @@ class YpsoPumpEmulator internal constructor(
 
     internal enum class Fault { LOSE_COMMAND, LOSE_ANSWER }
 
-    /** What a fault is keyed by: a command the shared scenarios know, or a write of the pump's date or time, which none sends. */
+    /** What a fault is keyed by: a command the shared scenarios know, or one of the others, which none sends. */
     internal sealed interface Faulted {
 
         data class Of(val command: EmulatedCommand) : Faulted
 
+        /** A write of the pump's date or time. */
         data object ClockWrite : Faulted
+
+        /** A read of a setting's value: the active basal program or one of its rates. */
+        data object SettingRead : Faulted
     }
 
     internal sealed interface Outcome<out T> {
@@ -186,7 +190,11 @@ class YpsoPumpEmulator internal constructor(
             return d.extendedRead.removeFirstOrNull()?.let { Outcome.Answered(GattRead.Value(it)) } ?: answered(UNNAMED_REFUSAL)
         }
         if (!d.keyAccepted) return answered(KEY_NOT_ACCEPTED)
-        val fault = if (characteristic == SYSTEM_STATUS || characteristic == BOLUS_STATUS) faults(Faulted.Of(EmulatedCommand.STATUS)) else null
+        val fault = when (characteristic) {
+            SYSTEM_STATUS, BOLUS_STATUS -> faults(Faulted.Of(EmulatedCommand.STATUS))
+            SETTING_VALUE               -> faults(Faulted.SettingRead)
+            else                        -> null
+        }
         if (fault == Fault.LOSE_COMMAND) return Outcome.Lost
         d.commands++
         val body = when (characteristic) {
