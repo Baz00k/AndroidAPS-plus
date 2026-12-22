@@ -76,11 +76,12 @@ class YpsoBolusPluginTest {
     }
 
     /** Stop pressed, from another thread, while the command pauses after the pump has given [units]. */
-    private fun TempBasalRig.stopInPauseAt(units: Double) {
+    private fun TempBasalRig.stopInPauseAt(units: Double, whenPressed: () -> Unit = {}) {
         var pressed = false
         plugin.pause = { millis ->
             if (!pressed && progress.state.value!!.delivered.cU >= units) {
                 pressed = true
+                whenPressed()
                 pressStop()
                 yield()
             }
@@ -561,6 +562,78 @@ class YpsoBolusPluginTest {
         rig.bolus(5.0)
 
         assertThat(readAt!! - cancelledAt!!).isEqualTo(YpsoBoluses.MIN_POLL_MILLIS)
+    }
+
+    private class FailedStop(val name: String, val given: Double, val writes: Int = 3, val whenPressed: TempBasalRig.() -> Unit)
+
+    /**
+     * The first cancel, at 5 s as in the stop during a bolus, does not end it. The next follows a read a second later:
+     * at 6 s of 1.802 s per unit, 3.32 U. After an accepted one a read at 5.25 s comes first, which sends none: at 6.25 s, 3.46 U.
+     */
+    @Test
+    fun `a stop that did not end the bolus is sent again after a status read that shows it delivering`() {
+        fun TempBasalRig.answerFirstCancel(answer: GattWrite) {
+            radio.answerWrite = { if (it == BOLUS_START_STOP && bolusWrites() == 2) answer else null }
+        }
+        val failures = listOf(
+            FailedStop("refused", given = 3.32) { answerFirstCancel(GattWrite.Status(135)) },
+            FailedStop("accepted without effect", given = 3.46) { answerFirstCancel(GattWrite.Success) },
+            FailedStop("not sent", given = 3.32, writes = 2) { store.failNext = true }
+        )
+        failures.forEachIndexed { index, failure ->
+            val rig = rig("$FILE-$index")
+            rig.ready()
+            rig.stopInPauseAt(2.0) { failure.whenPressed(rig) }
+
+            val result = rig.bolus(5.0)
+
+            assertWithMessage(failure.name).that(result.comment).isEqualTo("${R.string.ypsopump_bolus_stopped} ${failure.given} 5.0")
+            assertWithMessage(failure.name).that(rig.given()).containsExactly(failure.given)
+            assertWithMessage("${failure.name}: bolus writes").that(rig.bolusWrites()).isEqualTo(failure.writes)
+        }
+    }
+
+    /** The menu bolus starts in the pause after the refused cancel, before the status read that would allow the next one. */
+    @Test
+    fun `a stop is not sent again once another bolus delivers`() {
+        rig.ready()
+        rig.radio.answerWrite = { if (it == BOLUS_START_STOP && rig.bolusWrites() == 2) GattWrite.Status(135) else null }
+        var stopped = false
+        rig.plugin.pause = { millis ->
+            if (rig.bolusWrites() == 2) {
+                rig.seconds(10)
+                assertThat(pump.bolusOnPump(2.0)).isTrue()
+            }
+            if (!stopped && rig.progress.state.value!!.delivered.cU >= 2.0) {
+                stopped = true
+                rig.pressStop()
+                yield()
+            }
+            rig.phone += millis
+        }
+
+        val result = rig.bolus(5.0)
+
+        assertThat(result.bolusDelivered).isEqualTo(5.0)
+        assertThat(rig.bolusWrites()).isEqualTo(2)
+        rig.seconds(10)
+        assertThat(rig.given()).containsExactly(5.0, 2.0).inOrder()
+    }
+
+    /** Twice the 9 s of 5 U and 10 s more is 28 s: a cancel each second from 5 s to 27 s. */
+    @Test
+    fun `a pump that refuses every stop and shows the bolus delivering for good does not hold the command past its limit`() {
+        rig.ready()
+        rig.radio.answerWrite = { if (it == BOLUS_START_STOP && rig.bolusWrites() > 1) GattWrite.Status(135) else null }
+        var delivering: ByteArray? = null
+        rig.radio.rewrite = { c, _, body -> if (c == BOLUS_STATUS && rig.bolusWrites() > 1) delivering ?: body.also { delivering = it } else null }
+        rig.stopInPauseAt(2.0)
+        val startedAt = rig.phone
+
+        rig.bolus(5.0)
+
+        assertThat(rig.phone - startedAt).isEqualTo(28_000)
+        assertThat(rig.bolusWrites()).isEqualTo(24)
     }
 
     /** The pump took the cancel at 5 s, as in the stop during a bolus: 2.77 U. */
