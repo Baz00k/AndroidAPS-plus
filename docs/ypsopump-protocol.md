@@ -416,6 +416,7 @@ counter), read the selector back for the selected ID, then read the value as an 
 | `once` | Setting selector | Reading a value did not move it, for one setting. |
 | `seen` | Event selector | Reading a value does move it (see [Reading rows](#reading-rows)). |
 | `seen` | Menu program switch | Adds one type 6 row per switch (see [Event types](#event-types)). |
+| `manual` | Menu rates | An hourly rate is 0.00 or 0.02–40.0 U/h, in steps of 0.01 U/h to 1.00, 0.02 to 2.00, 0.1 to 15.0 and 0.5 to 40.0 (pp. 45, 49, 179). |
 | `maintainer` | Menu program switch | The menu does not switch programs while a temporary basal runs. |
 | `seen` | Value writes | Selecting a setting returns 0 and reads back its ID, but the encrypted GLB written to the value returns 8 on its final frame (earlier frames 0), in Run and in Stop: 10 to setting 1 while A is active, 3 to setting 1 while it holds 3, and an hourly rate of the inactive program. The setting reads back its old value and no history row is added. |
 | `maintainer` | Value writes | No official vendor app (myLife, CamAPS) can change the basal: switching programs and programming basal is impossible, or needs an authorization that a key holder does not have. |
