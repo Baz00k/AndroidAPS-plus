@@ -901,15 +901,19 @@ class YpsoTempBasalPluginTest {
         rig.ready()
         started(150, 60)
         rig.minutes(10)
+        val stoppedAt = rig.phone
         pump.suspendOnPump(true)
         rig.minutes(5)
         rig.status()
         assertWithMessage("a status read during the Stop").that(rig.aaps.basalAt(rig.phone)?.type).isEqualTo(PumpSync.TemporaryBasalType.PUMP_SUSPEND)
         rig.minutes(5)
+        val runAt = rig.phone
         pump.suspendOnPump(false)
         rig.minutes(1)
         rig.status()
         val stop = rig.aaps.validBasals.single { it.type == PumpSync.TemporaryBasalType.PUMP_SUSPEND }
+        assertThat(stop.timestamp).isIn(Range.closed(stoppedAt - 1_000L, stoppedAt + 1_000L))
+        assertThat(stop.end).isIn(Range.closed(runAt - 1_000L, runAt + 1_000L))
         assertWithMessage("it ends at the Stop").that(rig.records().single().end).isEqualTo(stop.timestamp)
         assertThat(rig.records().single().duration).isIn(Range.closed(10 * 60_000L, 10 * 60_000L + 1_000L))
         assertThat(rig.aaps.basalAt(rig.phone)).isNull()

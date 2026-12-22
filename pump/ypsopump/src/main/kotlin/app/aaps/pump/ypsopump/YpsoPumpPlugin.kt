@@ -69,6 +69,7 @@ import app.aaps.pump.ypsopump.driver.YpsoAlerts
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
+import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.HistoryProblem
 import app.aaps.pump.ypsopump.history.PumpClockReading
@@ -279,7 +280,7 @@ class YpsoPumpPlugin(
         ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
         now = { now() }, elapsed = { elapsed() }, afterImport = { serial, read ->
             tempBasalRecords.settleUnknown(serial, read, startedAt)
-            settleTempBasal(serial)
+            settleTempBasal(serial, read)
             extendedRecords.settle(serial, read, startedAt)
             bolusRecords.settle(serial, read)
         },
@@ -355,10 +356,10 @@ class YpsoPumpPlugin(
     )
 
     /** After an import that left nothing waiting, the last status read settles what AAPS counts now. */
-    private suspend fun settleTempBasal(serial: String) {
+    private suspend fun settleTempBasal(serial: String, read: CompleteRead) {
         val reading = driver.reading.value ?: return
         if (identity?.serial != serial) return
-        tempBasalRecords.settle(serial, reading.status, reading.at)
+        tempBasalRecords.settle(serial, reading, read)
     }
 
     private val mismatch = MismatchBoard(object : YpsoBasalAlerts {
