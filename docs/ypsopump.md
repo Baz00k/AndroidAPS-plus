@@ -79,6 +79,11 @@ If the clocks differ by more than 5 minutes, AAPS warns you and sends no tempora
 from the YpsoPump screen when no bolus is running: **Set pump time** changes only the time, and **Set pump date** only
 the date.
 
+## The pump's own history
+
+**Pump history** on the YpsoPump screen lists what the pump recorded, such as boluses, stops, cartridge changes and daily
+totals. **Refresh** reads new records from the pump. Records from before you paired the pump may be missing.
+
 ## What AAPS cannot do with this pump
 
 - **Change basal programs or settings, stop or start the pump, or prime it.** Use the pump's menu. Stop ends a
@@ -86,7 +91,7 @@ the date.
 - **Start a combination bolus.** Start it on the pump; AAPS reads it from the pump's history.
 - **Give a bolus above 30 U or above the insulin left.** Your own maximum in AAPS can be lower. The step is 0.1 U.
 - **Run the closed loop during an extended bolus,** including the extended part of a combination bolus.
-- **Take daily totals from the pump.** Read them on the pump's screen.
+- **Count with the pump's daily totals.** AAPS adds up its own. The pump's are under **Pump history**.
 
 ## Remove the pump
 
