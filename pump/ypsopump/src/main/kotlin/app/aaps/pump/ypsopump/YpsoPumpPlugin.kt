@@ -367,7 +367,7 @@ class YpsoPumpPlugin(
         override fun matches() = notificationManager.dismiss(NotificationId.PUMP_SETTINGS_FAILED)
     })
 
-    /** The profile AAPS last asked about, as seconds from midnight and rate in pump units. */
+    /** The profile AAPS last asked about since the start, as seconds from midnight and rate in pump units. */
     @Volatile private var asked: List<Pair<Int, Double>>? = null
 
     override suspend fun onStart() {
@@ -386,6 +386,7 @@ class YpsoPumpPlugin(
     override suspend fun onStop() {
         synchronized(this) { driver.stop() }
         mismatch.reset()
+        asked = null
         super.onStop()
     }
 
