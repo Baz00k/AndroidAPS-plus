@@ -120,10 +120,10 @@ sealed interface HistoryScan {
 
 /**
  * @property maxRows rows read toward the cursor in one scan, the head included.
- * @property walkMillis after this the scan reads no further row and finishes.
+ * @property walkMillis after this the scan reads no further row and finishes, so that a command waiting in the queue goes next.
  * @property deadlineMillis the whole scan; reaching it cancels the step in flight, which closes the link.
  */
-data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 30_000L, val deadlineMillis: Long = 90_000L)
+data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 15_000L, val deadlineMillis: Long = 90_000L)
 
 /**
  * Reads the newest part of the event history and the pump clock over [link], with selector writes and reads only.
