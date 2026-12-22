@@ -14,6 +14,7 @@ import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
@@ -36,6 +37,7 @@ import app.aaps.core.interfaces.queue.Command
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.ypsopump.basal.MismatchBoard
@@ -77,6 +79,7 @@ import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.BolusBlock
+import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
@@ -106,6 +109,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.MathContext
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -179,6 +183,7 @@ class YpsoPumpPlugin(
     persistenceLayer: PersistenceLayer,
     private val bolusProgressData: BolusProgressData,
     private val ch: ConcentrationHelper,
+    private val uiInteraction: UiInteraction,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -212,6 +217,17 @@ class YpsoPumpPlugin(
         override fun notReachedOnRemoval() {
             notificationManager.post(NotificationId.PUMP_UNREACHABLE, rh.gs(R.string.ypsopump_removed_not_reached), NotificationLevel.URGENT, validMinutes = 0)
         }
+
+        override fun cartridgeEmpty() {
+            uiInteraction.runAlarm(rh.gs(R.string.ypsopump_cartridge_empty), rh.gs(R.string.ypsopump_cartridge_empty_title), AlarmSound.ALARM)
+        }
+
+        override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
+            val text = rh.gs(R.string.ypsopump_key_ending_soon, dayAndTime(createdAt), dayAndTime(endsAt))
+            notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, text, validMinutes = 0)
+        }
+
+        override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
     }
 
     /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
@@ -445,7 +461,7 @@ class YpsoPumpPlugin(
         while (commandQueue.isCustomCommandRunning(YpsoRecordingCommand::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
     }
 
-    fun offerKey(candidate: ByteArray): KeyOffer = driver.offerKey(candidate)
+    fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = driver.offerKey(candidate, createdAt)
 
     /**
      * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
@@ -550,10 +566,19 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        readStatus()
+        if (readStatus()) driver.remindOfKeyAge()
     }
 
-    private suspend fun readStatus(): Boolean = (driver.readStatus() is StatusRead.Read).also { if (it) queueHistoryRead() }
+    private suspend fun readStatus(): Boolean {
+        val earlier = driver.reading.value
+        if (driver.readStatus() !is StatusRead.Read) return false
+        val reading = driver.reading.value
+        val serial = identity?.serial
+        if (reading != null && serial != null && (reading.status.mode != PumpMode.RUNNING || !TempBasalRecords.runs(reading.status)))
+            tempBasalRecords.noneAt(serial, reading.at, earlier)
+        queueHistoryRead()
+        return true
+    }
 
     /** Queued, not awaited, after a write whose outcome is unknown: the read on the next link decides, and queues the history read. */
     private fun queueStatusRead(description: Int) {
@@ -582,6 +607,18 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
+    /** Sets the pump's [part] to the phone's through the queue. Fails with the reason when the set did not run. */
+    suspend fun setClock(part: ClockPart): PumpEnactResult {
+        if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
+        val command = when (part) {
+            ClockPart.TIME -> YpsoSetTime(rh.gs(R.string.ypsopump_setting_time))
+            ClockPart.DATE -> YpsoSetDate(rh.gs(R.string.ypsopump_setting_date))
+        }
+        val queued = commandQueue.customCommand(command)
+        return if (command.outcome != null) queued
+        else pumpEnactResultProvider().success(false).comment(rh.gs(R.string.ypsopump_clock_not_set, queued.comment.ifEmpty { rh.gs(R.string.ypsopump_clock_not_run) }))
+    }
+
     private suspend fun readSchedule(): ScheduleRead {
         val outcome = if (identity == null) ScheduleRead.NotRead("no pump") else driver.readSchedule()
         if (outcome is ScheduleRead.Read) {
@@ -595,7 +632,10 @@ class YpsoPumpPlugin(
     override fun executeCustomCommand(customCommand: CustomCommand): PumpEnactResult? = when (customCommand) {
         is YpsoVerifyKey       -> runBlocking { driver.verifyKey(customCommand.offer) }.also {
             customCommand.outcome = it
-            if (it is KeyCheck.Verified) queueScheduleRead()
+            if (it is KeyCheck.Verified) {
+                queueScheduleRead()
+                driver.remindOfKeyAge()
+            }
         }.let(::keyResult)
 
         is YpsoReachForRemoval -> {
@@ -619,7 +659,7 @@ class YpsoPumpPlugin(
         }
 
         is YpsoFollowDst       -> {
-            val outcome = setClock { clockSet.followDst(dstAttempts) }
+            val outcome = settingClock { clockSet.followDst(dstAttempts) }
             customCommand.outcome = outcome
             if (outcome is ClockSetOutcome.Set && outcome.pumpBefore != null) clockFollowed(outcome.pumpBefore, outcome.written)
             driver.basal.clockReading()?.let(history::checkClock)
@@ -627,7 +667,7 @@ class YpsoPumpPlugin(
         }
 
         is YpsoSetClock        -> {
-            val outcome = setClock { clockSet.set(customCommand.part) }
+            val outcome = settingClock { clockSet.set(customCommand.part) }
             customCommand.outcome = outcome
             clockResult(customCommand.part, outcome)
         }
@@ -635,12 +675,14 @@ class YpsoPumpPlugin(
         else                   -> null
     }
 
-    private fun setClock(set: suspend () -> ClockSetOutcome): ClockSetOutcome = try {
+    private fun settingClock(set: suspend () -> ClockSetOutcome): ClockSetOutcome = try {
         runBlocking { set() }
     } finally {
         if (driver.basal.clockReading() == null) queueStatusRead(R.string.ypsopump_clock_check_status)
         queueScheduleRead()
     }
+
+    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(zone()).format(DAY_TIME_FORMAT)
 
     private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
         val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))
@@ -928,5 +970,6 @@ class YpsoPumpPlugin(
 
         val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        val DAY_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

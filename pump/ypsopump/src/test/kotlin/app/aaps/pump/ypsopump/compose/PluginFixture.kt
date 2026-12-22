@@ -12,6 +12,7 @@ import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
@@ -75,11 +76,11 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
     val notificationManager: NotificationManager = mock()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        transport, store, TestVault(), mock<PumpSync>(), mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
+        transport, store, TestVault(), mock<PumpSync> { onBlocking { expectedPumpState() } doReturn PumpSync.PumpState(null, null, null, null, "") }, mock<UserEntryLogger>(), mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
         },
-        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), { FakeResult() }
+        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 
@@ -88,11 +89,11 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
-    /** Bonded, paired and its key installed, with the link left open. */
-    suspend fun pairWithKey() {
+    /** Bonded, paired and its key, made at [createdAt] if given, installed, with the link left open. */
+    suspend fun pairWithKey(createdAt: Long? = null) {
         emulator.adapter.createBond(pump.address)
         plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        plugin.offerKey(pump.key, createdAt)
         connect()
         check(plugin.verifyOfferedKey().success)
     }

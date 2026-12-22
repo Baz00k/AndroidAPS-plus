@@ -496,6 +496,7 @@ little-endian; alarm rows share the layout.
 | `seen` | Type 10 value 2 | Whole minutes of real time, not clock time: the requested minutes on expiry; fewer after a BLE stop, a menu cancel or a pump Stop; 0 within the first minute. A stop 268 s after the start read 4, with percent 0, across clock sets. |
 | `daily use` | Type 32 | No type 32 row was written for any temporary basal end, a menu cancel included. |
 | `maintainer` | Rejected command | Adds no row: history holds only what the pump carried out. |
+| `maintainer` | Insulin given | A done row always holds the insulin the pump gave, however the delivery ended: history is the single source of truth for it. So a combination bolus cut short in its immediate part has an immediate amount no larger than its total. |
 | `daily use` | Rejected command | Seen for rejected temporary basal commands (130, 134, 135). |
 | `seen` | Rejected command | Seen for setting value writes refused with 8, clock writes refused with 138, and bolus starts refused with 130, 135 and 139. |
 | `daily use` | Stop during a temporary basal | First rewrites its row, then appends 14. |
@@ -503,6 +504,7 @@ little-endian; alarm rows share the layout.
 | `seen` | Type 12 | A date write of the date the pump already held added no row. |
 | `once` | Type 23 | After the date was moved one day ahead, a type 23 row with values 0 0 0, stamped on the new date, was in history: the date move did not write the total of the day it ended. |
 | `maintainer` | Type 23 | The pump's screen shows the same daily total, rounded to 0.1 U. |
+| `once` | Alarm rows | Types 101, 103 and 104 are not event ring rows: the event ring read across the pump's own stop at 0 U held the bolus that emptied the count and the rewind row next to each other, with sequence numbers missing between them. They were seen as rows of the pump's alarm history; that ring's rows cannot be read yet (Q37). |
 | `unknown` | System history rows | Their layout (Q37). |
 | `manual` | Alarm names | The alarm history holds nine alarms: No battery, Battery empty, Battery not suitable, Charge internal rechargeable battery, Occlusion, No insulin, Cartridge empty, Auto stop, Electronic error. None is named "no cartridge"; the nearest is No insulin, raised in Run when no priming follows a rewind within 5 minutes. Warnings are not stored (pp. 120, 151, 160–171). |
 | `reported` | Other types | 5, 7, 8, 20–34; alarms 100, 102, 105–108; 150: from the SDK's and research's code, which agree and may share one ancestor. |
