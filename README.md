@@ -10,7 +10,10 @@ everything not listed below works exactly as in AAPS.
 
 ## Installing
 
-AAPS+ installs over AAPS and keeps your settings and history. On your phone it shows up as **AAPS+**.
+You build AAPS+ yourself, as you do AAPS: see [Building AAPS+](docs/building.md). There is no APK to download.
+
+Signed with the same keystore as your AAPS, it installs over AAPS and keeps your settings and history. On your phone it
+shows up as **AAPS+**.
 
 - Export your settings before you install it.
 - Always update in place. Uninstalling, or going back to an older version, can erase your settings and history.
