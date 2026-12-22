@@ -38,7 +38,7 @@ sealed interface Refusal {
     /** The pump's own rate at its hour is 0, so a percent of it gives nothing. */
     data object NoBaseRate : Refusal
 
-    /** The AAPS profile is not the pump's: AAPS would count a percent against other rates than the pump gives. */
+    /** The profile AAPS runs is not the pump's: AAPS would count a percent against other rates than the pump gives. */
     data class ProfileNotSet(val check: ProfileCheck?) : Refusal
 
     data object PumpStopped : Refusal
@@ -91,14 +91,6 @@ sealed interface TempBasalOutcome {
     val success: Boolean get() = this is Started || this is Kept || this is Stopped
 }
 
-/** What a start needs to know besides the pump's status. */
-interface StartChecks {
-
-    /** The check of the profile AAPS last asked about, or null when it asked about none since the start. */
-    val profileCheck: ProfileCheck?
-
-}
-
 /**
  * Temporary basal commands, run by the command queue on a link it opened. A start reads status first and decides from
  * what the pump runs; a change is a stop, then a start; every write is followed by a status read on the same link, and
@@ -107,7 +99,8 @@ interface StartChecks {
 class YpsoTempBasals(
     private val driver: YpsoPumpDriver,
     private val records: TempBasalRecords,
-    private val checks: StartChecks,
+    /** The check of the profile AAPS runs now, which it counts a percent against; null when it runs none. */
+    private val runningProfileCheck: suspend () -> ProfileCheck?,
     private val readStatus: suspend () -> StatusRead,
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
@@ -203,7 +196,8 @@ class YpsoTempBasals(
      * AAPS counts it by the phone's hour: with the clocks off, the two hours differ for that much of every hour.
      * The clock is compared as the alert compares it, carried to now and in the phone's zone now.
      */
-    private fun increaseRefusal(): Refusal? {
+    private suspend fun increaseRefusal(): Refusal? {
+        val profile = runningProfileCheck()
         val at = now()
         val wall = driver.basal.pumpWallClock()
         val rate = wall?.hour?.let(driver.basal::confirmedRate)
@@ -212,7 +206,7 @@ class YpsoTempBasals(
             rate == null                                                      -> Refusal.ScheduleNotConfirmed
             rate == 0                                                         -> Refusal.NoBaseRate
             clockOff                                                          -> Refusal.ClockOff
-            checks.profileCheck != ProfileCheck.Set                           -> Refusal.ProfileNotSet(checks.profileCheck)
+            profile != ProfileCheck.Set                                       -> Refusal.ProfileNotSet(profile)
             else                                                              -> null
         }
     }

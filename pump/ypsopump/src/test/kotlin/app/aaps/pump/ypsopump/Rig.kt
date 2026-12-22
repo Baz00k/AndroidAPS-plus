@@ -1,6 +1,9 @@
 package app.aaps.pump.ypsopump
 
+import app.aaps.core.interfaces.profile.EffectiveProfile
+import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
+import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.link.KeyCheck
@@ -23,13 +26,26 @@ import app.aaps.pump.ypsopump.session.YpsoSession
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.TestScope
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import java.time.ZoneOffset
 import kotlin.random.Random
 
-/** AAPS with the requested profile in force: no other waits to take effect. */
-fun profileInForce(): ProfileFunction = mock { onBlocking { isProfileChangePending() } doReturn false }
+/** AAPS with the requested profile in force, no other waiting to take effect, and [running] as the profile it runs. */
+fun profileInForce(running: () -> EffectiveProfile? = { null }): ProfileFunction = mock {
+    onBlocking { isProfileChangePending() } doReturn false
+    onBlocking { getProfile() } doAnswer { running() }
+}
+
+/** The profile AAPS runs, in insulin units, which is [onPump] in units of a pump insulin of [concentration]. */
+fun runningProfile(onPump: PumpProfile, concentration: Double = 1.0): EffectiveProfile {
+    val rates = onPump.getBasalValues().map { Profile.ProfileValue(it.timeAsSeconds, it.value * concentration) }.toTypedArray()
+    return mock {
+        on { getBasalValues() } doReturn rates
+        on { toPump() } doReturn onPump
+    }
+}
 
 /** Storage that survives a [Rig.restart], as a file does a process. */
 class MemorySessionStore : SessionStore {

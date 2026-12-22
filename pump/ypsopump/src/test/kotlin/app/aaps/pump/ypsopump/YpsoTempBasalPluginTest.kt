@@ -23,7 +23,6 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.TEMP_BASAL_START_STOP
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
-import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
 import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
@@ -201,7 +200,6 @@ class YpsoTempBasalPluginTest {
         rig.pair()
         rig.runQueue()
         rig.status()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.mapIndexed { hour, rate -> if (hour == 6) 0 else rate }))).isTrue()
         refusedWithNothingSent(R.string.ypsopump_tbr_no_base_rate)
         assertThat(rig.absolute(0.5, 60).comment).startsWith("${R.string.ypsopump_tbr_no_base_rate}")
         reductionsSent()
@@ -210,20 +208,21 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `no start while the AAPS profile is not the pump's, nor before AAPS asked about one`() {
+    fun `an increase needs the pump to run the profile AAPS runs, whatever profile AAPS requests`() {
         rig.ready()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
+        rig.concentration = 2.0
+        rig.running = RATES.map { it + 10 }
+        assertThat(rig.command { setNewBasalProfile(rig.profile()) }.success).isTrue()
         refusedWithNothingSent(R.string.ypsopump_tbr_profile_not_set)
         reductionsSent()
         assertThat(rig.cancel().success).isTrue()
-        rig.runQueue()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        rig.runQueue()
-        rig.status()
-        assertThat(rig.plugin.driver.basal.schedule?.confirmed).isTrue()
+        rig.running = null
         refusedWithNothingSent(R.string.ypsopump_tbr_profile_not_set)
+
+        rig.running = RATES
+        assertThat(rig.command { setNewBasalProfile(rig.profile(RATES.map { it + 10 })) }.success).isFalse()
+        started(150)
+        assertThat(running()!!.percent).isEqualTo(150)
     }
 
     @Test
@@ -272,7 +271,9 @@ class YpsoTempBasalPluginTest {
     }
 
     /** The AAPS profile differs from the pump's basal, so an increase is refused. */
-    private fun profileNotSet() = assertThat(rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))).isFalse()
+    private fun profileNotSet() {
+        rig.running = RATES.map { it + 10 }
+    }
 
     @Test
     fun `a refused increase leaves a running 50 percent and a running 0 percent`() {
@@ -338,7 +339,6 @@ class YpsoTempBasalPluginTest {
         rig.minutes(57)
         assertThat(pump.driftClock(4 * 60_000L)).isTrue()
         rig.status()
-        assertThat(rig.plugin.isThisProfileSet(rig.profile())).isTrue()
 
         val result = rig.absolute(2.4, 30)
 
@@ -1307,7 +1307,7 @@ class YpsoTempBasalPluginTest {
                 forgotten.await()
             }
             rig.aaps.afterNewPump = { forgotten.complete(Unit) }
-            rig.running = { kind ->
+            rig.runningCommand = { kind ->
                 if (checks++ == 0) {
                     startRunning = true
                     start = scope.launch {
@@ -1391,12 +1391,12 @@ class YpsoTempBasalPluginTest {
         measure("kept") { rig.percent(50, 30, enforceNew = false) }
         measure("cancel") { rig.cancel() }
         measure("refused") { rig.percent(150, 14) }
-        rig.plugin.isThisProfileSet(rig.profile(RATES.map { it + 10 }))
+        profileNotSet()
         measure("refused by an interlock") { rig.percent(150, 30) }
         measure("reduction under an interlock, none running") { rig.percent(50, 30) }
         measure("reduction under an interlock, replacing") { rig.percent(0, 30) }
         measure("increase refused, 0 % left running") { rig.percent(150, 30) }
-        rig.plugin.isThisProfileSet(rig.profile())
+        rig.running = RATES
         measure("start of 150 %, replacing 0 %") { rig.percent(150, 30) }
         assertThat(counts).containsExactly(
             "start, none running", 3, "replace", 5, "kept", 1, "cancel", 2, "refused", 0, "refused by an interlock", 1,
