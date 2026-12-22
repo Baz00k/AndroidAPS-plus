@@ -70,8 +70,8 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     private var recheckOf: Triple<BasalProgram, List<Int>, List<Double>>? = null
     private var rechecks = 0
     private var recheckedAt = 0L
-    private var lastAsked: List<Double>? = null
-    private var askedAt = 0L
+    private var lastRequested: Long? = null
+    private var requestedAt = 0L
 
     /** A new start, or another pump: nothing held is still known. */
     fun reset() = synchronized(lock) {
@@ -134,24 +134,23 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
         }
     }
 
-    /** The last reads in a row failed, so that the user is told. */
-    val unreadable: Boolean get() = synchronized(lock) { failures >= FAILURES_TOLD }
-
-    /** AAPS requests [profile] now; [recheckDue] needs to know when a request for another profile than the last came. */
-    fun requested(profile: List<Pair<Int, Double>>): Unit = synchronized(lock) {
-        val asked = (hourly(profile) as? Hourly.Rates)?.centi ?: return
-        if (asked != lastAsked) {
-            lastAsked = asked
-            askedAt = now()
+    /**
+     * AAPS requests the profile of its [profileSwitch] now. The user going back to a profile makes a new switch of it,
+     * while core repeats a refused request with the same one.
+     */
+    fun requested(profileSwitch: Long?) = synchronized(lock) {
+        if (profileSwitch != lastRequested) {
+            lastRequested = profileSwitch
+            requestedAt = now()
         }
     }
 
     /**
      * Asked by a request for [profile] while the confirmed schedule differs from it: the user may have typed the rates
      * on the pump's menu, which writes no row that is known. True when a read is due, and then counted as done. A
-     * profile [requested] since the last read is due at once. The count starts again when a read gives other rates or
-     * another program than the one before, and when another profile is asked for, as either says the user is at work
-     * on the basal.
+     * profile switch [requested] since the last read is due at once. The count starts again when a read gives other
+     * rates or another program than the one before, and when another profile is asked for, as either says the user is
+     * at work on the basal.
      */
     fun recheckDue(profile: List<Pair<Int, Double>>): Boolean = synchronized(lock) {
         val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return false
@@ -162,7 +161,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
             rechecks = 0
         }
         val since = maxOf(confirmed.readAt, recheckedAt)
-        if (since >= askedAt && now() - since < waitBefore(rechecks)) return false
+        if (since >= requestedAt && now() - since < waitBefore(rechecks)) return false
         rechecks++
         recheckedAt = now()
         true
@@ -307,9 +306,6 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
          * state left alone costs at most about one read an hour.
          */
         val READ_AGAIN_MINUTES = listOf(5L, 5L, 5L, 10L, 20L, 40L, 60L)
-
-        /** Chosen: about ten minutes of failed reads, as they are retried at the first intervals of [READ_AGAIN_MINUTES]. */
-        const val FAILURES_TOLD = 3
 
         /** Chosen: keepalive runs about every 5 minutes, and a read ends some seconds after the request that queued it. */
         const val READ_AGAIN_SLACK_MILLIS = 60_000L

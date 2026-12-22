@@ -1,6 +1,9 @@
 package app.aaps.pump.ypsopump
 
 import androidx.room.Room
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.ICfg
+import app.aaps.core.data.model.PS
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.UserEntryLogger
@@ -14,6 +17,7 @@ import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpProfile
+import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
@@ -113,6 +117,7 @@ class YpsoProfileAnswerPluginTest {
     private var urgentAlarm: String? = null
     private val profileFunction: ProfileFunction = mock {
         onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
+        onBlocking { getRequestedProfile() } doAnswer { PS(id = switch, timestamp = 0, basalBlocks = emptyList(), isfBlocks = emptyList(), icBlocks = emptyList(), targetBlocks = emptyList(), glucoseUnit = GlucoseUnit.MGDL, profileName = "", timeshift = 0, percentage = 100, duration = 0, iCfg = ICfg("", 0, 0)) }
         onBlocking { getProfile() } doAnswer { effective?.let(::runningProfile) }
     }
     private val aaps = FakeAaps().also { it.now = { phone } }
@@ -128,6 +133,13 @@ class YpsoProfileAnswerPluginTest {
 
     /** The profile the requested profile switch asks for, and the one AAPS's effective profile switch was made from. */
     private var requested = profile(A)
+        set(value) {
+            field = value
+            switch++
+        }
+
+    /** The id of the profile switch that asks for [requested]: each one the user makes is stored anew. */
+    private var switch = 1L
     private var effective: PumpProfile? = requested
 
     init {
@@ -296,6 +308,27 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
+    fun `a status that cannot be read raises the alarm at the third request in a row, counted anew after a schedule read`() {
+        pair()
+        synchronized(queued) { queued.clear() }
+        fun statusLost(): Unit = run {
+            assertThat(emulator.loseAnswer(EmulatedCommand.STATUS)).isTrue()
+            assertThat(keepAlive()!!.success).isFalse()
+        }
+        repeat(2) { statusLost() }
+        assertThat(urgentAlarm).isNull()
+
+        readRatesNow()
+        radio.afterRead = { c, _ -> if (c == SETTING_VALUE) emulator.breakLink() }
+        readRatesNow()
+        radio.afterRead = { _, _ -> }
+        repeat(2) { statusLost() }
+        assertThat(urgentAlarm).isNull()
+        statusLost()
+        assertThat(urgentAlarm).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
+    }
+
+    @Test
     fun `a schedule that cannot be read while status can raises the alarm at the third failed read, and no sooner`() {
         pair()
         synchronized(queued) { queued.clear() }
@@ -397,6 +430,26 @@ class YpsoProfileAnswerPluginTest {
         assertThat(scheduleReads).hasSize(reads + 2)
     }
 
+    @Test
+    fun `a profile refused for hours, dropped, and asked for again once its rates are typed on the pump is set at the first request`() {
+        paired()
+        val inForce = requested
+        val hour = (pumpHour() + 12) % 24
+        val wanted = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
+        requested = wanted
+        repeat(36) { assertThat(keepAlive()!!.success).isFalse() }
+        val reads = scheduleReads.size
+        repeat(13) { if (scheduleReads.size == reads) keepAlive() }
+        requested = inForce
+        effective = inForce
+        assertThat(keepAlive()).isNull()
+        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
+
+        requested = wanted
+
+        assertThat(keepAlive()!!.success).isTrue()
+    }
+
     // Core's urgent alarm for a refused profile.
 
     /** The user presses the button that reads the pump's rates on the pump's screen in AAPS. */
@@ -490,7 +543,7 @@ class YpsoProfileAnswerPluginTest {
     }
 
     @Test
-    fun `the urgent alarm for a refused temporary profile goes away at the first schedule read after it ended`() {
+    fun `the urgent alarm for a refused temporary profile goes away at the first status read after it ended`() {
         paired()
         val inForce = requested
         requested = differing()
@@ -498,9 +551,10 @@ class YpsoProfileAnswerPluginTest {
         assertThat(urgentAlarm).isNotNull()
 
         requested = inForce
-        assertThat(keepAlive()).isNull()
-        readRatesNow()
+        val schedules = radio.readsOf(SETTING_VALUE)
+        repeat(4) { assertThat(keepAlive()).isNull() }
 
+        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(schedules)
         assertThat(urgentAlarm).isNull()
     }
 

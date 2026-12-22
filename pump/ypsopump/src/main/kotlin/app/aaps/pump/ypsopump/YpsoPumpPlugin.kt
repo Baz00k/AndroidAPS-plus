@@ -556,7 +556,9 @@ class YpsoPumpPlugin(
     override fun stopConnecting() = driver.disconnect()
 
     override suspend fun getPumpStatus(reason: String) {
-        if (readStatus()) driver.remindOfKeyAge()
+        if (!readStatus()) return
+        driver.remindOfKeyAge()
+        withdrawRefusalIfRunning()
     }
 
     private suspend fun readStatus(): Boolean {
@@ -631,7 +633,8 @@ class YpsoPumpPlugin(
         if (outcome is ScheduleRead.Read) {
             history.checkClock(outcome.schedule.clock)
             followDstIfDue(outcome.schedule.clock)
-            withdrawRefusalIfCorrected()
+            unknownAnswers = 0
+            withdrawRefusalIfRunning()
         }
         return outcome
     }
@@ -888,12 +891,12 @@ class YpsoPumpPlugin(
      * read that is wanted, or due because the schedule differs, is made here, so that the answer is of the pump as it
      * is now: a profile switched to after its rates were typed on the pump is then set at the first request.
      *
-     * An answer for want of a schedule is "cancelled", which raises no alarm, until its reads failed several times in a
-     * row. Core has its own alarm for a pump it cannot reach.
+     * The first answers in a row for want of a schedule are "cancelled", which raises no alarm: one failed read is no
+     * reason for one.
      */
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
         val rates = basalOf(profile)
-        driver.basal.requested(rates)
+        driver.basal.requested(profileFunction.getRequestedProfile()?.id)
         if (driver.basal.check(rates) != ProfileCheck.Set && readStatus() && scheduleReadDue(rates)) readSchedule()
         val check = driver.basal.check(rates)
         val reason = when (check) {
@@ -904,8 +907,12 @@ class YpsoPumpPlugin(
             is ProfileCheck.Unfit         -> unfitText(check.reason)
         }
         val unknown = check == ProfileCheck.NotRead || check == ProfileCheck.NotConfirmed
-        return pumpEnactResultProvider().success(false).enacted(false).cancelled(unknown && !driver.basal.unreadable).comment(reason)
+        unknownAnswers = if (unknown) unknownAnswers + 1 else 0
+        return pumpEnactResultProvider().success(false).enacted(false).cancelled(unknownAnswers in 1..QUIET_ANSWERS).comment(reason)
     }
+
+    /** Requests in a row answered for want of a schedule. A schedule read ends the row too: core requests nothing while the profile is set. */
+    @Volatile private var unknownAnswers = 0
 
     private fun scheduleReadDue(rates: List<Pair<Int, Double>>): Boolean = when (driver.basal.check(rates)) {
         ProfileCheck.NotRead, ProfileCheck.NotConfirmed -> driver.basal.wanted
@@ -931,10 +938,10 @@ class YpsoPumpPlugin(
 
     /**
      * Core dismisses its alarm for a refused profile only when a later request succeeds, and makes none while the
-     * profile is set, as after the user corrected the pump's rates. While a profile change is pending the alarm is of
-     * that profile and stays.
+     * profile is set, as after the user corrected the pump's rates or a refused temporary profile ended. While a profile
+     * change is pending the alarm is of that profile and stays.
      */
-    private suspend fun withdrawRefusalIfCorrected() {
+    private suspend fun withdrawRefusalIfRunning() {
         if (runningProfileCheck() == ProfileCheck.Set && !profileFunction.isProfileChangePending()) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
     }
 
@@ -978,6 +985,9 @@ class YpsoPumpPlugin(
 
         const val QUEUE_POLL_MILLIS = 200L
         const val CENTI = 100.0
+
+        /** Chosen: with a request about every 5 minutes, the alarm comes about 10 minutes after the first. */
+        const val QUIET_ANSWERS = 2
 
         /** Commands whose records must be written before a removal tells AAPS of a new pump. */
         val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS, Command.CommandType.EXTENDEDBOLUS)
