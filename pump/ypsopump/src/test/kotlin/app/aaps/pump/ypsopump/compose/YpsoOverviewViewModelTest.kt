@@ -148,6 +148,19 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
+    fun `the key row of a rejected key says so in its own short text`() = overviewTest {
+        val overview = overview()
+        fixture.pairWithKey()
+        fixture.pump.exchangeKey()
+        runBlocking { fixture.plugin.getPumpStatus("test") }
+        runCurrent()
+
+        assertThat(overview.row(R.string.ypsopump_key)).isEqualTo(
+            PumpInfoRow(fixture.rh.gs(R.string.ypsopump_key), fixture.rh.gs(R.string.ypsopump_key_rejected_here), StatusLevel.CRITICAL)
+        )
+    }
+
+    @Test
     fun `the firmware of the last connection is shown`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
@@ -370,7 +383,7 @@ class YpsoOverviewViewModelTest {
         fixture.customCommand = { FakeResult().success(true) }
         overview.setClock(ClockPart.TIME)
         runCurrent()
-        assertThat(failures).containsExactly(fixture.rh.gs(R.string.ypsopump_clock_not_set, fixture.rh.gs(R.string.ypsopump_clock_not_run)))
+        assertThat(failures).containsExactly(fixture.rh.gs(R.string.ypsopump_clock_not_set))
 
         failures.clear()
         fixture.customCommand = { command ->
