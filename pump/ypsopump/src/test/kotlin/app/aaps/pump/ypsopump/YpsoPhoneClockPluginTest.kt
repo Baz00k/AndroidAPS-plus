@@ -80,11 +80,12 @@ class YpsoPhoneClockPluginTest {
         val operations = rig.operations()
         runBlocking { rig.plugin.timezoneOrDSTChanged(type) }
         expect.withMessage("$what: link operations").that(rig.operations()).isEqualTo(operations)
-        expect.withMessage("$what: queued").that(rig.queuedNames()).isEmpty()
+        expect.withMessage("$what: queued").that(rig.queuedNames()).containsExactly("Status")
+        rig.clearQueue()
     }
 
     @Test
-    fun `a change of the phone's zone posts the clock notification at once and its return takes it back, with nothing sent`() {
+    fun `a change of the phone's zone posts the clock notification at once and its return takes it back, and each queues a status read`() {
         rig.ready()
         rig.minutes(30)
         rig.status()
@@ -104,7 +105,7 @@ class YpsoPhoneClockPluginTest {
     }
 
     @Test
-    fun `the phone's clock set back an hour posts the clock notification at once, keeps the pump's rate and sends nothing`() {
+    fun `the phone's clock set back an hour posts the clock notification at once, keeps the pump's rate and queues a status read`() {
         rig.ready()
         rig.minutes(30)
         rig.status()
