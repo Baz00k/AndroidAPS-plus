@@ -314,8 +314,8 @@ class YpsoLink(
     suspend fun acknowledgeRestart(rebootCounter: Long): Boolean = exclusive { session.acknowledgeRestart(rebootCounter) }
 
     // Each send goes out under a counter committed before it. A selector write refused with 139 is sent again under
-    // higher counters. A command write goes out once: it could deliver twice. It waits until the pump has accepted a
-    // write on this link, so a selector write goes before it if none has.
+    // higher counters. A command write never is, as it could then deliver twice: it goes out only once the pump has
+    // accepted a write on this link, so a selector write goes before it if none has.
     suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = exclusive {
         if (!isReady) return@exclusive EncryptedWrite.NotConnected
         val selector = characteristic in SELECTORS
