@@ -331,8 +331,8 @@ abstract class AbstractDanaEmulatorUiTest {
      * plugin entries.
      */
     protected fun openDanaPlugin() {
-        openVia("Manage", expect = PUMP_MANAGEMENT)
-        openVia(PUMP_MANAGEMENT, expect = "Unpair")
+        openManageAction(PUMP_MANAGEMENT)
+        assertVisible("Unpair")
     }
 
     /** The last [lines] lines of this app's own log that match [pattern], without the queue's waiting lines. */
@@ -425,13 +425,12 @@ abstract class AbstractDanaEmulatorUiTest {
     }
 
     /**
-     * Opens the Manage sheet and taps [action], scrolling the sheet to reach it.
-     * Temp basal / Extended bolus sit near the bottom of `ManageBottomSheet`, below the fold, so a
-     * plain find never sees them — the sheet has to be scrolled first.
+     * Opens the More sheet and taps [action], scrolling the sheet to reach it.
+     * Pump sits near its bottom, below the fold, so a plain find never sees it.
      */
     protected fun openManageAction(action: String) {
         repeat(OPEN_ATTEMPTS) {
-            click("Manage")
+            openVia("More", expect = "More actions")
             if (scrollSheetToFind(action)) {
                 click(action)
                 return
@@ -439,7 +438,7 @@ abstract class AbstractDanaEmulatorUiTest {
             device.pressBack() // close the sheet and retry from the overview
             device.waitForIdle(IDLE_MS)
         }
-        error("'$action' not found in the Manage sheet")
+        error("'$action' not found in the More sheet")
     }
 
     /** Swipes the open bottom sheet up until [label] is visible. */
