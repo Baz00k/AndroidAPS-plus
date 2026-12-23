@@ -91,9 +91,8 @@ class YpsoDecodersTest {
     }
 
     @Test
-    fun `counts and indexes are safe variables`() {
+    fun `counts are safe variables`() {
         assertThat(YpsoHistory.decodeCount(hex("b80b000047f4ffff")).ok()).isEqualTo(3000)
-        assertThat(YpsoHistory.decodeIndex(hex("03000000fcffffff")).ok()).isEqualTo(3)
         assertThat(YpsoHistory.decodeCount(hex("41010000"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
     }
 }

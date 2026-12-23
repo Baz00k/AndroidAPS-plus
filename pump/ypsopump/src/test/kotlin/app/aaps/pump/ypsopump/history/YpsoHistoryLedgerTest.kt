@@ -289,7 +289,7 @@ class YpsoHistoryLedgerTest {
 
         assertThat(later.new.map { it.row.type }).containsExactly(13, 2).inOrder()
         assertPlacedAt(later.new.last(), second)
-        assertThat(bench.ledger.storedRow(recorded.key)!!.placedAt).isEqualTo(recorded.time)
+        assertThat(bench.database.storedRow(recorded.key)!!.placedAt).isEqualTo(recorded.time)
         assertPlacedAt(recorded, first)
     }
 
@@ -309,7 +309,6 @@ class YpsoHistoryLedgerTest {
         assertThat(recorded.new.map { it.row.value1 }).containsExactly(100, 200).inOrder()
         assertThat(recorded.new.first().time).isNull()
         assertPlacedAt(recorded.new.last(), after)
-        assertThat(recorded.notes).contains(LedgerNote.TIME_UNKNOWN)
     }
 
     @Test
@@ -322,7 +321,6 @@ class YpsoHistoryLedgerTest {
         val recorded = bench.cycle()
 
         assertThat(recorded.new.single().time).isNull()
-        assertThat(recorded.notes).contains(LedgerNote.TIME_UNKNOWN)
         assertThat(recorded.next).isEqualTo(ScanFrom.Cursor(recorded.new.single().key.sequence))
     }
 
@@ -393,7 +391,7 @@ class YpsoHistoryLedgerTest {
         bench.cycle()
         bench.stopAndRun(1)
         val cursor = (bench.cycle().next as ScanFrom.Cursor).sequence
-        val stored = bench.ledger.storedRow(RowKey(bench.serial, 1, cursor))!!
+        val stored = bench.database.storedRow(RowKey(bench.serial, 1, cursor))!!
         bench.database.ledgerDao().update(listOf(stored.copy(pumpSeconds = stored.pumpSeconds - 3600)))
         bench.stopAndRun(1)
 
@@ -459,7 +457,7 @@ class YpsoHistoryLedgerTest {
         val bench = bench()
         bench.cycle()
         bench.squareBolus(300, 60)
-        val pump = bench.ledger.pumpState(bench.serial)!!
+        val pump = bench.database.pumpState(bench.serial)!!
         bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
         assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
 
@@ -493,12 +491,12 @@ class YpsoHistoryLedgerTest {
         val recorded = bench.drain()
 
         val point = (recorded.first().next as ScanFrom.Resume).point
-        assertThat(bench.ledger.storedRow(RowKey(bench.serial, 1, point.rowSequence))!!.type).isEqualTo(HistoryPlacing.DAILY_TOTAL)
+        assertThat(bench.database.storedRow(RowKey(bench.serial, 1, point.rowSequence))!!.type).isEqualTo(HistoryPlacing.DAILY_TOTAL)
         val rows = recorded.new()
         assertPlacedAt(rows.single { it.row.type == STOP_OR_RUN }, stopped)
         assertPlacedAt(rows.single { it.row.type == DATE_SET }, nextDay)
         assertPlacedAt(rows.single { it.row.type == BOLUS_DONE && it.row.value1 == 100 }, before)
-        assertThat(recorded.flatMap { it.notes }).doesNotContain(LedgerNote.TIME_UNKNOWN)
+        assertThat(recorded.flatMap { it.new + it.changed }.map { it.time }).doesNotContain(null)
     }
 
     @Test
@@ -507,7 +505,7 @@ class YpsoHistoryLedgerTest {
         bench.cycle()
         assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
         val held = bench.cycle().new.single()
-        val stored = bench.ledger.storedRow(held.key)!!
+        val stored = bench.database.storedRow(held.key)!!
         bench.database.ledgerDao().update(listOf(stored.copy(type = 2, value1 = 100)))
 
         val recorded = bench.cycle()
@@ -536,7 +534,7 @@ class YpsoHistoryLedgerTest {
         bench.bolus(1.0)
         val bolus = bench.cycle().new.single()
         assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(bolus.key.sequence))
-        val stored = bench.ledger.storedRow(bolus.key)!!
+        val stored = bench.database.storedRow(bolus.key)!!
         bench.database.ledgerDao().update(listOf(stored.copy(value1 = 90)))
 
         val recorded = bench.cycle()
@@ -548,7 +546,7 @@ class YpsoHistoryLedgerTest {
     fun `a cursor whose row the ledger no longer holds starts a new generation`() = runTest {
         val bench = bench()
         bench.cycle()
-        val pump = bench.ledger.pumpState(bench.serial)!!
+        val pump = bench.database.pumpState(bench.serial)!!
         bench.database.ledgerDao().pruneGenerationFrom(bench.serial, pump.generation, pump.cursor)
         bench.stopAndRun(1)
 
@@ -562,7 +560,7 @@ class YpsoHistoryLedgerTest {
     fun `a cursor above the newest row starts a new generation`() = runTest {
         val bench = bench()
         bench.cycle()
-        val pump = bench.ledger.pumpState(bench.serial)!!
+        val pump = bench.database.pumpState(bench.serial)!!
         bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
         bench.bolus(1.0)
 
@@ -570,7 +568,7 @@ class YpsoHistoryLedgerTest {
 
         assertThat(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
         assertThat(renewed.new).isEmpty()
-        assertThat(bench.ledger.pumpState(bench.serial)!!.generation).isEqualTo(2)
+        assertThat(bench.database.pumpState(bench.serial)!!.generation).isEqualTo(2)
     }
 
     @Test
@@ -579,7 +577,7 @@ class YpsoHistoryLedgerTest {
         bench.cycle()
         assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
         val held = bench.cycle().new.single()
-        val stored = bench.ledger.storedRow(held.key)!!
+        val stored = bench.database.storedRow(held.key)!!
         bench.database.ledgerDao().update(listOf(stored.copy(pumpSeconds = stored.pumpSeconds - 3600)))
 
         val renewed = bench.cycle()
@@ -624,7 +622,7 @@ class YpsoHistoryLedgerTest {
 
         assertThat(late.notes).containsExactly(LedgerNote.STALE)
         assertThat(newest.notes).containsExactly(LedgerNote.STALE)
-        assertThat(bench.ledger.pumpState(bench.serial)!!.generation).isEqualTo(1)
+        assertThat(bench.database.pumpState(bench.serial)!!.generation).isEqualTo(1)
         bench.stopAndRun(1)
         assertThat(bench.cycle().new).hasSize(2)
     }
@@ -661,7 +659,7 @@ class YpsoHistoryLedgerTest {
             bench.handleAll()
         }
         bench.cycle()
-        assertThat(bench.ledger.rowCount(bench.serial)).isEqualTo(keep + 1)
+        assertThat(bench.database.rowCount(bench.serial)).isEqualTo(keep + 1)
     }
 
     @Test
@@ -680,7 +678,7 @@ class YpsoHistoryLedgerTest {
         assertThat(bench.ledger.markHandled(waiting.key, waiting.revision, RowHandling.IMPORTED)).isTrue()
         bench.stopAndRun(1)
         bench.drain()
-        assertThat(bench.ledger.storedRow(waiting.key)).isNull()
+        assertThat(bench.database.storedRow(waiting.key)).isNull()
     }
 
     @Test
@@ -692,13 +690,13 @@ class YpsoHistoryLedgerTest {
             bench.stopAndRun(5)
             bench.drain()
             bench.handleAll()
-            val pump = bench.ledger.pumpState(bench.serial)!!
+            val pump = bench.database.pumpState(bench.serial)!!
             bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
         }
         bench.cycle()
 
-        assertThat(bench.ledger.pumpState(bench.serial)!!.generation).isEqualTo(5)
-        assertThat(bench.ledger.rowCount(bench.serial)).isAtMost(1 + 2 * keep)
+        assertThat(bench.database.pumpState(bench.serial)!!.generation).isEqualTo(5)
+        assertThat(bench.database.rowCount(bench.serial)).isAtMost(1 + 2 * keep)
     }
 
     @Test
@@ -732,9 +730,9 @@ class YpsoHistoryLedgerTest {
         bench.ledger.forget(bench.serial)
 
         assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Newest)
-        assertThat(bench.ledger.rowCount(bench.serial)).isEqualTo(0)
+        assertThat(bench.database.rowCount(bench.serial)).isEqualTo(0)
         assertThat(bench.ledger.unhandled(bench.serial)).isEmpty()
-        assertThat(bench.ledger.pumpState("10999999")).isEqualTo(otherPump)
+        assertThat(bench.database.pumpState("10999999")).isEqualTo(otherPump)
         val again = bench.cycle()
         assertThat(again.notes).containsExactly(LedgerNote.ANCHORED)
         assertThat(again.new).isEmpty()
@@ -748,13 +746,13 @@ class YpsoHistoryLedgerTest {
         val row = bench.cycle().new.single()
         assertThat(row.importedType).isNull()
         assertThat(bench.ledger.markHandled(row.key, row.revision, RowHandling.IMPORTED)).isTrue()
-        val stored = bench.ledger.storedRow(row.key)!!
+        val stored = bench.database.storedRow(row.key)!!
         bench.database.ledgerDao().update(listOf(stored.copy(value1 = 90)))
 
         val changed = bench.cycle().changed.single()
         assertThat(changed.importedType).isEqualTo(2)
         assertThat(bench.ledger.markHandled(changed.key, changed.revision, RowHandling.IGNORED)).isTrue()
-        assertThat(bench.ledger.storedRow(row.key)!!.importedType).isEqualTo(2)
+        assertThat(bench.database.storedRow(row.key)!!.importedType).isEqualTo(2)
     }
 
     @Test
@@ -790,13 +788,14 @@ class YpsoHistoryLedgerTest {
             db.version = 1
         }
 
-        val ledger = YpsoHistoryLedger(database())
+        val db = database()
+        val ledger = YpsoHistoryLedger(db)
         val row = ledger.unhandled("10000042").single()
 
         assertThat(row.row.value1).isEqualTo(150)
         assertThat(row.importedType).isNull()
         assertThat(ledger.markHandled(row.key, row.revision, RowHandling.IMPORTED)).isTrue()
-        assertThat(ledger.storedRow(row.key)!!.importedType).isEqualTo(2)
+        assertThat(db.storedRow(row.key)!!.importedType).isEqualTo(2)
     }
 
     private companion object {

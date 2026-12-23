@@ -8,6 +8,7 @@ import app.aaps.pump.ypsopump.history.HistoryProblem
 import app.aaps.pump.ypsopump.history.ScanLimits
 import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
 import app.aaps.pump.ypsopump.history.pumpId
+import app.aaps.pump.ypsopump.history.pumpState
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.BOLUS_STATUS
@@ -257,7 +258,7 @@ class BolusRecordsTest {
         val phone = anchored()
         val id = phone.sent(1.0)
         phone.bolus(1.0)
-        val pump = phone.ledger.pumpState(phone.serial)!!
+        val pump = phone.database.pumpState(phone.serial)!!
         phone.database.ledgerDao().pruneGenerationFrom(phone.serial, pump.generation, pump.cursor)
 
         repeat(3) { phone.read() }

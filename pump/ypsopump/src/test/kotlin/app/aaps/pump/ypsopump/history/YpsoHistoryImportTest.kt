@@ -448,7 +448,7 @@ class YpsoHistoryImportTest {
         val phone = anchored()
         phone.bolus(1.0)
         phone.read()
-        val pump = phone.ledger.pumpState(phone.serial)!!
+        val pump = phone.database.pumpState(phone.serial)!!
         phone.database.ledgerDao().pruneGenerationFrom(phone.serial, pump.generation, pump.cursor)
         phone.bolus(1.1)
 
@@ -590,7 +590,7 @@ class YpsoHistoryImportTest {
         phone.bolus(1.0)
         phone.aaps.beforeCall = {
             val row = phone.ledger.unhandled(phone.serial).single()
-            val stored = phone.ledger.storedRow(row.key)!!
+            val stored = phone.database.storedRow(row.key)!!
             phone.database.ledgerDao().update(listOf(stored.copy(revision = stored.revision + 1)))
         }
 

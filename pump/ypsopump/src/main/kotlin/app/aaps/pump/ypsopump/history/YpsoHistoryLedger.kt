@@ -40,10 +40,7 @@ enum class LedgerNote {
     STALE,
 
     /** A row below the recorded ones does not decode. The cursor stays above it until it does. */
-    UNREADABLE,
-
-    /** A new or changed row has no time. */
-    TIME_UNKNOWN
+    UNREADABLE
 }
 
 /** Rows first seen and rows rewritten since the last call, oldest first, and where the next scan starts. */
@@ -202,7 +199,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             prune(anchored)
             val new = entities.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
             val below = if (end.delivering != null && end.delivering < end.row.sequence) setOf(LedgerNote.BOLUS_BELOW_ANCHOR) else emptySet()
-            return Recorded(new, emptyList(), nextOf(anchored), setOf(LedgerNote.ANCHORED) + below + timeUnknown(new))
+            return Recorded(new, emptyList(), nextOf(anchored), setOf(LedgerNote.ANCHORED) + below)
         }
 
         /** [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the stored one. */
@@ -233,7 +230,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
             val new = inserted.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
             val changed = updated.filter { it.importable }.sortedBy { it.sequence }.map { it.toLedgerRow() }
-            return Recorded(new, changed, nextOf(next), notes.toSet() + timeUnknown(new + changed))
+            return Recorded(new, changed, nextOf(next), notes.toSet())
         }
 
         /** After a resume, the rows below the resume row go on from the row the earlier scan stopped at. */
@@ -286,12 +283,6 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         }
     }
 
-    internal fun rowCount(serial: String): Int = dao.count(serial)
-
-    internal fun pumpState(serial: String): LedgerPumpEntity? = dao.pump(serial)
-
-    internal fun storedRow(key: RowKey): LedgerRowEntity? = dao.row(key.serial, key.generation, key.sequence)
-
     internal companion object {
 
         /** Room for the rows below the cursor, which the scans no longer read, to stay visible for a few days. */
@@ -323,8 +314,6 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
          */
         private fun sameRow(stored: LedgerRowEntity, row: HistoryRow): Boolean =
             stored.sequence == row.sequence && stored.pumpSeconds == row.pumpSeconds
-
-        private fun timeUnknown(rows: List<LedgerRow>): Set<LedgerNote> = if (rows.any { it.time == null }) setOf(LedgerNote.TIME_UNKNOWN) else emptySet()
 
         /** Whether the pump can no longer rewrite [row] at phone time [now]. */
         internal fun settled(row: LedgerRowEntity, now: Long): Boolean {
