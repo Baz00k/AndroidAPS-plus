@@ -2,7 +2,6 @@ package app.aaps.plus.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,7 +60,7 @@ internal fun ActionBar(state: HomeState, onUse: (HomeEntry) -> Unit, onMore: () 
                         calculator -> Modifier.weight(1f)
                         else       -> Modifier.width(if (big) 104.dp else 84.dp)
                     }.fillMaxHeight()
-                    if (entry == null) MoreButton(state.moreNeedsAttention, onMore, size)
+                    if (entry == null) MoreButton(onMore, size)
                     else EntryButton(entry, state.availabilityOf(entry), wide = wide && calculator, { onUse(entry) }, size)
                 }
             }
@@ -109,24 +107,17 @@ private fun EntryButton(entry: HomeEntry, availability: Availability, wide: Bool
 }
 
 @Composable
-private fun MoreButton(needsAttention: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val attention = if (needsAttention) stringResource(R.string.home_more_needs_attention) else null
+private fun MoreButton(onClick: () -> Unit, modifier: Modifier) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier.semantics {
-            role = Role.Button
-            if (attention != null) stateDescription = attention
-        }
+        modifier = modifier.semantics { role = Role.Button }
     ) {
-        Box {
-            SmallButtonContent {
-                Icon(Icons.Filled.MoreHoriz, contentDescription = null, modifier = Modifier.size(24.dp))
-                SmallLabel(stringResource(R.string.home_more))
-            }
-            if (attention != null) Badge(Modifier.align(Alignment.TopEnd).padding(10.dp))
+        SmallButtonContent {
+            Icon(Icons.Filled.MoreHoriz, contentDescription = null, modifier = Modifier.size(24.dp))
+            SmallLabel(stringResource(R.string.home_more))
         }
     }
 }

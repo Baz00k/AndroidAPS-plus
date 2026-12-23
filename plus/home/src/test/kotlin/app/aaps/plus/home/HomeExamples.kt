@@ -16,8 +16,7 @@ internal val exampleHome = HomeState(
     carbs = Carbs(onBoard = 8.0, required = null),
     scene = null,
     therapy = normalTherapy,
-    alerts = Alerts(0, urgent = false),
+    alerts = Alerts(emptyList(), toFix = 0),
     conditions = ActionConditions(profileActive = true, runningMode = RM.Mode.CLOSED_LOOP, pumpInitialized = true, pumpSuspended = false),
-    actions = exampleActions,
-    moreNeedsAttention = false
+    actions = exampleActions
 )

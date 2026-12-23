@@ -6,7 +6,6 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.notifications.AapsNotification
-import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.ui.compose.main.MainUiState
@@ -30,7 +29,7 @@ fun homeState(
     notifications: List<AapsNotification>,
     hasCgmApp: Boolean,
     hasSourceScreen: Boolean,
-    moreNeedsAttention: Boolean
+    toFix: Int
 ): HomeState = HomeState(
     glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo, hasCgmApp, hasSourceScreen),
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
@@ -40,7 +39,7 @@ fun homeState(
         // The clock ticks every 30 s, so a scene can have started after now.
         RunningScene(scene.scene.name, scene.remainingMs(maxOf(now, scene.activatedAt))?.let { T.msecs(it + T.mins(1).msecs() - 1).mins().toInt() })
     },
-    alerts = Alerts(notifications.size, urgent = notifications.any { it.level == NotificationLevel.URGENT }),
+    alerts = alerts(notifications, toFix),
     therapy = therapy,
     conditions = ActionConditions(
         profileActive = main.isProfileLoaded,
@@ -48,8 +47,7 @@ fun homeState(
         pumpInitialized = pump.initialized,
         pumpSuspended = pump.suspended
     ),
-    actions = actions,
-    moreNeedsAttention = moreNeedsAttention
+    actions = actions
 )
 
 private fun BgInfoData.ageMinutes(now: Long): Long = T.msecs((now - timestamp).coerceAtLeast(0)).mins()

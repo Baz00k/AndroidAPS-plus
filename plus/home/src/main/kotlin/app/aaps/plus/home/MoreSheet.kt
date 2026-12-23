@@ -54,7 +54,7 @@ internal fun MoreSheet(state: HomeState, attention: List<MoreItem>, onUse: (Home
                 label = item.label,
                 detail = item.attention,
                 icon = item.icon,
-                tint = MaterialTheme.colorScheme.error,
+                tint = MaterialTheme.colorScheme.primary,
                 off = false,
                 onClick = {
                     onDismiss()

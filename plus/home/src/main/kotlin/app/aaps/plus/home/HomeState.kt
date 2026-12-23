@@ -15,9 +15,7 @@ data class HomeState(
     val therapy: Therapy,
     val alerts: Alerts,
     val conditions: ActionConditions,
-    val actions: HomeActions,
-    /** Something behind More waits for the user. */
-    val moreNeedsAttention: Boolean
+    val actions: HomeActions
 ) {
 
     fun availabilityOf(action: HomeAction): Availability = availabilityOf(action, conditions)
@@ -80,9 +78,6 @@ data class Carbs(val onBoard: Double?, val required: Int?)
 /** [minutesLeft] is null for a scene without an end. */
 @Immutable
 data class RunningScene(val name: String, val minutesLeft: Int?)
-
-@Immutable
-data class Alerts(val count: Int, val urgent: Boolean)
 
 /** A screen or app a button on home opens. */
 enum class HomeDestination {

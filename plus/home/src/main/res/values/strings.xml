@@ -19,7 +19,6 @@
     <string name="home_carbs">Carbs</string>
     <string name="home_calculator">Calculator</string>
     <string name="home_more">More</string>
-    <string name="home_more_needs_attention">Something needs your attention</string>
     <string name="home_scene_minutes">%1$d min</string>
 
     <string name="home_target">Target</string>
@@ -70,6 +69,12 @@
         <item quantity="one">%1$d alert</item>
         <item quantity="other">%1$d alerts</item>
     </plurals>
+    <string name="home_to_fix">To fix</string>
+    <string name="home_open">Open</string>
+    <string name="home_pump_not_ready">Not ready. The loop cannot work.</string>
+    <string name="home_permissions_missing">Some are missing. The loop may stop.</string>
+    <string name="home_glucose_flat">The readings do not change. They may be wrong.</string>
+    <string name="home_glucose_doubled">Readings come more than once. The loop only reduces insulin.</string>
 
     <string name="home_off_no_profile">%1$s needs an active profile</string>
     <string name="home_off_pump_disconnected">%1$s needs a connected pump</string>
@@ -172,6 +177,10 @@
     <string name="home_a11y_graph_boluses">Boluses %1$s units.</string>
     <string name="home_a11y_graph_carbs">Carbs %1$s grams.</string>
 
+    <plurals name="home_a11y_to_fix">
+        <item quantity="one">%1$d thing to fix</item>
+        <item quantity="other">%1$d things to fix</item>
+    </plurals>
     <string name="home_a11y_glucose">Glucose %1$s %2$s</string>
     <string name="home_a11y_old_glucose">Old reading, %1$s. It was %2$s %3$s</string>
     <string name="home_a11y_change">change %1$s</string>
