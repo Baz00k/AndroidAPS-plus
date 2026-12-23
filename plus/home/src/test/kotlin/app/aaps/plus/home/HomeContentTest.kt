@@ -1,13 +1,20 @@
 package app.aaps.plus.home
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -130,6 +137,19 @@ class HomeContentTest {
         compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").assertIsFullyDisplayed()
         compose.onNodeWithText("Calculator").assertIsDisplayed()
         compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the graph gets the room the cards leave of the first screen, and leaves the end to its first lane`() {
+        compose.setContent {
+            MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room).testTag("graph")) } }
+        }
+        val graph = compose.onNodeWithTag("graph").getUnclippedBoundsInRoot()
+        val cards = compose.onNodeWithContentDescription("Supplies", substring = true).getUnclippedBoundsInRoot()
+        val calculator = compose.onNodeWithText("Calculator").getUnclippedBoundsInRoot()
+        assertThat(graph.top.value).isWithin(1f).of(cards.bottom.value)
+        // A lane is 68 dp high, and the bar has 8 dp over its buttons.
+        assertThat((calculator.top - graph.bottom).value).isWithin(1f).of(76f)
     }
 
     /** assertIsDisplayed is content with a part. */

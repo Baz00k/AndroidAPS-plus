@@ -81,7 +81,7 @@ private fun SupplyRow(supply: Supply, availabilityOf: (HomeAction) -> Availabili
         headlineContent = {
             Text(buildAnnotatedString {
                 append("$label ")
-                withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(supply.value ?: stringResource(R.string.home_unknown)) }
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(supply.valueText()) }
             })
         },
         supportingContent = if (notes.isEmpty()) null else ({ Text(notes.joinToString("\n")) }),

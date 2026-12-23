@@ -200,6 +200,16 @@ internal class TherapyStateMapperTest {
     }
 
     @Test
+    fun `an empty reservoir is critical, an unknown one is not`() {
+        fun reservoir(empty: Boolean) = therapy(
+            pump = PumpFacts(initialized = true, suspended = false, reservoirEmpty = empty),
+            supplies = StatusUiState(insulinStatus = item(level = null), showFill = true)
+        ).supplies.first { it.kind == SupplyKind.RESERVOIR }
+        assertThat(reservoir(empty = true)).isEqualTo(Supply(SupplyKind.RESERVOIR, null, SupplyLevel.CRITICAL, change = SupplyChange.FILL, empty = true))
+        assertThat(reservoir(empty = false)).isEqualTo(Supply(SupplyKind.RESERVOIR, null, change = SupplyChange.FILL))
+    }
+
+    @Test
     fun `a patch pump is changed on its own screen`() {
         val supplies = therapy(
             supplies = StatusUiState(insulinStatus = item(level = "50+ U", compactAge = false), cannulaStatus = item(), isPatchPump = true)

@@ -1,5 +1,7 @@
 package app.aaps.plus.home
 
+import android.os.Process
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,7 +30,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 
-data class PumpFacts(val initialized: Boolean, val suspended: Boolean)
+data class PumpFacts(val initialized: Boolean, val suspended: Boolean, val reservoirEmpty: Boolean = false)
 
 /**
  * What upstream's view models do not publish the way home needs it: their COB is 0 while it is not known, their carbs
@@ -83,7 +85,18 @@ class HomeViewModel(
         return required.takeIf { lastCarbs < lastRun.lastAPSRun }
     }
 
-    private fun readPump() = activePlugin.activePump.let { PumpFacts(initialized = it.isInitialized(), suspended = it.isSuspended()) }
+    private fun readPump(): PumpFacts {
+        val pump = activePlugin.activePump
+        val initialized = pump.isInitialized()
+        return PumpFacts(
+            initialized = initialized,
+            suspended = pump.isSuspended(),
+            // Many drivers start at 0 instead of null, and some restore "ready" and the time of the last connection from the previous run.
+            reservoirEmpty = initialized && pump.lastDataTime.value >= appStartTime() && pump.reservoirLevel.value?.let { it.cU <= 0 } == true
+        )
+    }
+
+    private fun appStartTime() = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
 
     private companion object {
 

@@ -1,6 +1,7 @@
 package app.aaps.plus.home
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -152,6 +154,45 @@ class TherapyCardsTest {
             )
         )
         card("Supplies, Cannula 3d4h, Overdue, Reservoir 32 U, Low").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an empty reservoir says so on the card and in the sheet`() {
+        val supplies = listOf(Supply(SupplyKind.RESERVOIR, null, SupplyLevel.CRITICAL, empty = true))
+        compose.setContent {
+            MaterialTheme {
+                Column {
+                    TherapyCards(normalTherapy.copy(supplies = supplies), width = 379.dp, narrow = false, onOpen = {})
+                    SuppliesList(supplies, { Availability.On }, {})
+                }
+            }
+        }
+        card("Supplies, Reservoir empty").assertIsDisplayed()
+        compose.onNodeWithText("Reservoir empty").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an amount tells its card about the line of its label`() {
+        var fontScale by mutableStateOf(1f)
+        var amount by mutableStateOf("3.72")
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                MaterialTheme {
+                    Column(Modifier.width(136.dp)) {
+                        for (tag in listOf("alone", "in a card")) Box(Modifier.testTag(tag).then(if (tag == "alone") Modifier else Modifier.height(IntrinsicSize.Min))) {
+                            Amount(amount, "U", "on board", "", 26.sp, room = 136.dp, narrow = true)
+                        }
+                    }
+                }
+            }
+        }
+        for (scale in listOf(1f, 1.3f, 2f)) for (text in listOf("3.72", "10.55")) {
+            fontScale = scale
+            amount = text
+            compose.waitForIdle()
+            fun height(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().height
+            assertWithMessage("$text at $scale").that(height("in a card")).isEqualTo(height("alone"))
+        }
     }
 
     @Test

@@ -149,7 +149,9 @@ private fun supplies(status: StatusUiState, pump: PumpFacts): List<Supply> {
         else                                   -> change
     }
     return listOfNotNull(
-        Supply(SupplyKind.RESERVOIR, status.insulinStatus?.level).rated(level = status.insulinStatus?.levelStatus).copy(change = refill(SupplyChange.FILL)),
+        // Upstream's status gives no level for an empty reservoir, like for one that is not known.
+        (if (pump.reservoirEmpty) Supply(SupplyKind.RESERVOIR, value = null, SupplyLevel.CRITICAL, empty = true)
+        else Supply(SupplyKind.RESERVOIR, status.insulinStatus?.level).rated(level = status.insulinStatus?.levelStatus)).copy(change = refill(SupplyChange.FILL)),
         status.cannulaStatus?.let {
             Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA))
         },

@@ -18,6 +18,8 @@
 - **An unknown loop mode is never drawn as a running one.** It has its own name and is marked like a stopped loop.
 - **Basal is what the pump gives.** It is 0 % while the pump is suspended, although AAPS's records keep the profile's
   rate then.
+- **An empty reservoir is not an unknown one,** but upstream's status shows both alike. `PumpFacts.reservoirEmpty` asks
+  the pump, and trusts its 0 only once the pump is ready and was read since the app started: many drivers start at 0.
 - **A record ends on time.** Upstream's cache looks again when the database changes, not when a mode, target or profile
   ends, so `TherapyViewModel` asks it to.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.

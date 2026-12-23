@@ -124,7 +124,7 @@ fun HomeContent(
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, onOpen = callbacks.onOpen)
                     Spacer(Modifier.height(8.dp))
-                    DoseCards(state, narrow, onAction = {
+                    DoseCards(state, cardsWidth, narrow, onAction = {
                         when (it) {
                             HomeAction.CARBS -> use(it, HomeDestination.CARBS, R.string.home_carbs)
                             else             -> use(it, HomeDestination.INSULIN, R.string.home_insulin)
@@ -167,12 +167,15 @@ fun HomeContent(
     }
 }
 
-/** Measures [above] first, so that [graphs] knows from its first frame what it leaves of [room]. */
+/**
+ * Measures [above] first, so that [graphs] knows from its first frame what it leaves of [room]. The end of the room stays
+ * free for the first lane under the graph.
+ */
 @Composable
 private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Composable (room: Dp) -> Unit) = SubcomposeLayout { constraints ->
     val cards = subcompose("above", above).map { it.measure(constraints) }
     val cardsHeight = cards.maxOf { it.height }
-    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
+    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp() - LANE_HEIGHT - 12.sp.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
     layout(constraints.maxWidth, cardsHeight + (drawn.maxOfOrNull { it.height } ?: 0)) {
         for (card in cards) card.place(0, 0)
         for (graph in drawn) graph.place(0, cardsHeight)
@@ -316,3 +319,6 @@ private val NARROW_WIDTH = 390.dp
 
 /** Below this height, as in split screen, the values scroll with the graphs; otherwise the graphs would have no room. */
 private val PINNED_MIN_HEIGHT = 560.dp
+
+/** Of a lane under the graph, without the text of its title. */
+private val LANE_HEIGHT = 56.dp

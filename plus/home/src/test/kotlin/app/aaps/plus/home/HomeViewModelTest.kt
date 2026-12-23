@@ -11,6 +11,8 @@ import app.aaps.core.interfaces.overview.graph.CobGraphData
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
 import app.aaps.core.interfaces.plugin.ActivePlugin
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
@@ -47,6 +49,8 @@ internal class HomeViewModelTest : TestBase() {
     @Mock lateinit var elementAvailability: ElementAvailability
     @Mock lateinit var pump: PumpWithConcentration
 
+    private val reservoir = MutableStateFlow<PumpInsulin?>(null)
+    private val lastDataTime = MutableStateFlow(0L)
     private val dispatcher = UnconfinedTestDispatcher()
     private val carbEntries = MutableSharedFlow<List<CA>>()
     private val decidedAt = 1_800_000_000_000L
@@ -61,6 +65,8 @@ internal class HomeViewModelTest : TestBase() {
         whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, 8.0, 0.0))
         whenever(activePlugin.activePump).thenReturn(pump)
         whenever(pump.isInitialized()).thenReturn(true)
+        whenever(pump.reservoirLevel).thenReturn(reservoir)
+        whenever(pump.lastDataTime).thenReturn(lastDataTime)
     }
 
     @AfterEach
@@ -112,6 +118,24 @@ internal class HomeViewModelTest : TestBase() {
     fun `carbs on board that are not known are not zero`() = runTest(dispatcher) {
         whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, null, 0.0))
         assertThat(carbsOf(viewModel())().onBoard).isNull()
+    }
+
+    @Test
+    fun `a reservoir is empty only when the pump said so since the app started`() {
+        fun empty(units: Double?, readAt: Long, ready: Boolean = true): Boolean {
+            reservoir.value = units?.let(::PumpInsulin)
+            lastDataTime.value = readAt
+            whenever(pump.isInitialized()).thenReturn(ready)
+            return viewModel().pump.value.reservoirEmpty
+        }
+        val inThisRun = System.currentTimeMillis() + T.mins(1).msecs()
+        val beforeTheAppStarted = System.currentTimeMillis() - T.days(1).msecs()
+        assertThat(empty(0.0, inThisRun)).isTrue()
+        assertThat(empty(null, inThisRun)).isFalse()
+        assertThat(empty(12.0, inThisRun)).isFalse()
+        assertThat(empty(0.0, beforeTheAppStarted)).isFalse()
+        assertThat(empty(0.0, 0L)).isFalse()
+        assertThat(empty(0.0, inThisRun, ready = false)).isFalse()
     }
 
     @Test

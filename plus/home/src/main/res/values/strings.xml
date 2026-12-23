@@ -53,6 +53,7 @@
     <string name="home_supplies">Supplies</string>
     <string name="home_reservoir">Reservoir</string>
     <string name="home_sensor_battery">Sensor battery</string>
+    <string name="home_empty">empty</string>
     <string name="home_running_low">Low</string>
     <string name="home_almost_empty">Almost empty</string>
     <string name="home_due_soon">Due soon</string>

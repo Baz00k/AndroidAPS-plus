@@ -334,10 +334,10 @@ private fun SuppliesCard(supplies: List<Supply>, onClick: () -> Unit, modifier: 
     val reservoir = supplies.firstOrNull { it.kind == SupplyKind.RESERVOIR }
     val spoken = if (due.isEmpty()) reservoir?.let { spokenSupply(it) } else due.map { spokenSupply(it) }.joinToString(", ")
     StateCard(listOfNotNull(stringResource(R.string.home_supplies), spoken).joinToString(", "), onClick, slimHeight(), modifier, slim = true) {
-        if (worst == null) LabelledText(stringResource(R.string.home_reservoir), reservoir?.value ?: stringResource(R.string.home_unknown))
+        if (worst == null) LabelledText(stringResource(R.string.home_reservoir), reservoir?.valueText() ?: stringResource(R.string.home_unknown))
         else Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SupplyLevelIcon(worst.level, Modifier.size(iconSize(20.sp)))
-            Text("${stringResource(worst.kind.label)} ${worst.value.orEmpty()}", style = homeText(14.sp, FontWeight.Medium), modifier = Modifier.weight(1f))
+            Text("${stringResource(worst.kind.label)} ${worst.valueText()}", style = homeText(14.sp, FontWeight.Medium), modifier = Modifier.weight(1f))
             if (due.size > 1) Text("+${due.size - 1}", style = homeText(14.sp, FontWeight.Medium))
         }
     }
@@ -458,9 +458,12 @@ private fun spokenProfile(profile: ProfileState): String = when (profile) {
 }
 
 @Composable
+internal fun Supply.valueText(): String = if (empty) stringResource(R.string.home_empty) else value ?: stringResource(R.string.home_unknown)
+
+@Composable
 internal fun spokenSupply(supply: Supply): String {
     val label = stringResource(supply.kind.label)
-    val value = supply.value ?: return stringResource(R.string.home_a11y_supply_unknown, label)
+    val value = (if (supply.empty) supply.valueText() else supply.value) ?: return stringResource(R.string.home_a11y_supply_unknown, label)
     return listOfNotNull(stringResource(R.string.home_a11y_supply, label, value), supply.note?.let { stringResource(it) }).joinToString(", ")
 }
 
@@ -468,8 +471,6 @@ internal fun spokenSupply(supply: Supply): String {
 @Composable
 private fun slimHeight(): Dp = if (isBigText) 48.dp else maxOf(48.dp, iconSize(14.sp) * 2.3f + 8.dp)
 
-/** Above this text size the target and the loop get a line each. */
-private const val ONE_LINE_SCALE = 1.1f
 private const val SMALLEST_TEXT = 12f
 private val TEXT_SCALES = listOf(1f, 0.95f, 0.9f, 0.85f, 0.8f, 0.75f)
 private val GAP = 8.dp
