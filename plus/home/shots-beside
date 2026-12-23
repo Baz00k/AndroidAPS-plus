@@ -1,0 +1,16 @@
+#!/bin/bash
+# Puts pictures side by side with captions. Usage: plus/home/shots-beside OUT.png A.png [B.png=Caption] ...
+# Without a caption the file name is it. COLUMNS_MAX=4 begins a new row after 4 pictures, HEIGHT=1200 sets their height.
+set -euo pipefail
+[[ $# -gt 1 ]] || { sed -n '2,3p' "$0" | cut -c3-; exit 1; }
+out=$1; shift
+pictures=()
+for item in "$@"; do
+    file=${item%%=*}; caption=$(basename "$file" .png)
+    [[ $item == *=* ]] && caption=${item#*=}
+    [[ -f $file ]] || { echo "No such picture: $file" >&2; exit 1; }
+    pictures+=(-label "${caption//%/%%}" "$file")
+done
+height=${HEIGHT:-1200}
+montage -background '#808080' -fill white -pointsize $((height / 45)) "${pictures[@]}" -tile "${COLUMNS_MAX:-6}x" -geometry "x$height+16+16" "$out"
+echo "$out"
