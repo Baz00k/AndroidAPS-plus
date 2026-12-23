@@ -41,7 +41,8 @@ object YpsoScreens : PumpScreens {
         screen.typeIntoTheField(key.joinToString("") { "%02x".format(it) })
         screen.clickButton("Check pump key")
         screen.waitForExactOrThrow("The YpsoPump is paired.", COMMAND_TIMEOUT)
-        screen.openVia("OK", expect = pairedMark, exact = true)
+        screen.pressBack()
+        screen.waitForExactOrThrow(pairedMark)
 
         // A row the driver has not read yet, for [visitHistory].
         scenario.awaitQueueIdle(COMMAND_TIMEOUT)
