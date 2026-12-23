@@ -64,11 +64,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlin.random.asKotlinRandom
 
-/**
- * An emulated YpsoPump: its registers, counters, programs, clock, history and running deliveries, and the rules by which
- * it acts on them. A driver reaches it only through [YpsoEmulatorBleTransport]. Its clock is the phone clock, read
- * from [clock]; it runs on between calls and catches up on each.
- */
+/** Its clock runs on between calls, and each call first catches up on what the pump did since the last one. */
 class YpsoPumpEmulator internal constructor(
     private var d: PumpData,
     private val clock: () -> Long,
@@ -95,7 +91,7 @@ class YpsoPumpEmulator internal constructor(
         aapsLogger?.info(LTag.PUMPEMULATOR, "YpsoPump emulator: pump $ADVERTISED_NAME_PREFIX${d.serial} at ${d.address} has key $key")
     }
 
-    /** Called, outside the pump's lock, after anything that may queue a notification or move the pump's next event. */
+    /** Called outside the pump's lock, after anything that may queue a notification or move the pump's next event. */
     @Volatile internal var onChange: () -> Unit = {}
 
     private inline fun <T> changing(block: () -> T): T =
@@ -113,7 +109,6 @@ class YpsoPumpEmulator internal constructor(
 
     private class PendingWrite(val characteristic: YpsoCharacteristic, val total: Int, val frames: MutableList<ByteArray>)
 
-    /** The session key a driver imports. It changes only by [exchangeKey] or [replaceWithNewPump]. */
     val key: ByteArray get() = synchronized(lock) { d.key.copyOf() }
     val serial: String get() = synchronized(lock) { d.serial }
     val address: String get() = synchronized(lock) { d.address }
@@ -144,14 +139,13 @@ class YpsoPumpEmulator internal constructor(
         pendingWrite = null
     }
 
-    /** Notifications whose time has come, oldest first, whether or not a phone listens. */
+    /** Oldest first, whether or not a phone listens. */
     internal fun takeDueNotifications(): List<Notification> = synchronized(lock) {
         val now = clock()
         rules.settle(now)
         d.outbox.filter { it.dueAt <= now }.sortedBy { it.dueAt }.also { d.outbox.removeAll(it) }
     }
 
-    /** When the pump next ends a delivery or sends a notification; null when nothing is due. */
     internal fun nextEventAt(): Long? = synchronized(lock) {
         listOfNotNull(d.outbox.minOfOrNull { it.dueAt }, d.fast?.endsAt, d.slow?.endsAt).minOrNull()
     }
@@ -160,15 +154,14 @@ class YpsoPumpEmulator internal constructor(
 
     internal enum class Fault { LOSE_COMMAND, LOSE_ANSWER }
 
-    /** What a fault is keyed by: a command the shared scenarios know, or one of the others, which none sends. */
+    /** The shared scenarios know only the commands of [EmulatedCommand]. */
     internal sealed interface Faulted {
 
         data class Of(val command: EmulatedCommand) : Faulted
 
-        /** A write of the pump's date or time. */
         data object ClockWrite : Faulted
 
-        /** A read of a setting's value: the active basal program or one of its rates. */
+        /** The active basal program or one of its rates. */
         data object SettingRead : Faulted
     }
 
@@ -176,7 +169,6 @@ class YpsoPumpEmulator internal constructor(
 
         class Answered<T>(val answer: T) : Outcome<T>
 
-        /** No callback reaches the phone. */
         data object Lost : Outcome<Nothing>
     }
 
@@ -423,7 +415,7 @@ class YpsoPumpEmulator internal constructor(
 
     private fun written(code: Int): Outcome<GattWrite> = Outcome.Answered(if (code == GATT_SUCCESS) GattWrite.Success else GattWrite.Status(code))
 
-    /** The user gives a standard bolus on the pump's menu. It does not notify a phone. */
+    /** A bolus given on the menu does not notify a phone here; whether it does on a real pump is not known. */
     fun bolusOnPump(units: Double): Boolean = changing {
         val now = clock()
         rules.settle(now)
@@ -434,10 +426,9 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
-    /** The user gives a square bolus of [units] over [minutes] on the menu. It does not notify a phone. */
     fun squareBolusOnPump(units: Double, minutes: Int): Boolean = slowBolusOnPump(units, 0.0, minutes)
 
-    /** The user gives a combination bolus on the menu: [immediate] at once, the rest of [units] over [minutes]. It does not notify a phone. */
+    /** [immediate] at once, the rest of [units] over [minutes]. */
     fun combinationBolusOnPump(units: Double, immediate: Double, minutes: Int): Boolean = slowBolusOnPump(units, immediate, minutes)
 
     private fun slowBolusOnPump(units: Double, immediate: Double, minutes: Int): Boolean = changing {
@@ -455,8 +446,8 @@ class YpsoPumpEmulator internal constructor(
     }
 
     /**
-     * The user starts a temporary basal on the menu, which offers 0–200 % in 10 % steps and 15-minute steps. False where
-     * the menu or the pump refuses it: one already runs, or the pump is in Stop.
+     * The menu offers 0 to 90 % and 110 to 200 %, in 15-minute steps. Its percent step is chosen here: the manual gives
+     * none.
      */
     fun tempBasalOnPump(percent: Int, minutes: Int): Boolean = changing {
         val now = clock()
@@ -466,14 +457,17 @@ class YpsoPumpEmulator internal constructor(
         menu && rules.tempBasal(now, percent.toLong(), minutes.toLong()) == PumpRules.ACCEPTED
     }
 
-    /** The user cancels the running temporary basal on the menu: its row ends with the minutes elapsed. False when none runs. */
+    /** False when none runs. */
     fun cancelTempBasalOnPump(): Boolean = changing {
         val now = clock()
         rules.settle(now)
         rules.cancelTempBasalOnMenu(now)
     }
 
-    /** Stop ends every delivery; Run does not restore a temporary basal. Run fails while the insulin level is unknown. */
+    /**
+     * Stop ends every delivery, and Run does not restore a temporary basal. Run fails while the insulin level is
+     * unknown.
+     */
     fun suspendOnPump(suspended: Boolean): Boolean = changing {
         val now = clock()
         rules.settle(now)
@@ -484,8 +478,8 @@ class YpsoPumpEmulator internal constructor(
     }
 
     /**
-     * The user sets the basal on the menu. Rates the inactive program holds are reached by switching to it, which the
-     * menu refuses while a temporary basal runs; any other rates are typed into the active program.
+     * Rates the inactive program holds are reached by switching to it, which the menu refuses while a temporary basal
+     * runs; any other rates are typed into the active program.
      */
     fun programBasalOnPump(rates: List<Double>): Boolean = synchronized(lock) {
         val now = clock()
@@ -497,14 +491,14 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
-    /** The user switches the basal program on the menu, which refuses while a temporary basal runs. */
+    /** False while a temporary basal runs: the menu then refuses. */
     fun switchProgramOnPump(program: BasalProgram): Boolean = changing {
         val now = clock()
         rules.settle(now)
         rules.switchProgram(now, program)
     }
 
-    /** The user types the rate of one hour of [program] on the menu. It writes no history row. */
+    /** A rate typed on the menu writes no history row. */
     fun setHourlyRateOnPump(program: BasalProgram, hour: Int, units: Double): Boolean = changing {
         val now = clock()
         rules.settle(now)
@@ -519,7 +513,7 @@ class YpsoPumpEmulator internal constructor(
         return Math.round(centi).toInt().takeIf { it in PumpLimits.HOURLY_RATES && Math.abs(centi - it) <= RATE_TOLERANCE }
     }
 
-    /** The pump clock drifts [offsetMs] further from the phone clock. No row: nobody set it. */
+    /** No row is written: nobody set the clock. */
     fun driftClock(offsetMs: Long): Boolean = changing {
         val now = clock()
         rules.settle(now)
@@ -528,14 +522,13 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
-    /** The pump's clock, as its screen shows it. */
     fun clockOnPump(): LocalDateTime = synchronized(lock) {
         val now = clock()
         rules.settle(now)
         rules.pumpClock(now)
     }
 
-    /** The user sets the pump clock to [wall] on the menu: the time, then the date, each writing its row if it changes. */
+    /** The time, then the date, each writing its row if it changes. */
     fun setClockOnPump(wall: LocalDateTime): Boolean = changing {
         val now = clock()
         rules.settle(now)
@@ -545,12 +538,8 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
-    /**
-     * The storage-mode restart: Stop, then a reboot. The reboot counter rises, the write counter resets, the read
-     * counter restarts and the pump no longer knows its insulin level. History and its sequence are kept. It stands for
-     * the user's setting of date and time as well, without which the pump answers nothing after a reboot. The row that
-     * setting adds is missing here: its type and the clock it is stamped with are not known.
-     */
+    // The storage-mode restart, with the user's setting of date and time, without which the pump answers nothing
+    // afterwards. The row that setting adds is missing here: its type and the clock it is stamped with are not known.
     fun reboot() = changing {
         val now = clock()
         rules.settle(now)
@@ -562,24 +551,21 @@ class YpsoPumpEmulator internal constructor(
         d.extendedRead.clear()
     }
 
-    /**
-     * The count holds only [units] when the next standard bolus sent to the pump starts, so a larger one runs it empty:
-     * the pump ends the bolus and stops, as it does for any bolus above its count. The fall of the count is the test's: the
-     * driver read a higher level just before, and sends no bolus above the level it reads.
-     */
+    // The pump's count falls to [units] as the next standard bolus sent to it starts, so a larger one runs it empty and
+    // the pump stops. The fall is the test's doing: a driver sends no bolus above the level it read just before.
     fun runEmptyInNextBolus(units: Double): Boolean = synchronized(lock) {
         levelAtNextBolus = units * CENTI
         true
     }
 
-    /** The cartridge runs out while the pump runs: it ends every delivery and stops. False in Stop. */
+    /** Ends every delivery and stops the pump. False in Stop. */
     fun emptyCartridge(): Boolean = changing {
         val now = clock()
         rules.settle(now)
         rules.emptyCartridge(now)
     }
 
-    /** A rewind and priming in Stop: the pump then knows its level again. False unless the pump is in Stop. */
+    /** A rewind and priming, after which the pump knows its level again. False unless the pump is in Stop. */
     fun changeCartridge(units: Double): Boolean = synchronized(lock) {
         val now = clock()
         rules.settle(now)
@@ -590,7 +576,7 @@ class YpsoPumpEmulator internal constructor(
         true
     }
 
-    /** Another app runs a key exchange: the pump answers under the new key, and the old one no longer authenticates. */
+    /** Stands for a key exchange by another app: the old key no longer authenticates. */
     fun exchangeKey(random: Random = SecureRandom().asKotlinRandom()): ByteArray = synchronized(lock) {
         d.key = random.nextBytes(YpsoEnvelope.KEY_SIZE)
         d.keyAccepted = true
@@ -600,7 +586,7 @@ class YpsoPumpEmulator internal constructor(
 
     fun expireKey() = synchronized(lock) { d.keyAccepted = false }
 
-    /** Another YpsoPump takes this one's place: a new serial, address and key, nothing running, and no bond. */
+    /** A new serial, address and key, nothing running, and no bond. */
     fun replaceWithNewPump(random: Random = SecureRandom().asKotlinRandom()) = changing {
         val now = clock()
         rules.settle(now)
@@ -632,13 +618,12 @@ class YpsoPumpEmulator internal constructor(
         )
     }
 
-    /** All the pump holds, with the bolus it is giving, for a test that kills the app. See [restore]. */
+    /** For a test that kills the app; the bolus being given is included. See [restore]. */
     fun saveState(): ByteArray = synchronized(lock) {
         rules.settle(clock())
         ByteArrayOutputStream().also { bytes -> ObjectOutputStream(bytes).use { it.writeObject(d) } }.toByteArray()
     }
 
-    /** For tests of this module: sets up the pump as a test needs it. */
     internal fun configure(block: PumpData.(PumpRules) -> Unit) = changing {
         rules.settle(clock())
         d.block(rules)
@@ -655,7 +640,7 @@ class YpsoPumpEmulator internal constructor(
 
         const val ADVERTISED_NAME_PREFIX = "YpsoPump_"
 
-        /** The pump that [saveState] saved, in a new process. What it was delivering went on by the clock. */
+        /** In a new process. What the pump was delivering went on by the clock. */
         fun restore(
             saved: ByteArray,
             aapsLogger: AAPSLogger? = null,
@@ -709,7 +694,6 @@ class YpsoPumpEmulator internal constructor(
             ALARM_INDEX, SYSTEM_HISTORY_INDEX
         )
 
-        /** A pump in use: running program A with nothing running, a known level, counters well past their start, a full ring. */
         private fun newPump(now: Long, zone: ZoneId, random: Random): PumpData {
             val serialNumber = SERIAL_BASE + random.nextInt(SERIAL_SPAN)
             val offset = serialNumber - SERIAL_BASE
