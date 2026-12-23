@@ -71,6 +71,8 @@ fun scaleTop(data: GraphData, from: Long, to: Long, mmol: Boolean): Double {
     val highest = sequenceOf(
         data.glucose.asSequence().flatten().filter { it.time in from..to }.map { it.value },
         data.visibleForecast(to).asSequence().filter { it.time >= from }.map { it.value },
+        data.otherForecasts.asSequence().flatMap { data.visible(it.points, to) }.filter { it.time >= from }.map { it.value },
+        data.bloodGlucose.asSequence().filter { it.time in from..to }.map { it.mgdl },
         data.target.asSequence().filter { it.to >= from && it.from <= to }.map { it.high },
         sequenceOf(data.highMark)
     ).flatten().max()
@@ -106,7 +108,9 @@ fun glucoseLines(data: GraphData, time: TimeScale, scale: GlucoseScale): List<Zo
 }
 
 /** The forecast from a little after now, so that it does not run into what was measured. */
-fun GraphData.visibleForecast(until: Long): List<GraphPoint> = forecast.filter { it.time >= now + FORECAST_GAP_MS && it.time <= until }
+fun GraphData.visibleForecast(until: Long): List<GraphPoint> = visible(forecast, until)
+
+fun GraphData.visible(forecast: List<GraphPoint>, until: Long): List<GraphPoint> = forecast.filter { it.time >= now + FORECAST_GAP_MS && it.time <= until }
 
 fun targetBands(data: GraphData, time: TimeScale, scale: GlucoseScale, minHeight: Float): List<Band> = data.target.map {
     val top = scale.y(it.high)
@@ -135,6 +139,12 @@ fun basalShape(data: GraphData, time: TimeScale, layout: GraphLayout): BasalShap
         stopped = data.basal.spans().filter { it.third == 0.0 }.map { (from, to, _) -> time.x(from) to time.x(to) }
     )
 }
+
+/** The bar of an extended bolus: solid up to [given], and from there what is still planned. */
+data class ExtendedShape(val left: Float, val given: Float, val right: Float)
+
+fun extendedShape(bolus: ExtendedBolus, now: Long, time: TimeScale) =
+    ExtendedShape(time.x(bolus.from), time.x(now.coerceIn(bolus.from, bolus.to)), time.x(bolus.to))
 
 private fun Steps.spans(): List<Triple<Long, Long, Double>> =
     points.mapIndexed { i, p -> Triple(p.time, points.getOrNull(i + 1)?.time ?: until, p.value) }.filter { (from, to, _) -> to > from }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -15,6 +16,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.aaps.plus.home.HomeCallbacks
+import app.aaps.plus.home.HomeContent
+import app.aaps.plus.home.exampleHome
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.profile.ProfileUtil
@@ -63,13 +68,14 @@ class HomeGraphTest {
     private val window = GraphWindow(GraphRange.H6)
     private var onHome by mutableStateOf(true)
     private var interactions = 0
+    private var opened = 0
     private val stored = mutableListOf<GraphRange>()
     private var scene: GraphScene? = null
 
     private fun show() {
         compose.setContent {
             CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
-                MaterialTheme { if (onHome) HomeGraph(data, window, mmol = false, room = 400.dp, firstScene = scene, onScene = { scene = it }, onRange = stored::add, onInteraction = { interactions++ }) }
+                MaterialTheme { if (onHome) HomeGraph(data, window, mmol = false, room = 400.dp, firstScene = scene, onScene = { scene = it }, onRange = stored::add, onInteraction = { interactions++ }, onInsulinOnBoard = { opened++ }) }
             }
         }
         compose.waitUntil { scene != null }
@@ -137,4 +143,72 @@ class HomeGraphTest {
         compose.waitForIdle()
         compose.onNodeWithText("Glucose 120").assertDoesNotExist()
     }
+
+    private val insulin = Lane(LaneKind.IOB, listOf(readings.map { GraphPoint(it.time, if (it.time == min(-100)) 3.0 else -0.004) }))
+
+    @Test
+    fun `lanes are heard with their values, and one without data as not known`() {
+        data = data!!.copy(lanes = listOf(insulin, Lane(LaneKind.SENSITIVITY, emptyList())))
+        show()
+        compose.onNodeWithContentDescription("Insulin on board 0.00 U, lowest 0.00 U, highest 3.00 U. Sensitivity not known.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the title of insulin on board opens its details, holding or dragging there does not`() {
+        data = data!!.copy(lanes = listOf(insulin))
+        show()
+        val title = compose.onNodeWithContentDescription("Insulin on board, details")
+        title.assertHeightIsAtLeast(48.dp).performClick()
+        assertThat(opened).isEqualTo(1)
+
+        title.performTouchInput { down(center); advanceEventTime(1_000); move() }
+        compose.waitForIdle()
+        assertThat(window.inspected).isNotNull()
+        title.performTouchInput { up() }
+        compose.waitForIdle()
+        assertThat(window.inspected).isNull()
+
+        title.performTouchInput { swipeRight(startX = 10f, endX = 500f, durationMillis = 600) }
+        compose.waitForIdle()
+        assertThat(window.live).isFalse()
+        assertThat(opened).isEqualTo(1)
+    }
+
+    @Test
+    fun `more lanes leave the glucose graph large enough to read`() {
+        show()
+        val alone = scene!!.layout.plotHeight
+        compose.runOnIdle { data = data!!.copy(lanes = LaneKind.entries.map { Lane(it, emptyList()) }) }
+        compose.waitForIdle()
+        compose.waitUntil { scene?.lanes?.size == LaneKind.entries.size }
+        val smallest = with(compose.density) { 170.dp.toPx() }
+        assertThat(scene!!.layout.plotHeight).isLessThan(alone)
+        assertThat(scene!!.layout.plotHeight).isAtLeast(smallest)
+    }
+
+    /** What lies on the first screen of a phone, whose system bars take about 74 of its height. */
+    private fun assertVisible(bottomOf: (GraphScene) -> Float) {
+        data = data!!.copy(lanes = listOf(insulin))
+        compose.setContent {
+            CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
+                MaterialTheme {
+                    HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, {}, {})) { room ->
+                        HomeGraph(data, window, mmol = false, room = room, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
+                    }
+                }
+            }
+        }
+        compose.waitUntil { scene != null }
+        compose.waitForIdle()
+        val top = graph.fetchSemanticsNode().positionInRoot.y
+        assertThat(top + bottomOf(scene!!)).isAtMost(compose.onNodeWithText("More").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h726dp")
+    fun `a small phone shows the times and the title of the first lane without scrolling`() = assertVisible { it.lanes.first().link!!.bottom }
+
+    @Test
+    @Config(qualifiers = "w360dp-h666dp")
+    fun `a shorter one still shows the times`() = assertVisible { it.layout.axis + with(compose.density) { 6.dp.toPx() + 12.sp.toPx() } }
 }

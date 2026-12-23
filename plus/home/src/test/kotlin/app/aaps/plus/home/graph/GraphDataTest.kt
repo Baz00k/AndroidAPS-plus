@@ -9,6 +9,10 @@ import app.aaps.core.interfaces.overview.graph.BgType
 import app.aaps.core.interfaces.overview.graph.BolusGraphPoint
 import app.aaps.core.interfaces.overview.graph.BolusType
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
+import app.aaps.core.interfaces.overview.graph.CalibrationGraphPoint
+import app.aaps.core.interfaces.overview.graph.ExtendedBolusGraphPoint
+import app.aaps.core.interfaces.overview.graph.TherapyEventGraphPoint
+import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
@@ -29,10 +33,12 @@ internal class GraphDataTest {
         highMark: Double = 180.0,
         basal: BasalGraphData = BasalGraphData(emptyList(), emptyList(), 0.0),
         treatments: TreatmentGraphData = TreatmentGraphData(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
-        iob: List<GraphDataPoint> = emptyList()
+        iob: List<GraphDataPoint> = emptyList(),
+        withOtherForecasts: Boolean = false,
+        lanes: List<LaneSource> = emptyList()
     ) = graphData(
         now, lowMark, highMark, toMgdl = { if (it < 36) it * 18 else it }, readings, buckets, forecast, target = emptyList(), basal, treatments,
-        insulinOnBoard = iob, carbsOnBoard = emptyList()
+        insulinOnBoard = iob, carbsOnBoard = emptyList(), withOtherForecasts, lanes
     )
 
     @Test
@@ -122,5 +128,65 @@ internal class GraphDataTest {
         val data = data(listOf(bg(-1, 100.0)), forecast = LoopForecast(min(0), Predictions(IOB = listOf(100, 110, 120))), iob = listOf(GraphDataPoint(min(0), 1.0), GraphDataPoint(min(5), 0.9)))
         assertThat(readOut(data, min(9))).isEqualTo(ReadOut(min(10), ahead = true, glucose = 120.0))
         assertThat(readOut(data, min(60)).glucose).isNull()
+    }
+
+    private val everyFiveMinutes = (-60..0 step 5).map { GraphPoint(min(it), 1.0) }
+
+    private fun timesOf(kind: LaneKind, readings: List<BgDataPoint>) =
+        data(readings, lanes = listOf(LaneSource(kind, listOf(everyFiveMinutes)))).lanes.single().runs.map { run -> run.map { (it.time - now) / 60_000 } }
+
+    @Test
+    fun `what is worked out from readings stops where they do, insulin goes on`() {
+        val gap = listOf(bg(-60, 100.0), bg(-55, 100.0), bg(-50, 100.0), bg(-10, 100.0), bg(-5, 100.0), bg(0, 100.0))
+        assertThat(timesOf(LaneKind.SENSITIVITY, gap)).containsExactly(listOf(-60L, -55L, -50L), listOf(-10L, -5L, 0L)).inOrder()
+        assertThat(timesOf(LaneKind.IOB, gap).single()).hasSize(13)
+        // Upstream repeats its last result after the last reading.
+        assertThat(timesOf(LaneKind.DEVIATIONS, gap.take(3))).containsExactly(listOf(-60L, -55L, -50L))
+        assertThat(timesOf(LaneKind.DEVIATIONS, emptyList())).isEmpty()
+        assertThat(timesOf(LaneKind.IOB, emptyList()).single()).hasSize(13)
+    }
+
+    @Test
+    fun `heart rates connect as upstream says, however rarely the watch sends them`() {
+        val stretches = listOf(listOf(GraphPoint(min(-120), 60.0), GraphPoint(min(-90), 70.0)), listOf(GraphPoint(min(-85), 80.0)))
+        assertThat(data(emptyList(), lanes = listOf(LaneSource(LaneKind.HEART_RATE, stretches))).lanes.single().runs).isEqualTo(stretches)
+    }
+
+    @Test
+    fun `finger sticks and calibrations are kept apart, other events and deleted calibrations are not drawn`() {
+        fun event(type: TherapyEventType, glucose: Double?) = TherapyEventGraphPoint(min(-20), type, "", 0, glucose)
+        val treatments = TreatmentGraphData(
+            emptyList(), emptyList(), emptyList(),
+            listOf(event(TherapyEventType.FINGER_STICK, 6.0), event(TherapyEventType.MBG, null), event(TherapyEventType.EXERCISE, 9.0)),
+            listOf(CalibrationGraphPoint(min(-10), 7.0, isValid = true, label = ""), CalibrationGraphPoint(min(-9), 8.0, isValid = false, label = ""))
+        )
+        assertThat(data(emptyList(), treatments = treatments).bloodGlucose)
+            .containsExactly(BloodGlucose(min(-20), 108.0, calibration = false), BloodGlucose(min(-10), 126.0, calibration = true))
+    }
+
+    @Test
+    fun `an extended bolus is read out for as long as it runs`() {
+        val bolus = ExtendedBolusGraphPoint(min(-60), amount = 2.0, rate = 1.0, duration = T.mins(120).msecs(), label = "")
+        val data = data(emptyList(), treatments = TreatmentGraphData(emptyList(), emptyList(), listOf(bolus), emptyList(), emptyList()))
+        val expected = ExtendedBolus(min(-60), min(60), 2.0)
+        assertThat(readOut(data, min(-30)).extendedBoluses).containsExactly(expected)
+        assertThat(readOut(data, min(-70)).extendedBoluses).isEmpty()
+    }
+
+    @Test
+    fun `the other forecasts are every one but the main, and only when wanted`() {
+        val run = LoopForecast(min(0), predictions.copy(ZT = listOf(100, 80)))
+        assertThat(data(listOf(bg(0, 100.0)), forecast = run).otherForecasts).isEmpty()
+        val data = data(listOf(bg(0, 100.0)), forecast = run, withOtherForecasts = true)
+        assertThat(data.otherForecasts.map { it.kind }).containsExactly(ForecastKind.UNANNOUNCED_MEAL, ForecastKind.INSULIN_ONLY, ForecastKind.ZERO_BASAL)
+        assertThat(readOut(data, min(5)).otherForecasts).contains(ForecastKind.ZERO_BASAL to 80.0)
+        assertThat(data(listOf(bg(-20, 100.0)), forecast = run, withOtherForecasts = true).otherForecasts).isEmpty()
+    }
+
+    @Test
+    fun `holding a gap reads insulin, and says that sensitivity is not known`() {
+        val sources = listOf(LaneSource(LaneKind.TOTAL_INSULIN, listOf(everyFiveMinutes)), LaneSource(LaneKind.SENSITIVITY, listOf(everyFiveMinutes)))
+        assertThat(readOut(data(listOf(bg(-60, 90.0), bg(0, 120.0)), lanes = sources), min(-30)).lanes)
+            .containsExactly(LaneKind.TOTAL_INSULIN to LaneValue(1.0), LaneKind.SENSITIVITY to null).inOrder()
     }
 }

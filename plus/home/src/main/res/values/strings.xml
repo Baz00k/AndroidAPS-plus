@@ -125,6 +125,11 @@
     <string name="home_more_title">More actions</string>
     <string name="home_customize">Customize</string>
     <string name="home_customize_title">Customize home</string>
+    <string name="home_customize_bar_tab">Action bar</string>
+    <string name="home_customize_graph_tab">Graph</string>
+    <string name="home_customize_on_graph">On the glucose graph</string>
+    <string name="home_customize_under_graph">Under the glucose graph</string>
+    <string name="home_customize_more_graphs">More graphs</string>
     <string name="home_customize_bar">Action bar, up to %1$d</string>
     <string name="home_also_on_card">Also on its card</string>
     <string name="home_group_quick">Quick</string>
@@ -185,6 +190,50 @@
     <string name="home_graph_grams">%1$s g</string>
     <string name="home_graph_rate">%1$s U/h</string>
 
+    <string name="home_graph_percent">%1$s %%</string>
+    <string name="home_graph_beats">%1$s bpm</string>
+    <string name="home_graph_per_unit">%1$s per U</string>
+    <string name="home_graph_over">%1$s over %2$s</string>
+    <string name="home_graph_mgdl">mg/dL</string>
+    <string name="home_graph_mmol">mmol/L</string>
+    <string name="home_graph_others">Others</string>
+    <string name="home_graph_finger_stick">Finger stick</string>
+
+    <string name="home_other_forecasts">Other forecasts</string>
+    <string name="home_other_forecasts_meaning">Every forecast the loop makes, not only the main one</string>
+    <string name="home_forecast_carbs">With carbs</string>
+    <string name="home_forecast_faster_carbs">With faster carbs</string>
+    <string name="home_forecast_unannounced">Unannounced meal</string>
+    <string name="home_forecast_insulin">Insulin only</string>
+    <string name="home_forecast_zero_basal">Zero basal</string>
+
+    <string name="home_lane_iob">Insulin on board</string>
+    <string name="home_lane_iob_meaning">Insulin still working, compared with your usual basal</string>
+    <string name="home_lane_cob">Carbs on board</string>
+    <string name="home_lane_cob_meaning">Carbs not absorbed yet</string>
+    <string name="home_lane_sensitivity">Sensitivity</string>
+    <string name="home_lane_sensitivity_meaning">Above 100&#160;%: you need more insulin than in your profile. Below: less.</string>
+    <string name="home_lane_deviations">Prediction error</string>
+    <string name="home_lane_deviations_meaning">How far glucose moved in 5&#160;min, above or below what insulin explains</string>
+    <string name="home_lane_insulin_effect">Insulin effect</string>
+    <string name="home_lane_insulin_effect_meaning">How far insulin alone should move glucose in 5&#160;min</string>
+    <string name="home_lane_activity">Insulin activity</string>
+    <string name="home_lane_activity_meaning">How fast insulin is being used up now</string>
+    <string name="home_lane_total_insulin">Insulin with basal</string>
+    <string name="home_lane_total_insulin_meaning">All insulin still working, your usual basal included</string>
+    <string name="home_lane_isf">ISF used</string>
+    <string name="home_lane_isf_meaning">How far 1&#160;U lowers glucose, as the loop worked it out. Only with a changing ISF.</string>
+    <string name="home_lane_slope">Error trend</string>
+    <string name="home_lane_slope_meaning">How fast the prediction error rises and falls. The loop uses it to notice meals.</string>
+    <string name="home_lane_heart_rate">Heart rate</string>
+    <string name="home_lane_heart_rate_meaning">From your watch</string>
+    <string name="home_lane_steps">Steps</string>
+    <string name="home_lane_steps_meaning">In 5&#160;min, from your watch</string>
+
+    <string name="home_a11y_insulin_details">Insulin on board, details</string>
+    <string name="home_a11y_unknown">not known</string>
+    <string name="home_a11y_lane">%1$s %2$s, lowest %3$s, highest %4$s.</string>
+    <string name="home_a11y_lane_unknown">%1$s not known.</string>
     <string name="home_a11y_graph_range">Show %1$d hours</string>
     <string name="home_a11y_graph_empty">Glucose graph, loading</string>
     <string name="home_a11y_graph">Glucose graph from %1$s to %2$s.</string>
@@ -192,6 +241,9 @@
     <string name="home_a11y_graph_readings">Lowest %1$s at %2$s, highest %3$s at %4$s, last %5$s at %6$s.</string>
     <string name="home_a11y_graph_forecast">Forecast %1$s at %2$s.</string>
     <string name="home_a11y_graph_boluses">Boluses %1$s units.</string>
+    <string name="home_a11y_graph_extended">Extended boluses %1$s units.</string>
+    <string name="home_a11y_graph_finger_stick">Finger stick %1$s at %2$s.</string>
+    <string name="home_a11y_graph_calibration">Calibration %1$s at %2$s.</string>
     <string name="home_a11y_graph_carbs">Carbs %1$s grams.</string>
 
     <plurals name="home_a11y_to_fix">
@@ -236,6 +288,8 @@
     <string name="home_a11y_profile_unknown">Profile not known</string>
     <string name="home_a11y_supply">%1$s %2$s</string>
     <string name="home_a11y_supply_unknown">%1$s not known</string>
+    <string name="home_a11y_move_up">Move %1$s up</string>
+    <string name="home_a11y_move_down">Move %1$s down</string>
     <string name="home_a11y_move_earlier">Move %1$s earlier</string>
     <string name="home_a11y_move_later">Move %1$s later</string>
 </resources>

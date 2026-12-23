@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.aaps.core.ui.CoreUiStrings
+import app.aaps.plus.home.graph.LanePicture
 import kotlinx.coroutines.launch
 import app.aaps.core.ui.compose.stringResource as upstreamString
 
@@ -110,9 +111,10 @@ fun HomeContent(
             val cardsWidth = maxWidth - 32.dp
             val narrow = maxWidth < NARROW_WIDTH
             val pinned = maxHeight >= PINNED_MIN_HEIGHT
+            val tight = maxHeight < TIGHT_HEIGHT
             val values: @Composable () -> Unit = {
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, onOpen = callbacks.onOpen)
+                    GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, tight = tight, onOpen = callbacks.onOpen)
                     Spacer(Modifier.height(8.dp))
                     DoseCards(state, cardsWidth, narrow, onAction = {
                         when (it) {
@@ -169,7 +171,7 @@ fun HomeContent(
 private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Composable (room: Dp) -> Unit) = SubcomposeLayout { constraints ->
     val cards = subcompose("above", above).map { it.measure(constraints) }
     val cardsHeight = cards.maxOf { it.height }
-    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp() - LANE_HEIGHT - 12.sp.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
+    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp() - LANE_HEIGHT - LanePicture.TITLE_SIZE.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
     layout(constraints.maxWidth, cardsHeight + (drawn.maxOfOrNull { it.height } ?: 0)) {
         for (card in cards) card.place(0, 0)
         for (graph in drawn) graph.place(0, cardsHeight)
@@ -239,5 +241,7 @@ private val NARROW_WIDTH = 390.dp
 /** Below this height, as in split screen, the values scroll with the graphs; otherwise the graphs would have no room. */
 private val PINNED_MIN_HEIGHT = 560.dp
 
-/** Of a lane under the graph, without the text of its title. */
-private val LANE_HEIGHT = 56.dp
+/** Below this height without the system bars, the space around the glucose goes to the graph. */
+private val TIGHT_HEIGHT = 760.dp
+
+private val LANE_HEIGHT = LanePicture.HEIGHT

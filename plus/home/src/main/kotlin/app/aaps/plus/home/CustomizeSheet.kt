@@ -1,9 +1,11 @@
 package app.aaps.plus.home
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,25 +21,57 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.aaps.plus.home.graph.GraphChoices
+import app.aaps.plus.home.graph.GraphSection
 
-/** What the user can change on home. Each part is a section of its own. */
+private enum class CustomizePart(@StringRes val label: Int) { BAR(R.string.home_customize_bar_tab), GRAPH(R.string.home_customize_graph_tab) }
+
+/** What the user can change on home. Each part has a tab, so that none lies below the long list of another. */
 @Composable
-internal fun CustomizeSheet(state: HomeState, onBarChange: (List<String>) -> Unit, onDismiss: () -> Unit) {
+internal fun CustomizeSheet(
+    state: HomeState,
+    onBarChange: (List<String>) -> Unit,
+    graph: GraphChoices,
+    onGraphChange: (GraphChoices) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var part by rememberSaveable { mutableStateOf(CustomizePart.BAR) }
     SheetFrame(stringResource(R.string.home_customize_title), onDismiss) {
-        ActionBarSection(state, onBarChange)
+        SecondaryTabRow(part.ordinal, containerColor = Color.Transparent) {
+            for (choice in CustomizePart.entries) Tab(
+                selected = part == choice,
+                onClick = { part = choice },
+                modifier = Modifier.heightIn(min = 48.dp),
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ) { Text(stringResource(choice.label), style = homeText(14.sp, FontWeight.Medium), textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp)) }
+        }
+        when (part) {
+            CustomizePart.BAR   -> ActionBarSection(state, onBarChange)
+            CustomizePart.GRAPH -> GraphSection(graph, onGraphChange)
+        }
     }
 }
 
@@ -77,39 +111,43 @@ internal fun ActionBarSection(state: HomeState, onBarChange: (List<String>) -> U
 }
 
 @Composable
-private fun Rows(entries: List<HomeEntry>, state: HomeState, controlsBelow: Boolean = false, controls: @Composable RowScope.(HomeEntry, String) -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = homeColors.card,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, homeColors.cardEdge)
-    ) {
-        Column {
-            entries.forEachIndexed { index, entry ->
-                if (index > 0) HorizontalDivider(color = homeColors.cardEdge)
-                val name = entry.label(state.availabilityOf(entry))
-                val detail = if (entry.onCard) stringResource(R.string.home_also_on_card) else entry.detail
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .padding(start = 16.dp, end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(entry.icon, contentDescription = null, modifier = Modifier.padding(end = 12.dp).size(24.dp))
-                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                        Text(name, style = homeText(14.sp))
-                        if (!detail.isNullOrEmpty()) Text(detail, style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (!controlsBelow) controls(entry, name)
-                }
-                if (controlsBelow) Row(Modifier.fillMaxWidth().padding(end = 12.dp), Arrangement.End, Alignment.CenterVertically) { controls(entry, name) }
-            }
-        }
+private fun Rows(entries: List<HomeEntry>, state: HomeState, controlsBelow: Boolean = false, controls: @Composable RowScope.(HomeEntry, String) -> Unit) = SettingCard {
+    entries.forEachIndexed { index, entry ->
+        if (index > 0) HorizontalDivider(color = homeColors.cardEdge)
+        val name = entry.label(state.availabilityOf(entry))
+        val detail = if (entry.onCard) stringResource(R.string.home_also_on_card) else entry.detail
+        SettingRow(name, detail, controlsBelow, entry.icon) { controls(entry, name) }
     }
 }
 
 @Composable
-private fun MoveButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun SettingCard(content: @Composable ColumnScope.() -> Unit) = Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = homeColors.card,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    border = BorderStroke(1.dp, homeColors.cardEdge)
+) { Column(content = content) }
+
+@Composable
+internal fun SettingRow(name: String, detail: String?, controlsBelow: Boolean, icon: ImageVector? = null, controls: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(start = 16.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 12.dp).size(24.dp))
+        Column(Modifier.weight(1f).padding(top = 6.dp, end = 8.dp, bottom = 6.dp)) {
+            Text(name, style = homeText(14.sp))
+            if (!detail.isNullOrEmpty()) Text(detail, style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!controlsBelow) controls()
+    }
+    if (controlsBelow) Row(Modifier.fillMaxWidth().padding(end = 12.dp), Arrangement.End, Alignment.CenterVertically) { controls() }
+}
+
+@Composable
+internal fun MoveButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = description) }
 }

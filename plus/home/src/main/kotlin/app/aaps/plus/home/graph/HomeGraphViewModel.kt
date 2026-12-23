@@ -7,6 +7,7 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.buildTargetLine
 import app.aaps.core.interfaces.profile.ProfileFunction
@@ -14,18 +15,25 @@ import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.plus.home.HomeBooleanKey
 import app.aaps.plus.home.HomeIntKey
+import app.aaps.plus.home.HomeStringKey
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -35,6 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 @ViewModelKey
 @Stable
 @Inject
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeGraphViewModel(
     private val cache: OverviewDataCache,
     private val loop: Loop,
@@ -47,6 +56,19 @@ class HomeGraphViewModel(
 
     init {
         preferences.registerPreferences(HomeIntKey.entries)
+        preferences.registerPreferences(HomeStringKey.entries)
+        preferences.registerPreferences(HomeBooleanKey.entries)
+    }
+
+    private val storedLanes = preferences.observe(HomeStringKey.GraphLanes)
+    private val storedForecasts = preferences.observe(HomeBooleanKey.OtherForecasts)
+
+    val choices: StateFlow<GraphChoices> = combine(storedLanes, storedForecasts) { lanes, others -> GraphChoices(lanesFromJson(lanes), others) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GraphChoices(lanesFromJson(storedLanes.value), storedForecasts.value))
+
+    fun choose(choices: GraphChoices) {
+        preferences.put(HomeStringKey.GraphLanes, lanesToJson(choices.lanes))
+        preferences.put(HomeBooleanKey.OtherForecasts, choices.otherForecasts)
     }
 
     /** The picture last shown. Coming back to home draws it in the first frame. */
@@ -82,14 +104,58 @@ class HomeGraphViewModel(
         cache.cobGraphFlow,
         preferences.observe(UnitDoubleKey.OverviewLowMark),
         preferences.observe(UnitDoubleKey.OverviewHighMark),
-        target
+        target,
+        choices.flatMapLatest { chosen -> (chosen.lanes.map(::changesOf) + flowOf(chosen)).merge() }
     )
         .conflate()
         .map { readData() }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    private fun readData(): GraphData = graphData(
+    private fun changesOf(lane: LaneKind): Flow<Any> = when (lane) {
+        LaneKind.IOB             -> cache.iobGraphFlow
+        LaneKind.COB             -> cache.cobGraphFlow
+        LaneKind.SENSITIVITY     -> cache.ratioGraphFlow
+        LaneKind.DEVIATIONS      -> cache.deviationsGraphFlow
+        LaneKind.INSULIN_EFFECT  -> cache.bgiGraphFlow
+        LaneKind.ACTIVITY        -> cache.activityGraphFlow
+        LaneKind.TOTAL_INSULIN   -> cache.absIobGraphFlow
+        LaneKind.ISF             -> cache.varSensGraphFlow
+        LaneKind.DEVIATION_SLOPE -> cache.devSlopeGraphFlow
+        LaneKind.HEART_RATE      -> cache.heartRateGraphFlow
+        LaneKind.STEPS           -> cache.stepsGraphFlow
+    }
+
+    private suspend fun readLane(lane: LaneKind): LaneSource {
+        fun line(points: List<GraphDataPoint>, change: (Double) -> Double = { it }) = LaneSource(lane, listOf(points.map { GraphPoint(it.timestamp, change(it.value)) }))
+        return when (lane) {
+            LaneKind.IOB             -> line(cache.iobGraphFlow.value.iob)
+            LaneKind.COB             -> line(cache.cobGraphFlow.value.cob)
+            // Upstream stores how many percent it is above or below 100.
+            LaneKind.SENSITIVITY     -> line(cache.ratioGraphFlow.value.ratio) { 100 + it }
+            LaneKind.DEVIATIONS      -> LaneSource(lane, listOf(cache.deviationsGraphFlow.value.deviations.map { GraphPoint(it.timestamp, it.value) }))
+            // Upstream's graph turns it over, so that a fall is above zero.
+            LaneKind.INSULIN_EFFECT  -> line(cache.bgiGraphFlow.value.bgi) { 0.0 - it }
+            LaneKind.ACTIVITY        -> line(cache.activityGraphFlow.value.activity) { it * MINUTES_PER_HOUR }
+            LaneKind.TOTAL_INSULIN   -> line(cache.absIobGraphFlow.value.absIob)
+
+            // Upstream's flow keeps the unit it was filled in, which a value does not tell: 30 mg/dL or 30 mmol/L.
+            LaneKind.ISF             -> dateUtil.now().let { now ->
+                LaneSource(lane, listOf(persistenceLayer.getVariableSensitivities(now - GraphData.HISTORY_MS, now).filter { it.valueMgdl > 0 }.map { GraphPoint(it.timestamp, it.valueMgdl) }.sortedBy { it.time }))
+            }
+
+            LaneKind.DEVIATION_SLOPE -> cache.devSlopeGraphFlow.value.let { slopes ->
+                val unknown = slopes.dsMin.filter { it.value >= UNKNOWN_SLOPE }.map { it.timestamp }.toSet()
+                fun known(points: List<GraphDataPoint>) = points.filter { it.timestamp !in unknown }.map { GraphPoint(it.timestamp, it.value) }
+                LaneSource(lane, listOf(known(slopes.dsMin)), second = known(slopes.dsMax))
+            }
+
+            LaneKind.HEART_RATE      -> LaneSource(lane, cache.heartRateGraphFlow.value.segments.map { segment -> segment.map { GraphPoint(it.timestamp, it.value) } })
+            LaneKind.STEPS           -> line(cache.stepsGraphFlow.value.steps)
+        }
+    }
+
+    private suspend fun readData(): GraphData = graphData(
         now = dateUtil.now(),
         lowMark = preferences.get(UnitDoubleKey.OverviewLowMark),
         highMark = preferences.get(UnitDoubleKey.OverviewHighMark),
@@ -102,7 +168,9 @@ class HomeGraphViewModel(
         basal = cache.basalGraphFlow.value,
         treatments = cache.treatmentGraphFlow.value,
         insulinOnBoard = cache.iobGraphFlow.value.iob,
-        carbsOnBoard = cache.cobGraphFlow.value.cob
+        carbsOnBoard = cache.cobGraphFlow.value.cob,
+        withOtherForecasts = choices.value.otherForecasts,
+        lanes = choices.value.lanes.map { readLane(it) }
     )
 
     private suspend fun readTarget(): List<TargetSpan> {
@@ -127,6 +195,10 @@ class HomeGraphViewModel(
 
         const val REFRESH_MS = 30_000L
         const val STOP_AFTER_MS = 5_000L
+        const val MINUTES_PER_HOUR = 60
+
+        /** What the calculation starts from when it has no hour of data to find a slope in. */
+        const val UNKNOWN_SLOPE = 999.0
         val TARGET_REFRESH_MS = T.mins(30).msecs()
 
         /** Longer than any view reaches ahead, by more than the time to the next reading of the target. */

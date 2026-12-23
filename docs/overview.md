@@ -45,5 +45,10 @@
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.
 - **A gap in the readings is a gap in the line.** Upstream's buckets fill gaps with made-up values, so the raw readings
   decide where the line breaks. Its forecast flow leaves out values below 40 mg/dL, so the forecast comes from the loop.
+- **A lane is one `LaneKind`.** The entry holds its name, meaning and scale; `HomeGraphViewModel.readLane` gives its
+  values the sign and unit a user reads. What is worked out from readings stops where they do: upstream calculates on
+  through a gap and repeats its last result after the last reading. Upstream's graph configuration is not touched.
+- **No insulin is drawn twice.** A pump that fakes temporary basals with extended boluses has them in upstream's basal,
+  and upstream leaves them out of the treatments.
 - **Minimal,** with therapy state, dose units and consequential actions unambiguous.
 - **The dosing and action screens the home opens are upstream's.** Ask the maintainer before redesigning one.

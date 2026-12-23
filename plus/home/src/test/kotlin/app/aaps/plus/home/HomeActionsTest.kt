@@ -9,9 +9,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.plus.home.graph.GraphChoices
+import app.aaps.plus.home.graph.LaneKind
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction.StaticAction
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -40,6 +42,7 @@ class HomeActionsTest {
     private val opened = mutableListOf<HomeDestination>()
     private var state by mutableStateOf(exampleHome)
     private var sheet by mutableStateOf<String?>(null)
+    private var graph by mutableStateOf(GraphChoices())
 
     private fun show(state: HomeState, fontScale: Float = 1f, sheet: String? = null) {
         this.state = state
@@ -53,7 +56,7 @@ class HomeActionsTest {
                         sheets = { use ->
                             when (this.sheet) {
                                 "more"      -> MoreSheet(this.state, emptyList(), use, onCustomize = {}, onDismiss = { this.sheet = null })
-                                "customize" -> CustomizeSheet(this.state, { this.state = this.state.withBar(it) }, onDismiss = {})
+                                "customize" -> CustomizeSheet(this.state, { this.state = this.state.withBar(it) }, graph, { graph = it }, onDismiss = {})
                             }
                         }
                     ) {}
@@ -107,6 +110,20 @@ class HomeActionsTest {
         assertThat(state.actions.bar.map { it.key }).containsExactly("note", "bolus_wizard").inOrder()
         compose.onNode(hasContentDescription("Calculator") and isToggleable()).performScrollTo().performClick()
         assertThat(state.actions.bar.map { it.key }).containsExactly("note")
+    }
+
+    @Test
+    fun `at 200 percent text a graph is added, moved and removed without scrolling past the actions`() {
+        show(exampleHome, fontScale = 2f, sheet = "customize")
+        compose.onNodeWithText("Graph").performClick()
+        compose.onNode(hasContentDescription("Other forecasts") and isToggleable()).assertIsDisplayed().performClick()
+        assertThat(graph.otherForecasts).isTrue()
+        compose.onNode(hasContentDescription("Sensitivity") and isToggleable()).performScrollTo().performClick()
+        assertThat(graph.lanes).containsExactly(LaneKind.IOB, LaneKind.SENSITIVITY).inOrder()
+        compose.onNodeWithContentDescription("Move Sensitivity up").performScrollTo().performClick()
+        assertThat(graph.lanes).containsExactly(LaneKind.SENSITIVITY, LaneKind.IOB).inOrder()
+        compose.onNode(hasContentDescription("Insulin on board") and isToggleable()).performScrollTo().performClick()
+        assertThat(graph.lanes).containsExactly(LaneKind.SENSITIVITY)
     }
 
     @Test

@@ -7,16 +7,27 @@ import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
+import app.aaps.core.interfaces.overview.graph.RatioGraphData
+import app.aaps.core.interfaces.overview.graph.GraphDataPoint
+import app.aaps.core.interfaces.overview.graph.DevSlopeGraphData
+import app.aaps.core.interfaces.overview.graph.BgiGraphData
+import app.aaps.core.interfaces.overview.graph.BgType
+import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.core.interfaces.overview.graph.BgDataPoint
+import app.aaps.core.interfaces.overview.graph.ActivityGraphData
 import app.aaps.core.interfaces.overview.graph.CobGraphData
 import app.aaps.core.interfaces.overview.graph.IobGraphData
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.TargetLineData
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
+import app.aaps.core.interfaces.overview.graph.VarSensGraphData
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.UnitDoubleKey
+import app.aaps.plus.home.HomeBooleanKey
+import app.aaps.plus.home.HomeStringKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.shared.tests.TestBase
 import com.google.common.truth.Truth.assertThat
@@ -51,6 +62,7 @@ internal class HomeGraphViewModelTest : TestBase() {
     @Mock lateinit var preferences: Preferences
     @Mock lateinit var dateUtil: DateUtil
 
+    private val lanes = MutableStateFlow("[]")
     private val now = 1_800_000_000_000L
     private fun hours(hours: Int) = now + T.hours(hours.toLong()).msecs()
 
@@ -70,6 +82,8 @@ internal class HomeGraphViewModelTest : TestBase() {
         whenever(cache.profileFlow).thenReturn(MutableStateFlow(null))
         whenever(preferences.get(any<UnitDoubleKey>())).thenReturn(100.0)
         whenever(preferences.observe(any<UnitDoubleKey>())).thenReturn(MutableStateFlow(100.0))
+        whenever(preferences.observe(HomeStringKey.GraphLanes)).thenReturn(lanes)
+        whenever(preferences.observe(HomeBooleanKey.OtherForecasts)).thenReturn(MutableStateFlow(false))
         whenever(profileUtil.convertToMgdlDetect(any())).thenAnswer { it.arguments[0] }
     }
 
@@ -103,5 +117,38 @@ internal class HomeGraphViewModelTest : TestBase() {
             TargetSpan(hours(-1), hours(1), 140.0, 150.0),
             TargetSpan(hours(1), hours(5), 100.0, 110.0)
         ).inOrder()
+    }
+
+    private suspend fun lanesOf(json: String): List<Lane> {
+        whenever(cache.bgReadingsFlow).thenReturn(MutableStateFlow(listOf(BgDataPoint(now, 100.0, BgRange.IN_RANGE, BgType.REGULAR))))
+        lanes.value = json
+        val viewModel = HomeGraphViewModel(cache, loop, persistenceLayer, profileFunction, profileUtil, preferences, dateUtil)
+        val result = viewModel.data.first { it != null }!!.lanes
+        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        return result
+    }
+
+    @Test
+    fun `values have the sign and unit a user reads`() = runBlocking<Unit> {
+        whenever(cache.ratioGraphFlow).thenReturn(MutableStateFlow(RatioGraphData(listOf(GraphDataPoint(now, 8.0)))))
+        whenever(cache.bgiGraphFlow).thenReturn(MutableStateFlow(BgiGraphData(listOf(GraphDataPoint(now, 4.0)), emptyList())))
+        whenever(cache.activityGraphFlow).thenReturn(MutableStateFlow(ActivityGraphData(listOf(GraphDataPoint(now, 0.02)), emptyList())))
+        val values = lanesOf("""["sensitivity","insulin_effect","activity"]""").map { it.at(now)!!.value }
+        // A ratio of 1.08; insulin that works lowers glucose; 0.02 U a minute.
+        assertThat(values).containsExactly(108.0, -4.0, 1.2).inOrder()
+    }
+
+    @Test
+    fun `an error trend that could not be worked out is not known`() = runBlocking<Unit> {
+        whenever(cache.devSlopeGraphFlow).thenReturn(MutableStateFlow(DevSlopeGraphData(dsMax = listOf(GraphDataPoint(now, 0.0)), dsMin = listOf(GraphDataPoint(now, 999.0)))))
+        assertThat(lanesOf("""["deviation_slope"]""").single()).isEqualTo(Lane(LaneKind.DEVIATION_SLOPE, emptyList()))
+    }
+
+    @Test
+    fun `a low ISF is not taken for mmol, and none is shown while the loop does not change it`() = runBlocking<Unit> {
+        whenever(cache.varSensGraphFlow).thenReturn(MutableStateFlow(VarSensGraphData(emptyList())))
+        whenever(persistenceLayer.getVariableSensitivities(any(), any()))
+            .thenReturn(listOf(PersistenceLayer.VariableSensitivity(now - 300_000, 0.0), PersistenceLayer.VariableSensitivity(now, 30.0)))
+        assertThat(lanesOf("""["isf"]""").single().runs).containsExactly(listOf(GraphPoint(now, 30.0)))
     }
 }

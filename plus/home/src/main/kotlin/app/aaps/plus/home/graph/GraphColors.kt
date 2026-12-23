@@ -20,7 +20,11 @@ data class GraphColors(
     val forecast: Color,
     val insulin: Color,
     val insulinFill: Color,
-    val carbs: Color
+    val carbs: Color,
+    val carbsFill: Color,
+    /** For what is not glucose, insulin or carbs. */
+    val other: Color,
+    val link: Color
 )
 
 private val LightGraphColors = GraphColors(
@@ -37,7 +41,10 @@ private val LightGraphColors = GraphColors(
     forecast = Color(0xFF6750A4),
     insulin = Color(0xFF0B57B0),
     insulinFill = Color(0xFFA9C8F5),
-    carbs = Color(0xFF8F4E00)
+    carbs = Color(0xFF8F4E00),
+    carbsFill = Color(0xFFF2C48F),
+    other = Color(0xFF5F5B66),
+    link = Color(0xFF6750A4)
 )
 
 private val DarkGraphColors = GraphColors(
@@ -54,7 +61,10 @@ private val DarkGraphColors = GraphColors(
     forecast = Color(0xFFC5AFFF),
     insulin = Color(0xFF9CC4FF),
     insulinFill = Color(0xFF2F5C94),
-    carbs = Color(0xFFFFB95C)
+    carbs = Color(0xFFFFB95C),
+    carbsFill = Color(0xFF7D5113),
+    other = Color(0xFFB9B3C0),
+    link = Color(0xFFD0BCFF)
 )
 
 /** AAPS has its own dark mode setting, so the theme is asked, not the system. */
