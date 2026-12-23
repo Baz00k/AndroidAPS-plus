@@ -48,6 +48,7 @@ enum class OffReason(@StringRes val message: Int, @StringRes val short: Int, @St
     SUPER_BOLUS(R.string.home_off_super_bolus, R.string.home_off_short_super_bolus, R.string.home_loop_mode, HomeDestination.LOOP_MODE),
     LOOP_SUSPENDED(R.string.home_off_loop_suspended, R.string.home_off_short_loop_suspended, R.string.home_loop_mode, HomeDestination.LOOP_MODE),
     NO_GLUCOSE(R.string.home_off_no_glucose, R.string.home_off_short_no_glucose, R.string.home_glucose_source, HomeDestination.GLUCOSE_SOURCE),
+    CGM_APP_MISSING(R.string.home_off_not_installed, R.string.home_off_short_not_installed, R.string.home_glucose_source, HomeDestination.GLUCOSE_SOURCE),
     OUTSIDE_HOURS(R.string.home_off_outside_hours, R.string.home_off_short_outside_hours, R.string.home_quick_wizards, HomeDestination.QUICK_WIZARDS),
     CONDITIONS_NOT_MET(R.string.home_off_conditions_not_met, R.string.home_off_short_conditions_not_met, R.string.home_automations, HomeDestination.AUTOMATIONS)
 }

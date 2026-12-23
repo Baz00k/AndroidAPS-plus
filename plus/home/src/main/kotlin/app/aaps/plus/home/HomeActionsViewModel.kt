@@ -56,6 +56,7 @@ class HomeActionsViewModel(
     private val sceneStore: SceneStore,
     private val resolver: QuickLaunchResolver,
     private val elementAvailability: ElementAvailability,
+    private val cgmApps: CgmApps,
     private val visibilityContext: VisibilityContext,
     private val rh: TextResolver,
     private val rxBus: RxBus
@@ -81,7 +82,7 @@ class HomeActionsViewModel(
         sceneStore.scenesFlow,
         rxBus.toFlow(EventInitializationChanged::class),
         rxBus.toFlow(EventPumpStatusChanged::class)
-    ).map { readCatalog() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), ActionCatalog(supported = supported()))
+    ).map { readCatalog() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), ActionCatalog(supported = supported(), missingCgmApps = cgmApps.missing()))
 
     fun setBar(keys: List<String>) = preferences.put(HomeStringKey.BarActions, barToJson(keys))
 
@@ -97,7 +98,8 @@ class HomeActionsViewModel(
             runnableAutomations = automations.filter { it.canRun() }.map { it.id }.toSet(),
             targetPresets = preferences.get(StringNonKey.TempTargetPresets).toTTPresets().map { resolver.resolveItem(QuickLaunchAction.TempTargetPreset(it.id)) },
             scenes = sceneStore.getScenes().filter { it.isEnabled }.map { resolver.resolveItem(QuickLaunchAction.SceneAction(it.id)).copy(description = sceneDetail(it)) },
-            pumpName = (activePlugin.activePumpInternal as? PluginBase)?.name
+            pumpName = (activePlugin.activePumpInternal as? PluginBase)?.name,
+            missingCgmApps = cgmApps.missing()
         )
     }
 

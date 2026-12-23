@@ -127,6 +127,28 @@ internal class TherapyStateMapperTest {
         assertThat(therapy(facts.copy(runningMode = mode(RM.Mode.SUSPENDED_BY_PUMP))).basal).isEqualTo(Basal.Zero)
     }
 
+    @Test
+    fun `a pump that is not ready makes no loop look like it works`() {
+        val notReady = PumpFacts(initialized = false, suspended = false)
+        val facts = TherapyFacts(runningMode = mode(RM.Mode.OPEN_LOOP), loopRun = LoopRunFacts(now, request), basal = BasalFacts(1.0, 1.0, temporary = false))
+        val therapy = therapy(facts, pump = notReady, suggestionWaits = true)
+        assertThat(therapy.loop).isEqualTo(LoopState(LoopMode.OPEN, minutesLeft = null, lastRun = null, suggestion = null, pumpReady = false))
+        assertThat(therapy.loop.needsAttention).isTrue()
+        assertThat(therapy.basal).isEqualTo(Basal.Unknown)
+    }
+
+    @Test
+    fun `a suspended pump keeps its own state, ready or not`() {
+        val notReady = PumpFacts(initialized = false, suspended = false)
+        for (therapy in listOf(
+            therapy(TherapyFacts(runningMode = mode(RM.Mode.SUSPENDED_BY_PUMP)), pump = notReady),
+            therapy(TherapyFacts(runningMode = mode(RM.Mode.CLOSED_LOOP)), pump = notReady.copy(suspended = true))
+        )) {
+            assertThat(therapy.loop.pumpReady).isTrue()
+            assertThat(therapy.basal).isEqualTo(Basal.Zero)
+        }
+    }
+
     private fun tempTarget(startedAgo: Long, duration: Long, scene: ActiveSceneState? = null) = therapy(
         TherapyFacts(target = TempTargetDisplayData("140", TempTargetState.ACTIVE, now - startedAgo, duration, TT.Reason.ACTIVITY, recordId = 7)),
         scene = scene

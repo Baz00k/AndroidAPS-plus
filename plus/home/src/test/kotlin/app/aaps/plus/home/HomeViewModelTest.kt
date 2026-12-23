@@ -23,7 +23,6 @@ import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.shared.tests.TestBase
-import app.aaps.ui.compose.navigation.ElementAvailability
 import com.google.common.truth.Truth.assertThat
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +57,6 @@ internal class HomeViewModelTest : TestBase() {
     @Mock lateinit var loop: Loop
     @Mock lateinit var persistenceLayer: PersistenceLayer
     @Mock lateinit var activePlugin: ActivePlugin
-    @Mock lateinit var elementAvailability: ElementAvailability
     @Mock lateinit var pump: PumpWithConcentration
     @Mock lateinit var dateUtil: DateUtil
 
@@ -93,7 +91,7 @@ internal class HomeViewModelTest : TestBase() {
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = HomeViewModel(cache, iobCobCalculator, loop, persistenceLayer, activePlugin, elementAvailability, dateUtil, rxBus)
+    private fun viewModel() = HomeViewModel(cache, iobCobCalculator, loop, persistenceLayer, activePlugin, dateUtil, rxBus)
 
     private fun loopRequires(grams: Int) {
         val result = mock<APSResult>()

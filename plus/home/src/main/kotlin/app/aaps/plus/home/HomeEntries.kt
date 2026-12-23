@@ -23,8 +23,14 @@ data class ActionCatalog(
     val runnableAutomations: Set<String> = emptySet(),
     val targetPresets: List<ResolvedQuickLaunchItem> = emptyList(),
     val scenes: List<ResolvedQuickLaunchItem> = emptyList(),
-    val pumpName: String? = null
-)
+    val pumpName: String? = null,
+    /** Apps of the glucose sources in use that are not on this phone. */
+    val missingCgmApps: Set<ElementType> = emptySet()
+) {
+
+    /** The app of the glucose source in use, null when it has none AAPS can open. */
+    val cgmApp: ElementType? get() = listOf(ElementType.CGM_DEX, ElementType.CGM_XDRIP).firstOrNull { it in supported && it !in missingCgmApps }
+}
 
 /** What upstream's sheets know about the moment. A quick wizard is missing in [quickWizards] while upstream hides it. */
 data class ActionMoment(
@@ -138,6 +144,7 @@ private fun entry(screen: Screen, catalog: ActionCatalog, moment: ActionMoment):
         )
 
         screen == Screen.CALIBRATION && !moment.glucoseIsCurrent    -> start.copy(refusal = Availability.Off(OffReason.NO_GLUCOSE))
+        screen.element in catalog.missingCgmApps                    -> start.copy(refusal = Availability.Off(OffReason.CGM_APP_MISSING))
         screen == Screen.PUMP                                       -> start.copy(detail = catalog.pumpName)
         else                                                        -> start
     }
