@@ -28,8 +28,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -111,10 +115,16 @@ private fun Tile(label: String, detail: String?, icon: ImageVector, tint: Color,
         color = if (off) Color.Transparent else homeColors.card,
         contentColor = if (off) homeColors.old else MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, homeColors.cardEdge),
-        modifier = modifier.semantics { role = Role.Button }
+        modifier = modifier.semantics {
+            role = Role.Button
+            // On the button itself: a text still below the edge of the sheet is not there for a screen reader.
+            text = AnnotatedString(label)
+            if (!detail.isNullOrEmpty()) stateDescription = detail.replace("\n", ", ")
+        }
     ) {
         Row(
             modifier = Modifier
+                .clearAndSetSemantics { }
                 .heightIn(min = 56.dp)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,

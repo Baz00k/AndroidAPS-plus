@@ -185,14 +185,14 @@ internal class TherapyStateMapperTest {
         val supplies = therapy(
             supplies = StatusUiState(
                 insulinStatus = item(level = "32 U", levelStatus = StatusLevel.WARNING),
-                cannulaStatus = item(ageStatus = StatusLevel.CRITICAL),
+                cannulaStatus = item(ageStatus = StatusLevel.CRITICAL, level = "60 U"),
                 sensorStatus = item(age = "-", ageStatus = StatusLevel.UNSPECIFIED),
                 batteryStatus = item(level = "8%", levelStatus = StatusLevel.CRITICAL, ageStatus = StatusLevel.WARNING),
                 showFill = true, showPumpBatteryChange = true
             )
         ).supplies
         assertThat(supplies).containsExactly(
-            Supply(SupplyKind.CANNULA, "1d2h", SupplyLevel.CRITICAL, R.string.home_overdue, SupplyChange.CANNULA),
+            Supply(SupplyKind.CANNULA, "1d2h", SupplyLevel.CRITICAL, R.string.home_overdue, SupplyChange.CANNULA, delivered = "60 U"),
             Supply(SupplyKind.PUMP_BATTERY, "8%, 1d2h", SupplyLevel.CRITICAL, R.string.home_almost_empty, SupplyChange.PUMP_BATTERY),
             Supply(SupplyKind.RESERVOIR, "32 U", SupplyLevel.WARNING, R.string.home_running_low, SupplyChange.FILL),
             Supply(SupplyKind.SENSOR, null, change = SupplyChange.SENSOR),

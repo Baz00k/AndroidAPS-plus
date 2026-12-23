@@ -105,7 +105,10 @@ sealed interface ProfileState {
     }
 }
 
-/** [value] is null when not known or [empty], [note] says what is wrong when [level] is not [SupplyLevel.OK]. */
+/**
+ * [value] is null when not known or [empty], [note] says what is wrong when [level] is not [SupplyLevel.OK],
+ * [delivered] is the insulin given since the last change.
+ */
 @Immutable
 data class Supply(
     val kind: SupplyKind,
@@ -113,7 +116,8 @@ data class Supply(
     val level: SupplyLevel = SupplyLevel.OK,
     @param:StringRes val note: Int? = null,
     val change: SupplyChange? = null,
-    val empty: Boolean = false
+    val empty: Boolean = false,
+    val delivered: String? = null
 )
 
 enum class SupplyKind(@param:StringRes val label: Int) {

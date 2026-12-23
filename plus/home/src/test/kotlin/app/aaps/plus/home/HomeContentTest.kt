@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -23,6 +26,7 @@ import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
 import app.aaps.core.ui.R as CoreUiR
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -132,6 +136,28 @@ class HomeContentTest {
         compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").assertIsFullyDisplayed()
         compose.onNodeWithText("Calculator").assertIsDisplayed()
         compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun `the cards stay where they are when glucose leaves its range`() {
+        var fontScale by mutableStateOf(1f)
+        var glucose by mutableStateOf<Glucose>(home.glucose)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                MaterialTheme { HomeContent(home.copy(glucose = glucose), HomeCallbacks({}, {}, {}, {}, {}, {})) {} }
+            }
+        }
+        for (scale in listOf(1f, 1.15f, 1.3f, 1.5f, 2f)) {
+            val places = listOf(GlucoseRange.IN_RANGE, GlucoseRange.HIGH).map { range ->
+                fontScale = scale
+                glucose = Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, range, Trend.RISING, change = "+11")
+                compose.waitForIdle()
+                compose.onNodeWithContentDescription("Target", substring = true).getUnclippedBoundsInRoot().top.value
+            }
+            // A line of text is as high as whole pixels, here of 1 dp.
+            assertWithMessage("at $scale").that(places[1]).isWithin(1f).of(places[0])
+        }
     }
 
     @Test

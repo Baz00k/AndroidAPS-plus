@@ -74,6 +74,7 @@
     <string name="home_almost_empty">Almost empty</string>
     <string name="home_due_soon">Due soon</string>
     <string name="home_overdue">Overdue</string>
+    <string name="home_delivered_since_change">%1$s delivered since the change</string>
     <string name="home_fill">Fill</string>
     <string name="home_change">Change</string>
     <string name="home_duration_minutes">%1$d min</string>

@@ -159,14 +159,15 @@ internal class HomeViewModelTest : TestBase() {
         val viewModel = viewModel()
         viewModel.insulin.first { it == InsulinParts(1.0, -0.2) }
 
-        suspend fun follows(bolus: Double, basal: Double, recorded: suspend () -> Unit) {
+        suspend fun <T> follows(bolus: Double, basal: Double, records: MutableSharedFlow<List<T>>) {
             insulinOnBoard(bolus, basal)
-            recorded()
+            records.subscriptionCount.first { it > 0 }
+            records.emit(emptyList())
             withTimeout(5_000) { viewModel.insulin.first { it == InsulinParts(bolus, basal) } }
         }
-        follows(6.0, -0.2) { boluses.emit(emptyList()) }
-        follows(6.0, 0.1) { temporaryBasals.emit(emptyList()) }
-        follows(6.5, 0.1) { extendedBoluses.emit(emptyList()) }
+        follows(6.0, -0.2, boluses)
+        follows(6.0, 0.1, temporaryBasals)
+        follows(6.5, 0.1, extendedBoluses)
         viewModel.viewModelScope.cancel()
     }
 

@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
@@ -155,5 +157,14 @@ class AutomaticBolusCardTest {
         bolus = AutomaticBolus.Ended(0.4, recorded = null)
         compose.onNodeWithText("AAPS cannot tell yet how much it gave. Check the pump before you give more insulin.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Stop", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a screen reader reads both halves of the insulin card before the carbs`() {
+        bolus = AutomaticBolus.Running(0.4, given = 0.15, complete = false)
+        showHome()
+        val halves = listOf(compose.onNodeWithContentDescription("Automatic bolus", substring = true), compose.onNodeWithText("Insulin")).map { it.fetchSemanticsNode().parent }
+        assertThat(halves[0]?.id).isEqualTo(halves[1]?.id)
+        assertThat(halves[0]?.config?.getOrNull(SemanticsProperties.IsTraversalGroup)).isTrue()
     }
 }

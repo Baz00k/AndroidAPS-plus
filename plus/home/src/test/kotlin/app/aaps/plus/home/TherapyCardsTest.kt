@@ -203,4 +203,19 @@ class TherapyCardsTest {
         compose.onNodeWithContentDescription("Pump, Reservoir").performClick()
         assertThat(opened).containsExactly(HomeDestination.PUMP)
     }
+
+    @Test
+    fun `the supplies sheet says how much insulin a cannula has delivered`() {
+        val supplies = listOf(Supply(SupplyKind.CANNULA, "2d2h", delivered = "60 U"))
+        compose.setContent { MaterialTheme { SuppliesList(supplies, { Availability.On }, {}) } }
+        compose.onNodeWithText("60 U delivered since the change").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the supplies sheet can be closed like every other sheet`() {
+        var closed = false
+        compose.setContent { MaterialTheme { SuppliesSheet(normalTherapy.supplies, { Availability.On }, {}, onDismiss = { closed = true }) } }
+        compose.onNodeWithContentDescription("Close").performClick()
+        assertThat(closed).isTrue()
+    }
 }

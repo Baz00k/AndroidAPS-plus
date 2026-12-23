@@ -157,7 +157,7 @@ private fun supplies(status: StatusUiState, pump: PumpFacts): List<Supply> {
         (if (pump.reservoirEmpty) Supply(SupplyKind.RESERVOIR, value = null, SupplyLevel.CRITICAL, empty = true)
         else Supply(SupplyKind.RESERVOIR, status.insulinStatus?.level).rated(level = status.insulinStatus?.levelStatus)).copy(change = refill(SupplyChange.FILL)),
         status.cannulaStatus?.let {
-            Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA))
+            Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA), delivered = it.level)
         },
         status.sensorStatus?.let { Supply(SupplyKind.SENSOR, it.knownAge, change = SupplyChange.SENSOR).rated(age = it.ageStatus) },
         status.sensorStatus?.takeIf { it.level != null }?.let { Supply(SupplyKind.SENSOR_BATTERY, it.level).rated(level = it.levelStatus) },

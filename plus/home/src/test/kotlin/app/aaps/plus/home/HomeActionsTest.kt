@@ -7,9 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -102,9 +105,31 @@ class HomeActionsTest {
     }
 
     @Test
+    fun `the bar judges a tap by what is true now, not by what was true when it was drawn`() {
+        show(disconnected.withBar(listOf("temp_basal")))
+        state = exampleHome.withBar(listOf("temp_basal"))
+        compose.onNodeWithContentDescription("Temporary basal").performClick()
+        assertThat(used).containsExactly(EntryTarget.Launch(StaticAction(ElementType.TEMP_BASAL)))
+
+        used.clear()
+        state = disconnected.withBar(listOf("temp_basal"))
+        compose.onNodeWithContentDescription("Temporary basal").performClick()
+        assertSaysWhyAndReconnects()
+    }
+
+    @Test
+    fun `more judges a tap by what is true now, not by what was true when it opened`() {
+        show(exampleHome, sheet = "more")
+        compose.onNodeWithText("Temporary basal").performScrollTo()
+        state = disconnected
+        compose.onNodeWithText("Temporary basal").performClick()
+        assertSaysWhyAndReconnects()
+    }
+
+    @Test
     fun `customize adds, moves and removes at once`() {
         show(exampleHome, sheet = "customize")
-        compose.onNode(hasContentDescription("Note") and isToggleable()).performScrollTo().performClick()
+        compose.onNode(hasText("Note") and isToggleable()).performScrollTo().performClick()
         assertThat(state.actions.bar.map { it.key }).containsExactly("bolus_wizard", "note").inOrder()
         compose.onNodeWithContentDescription("Move Note earlier").performScrollTo().performClick()
         assertThat(state.actions.bar.map { it.key }).containsExactly("note", "bolus_wizard").inOrder()
@@ -116,9 +141,9 @@ class HomeActionsTest {
     fun `at 200 percent text a graph is added, moved and removed without scrolling past the actions`() {
         show(exampleHome, fontScale = 2f, sheet = "customize")
         compose.onNodeWithText("Graph").performClick()
-        compose.onNode(hasContentDescription("Other forecasts") and isToggleable()).assertIsDisplayed().performClick()
+        compose.onNode(hasText("Other forecasts") and isToggleable()).assertIsDisplayed().performClick()
         assertThat(graph.otherForecasts).isTrue()
-        compose.onNode(hasContentDescription("Sensitivity") and isToggleable()).performScrollTo().performClick()
+        compose.onNode(hasText("Sensitivity") and isToggleable()).performScrollTo().performClick()
         assertThat(graph.lanes).containsExactly(LaneKind.IOB, LaneKind.SENSITIVITY).inOrder()
         compose.onNodeWithContentDescription("Move Sensitivity up").performScrollTo().performClick()
         assertThat(graph.lanes).containsExactly(LaneKind.SENSITIVITY, LaneKind.IOB).inOrder()
@@ -129,7 +154,7 @@ class HomeActionsTest {
     @Test
     fun `a full bar takes no fifth action`() {
         show(exampleHome.withBar(listOf("bolus_wizard", "note", "fill", "carbs")), sheet = "customize")
-        compose.onNode(hasContentDescription("Exercise") and isToggleable()).performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasText("Exercise") and isToggleable()).performScrollTo().assertIsNotEnabled()
     }
 
     @Test
@@ -154,5 +179,22 @@ class HomeActionsTest {
         show(exampleHome.withBar(listOf("bolus_wizard", "temp_basal", "announcement", "carbs")), fontScale = 2f)
         for (name in listOf("Calculator", "Temporary basal", "Announcement")) compose.onNodeWithContentDescription(name).assertIsDisplayed()
         compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    /** A text below the edge of the sheet is not there for a screen reader, but its button already is. */
+    @Test
+    fun `a tile of more has its name on the button itself`() {
+        show(disconnected, sheet = "more")
+        compose.onNode(hasText("Note") and hasClickAction(), useUnmergedTree = true).assertExists()
+        compose.onNode(hasText("Temporary basal") and hasStateDescription("Pump disconnected") and hasClickAction(), useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun `a screen reader stops once at an action or a graph that is not chosen`() {
+        show(exampleHome, sheet = "customize")
+        compose.onAllNodes(hasText("Loop mode") or hasContentDescription("Loop mode")).assertCountEquals(1)
+        compose.onNodeWithText("Loop mode").assert(hasText("Also on its card") and isToggleable())
+        compose.onNodeWithText("Graph").performClick()
+        compose.onAllNodes(hasText("Sensitivity") or hasContentDescription("Sensitivity")).assertCountEquals(1)
     }
 }

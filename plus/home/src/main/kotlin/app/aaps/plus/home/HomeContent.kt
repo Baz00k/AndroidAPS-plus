@@ -86,6 +86,7 @@ fun HomeContent(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
 
+    // Pass these on as { use(it) }, never as ::use: Compose would keep the first reference, with the state of then.
     fun useIfOn(availability: Availability, name: String, open: () -> Unit) {
         snackbars.currentSnackbarData?.dismiss()
         val whyOff = availability.whyOff(name, resources) ?: return open()
@@ -128,7 +129,7 @@ fun HomeContent(
                 }
             }
             Column {
-                TopRow(state, callbacks, narrow, spelledOut = state.alertToSpellOut(cardsInSight(pinned, isBigText)), onAlerts = ::showAlerts)
+                TopRow(state, callbacks, narrow, spelledOut = state.alertToSpellOut(cardsInSight(pinned, isBigText)), onAlerts = { showAlerts() })
                 if (pinned) values()
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val room = if (pinned) this.maxHeight else 0.dp
@@ -156,10 +157,10 @@ fun HomeContent(
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }
                     SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
                 }
-                ActionBar(state, onUse = ::use, onMore = callbacks.onMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                ActionBar(state, onUse = { use(it) }, onMore = callbacks.onMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
-        sheets(::use)
+        sheets { use(it) }
     }
 }
 

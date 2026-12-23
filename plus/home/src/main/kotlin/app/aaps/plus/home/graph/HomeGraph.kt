@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -326,7 +327,8 @@ private fun GraphHeader(hasForecast: Boolean, hasOthers: Boolean, window: GraphW
 private fun ForecastKey(hasForecast: Boolean, hasOthers: Boolean) {
     val color = graphColors.forecast
     val otherColor = graphColors.other
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // The key explains lines. What they say is in the description of the graph.
+    Row(if (hasForecast) Modifier.clearAndSetSemantics { } else Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (hasForecast) Canvas(Modifier.size(22.dp, 4.dp)) {
             drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), 2.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
         }
@@ -375,7 +377,7 @@ private fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit) {
                         style = homeText(14.sp, if (selected) FontWeight.Medium else FontWeight.Normal),
                         color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).clearAndSetSemantics { }
                     )
                 }
             }
