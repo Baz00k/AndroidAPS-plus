@@ -15,7 +15,9 @@ data class HomeState(
     val therapy: Therapy,
     val alerts: Alerts,
     val conditions: ActionConditions,
-    val actions: HomeActions
+    val actions: HomeActions,
+    /** Null when the loop gave none since the app started. */
+    val automaticBolus: AutomaticBolus? = null
 ) {
 
     fun availabilityOf(action: HomeAction): Availability = availabilityOf(action, conditions)

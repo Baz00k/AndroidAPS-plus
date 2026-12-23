@@ -2,6 +2,7 @@ package app.aaps.plus.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -47,18 +48,20 @@ import java.util.Locale
 
 /** [width] is what both cards share. */
 @Composable
-internal fun DoseCards(state: HomeState, width: Dp, narrow: Boolean, onAction: (HomeAction) -> Unit, modifier: Modifier = Modifier) {
+internal fun DoseCards(state: HomeState, width: Dp, narrow: Boolean, onAction: (HomeAction) -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier = Modifier) {
     val room = (width - GAP) / 2 - CARD_PADDING * 2
     Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        InsulinCard(state, room, narrow, { onAction(HomeAction.INSULIN) }, Modifier.weight(1f).fillMaxHeight())
+        InsulinCard(state, room, narrow, { onAction(HomeAction.INSULIN) }, onInsulinOnBoard, Modifier.weight(1f).fillMaxHeight())
         CarbsCard(state.carbs, room, narrow, { onAction(HomeAction.CARBS) }, Modifier.weight(1f).fillMaxHeight())
     }
 }
 
 @Composable
-private fun InsulinCard(state: HomeState, room: Dp, narrow: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun InsulinCard(state: HomeState, room: Dp, narrow: Boolean, onClick: () -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier) {
     val recordOnly = state.availabilityOf(HomeAction.INSULIN) == Availability.RecordOnly
-    val units = state.insulinOnBoard?.let { "%.2f".format(Locale.getDefault(), it) }
+    val units = state.insulinOnBoard?.let(::units)
+    val spoken = units?.let { stringResource(R.string.home_a11y_insulin_on_board, it) } ?: stringResource(R.string.home_a11y_insulin_unknown)
+    val automatic = state.automaticBolus?.takeUnless { it is AutomaticBolus.Ended }
     DoseCard(
         onClick = onClick,
         icon = HomeIcons.Syringe,
@@ -66,13 +69,15 @@ private fun InsulinCard(state: HomeState, room: Dp, narrow: Boolean, onClick: ()
         longAction = recordOnly,
         footColor = homeColors.insulin,
         onFootColor = homeColors.onInsulin,
-        modifier = modifier
+        modifier = modifier,
+        onValueClick = onInsulinOnBoard.takeIf { automatic != null }
     ) {
-        Amount(
+        if (automatic != null) AutomaticBolusValue(units, automatic, spoken, room)
+        else Amount(
             value = units,
             unit = stringResource(R.string.home_unit_insulin),
             label = stringResource(R.string.home_on_board),
-            spoken = units?.let { stringResource(R.string.home_a11y_insulin_on_board, it) } ?: stringResource(R.string.home_a11y_insulin_unknown),
+            spoken = spoken,
             size = largeText(26, 0.5f),
             room = room,
             narrow = narrow
@@ -122,7 +127,7 @@ private fun CarbsCard(carbs: Carbs, room: Dp, narrow: Boolean, onClick: () -> Un
     }
 }
 
-/** A value and the action that changes it, as one button. */
+/** A value and the action that changes it, as one button, or as two of the same size with [onValueClick]. */
 @Composable
 private fun DoseCard(
     onClick: () -> Unit,
@@ -132,20 +137,16 @@ private fun DoseCard(
     footColor: Color,
     onFootColor: Color,
     modifier: Modifier,
+    onValueClick: (() -> Unit)? = null,
     value: @Composable ColumnScope.() -> Unit
 ) {
     val big = isBigText
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = homeColors.card,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, homeColors.cardEdge),
-        modifier = modifier.semantics { role = Role.Button }
-    ) {
+    val shape = RoundedCornerShape(16.dp)
+    val border = BorderStroke(1.dp, homeColors.cardEdge)
+    val card = @Composable { valueModifier: Modifier, footModifier: Modifier ->
         Column {
             Column(
-                modifier = Modifier
+                modifier = valueModifier
                     .weight(1f)
                     .heightIn(min = if (big) 110.dp else 51.dp)
                     .padding(horizontal = CARD_PADDING, vertical = 4.dp),
@@ -153,7 +154,7 @@ private fun DoseCard(
                 content = value
             )
             Row(
-                modifier = Modifier
+                modifier = footModifier
                     .fillMaxWidth()
                     .background(footColor)
                     .heightIn(min = if (big) 48.dp else 40.dp)
@@ -165,6 +166,17 @@ private fun DoseCard(
                 Text(action, style = homeText(if (big && longAction) 14.sp else 16.sp, FontWeight.Medium), color = onFootColor)
             }
         }
+    }
+    if (onValueClick == null) Surface(
+        onClick = onClick,
+        shape = shape,
+        color = homeColors.card,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = border,
+        modifier = modifier.semantics { role = Role.Button }
+    ) { card(Modifier, Modifier) }
+    else Surface(modifier, shape = shape, color = homeColors.card, contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
+        card(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onValueClick), Modifier.clickable(role = Role.Button, onClick = onClick))
     }
 }
 
@@ -194,6 +206,8 @@ internal fun Amount(value: String?, unit: String, label: String, spoken: String,
         labelText(Modifier)
     }
 }
+
+internal fun units(amount: Double): String = "%.2f".format(Locale.getDefault(), amount)
 
 private val GAP = 8.dp
 private val CARD_PADDING = 12.dp

@@ -29,7 +29,8 @@ fun homeState(
     notifications: List<AapsNotification>,
     hasCgmApp: Boolean,
     hasSourceScreen: Boolean,
-    toFix: Int
+    toFix: Int,
+    automaticBolus: AutomaticBolus? = null
 ): HomeState = HomeState(
     glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo, hasCgmApp, hasSourceScreen),
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
@@ -47,7 +48,8 @@ fun homeState(
         pumpInitialized = pump.initialized,
         pumpSuspended = pump.suspended
     ),
-    actions = actions
+    actions = actions,
+    automaticBolus = automaticBolus
 )
 
 private fun BgInfoData.ageMinutes(now: Long): Long = T.msecs((now - timestamp).coerceAtLeast(0)).mins()

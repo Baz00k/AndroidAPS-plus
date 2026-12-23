@@ -5,8 +5,8 @@
 - **One seam.** `ComposeMainActivity` imports `HomeScreen` under the name of upstream's `OverviewScreen`, whose
   parameters it takes. `HomeScreen` decides which of the two homes shows. Upstream's overview code stays intact.
 - **It hosts what upstream's home hosts.** Scenes and automations run only from the confirmation dialog in the home;
-  the drawer, search, alerts, permissions, maintenance dialogs and the pump's activity with Stop live there too. After
-  a rebase, compare upstream's `OverviewScreen` for something new to host.
+  the drawer, search, alerts, permissions, maintenance dialogs and Stop for an automatic bolus live there too. After a
+  rebase, compare upstream's `OverviewScreen` for something new to host.
 - **One state, one mapper.** `homeState()` turns upstream's flows into `HomeState`, and `HomeContent` draws that and
   nothing else. Put a display rule in the mapper, where a plain unit test reaches it.
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
@@ -15,6 +15,13 @@
 - **One availability function.** Ask `availabilityOf(action, conditions)` whether an action is on, only records, or is
   off with a reason and a remedy. "Log insulin" must follow the same gate as upstream's insulin dialog, or the label
   would promise a delivery the dialog does not make.
+- **A bolus has ended only when the queue says so.** Upstream drops the progress of an automatic bolus as soon as Stop is
+  tapped, whether or not the pump stops. `AutomaticBolus` therefore follows `smbBeingDelivered` too, and what was given
+  comes from AAPS's record. Only while it runs is the insulin card two buttons, the amount for the details and Stop, and
+  the foot for Insulin; otherwise the whole card opens Insulin. A bolus the user started and a priming keep upstream's
+  dialog.
+- **Other pump activity is not on home.** Connecting and history reads need nothing from the user; a failure raises an
+  alert.
 - **An unknown loop mode is never drawn as a running one.** It has its own name and is marked like a stopped loop.
 - **Basal is what the pump gives.** It is 0 % while the pump is suspended, although AAPS's records keep the profile's
   rate then.

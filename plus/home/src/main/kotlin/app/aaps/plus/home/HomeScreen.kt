@@ -148,6 +148,7 @@ fun HomeScreen(
     val homeActionsViewModel = metroViewModel<HomeActionsViewModel>()
     val homeGraphViewModel = metroViewModel<HomeGraphViewModel>()
     val therapyViewModel = metroViewModel<TherapyViewModel>()
+    val automaticBolusViewModel = metroViewModel<AutomaticBolusViewModel>()
     val main by mainViewModel.uiState.collectAsStateWithLifecycle()
     val notifications by notificationManager.notifications.collectAsStateWithLifecycle()
     val activeScene by mainViewModel.activeSceneState.collectAsStateWithLifecycle()
@@ -158,6 +159,7 @@ fun HomeScreen(
     val cob by chipsViewModel.cobUiState.collectAsStateWithLifecycle()
     val carbs by homeViewModel.carbs.collectAsStateWithLifecycle()
     val pump by homeViewModel.pump.collectAsStateWithLifecycle()
+    val automaticBolus by automaticBolusViewModel.bolus.collectAsStateWithLifecycle()
     val therapyFacts by therapyViewModel.facts.collectAsStateWithLifecycle()
     val supplies by statusViewModel.uiState.collectAsStateWithLifecycle()
     val search by searchViewModel.uiState.collectAsStateWithLifecycle()
@@ -258,7 +260,8 @@ fun HomeScreen(
         notifications = notifications,
         hasCgmApp = homeViewModel.cgmApp() != null,
         hasSourceScreen = sourcePlugin != null,
-        toFix = toFix.size
+        toFix = toFix.size,
+        automaticBolus = automaticBolus
     )
 
     fun open(destination: HomeDestination) = when (destination) {
@@ -337,9 +340,7 @@ fun HomeScreen(
                     }
                 }
             ),
-            overlay = {
-                HomeOverlay(mainViewModel, bolusProgressData, pumpCommunicationStatus, onStopBolus = { commandQueue.cancelAllBoluses(null) })
-            },
+            overlay = { HomeOverlay(mainViewModel) },
             sheets = { use ->
                 when (sheet) {
                     HomeSheet.MORE             -> MoreSheet(state, unfinishedObjectives, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
@@ -347,7 +348,7 @@ fun HomeScreen(
 
                     HomeSheet.INSULIN_ON_BOARD -> {
                         val parts by produceState<InsulinParts?>(null, iob) { value = homeActionsViewModel.insulinParts() }
-                        InsulinSheet(parts.takeIf { state.insulinOnBoard != null }, onDismiss = { sheet = null })
+                        InsulinSheet(parts.takeIf { state.insulinOnBoard != null }, state.automaticBolus, onStop = automaticBolusViewModel::stop, onDismiss = { sheet = null })
                     }
 
                     else                       -> Unit

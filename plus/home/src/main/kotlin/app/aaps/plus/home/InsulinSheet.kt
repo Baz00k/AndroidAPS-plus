@@ -12,6 +12,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,8 +31,18 @@ data class InsulinParts(val bolus: Double, val basal: Double)
 
 /** Null [parts] are not known. */
 @Composable
-internal fun InsulinSheet(parts: InsulinParts?, onDismiss: () -> Unit) {
-    SheetFrame(stringResource(R.string.home_entry_insulin_on_board), onDismiss) { InsulinPartsList(parts) }
+internal fun InsulinSheet(parts: InsulinParts?, bolus: AutomaticBolus?, onStop: () -> Unit, onDismiss: () -> Unit) {
+    SheetFrame(stringResource(R.string.home_entry_insulin_on_board), onDismiss) { InsulinDetails(parts, bolus, onStop) }
+}
+
+/** The end of [bolus] is told only to someone who saw it run here. */
+@Composable
+internal fun InsulinDetails(parts: InsulinParts?, bolus: AutomaticBolus?, onStop: () -> Unit) {
+    var sawItRun by remember { mutableStateOf(false) }
+    val ended = bolus is AutomaticBolus.Ended
+    if (bolus != null && !ended) SideEffect { sawItRun = true }
+    if (bolus != null && (!ended || sawItRun)) AutomaticBolusDetails(bolus, onStop)
+    InsulinPartsList(parts)
 }
 
 @Composable
