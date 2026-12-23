@@ -34,6 +34,7 @@ fun YpsoPairWizardScreen(viewModel: YpsoPairWizardViewModel, mode: YpsoWizardMod
         totalSteps = YpsoPairStep.entries.size,
         currentStepIndex = state.step.ordinal,
         canGoBack = true,
+        askBeforeLeaving = state.step != YpsoPairStep.DONE,
         onBack = onCancel,
         cancelDialogTitle = stringResource(R.string.ypsopump_pairing),
         cancelDialogText = stringResource(R.string.ypsopump_pairing_leave_question)
