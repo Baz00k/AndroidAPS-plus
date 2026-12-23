@@ -22,6 +22,7 @@ import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.YpsoReadHistory
 import app.aaps.pump.ypsopump.YpsoReadSchedule
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -82,15 +83,15 @@ class PluginFixture(wrap: (YpsoEmulatorBleTransport) -> YpsoBleTransport = { it 
         on { tempBasalAttempts } doReturn mock()
         on { bolusAttempts } doReturn mock()
     }
+    val phoneTime = FakePhoneTime()
     val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
         transport, store, TestVault(), pumpSync, mock<UserEntryLogger>(), ledger,
-        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), phoneTime, { FakeResult() }
     )
     val identity = YpsoIdentity(pump.serial, pump.address)
 
     init {
-        plugin.elapsed = { System.nanoTime() / 1_000_000 }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 

@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.history
 
 import androidx.room.Room
 import app.aaps.pump.ypsopump.Rig
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
 import app.aaps.pump.ypsopump.protocol.HistoryRow
@@ -49,7 +50,7 @@ class YpsoHistoryLedgerTest {
         val rig = Rig(test, wrap = { emulator -> ScanRadio(emulator).also { radio = it } })
         var database = database()
         var ledger = YpsoHistoryLedger(database, keep)
-        private val scanner = YpsoHistoryScanner(rig.link, rig.session, ::phoneNow, { test.testScheduler.currentTime }, limits)
+        private val scanner = YpsoHistoryScanner(rig.link, rig.session, FakePhoneTime(::phoneNow, { test.testScheduler.currentTime }), limits)
         val serial: String get() = rig.pump.serial
         private var pumpAhead = 0L
 
@@ -593,7 +594,7 @@ class YpsoHistoryLedgerTest {
         assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
         bench.bolus(1.0)
         val from = bench.ledger.next(bench.serial)
-        val scan = YpsoHistoryScanner(bench.rig.link, bench.rig.session, bench::phoneNow, { bench.test.testScheduler.currentTime }).scan(from)
+        val scan = YpsoHistoryScanner(bench.rig.link, bench.rig.session, FakePhoneTime(bench::phoneNow, { bench.test.testScheduler.currentTime })).scan(from)
 
         val once = bench.ledger.record(bench.serial, from, scan)
         val twice = bench.ledger.record(bench.serial, from, scan)
@@ -612,7 +613,7 @@ class YpsoHistoryLedgerTest {
         bench.cycle()
         bench.stopAndRun(1)
         val from = bench.ledger.next(bench.serial)
-        val scanner = YpsoHistoryScanner(bench.rig.link, bench.rig.session, bench::phoneNow, { bench.test.testScheduler.currentTime })
+        val scanner = YpsoHistoryScanner(bench.rig.link, bench.rig.session, FakePhoneTime(bench::phoneNow, { bench.test.testScheduler.currentTime }))
         val first = scanner.scan(from)
         val second = scanner.scan(from)
         assertThat(bench.ledger.record(bench.serial, from, first).next).isNotEqualTo(from)

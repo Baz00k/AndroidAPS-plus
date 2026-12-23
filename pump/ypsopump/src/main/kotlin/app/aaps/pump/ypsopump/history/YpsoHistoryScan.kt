@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.history
 
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.link.EncryptedRead
 import app.aaps.pump.ypsopump.link.EncryptedWrite
 import app.aaps.pump.ypsopump.link.YpsoLink
@@ -133,8 +134,7 @@ data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 15_000L, va
 class YpsoHistoryScanner(
     private val link: YpsoLink,
     private val session: YpsoSession,
-    private val now: () -> Long,
-    private val elapsed: () -> Long,
+    private val phoneTime: PhoneTime,
     private val limits: ScanLimits = ScanLimits()
 ) {
 
@@ -151,7 +151,7 @@ class YpsoHistoryScanner(
 
     private inner class Pass(private val from: ScanFrom) {
 
-        private val started = now()
+        private val started = phoneTime.now()
         private var rebootCounter: Long? = null
         private var reselects = 0
         private val rows = ArrayList<HistoryRow>()
@@ -253,7 +253,7 @@ class YpsoHistoryScanner(
             }
         }
 
-        private fun budgetSpent(): Boolean = rows.size >= limits.maxRows || now() - started >= limits.walkMillis
+        private fun budgetSpent(): Boolean = rows.size >= limits.maxRows || phoneTime.now() - started >= limits.walkMillis
 
         /** The row at [index]: the one the selector stands on, or, when that row shows it elsewhere, the one read after selecting [index]. */
         private suspend fun next(index: Int): HistoryRow? {
@@ -284,7 +284,7 @@ class YpsoHistoryScanner(
 
         /** Midnight can fall between the date and the time read only when the time read is no further into the day than the two reads took. */
         private suspend fun readClock(): PumpClockReading {
-            val started = elapsed()
+            val started = phoneTime.elapsed()
             val dateBefore = clockPart(YpsoCharacteristic.SYSTEM_DATE, YpsoClock::decodeDate)
             var time = timeRead()
             var date = dateBefore
@@ -299,9 +299,9 @@ class YpsoHistoryScanner(
         }
 
         private suspend fun timeRead(): TimeRead {
-            val before = elapsed()
+            val before = phoneTime.elapsed()
             val time = clockPart(YpsoCharacteristic.SYSTEM_TIME, YpsoClock::decodeTime)
-            return TimeRead(time, before..elapsed(), now())
+            return TimeRead(time, before..phoneTime.elapsed(), phoneTime.now())
         }
 
         private suspend fun <T> clockPart(characteristic: YpsoCharacteristic, decode: (ByteArray) -> YpsoDecoding<T>): T =

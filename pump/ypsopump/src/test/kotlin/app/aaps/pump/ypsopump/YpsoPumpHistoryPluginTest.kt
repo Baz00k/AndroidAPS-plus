@@ -18,6 +18,7 @@ import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -120,12 +121,10 @@ class YpsoPumpHistoryPluginTest {
 
     private fun newPlugin() = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        emulator, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        emulator, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
     )
 
     init {
-        plugin.now = { phone }
-        plugin.elapsed = { phone }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
@@ -332,8 +331,6 @@ class YpsoPumpHistoryPluginTest {
         assertLastBolus(at, 0.5)
 
         val restarted = newPlugin()
-        restarted.now = { phone }
-        restarted.elapsed = { phone }
         restarted.setPluginEnabledBlocking(PluginType.PUMP, true)
         assertLastBolus(at, 0.5, restarted)
     }

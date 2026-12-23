@@ -4,6 +4,7 @@ import app.aaps.core.data.model.BS
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.PumpInsulin
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.driver.CommandStart
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.BolusEnd
@@ -106,9 +107,7 @@ class YpsoBoluses(
     private val stopPressed: () -> Boolean,
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long,
-    private val elapsed: () -> Long,
-    private val pause: suspend (Long) -> Unit
+    private val phoneTime: PhoneTime
 ) {
 
     private class Run {
@@ -177,13 +176,13 @@ class YpsoBoluses(
     private suspend fun send(pump: String, start: CommandStart, body: ByteArray, centiUnits: Int, type: BS.Type, baseline: RowKey, run: Run): BolusOutcome {
         // The queue marks the stop before it calls stop(), which can come before this command registered its run.
         if (run.stopped || stopPressed()) return BolusOutcome.StoppedBeforeSent
-        val id = records.sending(pump, centiUnits, type, now(), baseline) ?: return BolusOutcome.NotRecorded
+        val id = records.sending(pump, centiUnits, type, phoneTime.now(), baseline) ?: return BolusOutcome.NotRecorded
         val writtenAt: Long
         val written = try {
             driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, body)
         } finally {
-            writtenAt = elapsed()
-            records.written(pump, id, now())
+            writtenAt = phoneTime.elapsed()
+            records.written(pump, id, phoneTime.now())
         }
         when (written) {
             EncryptedWrite.Accepted                               -> Unit
@@ -227,7 +226,7 @@ class YpsoBoluses(
      * [elapsed]. Lost when a read failed, the driver changed, or the stop's answer was lost, which closes the link.
      */
     private suspend fun follow(pump: String, start: CommandStart, id: Long, centiUnits: Int, baseline: RowKey, writtenAt: Long, run: Run): Followed {
-        val until = elapsed() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
+        val until = phoneTime.elapsed() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
         val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
         var seen: Long? = null
         var wait: Long? = null
@@ -238,20 +237,20 @@ class YpsoBoluses(
             if (run.stopped && mayCancel) {
                 mayCancel = false
                 val cancel = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.FAST))
-                cancelledAt = elapsed()
+                cancelledAt = phoneTime.elapsed()
                 if (cancel is EncryptedWrite.Unknown || cancel == EncryptedWrite.KeyRejected) return Followed.Lost("stop: $cancel")
                 if (cancel == EncryptedWrite.Accepted) {
                     wait = MIN_POLL_MILLIS
                     continue
                 }
             }
-            val readAt = elapsed()
+            val readAt = phoneTime.elapsed()
             val fast = driver.readBolusStatus()?.fast
             if (fast == null || !driver.isCurrent(start)) return Followed.Lost("bolus status not read")
             val delivering = fast.state != BolusState.IDLE
             val ours = delivering && (seen?.let { fast.sequence == it } ?: (fast.sequence > baseline.sequence && fast.totalCentiUnits == centiUnits.toLong()))
             if (!ours && seen == null && !delivering && readAt < shows) {
-                wait = shows - elapsed()
+                wait = shows - phoneTime.elapsed()
                 continue
             }
             if (!ours) return Followed.Ended(fastIdle = !delivering)
@@ -259,18 +258,18 @@ class YpsoBoluses(
                 seen = fast.sequence
                 records.seen(pump, id, fast.sequence)
             }
-            mayCancel = cancelledAt == null || elapsed() >= cancelledAt + CANCEL_AGAIN_MILLIS
+            mayCancel = cancelledAt == null || phoneTime.elapsed() >= cancelledAt + CANCEL_AGAIN_MILLIS
             progress(PumpInsulin(fast.injectedCentiUnits / CENTI))
             wait = (fast.totalCentiUnits - fast.injectedCentiUnits) * MILLIS_PER_CENTI_UNIT
-            if (elapsed() >= until) return Followed.Ended(fastIdle = false)
+            if (phoneTime.elapsed() >= until) return Followed.Ended(fastIdle = false)
         }
     }
 
     /** A stop asked for ends the pause when a cancel may go out. */
     private suspend fun rest(run: Run, mayCancel: Boolean, millis: Long) = when {
-        !mayCancel -> pause(millis)
+        !mayCancel -> phoneTime.pause(millis)
         else       -> coroutineScope {
-            val pausing = async { pause(millis) }
+            val pausing = async { phoneTime.pause(millis) }
             select {
                 pausing.onAwait { }
                 run.stopAsked.onAwait { }

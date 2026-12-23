@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.bolus
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.HistoryOutcome
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
@@ -111,8 +112,7 @@ class YpsoExtendedBoluses(
     private val countsOne: suspend () -> Boolean,
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long,
-    private val pause: suspend (Long) -> Unit
+    private val phoneTime: PhoneTime
 ) {
 
     /** [units] of pump insulin over [minutes], rounded to the pump's step as the protocol rounds it. */
@@ -136,7 +136,7 @@ class YpsoExtendedBoluses(
             if (!driver.isCurrent(start)) return ExtendedStartOutcome.Abandoned
             if (ledger.newest(pump) == null) return ExtendedStartOutcome.NotRead("history: $read")
         }
-        val sentAt = now()
+        val sentAt = phoneTime.now()
         if (!records.write(pump, centiUnits, minutes, sentAt)) return ExtendedStartOutcome.NotRecorded
         val written = try {
             driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, body)
@@ -146,7 +146,7 @@ class YpsoExtendedBoluses(
             EncryptedWrite.Unknown("failed: ${e.javaClass.simpleName}")
         } finally {
             // Every later read in this process then scans after a started bolus's row is written.
-            pause(BolusRecords.START_SHOWS_MILLIS)
+            phoneTime.pause(BolusRecords.START_SHOWS_MILLIS)
         }
         val outcome = when (written) {
             EncryptedWrite.Accepted                               -> ExtendedStartOutcome.Started
@@ -191,7 +191,7 @@ class YpsoExtendedBoluses(
         val written = driver.writeCommand(start, YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.cancelBolus(BolusBlock.SLOW))
         val outcome = when (written) {
             EncryptedWrite.Accepted                               -> {
-                pause(BolusRecords.START_SHOWS_MILLIS)
+                phoneTime.pause(BolusRecords.START_SHOWS_MILLIS)
                 readHistory(pump)
                 ExtendedCancelOutcome.Stopped(holdsRunning(pump))
             }

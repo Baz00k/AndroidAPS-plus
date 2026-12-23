@@ -103,7 +103,7 @@ class YpsoOverviewViewModelTest {
 
     private fun TestScope.overview(): YpsoOverviewViewModel {
         val factory = viewModelFactory {
-            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, dateUtil, ch, fixture.pumpSync, rxBus) }
+            initializer { YpsoOverviewViewModel(fixture.plugin, fixture.rh, fixture.commandQueue, dateUtil, ch, fixture.pumpSync, fixture.phoneTime, rxBus) }
         }
         return ViewModelProvider.create(viewModels, factory)[YpsoOverviewViewModel::class].also { model ->
             viewModelJobs += model.viewModelScope.coroutineContext.job
@@ -306,9 +306,9 @@ class YpsoOverviewViewModelTest {
     /** The phone at [phone] in Berlin, and the pump's clock read as [pump] just now. */
     private fun clocks(phone: LocalDateTime, pump: LocalDateTime) {
         val phoneMillis = phone.atZone(berlin).toInstant().toEpochMilli()
-        fixture.plugin.now = { phoneMillis }
-        fixture.plugin.zone = { berlin }
-        fixture.plugin.driver.basal.scanned(emptyList(), PumpClockReading(pump, phoneMillis, 0, fixture.plugin.elapsed()))
+        fixture.phoneTime.now = { phoneMillis }
+        fixture.phoneTime.zone = { berlin }
+        fixture.plugin.driver.basal.scanned(emptyList(), PumpClockReading(pump, phoneMillis, 0, fixture.phoneTime.elapsed()))
     }
 
     private val setTime get() = fixture.rh.gs(R.string.ypsopump_set_time)
@@ -365,8 +365,8 @@ class YpsoOverviewViewModelTest {
     @Test
     fun `with no clock read the confirmation says so and gives only the phone's half`() = overviewTest {
         val overview = overview()
-        fixture.plugin.now = { LocalDateTime.of(2026, 12, 21, 15, 3).atZone(berlin).toInstant().toEpochMilli() }
-        fixture.plugin.zone = { berlin }
+        fixture.phoneTime.now = { LocalDateTime.of(2026, 12, 21, 15, 3).atZone(berlin).toInstant().toEpochMilli() }
+        fixture.phoneTime.zone = { berlin }
         val notRead = fixture.rh.gs(R.string.ypsopump_clock_not_read_yet)
 
         assertThat(overview.clockQuestion(ClockPart.TIME)).isEqualTo(
@@ -407,8 +407,8 @@ class YpsoOverviewViewModelTest {
         val overview = overview()
         val failures = mutableListOf<String>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { overview.failures.collect { failures += it } }
-        fixture.plugin.now = { LocalDateTime.of(2100, 1, 1, 6, 0).atZone(berlin).toInstant().toEpochMilli() }
-        fixture.plugin.zone = { berlin }
+        fixture.phoneTime.now = { LocalDateTime.of(2100, 1, 1, 6, 0).atZone(berlin).toInstant().toEpochMilli() }
+        fixture.phoneTime.zone = { berlin }
 
         overview.setClock(ClockPart.DATE)
         runCurrent()

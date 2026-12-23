@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.basal
 
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.HistoryRow
@@ -18,7 +19,7 @@ class YpsoBasalTest {
     private var reboot: Long? = 7L
     private var phone = at(6)
     private var elapsed: Long? = null
-    private val basal = YpsoBasal({ reboot }, { phone }, { elapsed ?: phone })
+    private val basal = YpsoBasal({ reboot }, FakePhoneTime({ phone }, { elapsed ?: phone }))
 
     /** Phone time of 2026-12-15 [hour]:[minute]:[second] UTC. */
     private fun at(hour: Int, minute: Int = 30, second: Int = 0): Long = LocalDateTime.of(2026, 12, 15, hour, minute, second).toInstant(ZoneOffset.UTC).toEpochMilli()
