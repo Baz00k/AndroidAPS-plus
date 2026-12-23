@@ -20,8 +20,8 @@ import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempt
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
 
 /**
- * The id AAPS keeps a record of this pump under, from the ledger's generation and the row's event sequence. A dose
- * this driver gives takes the id of its own history row, so that the row and the dose are one record.
+ * The id of a pump record in AAPS. A dose this driver gives takes the id of its own history row, so that the row and
+ * the dose are one record.
  */
 fun ypsoPumpId(generation: Int, sequence: Long): Long {
     require(generation > 0 && sequence in 0..MAX_SEQUENCE) { "generation $generation, sequence $sequence" }
@@ -32,18 +32,15 @@ private const val MAX_SEQUENCE = 0xFFFF_FFFFL
 
 val RowKey.pumpId: Long get() = ypsoPumpId(generation, sequence)
 
-/**
- * What the import of one row came to, and the problem it shows, if any. [bound] is the bolus attempt the row bound,
- * which is done with once the row is marked handled.
- */
+/** [bound] is done with once the row is marked handled. */
 data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null, val bound: BoundAttempt? = null)
 
-/** The bolus attempt of [temporaryId], bound to a row that shows the pump gave [givenCentiUnits], or null while it runs. */
+/** [givenCentiUnits] is null while the row still runs. */
 data class BoundAttempt(val temporaryId: Long, val givenCentiUnits: Int?)
 
 /**
- * Brings AAPS in line with one ledger row at a time, through [PumpSync]. A row the pump rewrote corrects the record it
- * made before, under the same id; the record keeps whatever AAPS did to it meanwhile, a removal included.
+ * A row the pump rewrote corrects the record it made before, under the same id. That record keeps whatever AAPS did to
+ * it meanwhile, a removal included.
  */
 class YpsoHistoryImporter(
     private val pumpSync: PumpSync,
@@ -52,17 +49,15 @@ class YpsoHistoryImporter(
     private val primingNote: String
 ) {
 
-    /**
-     * AAPS takes a pump's records only from a minute before the first one it is given. It is given one before history
-     * is read, so that no row a read brings is older than that: the end of a temporary basal at [now], which ends none.
-     */
+    // AAPS takes a pump's records only from a minute before the first one it is given. It is given one before history
+    // is read, so that no row a read brings is older than that: the end of a temporary basal at [now], which ends none.
     suspend fun register(serial: String, now: Long) {
         if (!pumpSync.verifyPumpIdentification(PumpType.YPSOPUMP, serial)) pumpSync.syncStopTemporaryBasalWithPumpId(now, now, PumpType.YPSOPUMP, serial)
     }
 
     /**
-     * Null when [row] waits for a later import: it is a square or combination bolus running, and [bolusStatus], the
-     * pump's bolus status read now or null when not read, could not tell what it was programmed to.
+     * Null when [row] waits for a later import: a square or combination bolus runs, and [bolusStatus] could not be read
+     * to tell what it was programmed to.
      */
     suspend fun import(serial: String, row: LedgerRow, bolusStatus: suspend () -> BolusStatus?): RowImport? {
         val type = row.row.type
@@ -116,13 +111,9 @@ class YpsoHistoryImporter(
 
     private inner class Record(val serial: String, val time: Long, val id: Long, val corrects: Boolean) {
 
-        /**
-         * A standard bolus row seen for the first time takes over the record of the driver's own bolus for it, if there
-         * is one: at [deliveredCentiUnits] once finished, at the requested amount while running. The finished row then
-         * corrects it by its pump id. Null when no attempt matches, or AAPS has no record under its temporary id or
-         * takes none at the row's time: the attempt then keeps the row's sequence, so that no read sets it to 0 U and the
-         * row's next revision binds it.
-         */
+        // A row seen for the first time takes over the record of the driver's own bolus, so that the bolus is not
+        // counted twice. Null when no attempt matches or AAPS does not take the row on that record: the attempt then
+        // keeps the row's sequence, so that no read sets it to 0 U and the row's next revision binds it.
         suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): RowImport? {
             if (corrects) return null
             val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return null
@@ -150,8 +141,8 @@ class YpsoHistoryImporter(
         }
 
         /**
-         * What a slow bolus gives in its first minute it gives at once, so it is a bolus. The record its running row made
-         * under the same id goes only once AAPS holds the bolus.
+         * What a slow bolus gives in its first minute it gives at once, so it is a bolus. The record its running row
+         * made goes only once AAPS holds the bolus.
          */
         suspend fun endedInFirstMinute(centiUnits: Int): Boolean {
             val created = pumpSync.syncBolusWithPumpId(time, PumpInsulin(centiUnits / CENTI), null, id, PumpType.YPSOPUMP, serial)
@@ -168,8 +159,8 @@ class YpsoHistoryImporter(
         }
 
         /**
-         * Ends the temporary basal AAPS has running at this row's time. AAPS would end it itself, but then takes no other
-         * end for it, and in a backlog this row can come in before the one that did end it.
+         * AAPS would end the running temporary basal itself, but then takes no other end for it, and in a backlog this
+         * row can come in before the one that did end it.
          */
         suspend fun endRunning() {
             val running = persistence.getTemporaryBasalActiveAt(time) ?: return
@@ -178,12 +169,9 @@ class YpsoHistoryImporter(
             pumpSync.syncTemporaryBasalWithPumpId(running.timestamp, PumpRate(running.rate), time - running.timestamp, running.isAbsolute, null, pumpId, PumpType.YPSOPUMP, serial)
         }
 
-        /**
-         * A row seen for the first time takes over the record of the driver's own command for it, if there is one, so
-         * that the two are one record; later revisions find that record by its pump id. When AAPS does not take the row on
-         * that record, the row still shows that the pump ran it, so no read removes it. It ends no later than the next
-         * temporary basal or Stop began, which a backlog brings in first.
-         */
+        // A row seen for the first time takes over the record of the driver's own command, so that the two are one
+        // record. When AAPS does not take the row on that record, the row still shows that the pump ran it, so no read
+        // removes it. It ends no later than the next temporary basal or Stop began, which a backlog brings in first.
         suspend fun tempBasal(key: RowKey, percent: Int, minutes: Int, ended: Boolean): RowImport = imported {
             val rate = PumpRate(percent.toDouble())
             val attempt = if (corrects) null else ledger.tempBasalAttempts.bindable(serial, percent, time)
@@ -200,12 +188,9 @@ class YpsoHistoryImporter(
             }
         }
 
-        /**
-         * An ended row's whole minutes put its end within a minute after them. An end AAPS already holds within that
-         * minute, from the driver's own stop or a status read that showed none running, is the closer one and is kept.
-         * Otherwise the end is the bound that makes AAPS count more insulin than the pump gave, not less: the minute's
-         * end above 100 %, its start below, and no shorter than AAPS takes.
-         */
+        // The row gives whole minutes, so the end lies within the minute after them. An end AAPS already holds within
+        // that minute, from the driver's own stop or a status read, is closer and is kept. Else the bound that makes
+        // AAPS count more insulin than the pump gave is taken: the minute's end above 100 %, its start below.
         private suspend fun endedAfter(percent: Int, minutes: Int, attempt: TempBasalAttempt?): Long {
             val from = minutes * MINUTE_MILLIS
             val to = from + MINUTE_MILLIS + PUMP_STAMP_MILLIS
@@ -220,8 +205,8 @@ class YpsoHistoryImporter(
         }
 
         /**
-         * A backlog brings newer rows in before older ones, so the Run that ends this Stop may have been imported before
-         * it, finding nothing to end: a Run the ledger already holds gives the Stop its end at once.
+         * A backlog brings newer rows in before older ones, so the Run that ends this Stop may already have been
+         * imported, finding nothing to end: it gives the Stop its end at once.
          */
         suspend fun stop(key: RowKey): RowImport = imported {
             val run = ledger.nextOfType(key, STOP_OR_RUN)?.takeIf { it.time != null && YpsoHistory.classify(it.row) == YpsoDecoding.Ok(HistoryEvent.PumpRunning) }
@@ -264,10 +249,10 @@ class YpsoHistoryImporter(
         /** A row is stamped with the pump's whole second, up to one before the moment it records. */
         private const val PUMP_STAMP_MILLIS = 1_000L
 
-        /** Whole minutes elapsed: a delivery ended within its first minute reads 0, and AAPS keeps no record without a duration. */
+        /** A delivery ended within its first minute reads 0 minutes, and AAPS keeps no record without a duration. */
         private fun atLeastOneMinute(minutes: Int): Long = maxOf(minutes, 1) * MINUTE_MILLIS
 
-        /** Types 29–31 are the pump's bolus-aborted rows, whose values are not known. */
+        /** Types 29 to 31 are the pump's bolus-aborted rows, whose values are not known. */
         val BOLUS_TYPES = setOf(1, 2, 3, 17, 18, 19, 29, 30, 31)
         val INSULIN = BOLUS_TYPES + setOf(9, 10, 14)
 

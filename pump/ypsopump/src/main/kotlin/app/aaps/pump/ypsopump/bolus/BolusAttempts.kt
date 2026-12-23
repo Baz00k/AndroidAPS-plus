@@ -8,11 +8,9 @@ import androidx.room.Query
 import app.aaps.pump.ypsopump.history.RowKey
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 
-/**
- * A standard bolus the driver recorded in AAPS under [temporaryId], the phone time it was sent at. The baseline is the
- * newest row the ledger held then: the bolus's row can only be newer. [writtenAt]: the write left the phone, null before
- * that. [sequence]: a bolus status read on the same link showed the bolus running under it.
- */
+// [temporaryId] is the phone time the bolus was sent at. The baseline is the newest row the ledger held then: the
+// bolus's row can only be newer. [writtenAt] is null until the write left the phone. [sequence] is set once a bolus
+// status read on the same link showed the bolus running under it.
 @Entity(tableName = "ypso_bolus_attempts", primaryKeys = ["serial", "temporaryId"])
 internal data class BolusAttemptEntity(
     val serial: String,
@@ -80,7 +78,6 @@ internal interface BolusAttemptDao {
     fun forget(serial: String): Int
 }
 
-/** One standard bolus this driver sent and recorded, as [BolusAttempts] keeps it. */
 data class BolusAttempt(
     val serial: String,
     val temporaryId: Long,
@@ -90,18 +87,13 @@ data class BolusAttempt(
     val sequence: Long?
 )
 
-/**
- * The standard boluses this driver recorded in AAPS under a temporary id, until a history row binds each or shows that
- * the pump gave none. Each call is one statement. Kept per pump for [KEEP_MILLIS]; those older go, and their records
- * keep what they hold.
- */
 class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     private val dao = database.bolusAttemptDao()
 
     /**
-     * Stored before the record and the write: a process that dies after them finds it here. False when an attempt of
-     * [temporaryId] is already stored, which is left as it is.
+     * Stored before the record and the write, so that it survives a process that dies after them. False when an attempt
+     * of [temporaryId] is already stored, which is left as it is.
      */
     fun sending(serial: String, temporaryId: Long, centiUnits: Int, baseline: RowKey): Boolean {
         if (dao.insert(BolusAttemptEntity(serial, temporaryId, centiUnits, baseline.generation, baseline.sequence, writtenAt = null, sequence = null)) == -1L) return false
@@ -122,7 +114,7 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
         dao.seen(serial, temporaryId, sequence)
     }
 
-    /** Bound to its row, or set to what the pump gave: AAPS's record no longer needs the temporary id. */
+    /** AAPS's record no longer needs the temporary id. */
     fun done(serial: String, temporaryId: Long) {
         dao.delete(serial, temporaryId)
     }
@@ -133,9 +125,8 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
     fun all(serial: String): List<BolusAttempt> = dao.all(serial).map { it.toAttempt() }
 
     /**
-     * The attempt a standard bolus row of [key] placed at [rowTime] is the row of: the one seen under its sequence, else
-     * the oldest not seen under any, of at least [atLeastCentiUnits], sent at most [ROW_BEFORE_MILLIS] after the row's
-     * time and at most [ROW_AFTER_MILLIS] before it. Either way the row is newer than the attempt's baseline.
+     * The attempt seen under the row's sequence, else the oldest not seen under any that is large enough and was sent
+     * near [rowTime]. Either way the row is newer than the attempt's baseline.
      */
     fun bindable(key: RowKey, rowTime: Long, atLeastCentiUnits: Int): BolusAttempt? =
         (dao.withSequence(key.serial, key.generation, key.sequence)
@@ -151,10 +142,12 @@ class BolusAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     companion object {
 
-        /** Chosen, as for temporary basals: how long after its bolus was sent a row may be placed and still be its row. */
+        /** Chosen: how long after its bolus was sent a row may be placed and still be its row. */
         const val ROW_AFTER_MILLIS = 2 * 60_000L
 
-        /** Chosen with margin: whole-second stamps and the clock read's span place a row at most a few seconds early. */
+        /**
+         * Chosen with margin: whole-second stamps and the clock read's span place a row at most a few seconds early.
+         */
         const val ROW_BEFORE_MILLIS = 10_000L
 
         /** Chosen: an attempt whose row has not come in two days will not come; the record keeps what it holds. */

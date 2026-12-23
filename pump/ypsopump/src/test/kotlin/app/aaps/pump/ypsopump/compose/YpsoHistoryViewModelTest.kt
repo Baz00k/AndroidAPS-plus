@@ -75,8 +75,7 @@ import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
 
 /**
- * The history screen's view model over the plugin on the emulator and its ledger on a Room database in a file. The
- * command queue runs a queued history read on the plugin and refuses a second one, as the real one does; [rh] answers every string with its
+ * The queue refuses a second history read while one waits, as the real one does. [rh] answers a string with its
  * resource id and arguments, and [dateUtil] a time with its milliseconds.
  */
 @OptIn(ExperimentalCoroutinesApi::class)

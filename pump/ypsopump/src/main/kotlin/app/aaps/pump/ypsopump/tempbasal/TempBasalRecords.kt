@@ -13,19 +13,14 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.SystemStatus
 
-/**
- * AAPS's records of this pump's temporary basals, as the driver's commands and status reads find them. A record follows
- * what the pump reported on the link; the history row later gives it its pump id and its exact times. While the outcome
- * of a start is unknown, AAPS counts the side with more insulin: one above 100 % as it was sent, one below not at all.
- */
+// A record follows what the pump reported on the link; the history row later gives it its pump id and exact times.
+// While the outcome of a start is unknown, AAPS counts the side with more insulin: one above 100 % as it was sent, one
+// below not at all.
 class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: PersistenceLayer, private val ledger: YpsoHistoryLedger) {
 
     private val attempts: TempBasalAttempts get() = ledger.tempBasalAttempts
 
-    /**
-     * Recorded before the write goes out, under a temporary id that is the phone time it was sent at. False when AAPS
-     * took no record, whatever the reason: no attempt is kept for it then.
-     */
+    /** The temporary id is [at], the phone time of the write. False when AAPS took no record. */
     suspend fun sending(serial: String, percent: Int, minutes: Int, type: PumpSync.TemporaryBasalType, at: Long): Boolean {
         attempts.sending(serial, at, percent, minutes, at)
         if (pumpSync.addTemporaryBasalWithTempId(at, PumpRate(percent.toDouble()), minutes * MINUTE_MILLIS, false, at, type, PumpType.YPSOPUMP, serial)) return true
@@ -33,34 +28,29 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         return false
     }
 
-    /** The pump runs it, as a status read on the same link showed. */
     fun started(serial: String, temporaryId: Long) = attempts.confirmed(serial, temporaryId)
 
     /**
-     * The pump may run it or not. Above 100 % the record stays as sent, until its row binds it or [settleUnknown]
-     * removes it; at or below it is withdrawn, and a start the pump did make comes with its row.
+     * Above 100 % the record stays as sent, until its row binds it or [settleUnknown] removes it. Below, it is
+     * withdrawn, and a start the pump did make comes with its row.
      */
     suspend fun unknown(serial: String, temporaryId: Long, percent: Int) {
         if (percent <= NO_CHANGE) withdrawn(serial, temporaryId)
     }
 
-    /** AAPS does not count it. */
     suspend fun withdrawn(serial: String, temporaryId: Long) {
         pumpSync.invalidateTemporaryBasalWithTempId(temporaryId)
         attempts.done(serial, temporaryId)
     }
 
-    /** What a process that died during a command left unsettled has an [unknown] outcome. */
+    /** A process died during the command, so its outcome is [unknown]. */
     suspend fun interrupted(serial: String) {
         attempts.unsettled(serial).forEach { unknown(serial, it.temporaryId, it.percent) }
     }
 
-    /**
-     * Removes the record of each start with an unknown outcome that [read] proves the pump never made: no row bound it,
-     * though the read brought in every row above the newest one the ledger saw before the start was sent. A temporary
-     * basal row above that without a time, or a temporary-basal-aborted one, may be its row. [startedAt] is when the
-     * plugin started, or null: a write from before then, if it went out, went out before.
-     */
+    // Removes a record only when [read] proves the pump never made the start: it brought in every row above the newest
+    // one seen before the start was sent, and none is, or could be, the start's own row. [startedAt] is when the plugin
+    // started, or null: a write from before then, if it went out, went out before.
     suspend fun settleUnknown(serial: String, read: CompleteRead, startedAt: Long?) {
         if (!read.reachedCursor || startedAt == null || read.began < startedAt + BolusRecords.START_SHOWS_MILLIS) return
         for (attempt in attempts.unsettled(serial)) {
@@ -79,21 +69,17 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
     }
 
     /**
-     * A confirmed stop sent at [sentAt] and answered at [answeredAt] ended the temporary basal between the two: the one
-     * AAPS has of this pump running then ends at the bound that makes AAPS count more insulin than the pump gave, the
-     * answer above 100 % and the send below.
+     * The end lies between [sentAt] and [answeredAt]. The bound that makes AAPS count more insulin than the pump gave
+     * is taken: the answer above 100 %, the send below.
      */
     suspend fun stopped(serial: String, sentAt: Long, answeredAt: Long) {
         val running = running(serial) ?: return
         shorten(serial, running, if (running.rate > NO_CHANGE) answeredAt else sentAt)
     }
 
-    /**
-     * A status read at [readAt] showed no temporary basal: the one AAPS has of this pump running then ends at the bound
-     * that makes AAPS count more insulin than the pump gave: above 100 % at [readAt], below at the last moment the pump
-     * was known to run it, which is [earlier] when that reading showed it and came after its start, and else its start.
-     * One that began within [STATUS_LAG_MILLIS] before [readAt] is left: status may not show it yet.
-     */
+    // The end is not known, so the bound that makes AAPS count more insulin than the pump gave is taken: above 100 %
+    // [readAt], below the last moment the pump was known to run it, which [earlier] can show, or else its start. One
+    // that began within [STATUS_LAG_MILLIS] is left: status may not show it yet.
     suspend fun noneAt(serial: String, readAt: Long, earlier: YpsoReading?) {
         val running = running(serial)?.takeIf { it.timestamp < readAt - STATUS_LAG_MILLIS } ?: return
         val end = if (running.rate > NO_CHANGE) readAt else earlier?.takeIf { it.at > running.timestamp && shows(it.status, running.rate) }?.at ?: running.timestamp
@@ -103,7 +89,7 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
     private fun shows(status: SystemStatus, percent: Double): Boolean =
         status.mode == PumpMode.RUNNING && runs(status) && status.tempBasalPercent.toDouble() == percent
 
-    /** The temporary basal AAPS has of this pump running now, a pump Stop aside: the history ends that. */
+    /** A pump Stop is left out: the history ends that. */
     private suspend fun running(serial: String): PumpSync.PumpState.TemporaryBasal? =
         pumpSync.expectedPumpState().temporaryBasal
             ?.takeIf { it.pumpType == PumpType.YPSOPUMP && it.pumpSerial == serial && it.type != PumpSync.TemporaryBasalType.PUMP_SUSPEND }
@@ -121,16 +107,9 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
     /** The last settled status read that showed the pump giving nothing. */
     @Volatile private var stoppedAt: Long? = null
 
-    /**
-     * After an import that left no row waiting, [reading], the status read before that [read] of history, settles what
-     * its rows could not:
-     * - no temporary basal ran then: see [noneAt], with no earlier reading;
-     * - one ran, the newest temporary basal row the history holds has not ended, and AAPS has none of this pump: AAPS
-     *   ended it, as it does at a change of pump, and the rest is recorded from the reading under its phone time as
-     *   its id. Remaining minutes may read one below: above 100 % the minute is added, so AAPS counts more insulin than
-     *   the pump gives, not less. A newest row that has ended is of the one the status showed, ended since;
-     * - the pump stopped or runs again without a Stop or Run row: see [settleStop].
-     */
+    // After an import that left no row waiting, [reading], taken before it, settles what the rows could not. The pump
+    // can run a temporary basal that AAPS ended, as AAPS does at a change of pump: the rest is recorded from the
+    // reading on. If the newest row has ended, it is of the one the status showed, ended since.
     suspend fun settle(serial: String, reading: YpsoReading, read: CompleteRead) {
         val status = reading.status
         val readAt = reading.at
@@ -142,17 +121,16 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         if (running != null && running.pumpType == PumpType.YPSOPUMP && running.pumpSerial == serial) return
         if (ledger.newestOfTypes(serial, TEMP_BASAL_ROWS)?.row?.type == TEMP_BASAL_ENDED) return
         val percent = status.tempBasalPercent
+        // Status may read a minute less than is left. Above 100 % it is added, so that AAPS counts more insulin than
+        // the pump gives.
         val remaining = (status.tempBasalMinutesRemaining + if (percent > NO_CHANGE) 1 else 0) * MINUTE_MILLIS
         if (remaining <= 0) return
         pumpSync.syncTemporaryBasalWithPumpId(readAt, PumpRate(percent.toDouble()), remaining, false, null, readAt, PumpType.YPSOPUMP, serial)
     }
 
-    /**
-     * The pump writes no row for its own stop. It begins at the reading that shows it, once the read of history reached
-     * the cursor, and ends at the last one that showed it, or else its start, so AAPS counts more insulin than the pump
-     * gave. A Stop or Run row no scan before the reading held may be newer than it: its own import then stands until the
-     * next reading. That compares only the phone's times, not the row's, which is the pump's.
-     */
+    // The pump writes no row for its own stop. It is taken to begin at the reading that shows it and to end at the last
+    // one that did, so that AAPS counts more insulin than the pump gave, not less. A Stop or Run row no scan before the
+    // reading held may be newer than it: its own import then stands until the next reading.
     private suspend fun settleStop(serial: String, reading: YpsoReading, read: CompleteRead) {
         if (!reading.delivering) stoppedAt = reading.at
         val seen = ledger.newestSeenBefore(serial, reading.at) ?: return
@@ -177,12 +155,12 @@ class TempBasalRecords(private val pumpSync: PumpSync, private val persistence: 
         private const val SHORTEST_MILLIS = 1L
 
         /**
-         * Chosen: a start shows in status within one second, the document says, and its row's whole-second stamp may
-         * put the record's start up to a second before it.
+         * Chosen: a start shows in status within one second, and its row's whole-second stamp may put the record's
+         * start up to a second before it.
          */
         const val STATUS_LAG_MILLIS = 2_000L
 
-        /** The pump runs a temporary basal: its status shows another percent than 100, or minutes remaining. */
+        /** The status shows another percent than 100, or minutes remaining. */
         fun runs(status: SystemStatus): Boolean = status.tempBasalPercent != 100L || status.tempBasalMinutesRemaining > 0
     }
 }

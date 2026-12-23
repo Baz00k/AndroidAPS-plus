@@ -29,46 +29,37 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import java.util.concurrent.atomic.AtomicReference
 
-/** Why a standard bolus was not sent, read from the pump's status before anything went to it. Nothing was stored. */
 sealed interface BolusRefusal {
 
-    /** [units] does not round to an amount the pump takes. */
     data class OutOfRange(val units: Double) : BolusRefusal
 
-    /** No pump, no usable key, or the driver is stopped. */
     data object NoPump : BolusRefusal
 
-    /** The pump restarted and its history has not been read since. */
     data object RestartNotAcknowledged : BolusRefusal
 
     data object PumpStopped : BolusRefusal
 
-    /** The pump does not know its insulin level, or has none: it delivers nothing. */
     data object NoInsulin : BolusRefusal
 
-    /** The pump holds [levelCentiUnits], less than asked for. */
     data class AboveLevel(val levelCentiUnits: Long) : BolusRefusal
 
-    /** A standard bolus is delivering: a second could not be told apart from it. */
+    /** A second standard bolus could not be told apart from the one delivering. */
     data object BolusRunning : BolusRefusal
 }
 
-/** How a standard bolus command ended. Amounts are in centi-units of pump insulin. */
+/** Amounts are centi-units of pump insulin, and what was given is what the bolus's history row says. */
 sealed interface BolusOutcome {
 
-    /** Its history row shows the pump gave all of it. */
     data class Given(val centiUnits: Int) : BolusOutcome
 
-    /** Its history row shows the pump gave [givenCentiUnits] of [requestedCentiUnits]. */
     data class Partly(val givenCentiUnits: Int, val requestedCentiUnits: Int) : BolusOutcome
 
     /** The pump gave none of it: it refused the write, the write never left, or a whole read found no row for it. */
     data class NotGiven(val reason: String) : BolusOutcome
 
-    /** The user stopped it, and its history row shows the pump gave [givenCentiUnits] of [requestedCentiUnits]. */
     data class Stopped(val givenCentiUnits: Int, val requestedCentiUnits: Int) : BolusOutcome
 
-    /** The user stopped it before it was written: nothing was sent and nothing stored. */
+    /** Nothing was sent and nothing stored. */
     data object StoppedBeforeSent : BolusOutcome
 
     /** The pump may have given any part of it. AAPS counts [requestedCentiUnits] until the pump's history says. */
@@ -76,27 +67,21 @@ sealed interface BolusOutcome {
 
     data class Refused(val refusal: BolusRefusal) : BolusOutcome
 
-    /** Status or history could not be read before anything was sent. */
+    /** Nothing was sent. */
     data class NotRead(val reason: String) : BolusOutcome
 
     /** AAPS took no record of it, so it was not sent. */
     data object NotRecorded : BolusOutcome
 
-    /** The driver was stopped, the pump forgotten or the key changed before anything was sent. */
+    /** Nothing was sent. */
     data object Abandoned : BolusOutcome
 
     val success: Boolean get() = this is Given || this is Stopped
 }
 
-/**
- * The standard bolus command, run by the command queue on a link it opened. It reads status and refuses what the pump
- * cannot carry out, records the bolus, sends it once, follows it in the pump's bolus status, then reads history, whose
- * row gives the record the amount the pump gave. The start is never sent again by the driver.
- *
- * A stop the user asks for is sent as the cancel of the fast block, as soon as the command sees it once the pump
- * accepted the bolus, and again while the bolus still delivers. A cancel gives no insulin, but it names no bolus: each
- * one after the first directly follows a status read that showed this bolus delivering.
- */
+// The bolus is recorded before it is sent, and sent once: this driver never sends a start again. A stop is sent as the
+// cancel of the fast block. The cancel gives no insulin but names no bolus, so each one after the first directly
+// follows a status read that showed this bolus delivering.
 class YpsoBoluses(
     private val driver: YpsoPumpDriver,
     private val records: BolusRecords,
@@ -118,12 +103,11 @@ class YpsoBoluses(
 
     private val running = AtomicReference<Run?>()
 
-    /** Asks the running bolus command to stop its bolus, from any thread. Without one, nothing happens. */
+    /** Can be called from any thread. */
     fun stop() {
         running.get()?.stopAsked?.complete(Unit)
     }
 
-    /** [units] of pump insulin, rounded to the pump's step as the protocol rounds it. */
     suspend fun deliver(units: Double, type: BS.Type): BolusOutcome {
         val run = Run()
         running.set(run)
@@ -150,7 +134,7 @@ class YpsoBoluses(
             queueHistoryRead()
             return BolusOutcome.Refused(it)
         }
-        // The 0 U settle and the row's binding need a row below the bolus's: a pump paired, or its ring renewed, since
+        // The bolus's row is recognised as newer than a row the ledger holds. A pump paired, or its ring renewed, since
         // history was last read has none yet. An earlier bolus still waiting is settled first, so that this one is not
         // taken for it.
         val read = if (ledger.newest(pump) == null || ledger.bolusAttempts.all(pump).isNotEmpty()) readHistory(pump, null) else null
@@ -218,13 +202,9 @@ class YpsoBoluses(
         class Lost(val reason: String) : Followed
     }
 
-    /**
-     * Reads bolus status until the fast block no longer delivers this bolus, or no longer than a bolus at half the
-     * pump's speed would run. A block that delivers above [baseline] the amount asked for is this bolus: its sequence
-     * is its row's, which binds the row to it alone. The first read follows the write at once, so that even a short
-     * bolus is seen; an idle block ends the following only when its read began once a start would show. Times are
-     * [elapsed]. Lost when a read failed, the driver changed, or the stop's answer was lost, which closes the link.
-     */
+    // A block that delivers the amount asked for, under a sequence above [baseline], is this bolus: the sequence is its
+    // history row's. The first read follows the write at once, so that even a short bolus is seen. An idle block ends
+    // the following only when its read began late enough to show a start.
     private suspend fun follow(pump: String, start: CommandStart, id: Long, centiUnits: Int, baseline: RowKey, writtenAt: Long, run: Run): Followed {
         val until = phoneTime.elapsed() + 2 * centiUnits * MILLIS_PER_CENTI_UNIT + END_MARGIN_MILLIS
         val shows = writtenAt + BolusRecords.START_SHOWS_MILLIS
@@ -265,7 +245,6 @@ class YpsoBoluses(
         }
     }
 
-    /** A stop asked for ends the pause when a cancel may go out. */
     private suspend fun rest(run: Run, mayCancel: Boolean, millis: Long) = when {
         !mayCancel -> phoneTime.pause(millis)
         else       -> coroutineScope {
@@ -282,7 +261,7 @@ class YpsoBoluses(
 
         private const val CENTI = 100.0
 
-        /** A standard bolus at the manual's 0.555 U/s; a pump gave 0.45 to 0.56 U/s, the protocol document says. */
+        /** The manual's 0.555 U/s; a pump gave 0.45 to 0.56 U/s. */
         const val MILLIS_PER_CENTI_UNIT = 18L
 
         /** Chosen: the progress moves about once a second. */
@@ -292,8 +271,8 @@ class YpsoBoluses(
         const val MIN_POLL_MILLIS = 250L
 
         /**
-         * Chosen: the shortest time from one cancel to the next. The first status read after a cancel that worked still
-         * shows the bolus delivering, the protocol document says.
+         * Chosen: the first status read after a cancel that worked still shows the bolus delivering, so one read is no
+         * reason to cancel again.
          */
         const val CANCEL_AGAIN_MILLIS = 1_000L
 

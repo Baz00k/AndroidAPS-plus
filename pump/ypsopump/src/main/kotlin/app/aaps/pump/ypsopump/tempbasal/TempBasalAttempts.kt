@@ -9,8 +9,8 @@ import androidx.room.Query
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 
 /**
- * A temporary basal the driver recorded in AAPS under [temporaryId] before sending it. [confirmed]: the pump ran it, as
- * a status read on the same link or its history row showed. For one that is not, the pump may have run it or not.
+ * [confirmed]: a status read on the same link or the history row showed that the pump ran it. Without that the pump may
+ * have run it or not.
  */
 @Entity(tableName = "ypso_temp_basal_attempts", primaryKeys = ["serial", "temporaryId"], indices = [Index(value = ["serial", "sentAt"])])
 internal data class TempBasalAttemptEntity(
@@ -73,18 +73,13 @@ internal interface TempBasalAttemptDao {
     fun count(serial: String): Int
 }
 
-/** One temporary basal this driver sent and recorded, as [TempBasalAttempts] keeps it. */
 data class TempBasalAttempt(val serial: String, val temporaryId: Long, val percent: Int, val minutes: Int, val sentAt: Long, val confirmed: Boolean)
 
-/**
- * The temporary basals this driver recorded in AAPS under a temporary id, until the pump's history row gives each its
- * pump id. Each call is one statement. Kept per pump: those older than [KEEP_MILLIS] and beyond the newest [KEEP] go.
- */
 class TempBasalAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     private val dao = database.tempBasalAttemptDao()
 
-    /** Stored before the record and the write: a process that dies after them finds it [unsettled]. */
+    /** Stored before the record and the write, so that a process that dies after them finds it [unsettled]. */
     fun sending(serial: String, temporaryId: Long, percent: Int, minutes: Int, sentAt: Long) {
         dao.insert(TempBasalAttemptEntity(serial, temporaryId, percent, minutes, sentAt, confirmed = false))
         dao.pruneBefore(serial, sentAt - KEEP_MILLIS)
@@ -95,20 +90,18 @@ class TempBasalAttempts internal constructor(database: YpsoHistoryDatabase) {
         dao.confirm(serial, temporaryId)
     }
 
-    /** Withdrawn, or bound to its row: AAPS's record no longer needs the temporary id. */
+    /** AAPS's record no longer needs the temporary id. */
     fun done(serial: String, temporaryId: Long) {
         dao.delete(serial, temporaryId)
     }
 
     fun unsettled(serial: String): List<TempBasalAttempt> = dao.unsettled(serial).map { it.toAttempt() }
 
-    /** The attempt whose record starts at [sentAt], the start AAPS holds for it. */
+    /** [sentAt] is also the start AAPS holds for the attempt's record. */
     fun at(serial: String, sentAt: Long): TempBasalAttempt? = dao.at(serial, sentAt)?.toAttempt()
 
     /**
-     * The attempt of [percent] a history row placed at [rowTime] is the row of, among those sent within
-     * [BIND_WINDOW_MILLIS] of it: the last sent before it, as one sent earlier may never have started, else the first
-     * sent after it.
+     * The last one sent before the row, as one sent earlier may never have started; else the first one sent after it.
      */
     fun bindable(serial: String, percent: Int, rowTime: Long): TempBasalAttempt? {
         val near = dao.bindable(serial, percent, rowTime - BIND_WINDOW_MILLIS, rowTime + BIND_WINDOW_MILLIS)
@@ -125,18 +118,14 @@ class TempBasalAttempts internal constructor(database: YpsoHistoryDatabase) {
 
     companion object {
 
-        /**
-         * Chosen: how far a history row's time may lie from the time its command was sent and still be its row. It
-         * covers the pump's whole-second stamps, the clock reading the row is placed by, and the operation timeout
-         * between the record and the write. A temporary basal of the same percent started on the pump's menu within it
-         * would be taken for the driver's.
-         */
+        // Chosen: how far a row's time may lie from the time its command was sent. It covers whole-second stamps, the
+        // clock reading the row is placed by, and the operation timeout between the record and the write. A temporary
+        // basal of the same percent started on the pump's menu within it would be taken for the driver's.
         const val BIND_WINDOW_MILLIS = 2 * 60_000L
 
-        /**
-         * Chosen: how far before its command was sent a row may be placed, for whole-second stamps and the clock read's
-         * span. A later start is sent at least two status waits of 1.5 s after the one before it.
-         */
+        // Chosen: how far before its command was sent a row may be placed, for whole-second stamps and the clock read's
+        // span. After a start the pump accepted, the next one follows its status wait and that of the stop in between,
+        // 3 s in all.
         const val ROW_EARLY_MILLIS = 2_000L
 
         /** Chosen: an attempt whose row has not come in two days will not come; the record keeps its temporary id. */

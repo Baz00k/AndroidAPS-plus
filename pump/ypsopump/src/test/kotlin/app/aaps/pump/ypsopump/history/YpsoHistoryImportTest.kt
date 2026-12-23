@@ -28,9 +28,8 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 /**
- * The history command against the emulated pump, in virtual time: the driver's scan, the ledger on a Room database in
- * a file, and AAPS as [FakeAaps] holds records by what [PumpSync] documents. Each test reads status and then history,
- * as the queue runs the status command and the history command it queued.
+ * In virtual time. Each test reads status and then history, as the queue runs the status command and the history
+ * command it queued.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

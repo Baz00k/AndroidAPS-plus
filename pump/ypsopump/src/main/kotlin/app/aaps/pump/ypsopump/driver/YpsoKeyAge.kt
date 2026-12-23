@@ -1,6 +1,6 @@
 package app.aaps.pump.ypsopump.driver
 
-/** How long the pump is expected to take a key from when it was made: an estimate for the user, read by no delivery path. */
+/** An estimate for the user, read by no delivery path: how long a key lasts is not known for certain. */
 object YpsoKeyAge {
 
     private const val DAY_MILLIS = 24 * 60 * 60_000L

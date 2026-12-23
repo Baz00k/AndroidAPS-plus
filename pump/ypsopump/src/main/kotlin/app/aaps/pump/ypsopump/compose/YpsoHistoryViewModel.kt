@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** The event types the screen shows together: every type a row can have is in one family. Types 29 to 32 are in the log by number alone: their meaning is not known. */
+/** Types 29 to 32 are in the log by number alone: their values were never seen. */
 enum class YpsoHistoryFamily(@StringRes val title: Int, private val named: List<Int>) {
     BOLUSES(R.string.ypsopump_history_boluses, listOf(19, 2, 1, 3, 17, 18, 29, 30, 31)),
     TEMP_BASALS(R.string.ypsopump_history_temp_basals, listOf(9, 10, 32)),
@@ -46,13 +46,12 @@ enum class YpsoHistoryFamily(@StringRes val title: Int, private val named: List<
     CLOCK(R.string.ypsopump_history_clock, listOf(12, 13)),
     DAILY_TOTALS(R.string.ypsopump_history_daily_totals, listOf(HistoryPlacing.DAILY_TOTAL)),
 
-    /** Every type, a byte in the row, that no other family names. */
     OTHER(R.string.ypsopump_history_other, emptyList());
 
     val types: List<Int> by lazy { if (this == OTHER) (0..0xFF) - entries.flatMap { it.named }.toSet() else named }
 }
 
-/** A history row as the screen shows it: [time] as the driver placed it, or the pump's own stamp when it could not. */
+/** [time] is the pump's own stamp when the driver could not place the row. */
 data class YpsoHistoryRecord(val key: RowKey, val time: String, val text: String, override val timestamp: Long) : PumpHistoryRecord {
 
     override val code: Byte get() = 0
@@ -65,7 +64,7 @@ data class YpsoHistoryRecord(val key: RowKey, val time: String, val text: String
     override val alarm: String get() = ""
 }
 
-/** The pump's history rows the ledger holds; it reads the pump only on [reload]. */
+/** Shows the rows the ledger holds; it reads the pump only on [reload]. */
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
 @ViewModelKey
 @Stable

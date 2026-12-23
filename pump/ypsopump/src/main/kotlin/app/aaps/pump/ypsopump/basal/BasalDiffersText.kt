@@ -4,7 +4,7 @@ import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.pump.ypsopump.R
 import java.math.BigDecimal
 
-/** What the user is told to set on the pump: each hour that differs with its rate, hours in a row with the same rate as one range. */
+/** Names the rates the user has to set on the pump: hours in a row with the same rate as one range. */
 fun ProfileCheck.Differs.text(rh: ResourceHelper): String {
     val ranges = mutableListOf<IntRange>()
     for (hour in wanted.keys.sorted()) {

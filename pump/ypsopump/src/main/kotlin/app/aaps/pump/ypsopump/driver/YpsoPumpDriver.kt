@@ -43,7 +43,6 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 import kotlin.coroutines.CoroutineContext
 
-/** What the user is told, as a notification. */
 interface YpsoAlerts {
 
     fun keyRejected()
@@ -56,13 +55,12 @@ interface YpsoAlerts {
 
     fun cartridgeEmpty()
 
-    /** The key made at [createdAt] nears [endsAt], when the pump may stop taking it. */
+    /** The pump may stop taking the key at [endsAt]. */
     fun keyEndingSoon(createdAt: Long, endsAt: Long)
 
     fun keyEndingSoonWithdrawn()
 }
 
-/** A status read and the phone time it was taken. */
 class YpsoReading(val status: SystemStatus, val at: Long) {
 
     /** The pump gives no insulin in Stop, at 0 U, nor while it does not know its insulin level. */
@@ -79,17 +77,13 @@ sealed interface KeyOffer {
 
     data object NoPump : KeyOffer
 
-    /** The key the pump rejected; only a different one clears that. */
+    /** Only a different key clears a rejection. */
     data object RejectedKey : KeyOffer
 
     data object AlreadyInstalled : KeyOffer
 }
 
-/**
- * The YpsoPump as AAPS sees it between command queue calls: which pump, whether its key works, and the last status
- * read. Holds nothing it did not load from storage or read from the pump since [start]. Connecting runs on a scope
- * of its own, created by [start] and cancelled by [stop].
- */
+/** Holds nothing it did not load from storage or read from the pump since [start]. */
 class YpsoPumpDriver(
     transport: YpsoBleTransport,
     private val session: YpsoSession,
@@ -104,11 +98,10 @@ class YpsoPumpDriver(
     private val scanner = YpsoHistoryScanner(link, session, phoneTime, scanLimits)
     private val scheduleReader = YpsoScheduleReader(link, session, phoneTime)
 
-    /** The pump's basal schedule as read from it since [start]. */
     val basal = YpsoBasal({ session.rebootCounter }, phoneTime)
 
-    // Guards address, pendingKey, offers, connecting, connectScope, forgets, keyReminded and every change of reading and
-    // problem: they are used from the UI thread, the command queue's thread and the connect scope.
+    // Guards address, pendingKey, offers, connecting, connectScope, forgets, keyReminded and every change of reading
+    // and problem: they are used from the UI thread, the command queue's thread and the connect scope.
     private val lock = Any()
     private var connectScope: CoroutineScope? = null
     private var connecting: Job? = null
@@ -122,12 +115,10 @@ class YpsoPumpDriver(
 
     val address: String? get() = pumpAddress.value
 
-    /** The pump this driver was started for. */
     val paired: StateFlow<String?> = pumpAddress.asStateFlow()
 
     private val _firmware = MutableStateFlow<FirmwareVersion?>(null)
 
-    /** As read at the last connection since [start]. */
     val firmware: StateFlow<FirmwareVersion?> = _firmware.asStateFlow()
 
     private val _reading = MutableStateFlow<YpsoReading?>(null)
@@ -160,7 +151,7 @@ class YpsoPumpDriver(
         _problem.value = null
     }
 
-    /** A pump whose key the pump rejected is not configured: nothing is tried until a different key is verified. */
+    /** A pump that rejected its key is not configured: nothing is tried until a different key is verified. */
     val isConfigured: Boolean get() = synchronized(lock) { pumpAddress.value != null && (pendingKey != null || hasKey) }
 
     val hasKey: Boolean get() = session.hasKey && !session.keyRejected
@@ -216,10 +207,9 @@ class YpsoPumpDriver(
         withdrawKeyReminder()
     }
 
-    /** When the stored key was made, as its source said; null when it did not say or no key is stored. */
     val keyCreatedAt: Long? get() = session.keyCreatedAt
 
-    /** Reminds once, from [YpsoKeyAge.reminderDue] on, until the key is replaced or rejected or the pump forgotten. */
+    /** Reminds once, until the key is replaced or rejected or the pump forgotten. */
     fun remindOfKeyAge() = synchronized(lock) {
         if (keyReminded || connectScope == null || !hasKey) return
         val createdAt = session.keyCreatedAt ?: return
@@ -259,14 +249,13 @@ class YpsoPumpDriver(
         return read
     }
 
-    /** True for the first reading at 0 U since one that was not, or since [start]. */
+    /** True for the first reading at 0 U, so that the alarm sounds once. */
     private fun keep(reading: YpsoReading): Boolean {
         val before = _reading.value
         _reading.value = reading
         return reading.cartridgeEmpty && before?.cartridgeEmpty != true
     }
 
-    /** Holds [candidate], made at [createdAt] if known, for [verifyKey]. A key is offered for the paired pump only. */
     fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = synchronized(lock) {
         val pump = pumpAddress.value ?: return KeyOffer.NoPump
         if (session.isRejectedKey(pump, candidate)) return KeyOffer.RejectedKey
@@ -278,10 +267,9 @@ class YpsoPumpDriver(
         KeyOffer.Pending
     }
 
-    /** Names the key offered now, for [verifyKey] and [dropOfferedKey]; null when none is. */
+    /** Names the key offered now, so that a check or a drop cannot touch one offered after it. */
     val offered: Long? get() = synchronized(lock) { offers.takeIf { pendingKey != null } }
 
-    /** Drops the offered key if it is still the one [offer] names. */
     fun dropOfferedKey(offer: Long) = synchronized(lock) {
         if (offers == offer) dropOfferedKey()
     }
@@ -293,8 +281,8 @@ class YpsoPumpDriver(
     }
 
     /**
-     * Run by the command queue on a link it opened, for the key [offer] names and no other. The key is installed only
-     * when the pump answered under it. A check that ends after a [stop] leaves no key in memory.
+     * Run by the command queue on a link it opened. The key is installed only when the pump answered under it. A check
+     * that ends after a [stop] leaves no key in memory.
      */
     suspend fun verifyKey(offer: Long): KeyCheck {
         val start = synchronized(lock) {
@@ -332,8 +320,8 @@ class YpsoPumpDriver(
     }
 
     /**
-     * Run by the command queue on a link it opened. What [sync] records and imports is bound to the key it began with:
-     * a [stop], and so a [forgetPump], or a change of key during the read ends it without recording anything more.
+     * Run by the command queue on a link it opened. A [stop], a [forgetPump] or a change of key during the read ends it
+     * without recording anything more.
      */
     suspend fun readHistory(serial: String, sync: YpsoHistorySync, fastIdle: Boolean? = null): HistoryOutcome {
         val (began, scope) = synchronized(lock) {
@@ -367,7 +355,6 @@ class YpsoPumpDriver(
         })
     }
 
-    /** Read now on the link the queue opened; null when it could not be read. */
     suspend fun readBolusStatus(): BolusStatus? {
         val started = synchronized(lock) { connectScope }
         val read = link.read(YpsoCharacteristic.BOLUS_STATUS)
@@ -376,9 +363,8 @@ class YpsoPumpDriver(
     }
 
     /**
-     * Run by the command queue on a link it opened. What it finds is kept only while the key it began with is still
-     * the one in use, or was rejected by the pump during the read; a read that does not end in [ScheduleRead.Read]
-     * leaves the schedule held before, no longer confirmed.
+     * Run by the command queue on a link it opened. A read that fails leaves the schedule held before, no longer
+     * confirmed. A key the pump rejected during the read still counts as such a failure.
      */
     suspend fun readSchedule(): ScheduleRead {
         val started = synchronized(lock) {
@@ -408,7 +394,7 @@ class YpsoPumpDriver(
 
     /**
      * Taken when a delivery command begins: it may go on only while [isCurrent] holds, that is with the same start of
-     * the driver, the same pump and the same key. Null when there is no usable key.
+     * the driver, the same pump and the same key.
      */
     fun beginCommand(): CommandStart? = synchronized(lock) {
         val scope = connectScope ?: return null
@@ -420,7 +406,7 @@ class YpsoPumpDriver(
         connectScope === start.scope && session.keyGeneration == start.keyGeneration && forgets == start.forgets
     }
 
-    /** A therapy command, sent once on the link the queue opened, while [start] is current. */
+    /** Sent once, and only while [start] is current. */
     suspend fun writeCommand(start: CommandStart, characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite {
         if (!isCurrent(start)) return EncryptedWrite.NotSent("the driver changed since the command began")
         val written = link.write(characteristic, body)
@@ -428,10 +414,12 @@ class YpsoPumpDriver(
         return written
     }
 
-    /** A restart of the pump that nobody has acknowledged: no command write goes out until one is. */
+    /**
+     * The pump restarted and its history has not been read since: the link sends no command until the restart is
+     * acknowledged.
+     */
     val restartSeen: Boolean get() = session.restartSeen
 
-    /** Forgets the pump: link, key, counters and readings. True when its storage was erased. */
     fun forgetPump(): Boolean = synchronized(lock) {
         forgets++
         withdrawKeyReminder()

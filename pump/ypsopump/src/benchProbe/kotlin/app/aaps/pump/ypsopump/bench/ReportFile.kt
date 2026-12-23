@@ -4,8 +4,8 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * The report on disk while the run goes: each line is appended as it happens, and [sync] forces it to storage, so a
- * killed process still leaves the lines up to its last pump change. It is never replaced or truncated.
+ * Each line is appended as it happens and [sync] forces it to storage, so that a killed process still leaves the lines
+ * up to its last pump change. The file is never replaced or truncated.
  */
 class ReportFile(private val file: File) {
 
@@ -20,7 +20,7 @@ class ReportFile(private val file: File) {
         out.fd.sync()
     }
 
-    /** Leaves the streamed file as it is and writes the rendered report beside it as `<name>-final.txt`. */
+    /** The streamed file stays as it is; the rendered report goes beside it. */
     fun finish(rendered: String): File {
         out.close()
         val final = File(file.parentFile, file.nameWithoutExtension + "-final." + file.extension)

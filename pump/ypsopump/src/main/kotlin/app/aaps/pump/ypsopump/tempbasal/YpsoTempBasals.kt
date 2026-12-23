@@ -20,16 +20,13 @@ import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import kotlin.math.ceil
 
-/** Why a temporary basal was not sent. Nothing went to the pump. */
 sealed interface Refusal {
 
-    /** A percent or a duration the pump does not take. */
     data class OutOfRange(val percent: Int, val minutes: Int) : Refusal
 
-    /** U/h that need more than the pump's highest percent of its rate now. */
+    /** The rate asked for needs more than the pump's highest percent of its rate now. */
     data class AboveLimit(val percent: Long) : Refusal
 
-    /** No pump, no usable key, or the driver is stopped. */
     data object NoPump : Refusal
 
     /** No schedule read from the pump is confirmed, or the pump's hour is not known. */
@@ -38,45 +35,41 @@ sealed interface Refusal {
     /** The pump's own rate at its hour is 0, so a percent of it gives nothing. */
     data object NoBaseRate : Refusal
 
-    /** The profile AAPS runs is not the pump's: AAPS would count a percent against other rates than the pump gives. */
+    /** AAPS would count a percent against other rates than the pump gives. */
     data class ProfileNotSet(val check: ProfileCheck?) : Refusal
 
     data object PumpStopped : Refusal
 
-    /** The pump does not know its insulin level, or has none: it delivers nothing. */
     data object NoInsulin : Refusal
 
-    /** The pump restarted and its history has not been read since. */
     data object RestartNotAcknowledged : Refusal
 
-    /** The pump's clock differs from the phone's by more than [YpsoHistorySync.CLOCK_OFF_MILLIS], as its alert says. */
     data object ClockOff : Refusal
 }
 
-/** How a temporary basal command ended, as the pump reported it on the link. */
+/** [stoppedFirst]: the one running before was ended by this command. */
 sealed interface TempBasalOutcome {
 
-    /** A status read on the same link showed it running. [stoppedFirst]: the one running before was ended first. */
+    /** A status read on the same link showed it running. */
     data class Started(val percent: Int, val minutes: Int, val stoppedFirst: Boolean) : TempBasalOutcome
 
-    /** The pump already ran it, as read on this link; nothing was sent. */
+    /** The pump already ran it; nothing was sent. */
     data class Kept(val percent: Int, val remainingMinutes: Int) : TempBasalOutcome
 
-    /** A status read after the stop showed none running. [sent]: false when there was nothing to stop or nothing could be sent. */
+    /** A status read showed none running. [sent]: false when there was nothing to stop or nothing could be sent. */
     data class Stopped(val sent: Boolean) : TempBasalOutcome
 
     data class Refused(val refusal: Refusal) : TempBasalOutcome
 
-    /** Status could not be read before anything was sent. */
+    /** Nothing was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
 
-    /** Above 100 % and AAPS took no record of it, so it was not sent. [stoppedFirst] as for [Started]. */
+    /** Above 100 % and AAPS took no record of it, so it was not sent. */
     data class NotRecorded(val stoppedFirst: Boolean) : TempBasalOutcome
 
-    /** The pump did not start it. [stoppedFirst] as for [Started]. */
     data class NotStarted(val reason: String, val stoppedFirst: Boolean) : TempBasalOutcome
 
-    /** The pump may or may not have started [percent]; its history will say. [stoppedFirst] as for [Started]. */
+    /** The pump may or may not have started [percent]; its history will say. */
     data class StartUnknown(val reason: String, val percent: Int, val stoppedFirst: Boolean) : TempBasalOutcome
 
     /** The pump still runs a temporary basal. */
@@ -91,11 +84,8 @@ sealed interface TempBasalOutcome {
     val success: Boolean get() = this is Started || this is Kept || this is Stopped
 }
 
-/**
- * Temporary basal commands, run by the command queue on a link it opened. A start reads status first and decides from
- * what the pump runs; a change is a stop, then a start; every write is followed by a status read on the same link, and
- * the records follow that read. A write is sent once and never again by the driver.
- */
+// The pump refuses a start while one runs, so a change is a stop, then a start. Every write is followed by a status
+// read on the same link, and the records follow that read. This driver sends a write once and never again.
 class YpsoTempBasals(
     private val driver: YpsoPumpDriver,
     private val records: TempBasalRecords,
@@ -108,9 +98,8 @@ class YpsoTempBasals(
 ) {
 
     /**
-     * [absolute] U/h of pump insulin, as a percent of the pump's own rate at its hour: rounded to the nearest percent,
-     * a float error away from a step landing on it and a tie going down. The rate is the one AAPS is told as the
-     * pump's, that of the schedule last read. Null when none was read or it is 0.
+     * Of the pump's own rate at its hour, which is also the rate AAPS is told. A tie goes down, and a float error away
+     * from a step lands on it. Null without a rate to take a percent of.
      */
     fun percentOf(absolute: Double): Long? {
         val hour = driver.basal.pumpHour() ?: return null
@@ -119,10 +108,7 @@ class YpsoTempBasals(
         return ceil(absolute * CENTI * CENTI / rate - 0.5 - TIE_TOLERANCE).toLong()
     }
 
-    /**
-     * A request that cannot be sent as a percent, for want of a rate or above the pump's highest percent, is refused as
-     * an increase is: it may be one.
-     */
+    /** A request that cannot be sent as a percent is refused as an increase is: it may be one. */
     suspend fun setAbsolute(absolute: Double, minutes: Int, enforceNew: Boolean, type: PumpSync.TemporaryBasalType): TempBasalOutcome {
         if (absolute == 0.0) return setPercent(0, minutes, enforceNew, type)
         val hour = driver.basal.pumpHour()
@@ -141,7 +127,6 @@ class YpsoTempBasals(
         return onStatus { pump, start, status, earlier -> setPercent(pump, start, status, earlier, percent, minutes, enforceNew, type) }
     }
 
-    /** Reads status on the queue's link and goes on with it, and the reading before it, while the command is current. */
     private suspend fun onStatus(then: suspend (pump: String, start: CommandStart, status: SystemStatus, earlier: YpsoReading?) -> TempBasalOutcome): TempBasalOutcome {
         val pump = serial() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
         val start = driver.beginCommand() ?: return TempBasalOutcome.Refused(Refusal.NoPump)
@@ -189,12 +174,9 @@ class YpsoTempBasals(
         else                                                                      -> null
     }
 
-    /**
-     * What keeps an increase from being sent: AAPS may miss insulin the pump gives, or count a percent against other
-     * rates. None of it keeps a reduction from being sent. The percent is of the pump's rate at the pump's hour and
-     * AAPS counts it by the phone's hour: with the clocks off, the two hours differ for that much of every hour.
-     * The clock is compared as the alert compares it, carried to now and in the phone's zone now.
-     */
+    // AAPS may miss insulin the pump gives, or count a percent against other rates; a reduction is sent all the same.
+    // The percent is of the rate at the pump's hour and AAPS counts it by the phone's hour: with the clocks off, the
+    // two hours differ for that much of every hour.
     private suspend fun increaseRefusal(): Refusal? {
         val profile = runningProfileCheck()
         val at = phoneTime.now()
@@ -270,7 +252,7 @@ class YpsoTempBasals(
         return outcome
     }
 
-    /** The pump runs [percent] for at most [minutes]; remaining minutes may already read one or two below. */
+    /** Remaining minutes may already read one or two below the request. */
     private fun shows(status: SystemStatus, percent: Int, minutes: Int): Boolean =
         status.mode == PumpMode.RUNNING && status.tempBasalPercent == percent.toLong() &&
             status.tempBasalMinutesRemaining in (minutes - STARTED_SLACK_MINUTES).toLong()..minutes.toLong()
@@ -283,15 +265,15 @@ class YpsoTempBasals(
         private const val TIE_TOLERANCE = 1e-9
 
         /**
-         * Chosen: a change over Bluetooth shows in status within one second, the document says; the margin covers the
-         * transit of the answer to the write.
+         * Chosen: a change over Bluetooth shows in status within one second; the margin covers the transit of the
+         * answer to the write.
          */
         const val STATUS_SETTLE_MILLIS = 1_500L
 
-        /** Chosen: the remaining minutes a check may read below the request, one by the document and one for the pause. */
+        /** Chosen: remaining minutes may read one below the request at once, and one more after the pause. */
         const val STARTED_SLACK_MINUTES = 2
 
-        /** Chosen, as upstream's Dana drivers keep one with more than 4 minutes left: what keeps a temporary basal running. */
+        /** Chosen, as upstream's Dana drivers keep one with more than 4 minutes left. */
         const val KEEP_MIN_MINUTES = 5L
     }
 }

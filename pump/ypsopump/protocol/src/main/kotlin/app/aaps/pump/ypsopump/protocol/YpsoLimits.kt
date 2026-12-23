@@ -6,11 +6,10 @@ object YpsoLimits {
 
     const val BOLUS_STEP_CENTI_UNITS = 10
 
-    // Chosen, not observed: the vendor app's input limit. Whether the pump enforces a maximum of its own, and what it
-    // returns beyond it, is unknown.
+    // Chosen: the vendor app's input limit. A pump refused 30.1 U with 130; whether it takes 30.0 U was not tried.
     const val STANDARD_BOLUS_MAX_CENTI_UNITS = 3000
 
-    // Chosen, not observed: the vendor app's input limit, as for a standard bolus.
+    // Chosen: the vendor app's input limit, as for a standard bolus.
     const val EXTENDED_BOLUS_MAX_CENTI_UNITS = 3000
 
     const val EXTENDED_BOLUS_MIN_MINUTES = 15

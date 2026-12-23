@@ -1,14 +1,14 @@
 package app.aaps.pump.ypsopump.emulator
 
 /**
- * What the emulated pump accepts, from docs/ypsopump-protocol.md. Kept apart from the protocol module's `YpsoLimits`,
- * which are what a driver's encoder accepts, so that a change there cannot move the pump's.
+ * What the emulated pump accepts. Kept apart from `YpsoLimits`, which are what the driver's encoders accept, so that a
+ * change there cannot move the pump's.
  */
 internal object PumpLimits {
 
     const val BOLUS_STEP_CENTI_UNITS = 10
 
-    // The manual's limit for every kind; a standard bolus above it got 130 from a pump.
+    // The manual's limit for every kind; a pump refused a standard bolus above it with 130.
     const val BOLUS_MAX_CENTI_UNITS = 3000
 
     const val EXTENDED_BOLUS_MIN_MINUTES = 15

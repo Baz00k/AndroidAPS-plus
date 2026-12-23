@@ -17,7 +17,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** What the pump does on its own and on each order, acting on [d]. The caller holds the pump's lock. */
+/** The caller holds the pump's lock. Times are on the phone clock. */
 internal class PumpRules(private val d: PumpData) {
 
     fun pumpMillis(at: Long): Long = d.pumpAtAnchor + (at - d.phoneAtAnchor)
@@ -31,7 +31,6 @@ internal class PumpRules(private val d: PumpData) {
         d.phoneAtAnchor = at
     }
 
-    /** At [at] on the phone clock, the phone time at which the pump clock next reaches a full hour. */
     private fun nextPumpHourAt(at: Long): Long {
         val pump = pumpMillis(at)
         return at + (Math.floorDiv(pump, MS_PER_HOUR) + 1) * MS_PER_HOUR - pump
@@ -106,10 +105,8 @@ internal class PumpRules(private val d: PumpData) {
     /** Index 0 is the newest row. */
     fun row(index: Int): HistoryEntry? = d.history.getOrNull(d.history.size - 1 - index)
 
-    /**
-     * Null when the pump starts the bolus. A standard bolus larger than the count starts. What the pump answers for a
-     * slow bolus it does not start, or for a standard bolus during a combination's immediate part, is not known.
-     */
+    // Null when the pump starts the bolus; it starts a standard bolus larger than its count. What it answers for a slow
+    // bolus it does not start, or for a standard bolus during a combination's immediate part, is not known.
     fun bolusRefusal(kind: BolusKind, centiUnits: Int, at: Long): Int? {
         val slow = d.slow
         if (kind == BolusKind.STANDARD) {
@@ -165,10 +162,7 @@ internal class PumpRules(private val d: PumpData) {
         if (bolus.empties && given >= bolus.deliverable) stopAtEmptyCount(at)
     }
 
-    /**
-     * The cartridge runs out: the pump's own stop at an empty count, which ends a standard bolus as well. One sequence
-     * number goes to its alarm, as in [PastHistory]. False in Stop, where the count does not fall.
-     */
+    /** One sequence number goes to its alarm. False in Stop, where the count does not fall. */
     fun emptyCartridge(at: Long): Boolean {
         if (d.mode != PumpMode.RUNNING) return false
         d.nextSequence++
@@ -177,7 +171,7 @@ internal class PumpRules(private val d: PumpData) {
         return true
     }
 
-    /** The pump's own stop when a bolus empties the count: it ends every delivery and writes no Stop row. */
+    /** The pump writes no Stop row for its own stop at an empty count. */
     private fun stopAtEmptyCount(at: Long) {
         d.slow?.let { finishBolus(it, at) }
         d.tempBasal?.let { endTempBasal(it, at) }
@@ -317,7 +311,7 @@ internal class PumpRules(private val d: PumpData) {
         )
     }
 
-    /** As it was [FAST_STATUS_LAG_MS] before, but delivering from its start until that long after its end. */
+    /** The pump's status runs [FAST_STATUS_LAG_MS] behind, but a bolus reads delivering from its very start. */
     private fun fastInStatus(at: Long): Bodies.Block? {
         val shownAt = at - FAST_STATUS_LAG_MS
         d.fast?.let { return Bodies.Block(DELIVERING, it.sequence, it.given(shownAt).toLong(), it.total.toLong()) }
@@ -352,7 +346,6 @@ internal class PumpRules(private val d: PumpData) {
         const val STANDARD_RUNNING = 19
         const val DAILY_TOTAL = 23
 
-        /** What a priming row holds: every cartridge change here primes the same amount. */
         const val PRIMED_CENTI_UNITS = 100
 
         /** A daily total is stamped with the last second of its day. */
@@ -369,7 +362,7 @@ internal class PumpRules(private val d: PumpData) {
 
         const val END_NOTIFICATION_DELAY_MS = 1_000L
 
-        // Fitted to the bench: a 0.1 U bolus read delivering 0.55 s after its answer, and 2 U read 192 cU at 4.07 s.
+        // Fitted to a bench pump: a 0.1 U bolus read delivering 0.55 s after its answer, and 2 U read 192 cU at 4.07 s.
         const val FAST_STATUS_LAG_MS = 600L
         private const val MS_PER_HOUR = 60 * MS_PER_MINUTE
     }

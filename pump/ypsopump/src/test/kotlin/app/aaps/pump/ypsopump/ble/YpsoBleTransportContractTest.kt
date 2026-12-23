@@ -66,13 +66,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
-/**
- * The shared contract, run with `reportsThroughListener = false`: the generic write and notification enable have no
- * single YpsoPump characteristic to act on. The typed cases below replace the five listener cases it skips:
- * link up and down, discovery, notification enable, a notification reaching its reader, a write reaching its
- * characteristic. A fake pump sits between Robolectric's GATT and the transport's callback and answers each operation
- * when, and with what status, the test says. SDK 31 runs the pre-Android-13 calls, SDK 35 the current ones.
- */
+// The generic write and notification enable have no single YpsoPump characteristic to act on, so the shared contract
+// runs without its listener cases, and the typed cases below replace them. A fake pump sits between Robolectric's GATT
+// and the transport's callback. SDK 31 runs the pre-Android-13 calls, SDK 35 the current ones.
 @Config(sdk = [31, 35], shadows = [RecordingShadowBluetoothGatt::class])
 class YpsoBleTransportContractTest : BleTransportContract() {
 

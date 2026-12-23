@@ -11,7 +11,7 @@ plugins {
 android {
     namespace = "app.aaps.pump.ypsopump"
 
-    // The bench probe (issue 11) is test code only: its JVM tests and its on-phone entry point share it.
+    // The bench probe is test code only: its JVM tests and its on-phone entry point share it.
     sourceSets {
         getByName("test").kotlin.directories.add("src/benchProbe/kotlin")
         getByName("androidTest").kotlin.directories.add("src/benchProbe/kotlin")

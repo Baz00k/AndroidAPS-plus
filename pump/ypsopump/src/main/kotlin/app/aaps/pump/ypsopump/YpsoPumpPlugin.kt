@@ -178,7 +178,7 @@ class YpsoPumpPlugin(
 
     private val extendedRecords = ExtendedRecords(pumpSync, persistenceLayer, ledger, phoneTime)
 
-    /** When this plugin last started: a write from before then, if it went out, went out before. */
+    /** A write from before then, if it went out at all, went out before this time. */
     @Volatile private var startedAt: Long? = null
 
     private val tempBasalRecords = TempBasalRecords(pumpSync, persistenceLayer, ledger)
@@ -217,7 +217,6 @@ class YpsoPumpPlugin(
         aapsLogger = aapsLogger, phoneTime = phoneTime
     )
 
-    /** After an import that left nothing waiting, the last status read settles what AAPS counts now. */
     private suspend fun settleTempBasal(serial: String, read: CompleteRead) {
         val reading = driver.reading.value ?: return
         if (identity?.serial != serial) return
@@ -246,11 +245,9 @@ class YpsoPumpPlugin(
     val identity: YpsoIdentity?
         get() = YpsoIdentity.of(preferences.get(YpsoStringNonKey.Name), preferences.get(YpsoStringNonKey.Address))
 
-    /**
-     * A pump chosen in the wizard and bonded. A different pump than before ends what AAPS counted from that one. A
-     * removal still running is waited for, so it cannot erase the pump paired after it. Nothing is paired, and false
-     * returned, while this is not the active pump: what AAPS counted then belongs to another pump.
-     */
+    // A change of pump ends what AAPS counted from the one before. A removal still running is waited for, so that it
+    // cannot erase the pump paired after it. While another pump is active nothing is paired: what AAPS counts then is
+    // that pump's.
     suspend fun pairPump(pump: YpsoIdentity, name: String): Boolean {
         awaitRecordingCommand()
         while (true) {
@@ -275,13 +272,12 @@ class YpsoPumpPlugin(
 
         data object NotActive : Paired
 
-        /** The pump before, of [serial] if known, was forgotten; nothing is paired yet. */
         class Forgotten(val serial: String?) : Paired
 
         data object Done : Paired
     }
 
-    /** A pump paired before is forgotten in a step of its own, so that a command for it can end before AAPS is told of a new pump. */
+    /** Forgetting is a step of its own, so that a command for the pump before ends before AAPS is told of a new one. */
     private fun pairNow(pump: YpsoIdentity, name: String): Paired {
         if (!isEnabled()) return Paired.NotActive
         val before = preferences.get(YpsoStringNonKey.Address)
@@ -296,7 +292,6 @@ class YpsoPumpPlugin(
         return Paired.Done
     }
 
-    /** Forgets the paired pump and returns its serial, if known. A command that began for it is no longer current. */
     private fun forgetPump(): String? = synchronized(this) {
         identity?.serial.also {
             driver.forgetPump()
@@ -306,9 +301,8 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Waits while a history read, a clock set, a bolus or a temporary basal command runs. Called once the pump is
-     * forgotten, no command for it can start any more, so what a running one records comes before AAPS is told of a new
-     * pump. The queue tells no other caller when a command ends.
+     * Once the pump is forgotten no command for it can start, so what a running one records comes before AAPS is told
+     * of a new pump. It polls because the queue tells no other caller when a command ends.
      */
     private suspend fun awaitRecordingCommand() {
         while (commandQueue.isCustomCommandRunning(YpsoRecordingCommand::class) || RECORDING_COMMANDS.any { commandQueue.isRunning(it) }) delay(QUEUE_POLL_MILLIS)
@@ -317,9 +311,8 @@ class YpsoPumpPlugin(
     fun offerKey(candidate: ByteArray, createdAt: Long? = null): KeyOffer = driver.offerKey(candidate, createdAt)
 
     /**
-     * Checks the key offered now and no other. A check still queued from before is waited for, as the queue takes one
-     * at a time. Nothing is queued, or waited for, while this is not the active pump. A key whose check ends without
-     * having run, the caller cancelled included, is dropped.
+     * The queue takes one check at a time, so an earlier one still queued is waited for. A key whose check did not run,
+     * because the caller was cancelled for example, is dropped.
      */
     suspend fun verifyOfferedKey(): PumpEnactResult {
         val offer = driver.offered
@@ -341,16 +334,11 @@ class YpsoPumpPlugin(
     private var removal: Job? = null
     private val _removing = MutableStateFlow(false)
 
-    /** A removal is running. */
     val removing: StateFlow<Boolean> = _removing.asStateFlow()
 
-    /**
-     * Tries the pump, then removes it from AAPS whether or not it was reached. It outlives the screen and a stop of
-     * this plugin. A pump that was not reached may still be giving its basal, so the user is told. The pump is not
-     * tried while this is not the active pump, as the queue would hand the try to another, nor while the phone has
-     * no bond with it, as no connection could succeed. What AAPS counted ends only while this is still the active
-     * pump. While a removal runs, asking again returns it.
-     */
+    // Outlives the screen and a stop of this plugin. A pump that was not reached may still be giving its basal, so the
+    // user is told. It is not tried while another pump is active, as the queue would hand the try to that one, and what
+    // AAPS counts is then not ended either.
     fun removePump(): Job = synchronized(this) {
         removal?.takeIf { it.isActive } ?: run {
             _removing.value = true
@@ -391,10 +379,8 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Undoes a pairing the wizard made for [pump] and left before its key was verified. Nothing was sent to the pump
-     * under a key, so it is neither tried nor reported as unreached. What AAPS counted from a pump it replaced ended
-     * at pairing and stays ended. A pump that has a stored key is left alone: the wizard can be run again for a pump
-     * that already works.
+     * Nothing was sent to the pump under a key, so it is neither tried nor reported as not reached. A pump with a
+     * stored key is left alone: the wizard can be run again for one that already works.
      */
     fun abandonPairing(pump: YpsoIdentity) = synchronized(this) {
         if (removal?.isActive == true || preferences.get(YpsoStringNonKey.Address) != pump.address || storesKey()) return
@@ -404,7 +390,7 @@ class YpsoPumpPlugin(
         aapsLogger.info(LTag.PUMP, "YpsoPump pairing left before a key was verified; the pump is not kept")
     }
 
-    /** A key, usable or rejected, is stored for the paired pump. Read from storage, so it holds while this is stopped. */
+    /** True for a rejected key too. Read from storage, so it holds while this plugin is stopped. */
     fun storesKey(): Boolean = identity?.let { pump -> sessionStore.load()?.address == pump.address } == true
 
     override fun isConfigured(): Boolean = driver.isConfigured
@@ -436,25 +422,21 @@ class YpsoPumpPlugin(
     }
 
     /**
-     * Queued, not awaited: the read queues the history read. After a write whose outcome is unknown the read on the next
-     * link decides; after a history read that left a backlog it stands between two history reads, as the queue refuses
-     * a command of the class that runs, and behind the commands already waiting.
+     * Not awaited, as this can run on the queue. After a backlog a status read, which queues the next history read, is
+     * needed in between: the queue refuses a command of the class that runs.
      */
     private fun queueStatusRead(description: Int) {
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(description)) }
     }
 
-    /** Queued before the status read ends, so the read runs next; it is not awaited, as this runs on the queue. */
+    /** Queued before the status read ends, so it runs next; not awaited, as this runs on the queue. */
     private fun queueHistoryRead() {
         if (identity == null || commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) return
         val command = YpsoReadHistory(rh.gs(R.string.ypsopump_reading_history))
         pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.customCommand(command) }
     }
 
-    /**
-     * One read of the pump's history for the user, and whether it was read. A read still queued from before is waited
-     * for, as the queue takes one at a time and would refuse this one.
-     */
+    /** A read still queued is waited for, as the queue would refuse this one. */
     suspend fun readHistoryNow(): Boolean {
         if (identity == null || !isEnabled()) return false
         while (commandQueue.isCustomCommandInQueue(YpsoReadHistory::class)) delay(QUEUE_POLL_MILLIS)
@@ -463,10 +445,6 @@ class YpsoPumpPlugin(
         return command.outcome is HistoryOutcome.Read
     }
 
-    /**
-     * Queued, not awaited, when the driver wants a schedule read and has a key to read it with. Called by the commands
-     * after which a read is due, and by the start.
-     */
     private fun queueScheduleRead() {
         if (identity == null || !driver.hasKey || !driver.basal.wanted || commandQueue.isCustomCommandInQueue(YpsoReadSchedule::class)) return
         val command = YpsoReadSchedule(rh.gs(R.string.ypsopump_reading_basal))
@@ -478,7 +456,6 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
-    /** Sets the pump's [part] to the phone's through the queue. Fails with the reason when the set did not run. */
     suspend fun setClock(part: ClockPart): PumpEnactResult {
         if (!isEnabled()) return results.of(false, R.string.ypsopump_not_active_pump)
         val command = when (part) {
@@ -558,11 +535,11 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
-    /** A standard bolus of [DetailedBolusInfo.insulin] in pump units, as the concentration wrapper hands it over. */
+    /** The concentration wrapper hands this driver every amount and rate in pump units. */
     override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult =
         bolusResult(boluses.deliver(detailedBolusInfo.insulin, detailedBolusInfo.bolusType))
 
-    /** Called by core off the queue's thread while [deliverTreatment] runs: the running command sends the stop. */
+    /** Core calls this off the queue's thread while [deliverTreatment] runs. */
     override fun stopBolusDelivering() = boluses.stop()
 
     private fun bolusResult(outcome: BolusOutcome): PumpEnactResult {
@@ -571,7 +548,6 @@ class YpsoPumpPlugin(
         return results.bolus(outcome)
     }
 
-    /** [absoluteRate] is in pump units, as the concentration wrapper hands it over, and is sent as a percent of the pump's rate now. */
     override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =
         tempBasalResult(tempBasals.setAbsolute(absoluteRate, durationInMinutes, enforceNew, tbrType))
 
@@ -586,7 +562,6 @@ class YpsoPumpPlugin(
         return results.tempBasal(outcome)
     }
 
-    /** [insulin] in pump units, as the concentration wrapper hands it over. */
     override suspend fun setExtendedBolus(insulin: Double, durationInMinutes: Int): PumpEnactResult {
         val outcome = extendedBoluses.start(insulin, durationInMinutes)
         aapsLogger.info(LTag.PUMP, "YpsoPump extended bolus result: $outcome")
@@ -611,16 +586,9 @@ class YpsoPumpPlugin(
         return results.extendedCancel(outcome)
     }
 
-    /**
-     * The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds, as nothing enacted, only while
-     * the pump runs the profile, and otherwise says why not. AAPS asks again about every 5 minutes while the profile is
-     * not set, and reads no status then, so each such request reads status, which queues the history read. A schedule
-     * read that is wanted, or due because the schedule differs, is made here, so that the answer is of the pump as it
-     * is now: a profile switched to after its rates were typed on the pump is then set at the first request.
-     *
-     * The first answers in a row for want of a schedule are "cancelled", which raises no alarm: one failed read is no
-     * reason for one.
-     */
+    // The pump takes no basal program over Bluetooth, so nothing is sent: this succeeds only while the pump already
+    // runs the profile. Core repeats a refused request about every 5 minutes and reads no status then, so each request
+    // reads status itself, and the schedule when that is due.
     override suspend fun setNewBasalProfile(profile: PumpProfile): PumpEnactResult {
         val rates = basalOf(profile)
         driver.basal.requested(profileFunction.getRequestedProfile()?.id)
@@ -632,7 +600,10 @@ class YpsoPumpPlugin(
         return results.profile(check, cancelled = unknownAnswers in 1..QUIET_ANSWERS)
     }
 
-    /** Requests in a row answered for want of a schedule. A schedule read ends the row too: core requests nothing while the profile is set. */
+    /**
+     * Requests in a row answered for want of a schedule. The first ones are answered as cancelled, which raises no
+     * alarm. A schedule read ends the row too, as core requests nothing while the profile is set.
+     */
     @Volatile private var unknownAnswers = 0
 
     private fun scheduleReadDue(rates: List<Pair<Int, Double>>): Boolean = when (driver.basal.check(rates)) {
@@ -641,18 +612,16 @@ class YpsoPumpPlugin(
         ProfileCheck.Set, is ProfileCheck.Unfit         -> false
     }
 
-    /** Set only while a schedule read from the pump is confirmed and has the pump rate of each of the profile's at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = driver.basal.check(basalOf(profile)) == ProfileCheck.Set
 
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }
 
-    /** The profile AAPS calculates with, which can be another than the requested one. */
+    /** The profile AAPS calculates with can be another than the requested one. */
     private suspend fun runningProfileCheck(): ProfileCheck? = profileFunction.getProfile()?.let { driver.basal.check(basalOf(it.toPump())) }
 
     /**
-     * Core dismisses its alarm for a refused profile only when a later request succeeds, and makes none while the
-     * profile is set, as after the user corrected the pump's rates or a refused temporary profile ended. While a profile
-     * change is pending the alarm is of that profile and stays.
+     * Core dismisses its alarm only when a later request succeeds, and makes none while the profile is set. While a
+     * profile change is pending the alarm is about that profile and stays.
      */
     private suspend fun withdrawRefusalIfRunning() {
         if (runningProfileCheck() == ProfileCheck.Set && !profileFunction.isProfileChangePending()) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
@@ -664,7 +633,7 @@ class YpsoPumpPlugin(
     override val lastDataTime: StateFlow<Long> = driver.reading.mapState { it?.at ?: 0L }
     override val lastBolusTime: StateFlow<Long?> = lastBolus.mapState { it?.time }
     override val lastBolusAmount: StateFlow<PumpInsulin?> = lastBolus.mapState { bolus -> bolus?.let { PumpInsulin(it.centiUnits / CENTI) } }
-    /** The rate at the pump's hour of the schedule last read, confirmed or not; 0, on which AAPS does not loop, before any was read. */
+    /** 0, on which AAPS does not loop, before any schedule was read. */
     override val baseBasalRate: PumpRate
         get() = PumpRate(driver.basal.pumpHour()?.let(driver.basal::lastRate)?.div(100.0) ?: 0.0)
     override val reservoirLevel: StateFlow<PumpInsulin?> =

@@ -38,9 +38,8 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Standard boluses through the plugin on the emulator, with the phone's and the pump's time virtual: what reaches the
- * pump, what AAPS counts at each step, and what the caller is told. The pump gives 0.555 U/s, and its bolus status
- * shows a standard bolus as it was 0.6 s before, delivering until 0.6 s after its end.
+ * In virtual time. The emulated pump gives 0.555 U/s, and its bolus status shows a standard bolus as it was 0.6 s
+ * before, delivering until 0.6 s after its end.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -530,11 +529,9 @@ class YpsoBolusPluginTest {
         assertThat(rig.waiting()).isEqualTo(0)
     }
 
-    /**
-     * The status shows 0.555 U/s × (t − 0.6 s), read once a second from the write: the read at 5 s is the first to show
-     * 2.0 U or more. The stop comes in the pause after it and the cancel goes out at once, at 5 s, when the pump has
-     * given 2.775 U, which it gives as 2.77 U: more than the status showed.
-     */
+    // The status shows 0.555 U/s × (t − 0.6 s), read once a second from the write: the read at 5 s is the first to show
+    // 2.0 U or more. The stop comes in the pause after it and the cancel goes out at once, when the pump has given
+    // 2.775 U, which it gives as 2.77 U: more than the status showed.
     @Test
     fun `a stop during a bolus stops the pump at once, and AAPS counts the part it gave, with success`() {
         rig.ready()

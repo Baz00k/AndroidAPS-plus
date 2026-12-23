@@ -21,7 +21,6 @@ sealed interface YpsoDecoding<out T> {
     /** The bytes are well formed but carry a value never seen on a pump. */
     data class NotUnderstood(override val reason: String) : Failure
 
-    /** The envelope did not authenticate under the key. */
     data object NotAuthentic : Failure {
 
         override val reason = "envelope does not authenticate under this key"

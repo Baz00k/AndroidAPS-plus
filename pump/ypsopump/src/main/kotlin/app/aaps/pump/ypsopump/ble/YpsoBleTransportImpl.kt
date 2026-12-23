@@ -63,10 +63,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
-/**
- * The only YpsoPump code that touches `BluetoothGatt`. Each operation returns what its callback said, or `NoCallback`
- * when none came; nothing is repeated, nothing reconnects, and one operation is in flight at a time.
- */
+/** Nothing is repeated and nothing reconnects: only the caller knows whether an operation may run twice. */
 @SuppressLint("MissingPermission")
 internal class YpsoBleTransportImpl(
     private val context: Context,
@@ -101,7 +98,6 @@ internal class YpsoBleTransportImpl(
         var step = GattStep.CONNECTION
         var ready = false
 
-        /** Why a callback, or Bluetooth going off, ended this link before it was ready. */
         var ended: GattConnect? = null
         var found: Map<YpsoCharacteristic, BluetoothGattCharacteristic> = emptyMap()
         val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
@@ -113,7 +109,6 @@ internal class YpsoBleTransportImpl(
 
     private class Pending(val gatt: BluetoothGatt, val kind: Kind, val uuid: UUID) {
 
-        /** Null when no callback came. */
         val answer = CompletableDeferred<Answer?>()
     }
 
@@ -128,7 +123,7 @@ internal class YpsoBleTransportImpl(
         _pairingState.value = state
     }
 
-    /** Never called: the link is [link], data comes back from each typed operation. */
+    /** Never called: the link's state is in [link], and data comes back from each operation. */
     override fun setListener(listener: BleTransportListener?) = Unit
 
     override suspend fun connect(address: String): GattConnect {
@@ -183,7 +178,7 @@ internal class YpsoBleTransportImpl(
         Opened.Not(GattConnect.Refused)
     }
 
-    /** Android may report no disconnect when Bluetooth goes off. Registered for one link, from before it opens until it closes. */
+    /** Android may report no disconnect when Bluetooth goes off. */
     private inner class AdapterWatch : BroadcastReceiver() {
 
         override fun onReceive(context: Context, intent: Intent) {
@@ -275,8 +270,8 @@ internal class YpsoBleTransportImpl(
     }
 
     /**
-     * Null when no callback came: no ready link, Android refused or failed to start, the link dropped or the time ran
-     * out. Once Android has the operation, the wait ignores the caller's cancellation, so no callback is left owed.
+     * Null when no callback came: the caller must take the outcome as unknown. Once Android has the operation, the wait
+     * ignores the caller's cancellation, so that no callback is left owed.
      */
     private suspend fun operate(kind: Kind, characteristic: YpsoCharacteristic, start: (BluetoothGatt, BluetoothGattCharacteristic) -> Boolean): Answer? =
         operations.withLock {
@@ -519,7 +514,6 @@ internal class YpsoBleTransportImpl(
 
     private inner class Gatt : BleGatt {
 
-        /** Opens the link and finishes it in the background exactly as [YpsoBleTransport.connect] does. */
         override fun connect(address: String): Boolean {
             if (!connects.tryLock()) return false
             val connection = (open(address) as? Opened.Yes)?.connection
@@ -551,12 +545,12 @@ internal class YpsoBleTransportImpl(
 
         override fun findCharacteristics(): Boolean = synchronized(lock) { current?.ready == true }
 
-        /** Does nothing but warn: the pump has no single notifying characteristic, so use [YpsoBleTransport.enableNotifications]. */
+        /** The pump has no single notifying characteristic: use [YpsoBleTransport.enableNotifications]. */
         override fun enableNotifications() {
             aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump generic enableNotifications ignored")
         }
 
-        /** Does nothing but warn: a write without its characteristic and status could deliver twice, so use [YpsoBleTransport.write]. */
+        /** A write without its characteristic and status could deliver twice: use [YpsoBleTransport.write]. */
         override fun writeCharacteristic(data: ByteArray) {
             aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump generic writeCharacteristic ignored")
         }

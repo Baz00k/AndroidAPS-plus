@@ -11,10 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalTime
 
-/**
- * One lowering temporary basal, a time write while it runs and the phone's clock written back while it still runs,
- * with status and the pump's time read throughout. Both restores always run, the clock's first.
- */
+/** Moves the pump's clock while a temporary basal runs. Both restores always run, the clock's first. */
 object TempBasalClockStep {
 
     private val percent = ArgumentSpec.Number(
@@ -146,7 +143,7 @@ object TempBasalClockStep {
         }
     }
 
-    /** Reads status, and the pump's time when [readTime], at once and then every [every] ms for [millis] ms; false when the link went down. */
+    /** False when the link went down. */
     private suspend fun StepRun.watch(record: Record, phase: String, millis: Long, every: Long, readTime: Boolean, until: (SystemStatus?) -> Boolean = { false }): Boolean {
         val samples = record.phases.getOrPut(phase) { mutableListOf() }
         val from = phone.elapsedMillis()
