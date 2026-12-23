@@ -7,13 +7,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import app.aaps.core.interfaces.notifications.NotificationId
 import com.google.common.truth.Truth.assertThat
@@ -61,11 +64,20 @@ class AutomaticBolusCardTest {
     }
 
     @Test
-    fun `a bolus that ended leaves the card, whose amount still opens the details`() {
-        bolus = AutomaticBolus.Ended(0.4, recorded = 0.4)
+    fun `the amount opens the insulin screen, and the details only while a bolus runs`() {
         showHome()
-        compose.onNodeWithContentDescription("Automatic bolus", substring = true).assertDoesNotExist()
-        compose.onNodeWithContentDescription("12.42 units of insulin on board").performClick()
+        fun tapAmount() = compose.onNodeWithContentDescription("12.42 units of insulin on board", substring = true).performTouchInput { click(Offset(width / 4f, height / 4f)) }
+        for (idle in listOf(null, AutomaticBolus.Ended(0.4, recorded = 0.4))) {
+            opened.clear()
+            bolus = idle
+            tapAmount()
+            assertThat(opened).containsExactly(HomeDestination.INSULIN)
+            assertThat(used).isEmpty()
+        }
+
+        opened.clear()
+        bolus = AutomaticBolus.Running(0.4, given = 0.15, complete = false)
+        tapAmount()
         assertThat(used).containsExactly(EntryTarget.InsulinOnBoard)
         assertThat(opened).isEmpty()
     }

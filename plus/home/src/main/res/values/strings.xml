@@ -205,7 +205,6 @@
     <string name="home_a11y_insulin_on_board">%1$s units of insulin on board</string>
     <string name="home_a11y_insulin_unknown">Insulin on board not known</string>
     <string name="home_a11y_automatic_bolus_details">Details and stop</string>
-    <string name="home_a11y_details">show details</string>
     <string name="home_a11y_bolus_given">%1$s of %2$s units given</string>
     <string name="home_a11y_stop_bolus">Stop bolus</string>
     <string name="home_a11y_stop_bolus_again">Stop bolus again</string>

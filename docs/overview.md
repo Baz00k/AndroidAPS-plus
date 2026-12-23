@@ -17,7 +17,9 @@
   would promise a delivery the dialog does not make.
 - **A bolus has ended only when the queue says so.** Upstream drops the progress of an automatic bolus as soon as Stop is
   tapped, whether or not the pump stops. `AutomaticBolus` therefore follows `smbBeingDelivered` too, and what was given
-  comes from AAPS's record. A bolus the user started and a priming keep upstream's dialog.
+  comes from AAPS's record. Only while it runs is the insulin card two buttons, the amount for the details and Stop, and
+  the foot for Insulin; otherwise the whole card opens Insulin. A bolus the user started and a priming keep upstream's
+  dialog.
 - **Other pump activity is not on home.** Connecting and history reads need nothing from the user; a failure raises an
   alert.
 - **An unknown loop mode is never drawn as a running one.** It has its own name and is marked like a stopped loop.

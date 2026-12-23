@@ -70,7 +70,7 @@ private fun InsulinCard(state: HomeState, room: Dp, narrow: Boolean, onClick: ()
         footColor = homeColors.insulin,
         onFootColor = homeColors.onInsulin,
         modifier = modifier,
-        onValueClick = onInsulinOnBoard
+        onValueClick = onInsulinOnBoard.takeIf { automatic != null }
     ) {
         if (automatic != null) AutomaticBolusValue(units, automatic, spoken, room)
         else Amount(
@@ -176,7 +176,7 @@ private fun DoseCard(
         modifier = modifier.semantics { role = Role.Button }
     ) { card(Modifier, Modifier) }
     else Surface(modifier, shape = shape, color = homeColors.card, contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
-        card(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.home_a11y_details), role = Role.Button, onClick = onValueClick), Modifier.clickable(role = Role.Button, onClick = onClick))
+        card(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onValueClick), Modifier.clickable(role = Role.Button, onClick = onClick))
     }
 }
 
