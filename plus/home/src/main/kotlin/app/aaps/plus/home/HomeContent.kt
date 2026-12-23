@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -116,13 +117,14 @@ fun HomeContent(
 
     Surface(modifier.fillMaxSize(), color = homeColors.page, contentColor = MaterialTheme.colorScheme.onSurface) {
         BoxWithConstraints(Modifier.statusBarsPadding().navigationBarsPadding()) {
+            val cardsWidth = maxWidth - 32.dp
             val narrow = maxWidth < NARROW_WIDTH
             val pinned = maxHeight >= PINNED_MIN_HEIGHT
             val values: @Composable () -> Unit = {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, onOpen = callbacks.onOpen)
                     Spacer(Modifier.height(8.dp))
-                    DoseCards(state, narrow, onAction = {
+                    DoseCards(state, cardsWidth, narrow, onAction = {
                         when (it) {
                             HomeAction.CARBS -> use(it, HomeDestination.CARBS, R.string.home_carbs)
                             else             -> use(it, HomeDestination.INSULIN, R.string.home_insulin)
@@ -138,7 +140,22 @@ fun HomeContent(
                     var overlayHeight by remember { mutableIntStateOf(0) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if (!pinned) values()
-                        graphs(room)
+                        AboveGraphs(
+                            room = room,
+                            above = {
+                                TherapyCards(
+                                    therapy = state.therapy,
+                                    width = cardsWidth,
+                                    narrow = narrow,
+                                    onOpen = {
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        callbacks.onOpen(it)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp)
+                                )
+                            },
+                            graphs = graphs
+                        )
                         Spacer(Modifier.height(with(LocalDensity.current) { overlayHeight.toDp() }))
                     }
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }
@@ -147,6 +164,21 @@ fun HomeContent(
                 BottomBar(state, onCalculator = { use(HomeAction.CALCULATOR, HomeDestination.CALCULATOR, R.string.home_calculator) }, onMore = callbacks.onMore)
             }
         }
+    }
+}
+
+/**
+ * Measures [above] first, so that [graphs] knows from its first frame what it leaves of [room]. The end of the room stays
+ * free for the first lane under the graph.
+ */
+@Composable
+private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Composable (room: Dp) -> Unit) = SubcomposeLayout { constraints ->
+    val cards = subcompose("above", above).map { it.measure(constraints) }
+    val cardsHeight = cards.maxOf { it.height }
+    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp() - LANE_HEIGHT - 12.sp.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
+    layout(constraints.maxWidth, cardsHeight + (drawn.maxOfOrNull { it.height } ?: 0)) {
+        for (card in cards) card.place(0, 0)
+        for (graph in drawn) graph.place(0, cardsHeight)
     }
 }
 
@@ -287,3 +319,6 @@ private val NARROW_WIDTH = 390.dp
 
 /** Below this height, as in split screen, the values scroll with the graphs; otherwise the graphs would have no room. */
 private val PINNED_MIN_HEIGHT = 560.dp
+
+/** Of a lane under the graph, without the text of its title. */
+private val LANE_HEIGHT = 56.dp

@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,32 +25,38 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 
+/** [width] is what both cards share. */
 @Composable
-internal fun DoseCards(state: HomeState, narrow: Boolean, onAction: (HomeAction) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        InsulinCard(state, narrow, { onAction(HomeAction.INSULIN) }, Modifier.weight(1f).fillMaxHeight())
-        CarbsCard(state.carbs, narrow, { onAction(HomeAction.CARBS) }, Modifier.weight(1f).fillMaxHeight())
+internal fun DoseCards(state: HomeState, width: Dp, narrow: Boolean, onAction: (HomeAction) -> Unit, modifier: Modifier = Modifier) {
+    val room = (width - GAP) / 2 - CARD_PADDING * 2
+    Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(GAP)) {
+        InsulinCard(state, room, narrow, { onAction(HomeAction.INSULIN) }, Modifier.weight(1f).fillMaxHeight())
+        CarbsCard(state.carbs, room, narrow, { onAction(HomeAction.CARBS) }, Modifier.weight(1f).fillMaxHeight())
     }
 }
 
 @Composable
-private fun InsulinCard(state: HomeState, narrow: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun InsulinCard(state: HomeState, room: Dp, narrow: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val recordOnly = state.availabilityOf(HomeAction.INSULIN) == Availability.RecordOnly
     val units = state.insulinOnBoard?.let { "%.2f".format(Locale.getDefault(), it) }
     DoseCard(
@@ -70,13 +74,14 @@ private fun InsulinCard(state: HomeState, narrow: Boolean, onClick: () -> Unit, 
             label = stringResource(R.string.home_on_board),
             spoken = units?.let { stringResource(R.string.home_a11y_insulin_on_board, it) } ?: stringResource(R.string.home_a11y_insulin_unknown),
             size = largeText(26, 0.5f),
+            room = room,
             narrow = narrow
         )
     }
 }
 
 @Composable
-private fun CarbsCard(carbs: Carbs, narrow: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun CarbsCard(carbs: Carbs, room: Dp, narrow: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val required = carbs.required
     val grams = carbs.onBoard?.let { "%.0f".format(Locale.getDefault(), it) }
     val spokenOnBoard = grams?.let { stringResource(R.string.home_a11y_carbs_on_board, it) } ?: stringResource(R.string.home_a11y_carbs_unknown)
@@ -95,6 +100,7 @@ private fun CarbsCard(carbs: Carbs, narrow: Boolean, onClick: () -> Unit, modifi
             label = stringResource(R.string.home_on_board),
             spoken = spokenOnBoard,
             size = largeText(26, 0.5f),
+            room = room,
             narrow = narrow
         ) else {
             Amount(
@@ -103,6 +109,7 @@ private fun CarbsCard(carbs: Carbs, narrow: Boolean, onClick: () -> Unit, modifi
                 label = stringResource(R.string.home_required),
                 spoken = stringResource(R.string.home_a11y_carbs_required, required),
                 size = largeText(22, 0.6f),
+                room = room,
                 narrow = narrow
             )
             Text(
@@ -141,7 +148,7 @@ private fun DoseCard(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = if (big) 110.dp else 51.dp)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = CARD_PADDING, vertical = 4.dp),
                 verticalArrangement = if (big) Arrangement.Top else Arrangement.Center,
                 content = value
             )
@@ -150,7 +157,7 @@ private fun DoseCard(
                     .fillMaxWidth()
                     .background(footColor)
                     .heightIn(min = if (big) 48.dp else 40.dp)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = CARD_PADDING, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -161,29 +168,33 @@ private fun DoseCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** [room] is the width that is left for the text. */
 @Composable
-private fun Amount(value: String?, unit: String, label: String, spoken: String, size: TextUnit, narrow: Boolean) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), maxItemsInEachRow = if (isBigText) 1 else Int.MAX_VALUE) {
-        Text(
-            text = if (value == null) buildAnnotatedString { append(stringResource(R.string.home_unknown)) } else buildAnnotatedString {
-                append(value)
-                withStyle(SpanStyle(fontSize = 0.7.em, fontWeight = FontWeight.Normal)) { append("\u00A0$unit") }
-            },
-            style = homeText(size, FontWeight.Medium),
-            maxLines = 1,
-            modifier = Modifier
-                .alignByBaseline()
-                .semantics { contentDescription = spoken }
-        )
-        Text(
-            text = label,
-            style = homeText(if (narrow && !isBigText) 12.sp else 14.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier
-                .alignByBaseline()
-                .clearAndSetSemantics { }
-        )
+internal fun Amount(value: String?, unit: String, label: String, spoken: String, size: TextUnit, room: Dp, narrow: Boolean) {
+    val valueStyle = homeText(size, FontWeight.Medium)
+    val labelStyle = homeText(if (narrow && !isBigText) 12.sp else 14.sp)
+    val amount = if (value == null) AnnotatedString(stringResource(R.string.home_unknown)) else buildAnnotatedString {
+        append(value)
+        withStyle(SpanStyle(fontSize = 0.7.em, fontWeight = FontWeight.Normal)) { append("\u00A0$unit") }
+    }
+    val valueText = @Composable { modifier: Modifier -> Text(amount, style = valueStyle, maxLines = 1, modifier = modifier.semantics { contentDescription = spoken }) }
+    val labelText = @Composable { modifier: Modifier ->
+        Text(label, style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = modifier.clearAndSetSemantics { })
+    }
+    val measurer = rememberTextMeasurer()
+    val oneLine = with(LocalDensity.current) {
+        fontScale <= ONE_LINE_SCALE && measurer.measure(amount, valueStyle).size.width + LABEL_GAP.toPx() + measurer.measure(label, labelStyle).size.width <= room.toPx()
+    }
+    // Not a FlowRow: it does not tell the row that makes both cards equally high about its second line.
+    if (oneLine) Row(horizontalArrangement = Arrangement.spacedBy(LABEL_GAP)) {
+        valueText(Modifier.alignByBaseline())
+        labelText(Modifier.alignByBaseline())
+    } else Column {
+        valueText(Modifier)
+        labelText(Modifier)
     }
 }
+
+private val GAP = 8.dp
+private val CARD_PADDING = 12.dp
+private val LABEL_GAP = 6.dp

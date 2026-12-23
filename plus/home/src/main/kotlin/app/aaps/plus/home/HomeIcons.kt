@@ -20,6 +20,12 @@ internal object HomeIcons {
             "M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01M16 17.5h.01"
         )
     }
+    val OpenLoop by lazy { lines("OpenLoop", 2.6f, "M16.500 4.200a9 9 0 1 1-9 0") }
+    val LowSuspend by lazy { lines("LowSuspend", 2.6f, "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M12 7v9M8.500 12.500 12 16l3.500-3.500") }
+    val SuperBolus by lazy { lines("SuperBolus", 2.6f, "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "m8.500 11.500 3.500-3.500 3.500 3.500M8.500 16l3.500-3.500 3.500 3.500") }
+
+    /** The bar runs against the circle, which cuts it out. */
+    val LoopDisabled by lazy { shape("LoopDisabled", "M12 1.500a10.500 10.500 0 1 0 0 21a10.500 10.500 0 1 0 0-21zM15.500 6.500l2 2l-9 9l-2-2z") }
     val TriangleUp by lazy { shape("TriangleUp", "M12 4 22 20H2z") }
     val TriangleDown by lazy { shape("TriangleDown", "M12 20 2 4h20z") }
 

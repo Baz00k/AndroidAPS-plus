@@ -12,6 +12,7 @@ data class HomeState(
     val insulinOnBoard: Double?,
     val carbs: Carbs,
     val scene: RunningScene?,
+    val therapy: Therapy,
     val alerts: Alerts,
     val conditions: ActionConditions,
     /** Something behind More waits for the user. */
@@ -78,4 +79,8 @@ data class RunningScene(val name: String, val minutesLeft: Int?)
 data class Alerts(val count: Int, val urgent: Boolean)
 
 /** A screen or app a button on home opens. */
-enum class HomeDestination { INSULIN, CARBS, CALCULATOR, PROFILES, LOOP_MODE, PUMP, CGM_APP, GLUCOSE_SOURCE }
+enum class HomeDestination {
+
+    INSULIN, CARBS, CALCULATOR, TEMP_TARGETS, PROFILES, LOOP_MODE, LOOP_SUGGESTION, SUPPLIES, FILL, CANNULA_CHANGE, SENSOR_CHANGE, BATTERY_CHANGE,
+    PUMP, CGM_APP, GLUCOSE_SOURCE
+}

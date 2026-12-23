@@ -21,6 +21,7 @@ fun homeState(
     bgInfo: BgInfoData?,
     iob: IobUiState,
     carbs: Carbs,
+    therapy: Therapy,
     pump: PumpFacts,
     main: MainUiState,
     activeScene: ActiveSceneState?,
@@ -39,6 +40,7 @@ fun homeState(
         RunningScene(scene.scene.name, scene.remainingMs(maxOf(now, scene.activatedAt))?.let { T.msecs(it + T.mins(1).msecs() - 1).mins().toInt() })
     },
     alerts = Alerts(notifications.size, urgent = notifications.any { it.level == NotificationLevel.URGENT }),
+    therapy = therapy,
     conditions = ActionConditions(
         profileActive = main.isProfileLoaded,
         runningMode = main.runningMode,

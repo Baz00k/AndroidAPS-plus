@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.em
 /** From this text size on, home gives a value its own line and drops what repeats it. */
 private const val BIG_TEXT_SCALE = 1.6f
 
+/** Above this text size a label and its value, or the target and the loop, no longer share a line. */
+internal const val ONE_LINE_SCALE = 1.1f
+
 internal val isBigText: Boolean
     @Composable @ReadOnlyComposable
     get() = LocalDensity.current.fontScale >= BIG_TEXT_SCALE

@@ -5,7 +5,6 @@ import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.ManageAccounts
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -157,6 +156,7 @@ fun HomeScreen(
 
     val homeViewModel = metroViewModel<HomeViewModel>()
     val homeGraphViewModel = metroViewModel<HomeGraphViewModel>()
+    val therapyViewModel = metroViewModel<TherapyViewModel>()
     val main by mainViewModel.uiState.collectAsStateWithLifecycle()
     val notifications by notificationManager.notifications.collectAsStateWithLifecycle()
     val activeScene by mainViewModel.activeSceneState.collectAsStateWithLifecycle()
@@ -167,6 +167,8 @@ fun HomeScreen(
     val cob by chipsViewModel.cobUiState.collectAsStateWithLifecycle()
     val carbs by homeViewModel.carbs.collectAsStateWithLifecycle()
     val pump by homeViewModel.pump.collectAsStateWithLifecycle()
+    val therapyFacts by therapyViewModel.facts.collectAsStateWithLifecycle()
+    val supplies by statusViewModel.uiState.collectAsStateWithLifecycle()
     val search by searchViewModel.uiState.collectAsStateWithLifecycle()
     val permissions by permissionsViewModel.uiState.collectAsStateWithLifecycle()
     val scenes by scenesViewModel.uiState.collectAsStateWithLifecycle()
@@ -199,7 +201,6 @@ fun HomeScreen(
     val sourcePlugin = (activePlugin.activeBgSource as? PluginBase)?.takeIf { it.hasComposeContent() }
     val attention = buildList {
         val waiting = stringResource(UiStrings.a11y_badge_attention)
-        if (loopAction.actionAvailable) add(MoreItem(stringResource(UiStrings.loop_accept_nav_label), Icons.Default.PlayCircle, loopAction.request) { sheet = HomeSheet.LOOP })
         if (!pump.initialized || pump.suspended) (activePlugin.activePumpInternal as? PluginBase)?.takeIf { it.hasComposeContent() }?.let {
             add(MoreItem(it.label(), it.pluginDescription.icon ?: Pump, waiting) { open(it) })
         }
@@ -215,13 +216,21 @@ fun HomeScreen(
     }
 
     val dateUtil = LocalDateUtil.current
-    val now = remember(tick, bgInfo) { dateUtil.now() }
+    val now = remember(tick, bgInfo, therapyFacts) { dateUtil.now() }
     val state = homeState(
         now = now,
         units = LocalProfileUtil.current.units,
         bgInfo = bgInfo.bgInfo,
         iob = iob,
         carbs = carbs,
+        therapy = therapy(
+            now = now,
+            facts = therapyFacts,
+            pump = pump,
+            suggestionWaits = loopAction.actionAvailable,
+            activeScene = activeScene,
+            supplies = supplies
+        ),
         pump = pump,
         main = main,
         activeScene = activeScene,
@@ -231,6 +240,24 @@ fun HomeScreen(
         hasSourceScreen = sourcePlugin != null,
         moreNeedsAttention = attention.isNotEmpty()
     )
+
+    fun open(destination: HomeDestination) = when (destination) {
+        HomeDestination.INSULIN         -> open(ElementType.INSULIN)
+        HomeDestination.CARBS           -> open(ElementType.CARBS)
+        HomeDestination.CALCULATOR      -> open(ElementType.BOLUS_WIZARD)
+        HomeDestination.TEMP_TARGETS    -> open(ElementType.TEMP_TARGET_MANAGEMENT)
+        HomeDestination.PROFILES        -> open(ElementType.PROFILE_MANAGEMENT)
+        HomeDestination.LOOP_MODE       -> open(ElementType.RUNNING_MODE)
+        HomeDestination.LOOP_SUGGESTION -> sheet = HomeSheet.LOOP
+        HomeDestination.SUPPLIES        -> sheet = HomeSheet.SUPPLIES
+        HomeDestination.FILL            -> open(ElementType.FILL)
+        HomeDestination.CANNULA_CHANGE  -> open(ElementType.CANNULA_CHANGE)
+        HomeDestination.SENSOR_CHANGE   -> open(ElementType.SENSOR_INSERT)
+        HomeDestination.BATTERY_CHANGE  -> open(ElementType.BATTERY_CHANGE)
+        HomeDestination.PUMP            -> open(ElementType.PUMP)
+        HomeDestination.CGM_APP         -> homeViewModel.cgmApp()?.let { open(it) } ?: Unit
+        HomeDestination.GLUCOSE_SOURCE  -> sourcePlugin?.let { open(it) } ?: Unit
+    }
 
     LaunchedEffect(main.isDrawerOpen) { if (main.isDrawerOpen) drawer.open() else drawer.close() }
     LaunchedEffect(drawer.isClosed) { if (drawer.isClosed && main.isDrawerOpen) mainViewModel.closeDrawer() }
@@ -267,18 +294,7 @@ fun HomeScreen(
                 onScene = mainViewModel::requestSceneDeactivation,
                 onAlerts = { sheet = HomeSheet.ALERTS },
                 onMore = { sheet = HomeSheet.MORE },
-                onOpen = { destination ->
-                    when (destination) {
-                        HomeDestination.INSULIN        -> open(ElementType.INSULIN)
-                        HomeDestination.CARBS          -> open(ElementType.CARBS)
-                        HomeDestination.CALCULATOR     -> open(ElementType.BOLUS_WIZARD)
-                        HomeDestination.PROFILES       -> open(ElementType.PROFILE_MANAGEMENT)
-                        HomeDestination.LOOP_MODE      -> open(ElementType.RUNNING_MODE)
-                        HomeDestination.PUMP           -> open(ElementType.PUMP)
-                        HomeDestination.CGM_APP        -> homeViewModel.cgmApp()?.let { open(it) }
-                        HomeDestination.GLUCOSE_SOURCE -> sourcePlugin?.let { open(it) }
-                    }
-                }
+                onOpen = ::open
             ),
             overlay = {
                 HomeOverlay(mainViewModel, bolusProgressData, pumpCommunicationStatus, onStopBolus = { commandQueue.cancelAllBoluses(null) })
@@ -341,6 +357,13 @@ fun HomeScreen(
             onDismiss = { sheet = null }
         )
 
+        HomeSheet.SUPPLIES   -> SuppliesSheet(
+            supplies = state.therapy.supplies,
+            availabilityOf = state::availabilityOf,
+            onOpen = ::open,
+            onDismiss = { sheet = null }
+        )
+
         HomeSheet.ALERTS     -> if (notifications.isNotEmpty()) NotificationBottomSheet(
             notifications = notifications,
             onDismissSheet = { sheet = null },
@@ -373,7 +396,7 @@ fun HomeScreen(
     )
 }
 
-private enum class HomeSheet { MORE, TREATMENTS, SCENES, LOOP, ALERTS }
+private enum class HomeSheet { MORE, TREATMENTS, SCENES, LOOP, SUPPLIES, ALERTS }
 
 @Composable
 private fun PluginBase.label(): String = pluginDescription.pluginName?.let { stringResource(it) } ?: name

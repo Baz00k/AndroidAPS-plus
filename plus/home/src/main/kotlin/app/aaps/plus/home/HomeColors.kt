@@ -22,7 +22,10 @@ data class HomeColors(
     val carbs: Color,
     val onCarbs: Color,
     val act: Color,
-    val onAct: Color
+    val onAct: Color,
+    /** Icons of what needs attention: soon, and now. */
+    val warning: Color,
+    val critical: Color
 )
 
 private val LightHomeColors = HomeColors(
@@ -37,7 +40,9 @@ private val LightHomeColors = HomeColors(
     carbs = Color(0xFFF3E7DA),
     onCarbs = Color(0xFF7A4200),
     act = Color(0xFFB3261E),
-    onAct = Color(0xFFFFFFFF)
+    onAct = Color(0xFFFFFFFF),
+    warning = Color(0xFF9A5B00),
+    critical = Color(0xFFB3261E)
 )
 
 private val DarkHomeColors = HomeColors(
@@ -52,7 +57,9 @@ private val DarkHomeColors = HomeColors(
     carbs = Color(0xFF42382C),
     onCarbs = Color(0xFFFFCB8A),
     act = Color(0xFFCC3A31),
-    onAct = Color(0xFFFFFFFF)
+    onAct = Color(0xFFFFFFFF),
+    warning = Color(0xFFFFB95C),
+    critical = Color(0xFFFFB4AB)
 )
 
 /** AAPS has its own dark mode setting, so the theme is asked, not the system. */

@@ -228,7 +228,7 @@ private fun oldAgeHeight() = textHeight(18) + 8.dp
 private fun textHeight(size: Int) = with(LocalDensity.current) { size.sp.toDp() }
 
 @Composable
-private fun ageText(minutes: Int): String = when {
+internal fun ageText(minutes: Int): String = when {
     minutes < 60      -> stringResource(R.string.home_minutes_ago, minutes)
     minutes < 24 * 60 -> stringResource(R.string.home_hours_ago, minutes / 60)
     else              -> stringResource(R.string.home_days_ago, minutes / (24 * 60))
