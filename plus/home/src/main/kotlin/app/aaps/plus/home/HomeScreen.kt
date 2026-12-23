@@ -1,9 +1,7 @@
 package app.aaps.plus.home
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GppMaybe
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
@@ -34,7 +32,6 @@ import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.core.ui.compose.LocalSnackbarHostState
 import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
-import app.aaps.core.ui.compose.icons.Pump
 import app.aaps.core.ui.compose.isLandscape
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.navigation.NavigationRequest
@@ -201,16 +198,16 @@ fun HomeScreen(
     val attention = buildList {
         val waiting = stringResource(UiStrings.a11y_badge_attention)
         if (!pump.initialized || pump.suspended) (activePlugin.activePumpInternal as? PluginBase)?.takeIf { it.hasComposeContent() }?.let {
-            add(MoreItem(it.label(), it.pluginDescription.icon ?: Pump, waiting) { open(it) })
+            add(MoreItem(it.label(), HomeIcons.Pump, waiting) { open(it) })
         }
         if (bgQuality == BgQualityCheck.State.FLAT || bgQuality == BgQualityCheck.State.DOUBLED) sourcePlugin?.let {
-            add(MoreItem(it.label(), it.pluginDescription.icon ?: Icons.Default.Warning, bgQualityCheck.stateDescription()) { open(it) })
+            add(MoreItem(it.label(), HomeIcons.Sensor, bgQualityCheck.stateDescription()) { open(it) })
         }
         if (permissions.hasAnyMissing) add(MoreItem(stringResource(UiStrings.permission_nav_label), Icons.Default.GppMaybe, waiting) { permissionsViewModel.showSheet() })
         val objectivesPlugin = objectives as? PluginBase
         if (config.APS && objectives.accomplishedCount < objectives.size && objectivesPlugin?.isEnabled() == true && objectivesPlugin.hasComposeContent()) {
             val progress = stringResource(UiStrings.a11y_objectives_progress, objectives.accomplishedCount, objectives.size)
-            add(MoreItem(objectivesPlugin.label(), objectivesPlugin.pluginDescription.icon ?: Icons.Default.Flag, progress) { open(objectivesPlugin) })
+            add(MoreItem(objectivesPlugin.label(), HomeIcons.Objectives, progress) { open(objectivesPlugin) })
         }
     }
 

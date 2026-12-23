@@ -43,6 +43,13 @@ internal class HomeEntriesTest {
     }
 
     @Test
+    fun `no two actions look the same`() {
+        val cgmApps = setOf("cgm_xdrip", "cgm_dex")
+        val sameIcon = actions().entries.filterNot { it.key in cgmApps }.groupBy { it.icon }.values.filter { it.size > 1 }
+        assertThat(sameIcon.map { same -> same.map { it.key } }).isEmpty()
+    }
+
+    @Test
     fun `more leaves out what home shows in one tap`() {
         assertThat(actions().moreKeys()).containsNoneOf("insulin", "carbs", "temp_target_management", "running_mode", "profile_management", "bolus_wizard")
         assertThat(actions(bar = emptyList()).moreKeys()).contains("bolus_wizard")

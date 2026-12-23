@@ -3,6 +3,8 @@ package app.aaps.plus.home
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.model.Scene
+import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
@@ -23,6 +25,8 @@ import app.aaps.core.keys.interfaces.VisibilityContext
 import app.aaps.core.objects.extensions.round
 import app.aaps.core.objects.wizard.QuickWizard
 import app.aaps.core.objects.wizard.QuickWizardEntry
+import app.aaps.core.ui.CoreUiStrings
+import app.aaps.core.ui.compose.formatMinutesAsDuration
 import app.aaps.ui.compose.navigation.ElementAvailability
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import app.aaps.ui.compose.quickLaunch.QuickLaunchResolver
@@ -105,9 +109,16 @@ class HomeActionsViewModel(
             automations = automations.map { resolver.resolveItem(QuickLaunchAction.AutomationAction(it.id)) },
             runnableAutomations = automations.filter { it.canRun() }.map { it.id }.toSet(),
             targetPresets = preferences.get(StringNonKey.TempTargetPresets).toTTPresets().map { resolver.resolveItem(QuickLaunchAction.TempTargetPreset(it.id)) },
-            scenes = sceneStore.getScenes().filter { it.isEnabled }.map { resolver.resolveItem(QuickLaunchAction.SceneAction(it.id)) },
+            scenes = sceneStore.getScenes().filter { it.isEnabled }.map { resolver.resolveItem(QuickLaunchAction.SceneAction(it.id)).copy(description = sceneDetail(it)) },
             pumpName = (activePlugin.activePumpInternal as? PluginBase)?.name
         )
+    }
+
+    /** How long it runs and what follows. Upstream also counts the scene's actions, which says nothing about them. */
+    private fun sceneDetail(scene: Scene): String {
+        val duration = if (scene.defaultDurationMinutes == 0) rh.gs(CoreUiStrings.scene_duration_indefinite) else formatMinutesAsDuration(scene.defaultDurationMinutes, rh)
+        val next = (scene.endAction as? SceneEndAction.ChainScene)?.sceneId?.let(sceneStore::getScene)?.name ?: return duration
+        return rh.gs(CoreUiStrings.scene_summary_with_chain, duration, next)
     }
 
     private fun supported(): Set<ElementType> {
