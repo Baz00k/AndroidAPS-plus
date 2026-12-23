@@ -7,20 +7,19 @@ import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
 
 sealed interface Opened {
 
-    /** [rebooted]: the response carried a higher reboot counter, which the session adopted and recorded as a restart. */
+    /** [rebooted]: the response carried a higher reboot counter. */
     class Body(val body: ByteArray, val tail: CounterTail, val rebooted: Boolean) : Opened
 
     data object NoKey : Opened
 
-    /** The response does not authenticate under the key: the pump no longer takes it. */
+    /** The pump no longer takes the key. */
     data object NotAuthentic : Opened
 
-    /** Authentic but older than a response already taken: a replay. */
+    /** Authentic but not newer than a response already taken: a replay. */
     data class Stale(val tail: CounterTail) : Opened
 
     data class Malformed(val reason: String) : Opened
 
-    /** The new floor could not be stored, so the response is not used. */
     data object NotStored : Opened
 }
 
@@ -36,11 +35,9 @@ sealed interface Sealed {
     data class Refused(val reason: String) : Sealed
 }
 
-/**
- * The key and the counters of the session with one pump. Every change of a counter is committed to [store] before
- * it is used: a read floor before the response is trusted, a write counter before the write goes out. The write
- * counter only rises while the key stays the same, across reboots too.
- */
+// Every change of a counter is committed to [store] before it is used: a read floor before the response is trusted, a
+// write counter before the write goes out. The write counter only rises while the key stays the same, across reboots
+// too.
 class YpsoSession(private val store: SessionStore, private val vault: KeyVault) {
 
     private val lock = Any()
@@ -49,8 +46,8 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     private var generation = 0L
 
     /**
-     * Loads the session of the pump at [address]; any other pump's session is not used. True when a key is usable. A
-     * rejected key is not loaded, but its session is, so [keyRejected] and the counters still read.
+     * True when a key is usable. A rejected key is not loaded, but its session is, so [keyRejected] and the counters
+     * still read.
      */
     fun load(address: String): Boolean = synchronized(lock) {
         forget()
@@ -65,7 +62,6 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         true
     }
 
-    /** Drops everything from memory, leaving storage as it is. */
     fun forget() = synchronized(lock) {
         dropKey()
         stored = null
@@ -80,7 +76,6 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     /** Changes whenever the key in memory changes or leaves. */
     val keyGeneration: Long get() = synchronized(lock) { generation }
 
-    /** Forgets and erases storage. True when storage was erased. */
     fun erase(): Boolean = synchronized(lock) {
         forget()
         store.commit(null)
@@ -95,31 +90,27 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     fun isKey(candidate: ByteArray): Boolean = synchronized(lock) { key?.contentEquals(candidate) == true }
 
     /**
-     * Was the key of [address] rejected, in memory or in storage, and is [candidate] that key. Recognised by opening its
-     * sealed form, so it holds after a restart and when the rejection could not be stored.
+     * Recognised by opening the key's sealed form, so it holds after a restart and when the rejection could not be
+     * stored.
      */
     fun isRejectedKey(address: String, candidate: ByteArray): Boolean = synchronized(lock) {
         listOfNotNull(stored, store.load()).any { it.address == address && it.keyRejected && opensTo(it.sealedKey, candidate) == true }
     }
 
-    /** Null when [sealed] cannot be opened. */
     private fun opensTo(sealed: ByteArray, candidate: ByteArray): Boolean? =
         vault.open(sealed)?.let { old -> old.contentEquals(candidate).also { old.fill(0) } }
 
     val writeCounter: Long? get() = synchronized(lock) { stored?.writeCounter }
 
-    /** When the stored key was made, as its source said. */
     val keyCreatedAt: Long? get() = synchronized(lock) { stored?.keyCreatedAt }
 
-    /** The pump's reboot counter as last taken from an authentic response. */
     val rebootCounter: Long? get() = synchronized(lock) { stored?.rebootCounter }
 
-    /** A rise of the reboot counter was taken and not yet acknowledged. */
     val restartSeen: Boolean get() = synchronized(lock) { stored?.restartSeen == true }
 
     /**
      * For a caller that has read clock, status and history afresh while the reboot counter was [rebootCounter]. False
-     * when the pump has restarted again since, or when the acknowledgement was not stored.
+     * when the pump has restarted again since, or when nothing was stored.
      */
     fun acknowledgeRestart(rebootCounter: Long): Boolean = synchronized(lock) {
         val next = stored?.takeIf { it.rebootCounter == rebootCounter }?.copy(restartSeen = false) ?: return false
@@ -128,12 +119,9 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         true
     }
 
-    /**
-     * Installs [candidate] for [address] after the pump answered under it with [tail]. Over a stored session of the
-     * same pump the write counter continues unless the stored key is shown to differ: by the key in memory, or by the
-     * stored key when the vault opens it. A restart not yet acknowledged, or one [tail] reveals, stays recorded.
-     * Without a stored session of that pump the first write carries 1. [createdAt] replaces the date of the key before.
-     */
+    // Call only after the pump answered under [candidate]. The write counter continues unless the stored key is shown
+    // to be another one: starting again from 0 under the same key would send counters the pump has already seen. A
+    // restart not yet acknowledged, or one [tail] reveals, stays recorded.
     fun install(address: String, candidate: ByteArray, tail: CounterTail, createdAt: Long? = null): Boolean = synchronized(lock) {
         val sealed = vault.seal(candidate) ?: return false
         val previous = store.load()?.takeIf { it.address == address }
@@ -183,7 +171,6 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         Opened.Body(message.body, tail, rebooted)
     }
 
-    /** Commits the write counter [step] above the last one committed, then seals [body] under it. */
     fun seal(body: ByteArray, step: Long = 1L): Sealed = synchronized(lock) {
         require(step > 0) { "step $step" }
         val current = stored
@@ -200,7 +187,7 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
         }
     }
 
-    /** Drops the key from memory whether or not the rejection is stored. True when it was stored. */
+    /** Drops the key from memory even when the rejection could not be stored. */
     fun rejectKey(): Boolean = synchronized(lock) {
         dropKey()
         val current = stored ?: return false

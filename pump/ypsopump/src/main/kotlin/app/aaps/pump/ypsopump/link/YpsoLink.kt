@@ -37,7 +37,7 @@ sealed interface LinkOpen {
 
     data class Ready(val firmware: FirmwareVersion) : LinkOpen
 
-    /** The phone holds no bond with the pump: Android lost it, or it was never made. */
+    /** Android lost the bond, or it was never made. */
     data object NotBonded : LinkOpen
 
     data object KeyRejected : LinkOpen
@@ -65,7 +65,7 @@ sealed interface EncryptedWrite {
     /** Every frame got 0, which does not prove the command took effect. */
     data object Accepted : EncryptedWrite
 
-    /** The pump refused the write with a listed code other than 139: nothing happened. */
+    /** Refused with a listed code other than 139: nothing happened. */
     data class Refused(val status: YpsoWriteStatus) : EncryptedWrite
 
     data object KeyRejected : EncryptedWrite
@@ -75,10 +75,10 @@ sealed interface EncryptedWrite {
     /** Nothing went out, or only sends of a selector write that the pump refused with 139. */
     data class NotSent(val reason: String) : EncryptedWrite
 
-    /** The command write was not sent: the selector write that verifies the pump's floor ended with [gate]. */
+    /** The command write was not sent: the selector write that comes before it ended with [gate]. */
     data class GateNotPassed(val gate: EncryptedWrite) : EncryptedWrite
 
-    /** The command write was not sent: the session holds a pump restart that has not been acknowledged. */
+    /** The command write was not sent: a pump restart has not been acknowledged. */
     data object PumpRestarted : EncryptedWrite
 
     /** A selector write was refused with 139 at every counter of its search; the link is closed. */
@@ -110,9 +110,7 @@ sealed interface KeyCheck {
 }
 
 /**
- * One authenticated link to the pump: connect, access password, version gate, then encrypted reads and writes one
- * at a time. Every call ends within its timeout. An operation runs only on the link this object opened; a link that
- * someone else replaced it with carries no password and is not used.
+ * An operation runs only on the link this object opened: one that someone else replaced it with carries no password.
  */
 class YpsoLink(
     private val transport: YpsoBleTransport,
@@ -194,7 +192,9 @@ class YpsoLink(
         if (transport.link.value is GattLink.Ready || transport.link.value == GattLink.Connecting) transport.gatt.close()
     }
 
-    /** An operation that ends by an exception, cancellation included, may leave a GATT step running: the link closes. */
+    /**
+     * An operation that ends by an exception, cancellation included, may leave a GATT step running: the link closes.
+     */
     private suspend inline fun <T> exclusive(crossinline block: suspend () -> T): T = operations.withLock {
         try {
             block()
@@ -283,9 +283,8 @@ class YpsoLink(
     }
 
     /**
-     * Reads the system status under [candidate] and installs it for [address] when the pump answered authentically
-     * with a status that decodes. The installed key is not used and not changed; a 140 closes the link and leaves it to
-     * meet its own 140 when it is next used.
+     * The key is installed only when the pump answered under it with a status that decodes. A 140 does not reject the
+     * key installed before: that one meets its own 140 when it is next used.
      */
     suspend fun checkKey(address: String, candidate: ByteArray, createdAt: Long? = null): KeyCheck = exclusive {
         if (!isReady) return@exclusive KeyCheck.NotChecked("not connected")
@@ -312,15 +311,11 @@ class YpsoLink(
         KeyCheck.Verified(status)
     }
 
-    /** See [YpsoSession.acknowledgeRestart]. */
     suspend fun acknowledgeRestart(rebootCounter: Long): Boolean = exclusive { session.acknowledgeRestart(rebootCounter) }
 
-    /**
-     * Writes [body] to [characteristic], each send under a counter committed before it. A selector write refused with
-     * 139 searches for the pump's floor. A command write goes out once, and only on a link where the pump has accepted a
-     * write, and not while the session holds a restart nobody has acknowledged; before it the link verifies the floor
-     * with a selector write of its own.
-     */
+    // Each send goes out under a counter committed before it. A selector write refused with 139 is sent again under
+    // higher counters. A command write goes out once: it could deliver twice. It waits until the pump has accepted a
+    // write on this link, so a selector write goes before it if none has.
     suspend fun write(characteristic: YpsoCharacteristic, body: ByteArray): EncryptedWrite = exclusive {
         if (!isReady) return@exclusive EncryptedWrite.NotConnected
         val selector = characteristic in SELECTORS
@@ -401,7 +396,7 @@ class YpsoLink(
         val MINIMUM_FIRMWARE = FirmwareVersion(5, 0, 52)
         val SUPPORTED_CONTROL_SERVICE = ServiceVersion(1, 3)
 
-        // Above the transport's 8 s callback timeout per step, so the transport ends an operation first.
+        // Above the transport's 8 s callback timeout, so that the transport ends a hung step first.
         const val CONNECT_TIMEOUT_MILLIS = 30_000L
         const val OPERATION_TIMEOUT_MILLIS = 20_000L
 
@@ -416,8 +411,8 @@ class YpsoLink(
             YpsoCharacteristic.SETTING_ID
         )
 
-        // Doubling lands at most about twice the gap above the floor, so two holders taking turns stay close; 32 probes
-        // bound what a pump that refuses everything costs to 2^32 of counter.
+        // Doubling lands at most about twice the gap above the pump's last accepted counter, so two holders taking
+        // turns stay close. 32 probes use up at most 2^32 of the counter on a pump that refuses everything.
         const val MAX_PROBES = 32
 
         private val REFUSED_BELOW_FLOOR = EncryptedWrite.Refused(YpsoWriteStatus.COUNTER_BELOW_FLOOR)

@@ -8,12 +8,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Base64
 
-/**
- * A file of its own, outside the app's preferences and backups, so neither a settings export nor a cloud backup
- * carries it. Each commit is written to a temporary file and synced, renamed over the old one, then the folder is
- * synced so the rename holds. A file that is not exactly what a commit writes loads as no session. The key's date is
- * written only when there is one, so a file written before it existed still loads.
- */
+// A file of its own, so that neither a settings export nor a cloud backup carries the key. The write counter must
+// survive a crash, so a commit is synced, renamed over the old file, and the folder synced. A file that is not exactly
+// what a commit writes loads as no session; only the key's date may be missing.
 class FileSessionStore(
     location: () -> File,
     private val syncFolder: (File) -> Boolean = ::syncFolderWithOs
@@ -90,7 +87,7 @@ class FileSessionStore(
     }
 }
 
-/** fsync of the folder's own descriptor, which makes a rename inside it durable on Linux. */
+/** On Linux a rename is durable only once its folder is synced. */
 private fun syncFolderWithOs(folder: File): Boolean = try {
     val descriptor = Os.open(folder.path, OsConstants.O_RDONLY, 0)
     try {
