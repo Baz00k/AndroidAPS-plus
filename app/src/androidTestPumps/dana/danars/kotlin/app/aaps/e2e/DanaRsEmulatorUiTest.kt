@@ -367,7 +367,6 @@ class DanaRsEmulatorUiTest : AbstractDanaEmulatorUiTest() {
         assertThat(lastBolusAmount()).isEqualTo(0.0)
         val startedAt = System.currentTimeMillis() - CLOCK_MARGIN_MS
 
-        openVia("Treatments", expect = "Insulin")
         // The quick-add chip is formatted to the pump's bolus step (Dana-i 0.05 → "+1.00").
         openVia("Insulin", expect = BOLUS_CHIP)
         click(BOLUS_CHIP)
@@ -386,7 +385,7 @@ class DanaRsEmulatorUiTest : AbstractDanaEmulatorUiTest() {
     private fun applyTempBasalFromUi() {
         assertThat(isTempBasalRunning()).isFalse()
         waitForQueueIdle()
-        openManageAction("Temp basal")
+        openManageAction("Temporary basal")
         openViaDescContains("Temp basal", expect = DECREMENT)   // the TBR dialog (its steppers)
         // Raise the percent above 100 so the confirm button enables; the duration is pre-set to the
         // pump's step. The first plus stepper is the percent (duration is the second).

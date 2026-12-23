@@ -55,6 +55,15 @@ class ScreenDriver(private val device: UiDevice) {
         }
     }
 
+    /** For a sheet that sends no scroll events: [scrollOn] takes each step there for the end and turns round. */
+    fun scrollDownTo(label: String) {
+        repeat(MAX_SCROLLS) {
+            if (device.findObject(byText(label)) != null) return
+            runCatching { device.findObject(By.pkg(packageName).scrollable(true))?.scroll(Direction.DOWN, SCROLL_PERCENT) }
+            device.waitForIdle(IDLE_MS)
+        }
+    }
+
     /** One tap. For a button that starts a command: a second tap would start it again. */
     fun click(label: String) = withStaleRetry { find(label).click() }
 
@@ -206,6 +215,7 @@ class ScreenDriver(private val device: UiDevice) {
         private const val STALE_SETTLE_MS = 700L
         private const val LOG_CHUNK = 3500
         private const val SCROLL_PERCENT = 0.5f
+        private const val MAX_SCROLLS = 20
         private const val EDIT_TEXT = "android.widget.EditText"
     }
 }
