@@ -7,6 +7,8 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.emulator.PumpEmulators
 import app.aaps.pump.ypsopump.ble.YpsoBleTransportImpl
+import app.aaps.pump.ypsopump.clock.PhoneTime
+import app.aaps.pump.ypsopump.clock.SystemPhoneTime
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
 import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
@@ -56,6 +58,10 @@ object YpsoBindings {
     @Provides
     @SingleIn(AppScope::class)
     fun provideKeyVault(): KeyVault = AndroidKeyVault()
+
+    @Provides
+    @SingleIn(AppScope::class)
+    fun providePhoneTime(): PhoneTime = SystemPhoneTime()
 
     @Provides
     @SingleIn(AppScope::class)

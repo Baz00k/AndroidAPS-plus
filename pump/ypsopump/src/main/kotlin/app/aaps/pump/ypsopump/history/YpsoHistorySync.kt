@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.history
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.BolusStatus
 import app.aaps.pump.ypsopump.protocol.HistoryRow
@@ -124,18 +125,16 @@ class YpsoHistorySync(
     private val importer: YpsoHistoryImporter,
     private val alerts: YpsoHistoryAlerts,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long,
-    private val elapsed: () -> Long,
+    private val phoneTime: PhoneTime,
     private val afterImport: suspend (serial: String, read: CompleteRead) -> List<Long> = { _, _ -> emptyList() },
     private val holdsStartRecord: suspend (serial: String) -> Boolean = { false },
     private val clockDeferred: (PumpClockReading) -> Boolean = { false },
     private val clockRead: (PumpClockReading) -> Unit = {},
-    private val backlogLeft: () -> Unit = {},
-    private val zone: () -> ZoneId = ZoneId::systemDefault
+    private val backlogLeft: () -> Unit = {}
 ) {
 
     private val lock = Any()
-    private val board = ProblemBoard(alerts, now)
+    private val board = ProblemBoard(alerts, phoneTime)
     private var accountedAt: Long? = null
     private var clockOff = false
 
@@ -154,14 +153,14 @@ class YpsoHistorySync(
      * bolus status read on the same link just before showed, so the read does not read it again.
      */
     suspend fun read(serial: String, fastIdle: Boolean?, pump: HistoryPump): HistoryOutcome = try {
-        val began = now()
+        val began = phoneTime.now()
         synchronized(lock) { if (accountedAt == null) accountedAt = began }
         readAndImport(serial, pump, began, fastIdle).also { finish(it, pump, began) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         aapsLogger.error(LTag.PUMP, "YpsoPump history read failed", e)
-        HistoryOutcome.NotRead("failed: ${e.javaClass.simpleName}").also { finish(it, pump, now()) }
+        HistoryOutcome.NotRead("failed: ${e.javaClass.simpleName}").also { finish(it, pump, phoneTime.now()) }
     }
 
     private suspend fun readAndImport(serial: String, pump: HistoryPump, began: Long, knownFastIdle: Boolean?): HistoryOutcome {
@@ -222,7 +221,7 @@ class YpsoHistorySync(
             if (page.isEmpty()) return imported to true
             if (!tried.addAll(page.map { it.key })) return imported to false
             for (row in page) {
-                if (now() - began > IMPORT_MILLIS) return imported to false
+                if (phoneTime.now() - began > IMPORT_MILLIS) return imported to false
                 val result = importer.import(serial, row, pump::bolusStatus) ?: continue
                 result.problem?.let(board::event)
                 val marked = pump.whileCurrent { ledger.markHandled(row.key, row.revision, result.handling, result.bound?.temporaryId) } ?: return null
@@ -236,7 +235,7 @@ class YpsoHistorySync(
         if (outcome == HistoryOutcome.Abandoned || !pump.current) return
         synchronized(lock) {
             if (outcome is HistoryOutcome.Read) {
-                accountedAt = now()
+                accountedAt = phoneTime.now()
                 board.drop(HistoryProblem.NOT_READ)
                 board.drop(HistoryProblem.NOT_READ_AFTER_RESTART)
             } else if (began - (accountedAt ?: began) > STALE_MILLIS) board.raise(HistoryProblem.NOT_READ)
@@ -249,7 +248,7 @@ class YpsoHistorySync(
      * clock that is off while the driver is about to set it is not told, and an alert already shown stays.
      */
     internal fun checkClock(clock: PumpClockReading) {
-        val ahead = clockAheadMillis(clock.carriedTo(elapsed()), now(), zone())
+        val ahead = clockAheadMillis(clock.carriedTo(phoneTime.elapsed()), phoneTime.now(), phoneTime.zone())
         val off = isClockOff(ahead)
         if (off && clockDeferred(clock)) return
         synchronized(lock) {
@@ -293,7 +292,7 @@ class YpsoHistorySync(
  * the alert for [EVENT_LISTED_MILLIS]. The alert is posted when a problem is new, naming every current one, and taken
  * back once none is left.
  */
-internal class ProblemBoard(private val alerts: YpsoHistoryAlerts, private val now: () -> Long) {
+internal class ProblemBoard(private val alerts: YpsoHistoryAlerts, private val phoneTime: PhoneTime) {
 
     private val active = mutableSetOf<HistoryProblem>()
     private val events = mutableMapOf<HistoryProblem, Long>()
@@ -311,12 +310,12 @@ internal class ProblemBoard(private val alerts: YpsoHistoryAlerts, private val n
     @Synchronized fun isActive(problem: HistoryProblem): Boolean = problem in active
 
     @Synchronized fun event(problem: HistoryProblem) {
-        events[problem] = now()
+        events[problem] = phoneTime.now()
         fresh = true
     }
 
     @Synchronized fun flush() {
-        events.values.removeAll { now() - it > EVENT_LISTED_MILLIS }
+        events.values.removeAll { phoneTime.now() - it > EVENT_LISTED_MILLIS }
         if (fresh) {
             alerts.accountingIncomplete(active + events.keys)
             shown = true

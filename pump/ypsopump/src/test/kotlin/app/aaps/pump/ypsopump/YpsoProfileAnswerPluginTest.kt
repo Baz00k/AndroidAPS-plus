@@ -26,6 +26,7 @@ import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.pump.ypsopump.basal.ScheduleRead
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -125,7 +126,7 @@ class YpsoProfileAnswerPluginTest {
     private val ledger = YpsoHistoryLedger(database)
     private val plugin = YpsoPumpPlugin(
         AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileFunction, { FakeResult() }
+        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileFunction, FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
     )
 
     /** Each schedule read made, by phone time, with what it read; null for one the request made that did not end in a schedule. */
@@ -143,8 +144,6 @@ class YpsoProfileAnswerPluginTest {
     private var effective: PumpProfile? = requested
 
     init {
-        plugin.now = { phone }
-        plugin.elapsed = { phone }
         pump.switchProgramOnPump(BasalProgram.A)
         repeat(24) { hour ->
             pump.setHourlyRateOnPump(BasalProgram.A, hour, A[hour] / 100.0)

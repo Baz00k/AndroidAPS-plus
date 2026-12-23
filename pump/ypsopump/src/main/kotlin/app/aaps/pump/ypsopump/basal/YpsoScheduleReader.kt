@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.basal
 
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.history.TimeRead
 import app.aaps.pump.ypsopump.link.EncryptedRead
@@ -48,8 +49,7 @@ sealed interface ScheduleRead {
 class YpsoScheduleReader(
     private val link: YpsoLink,
     private val session: YpsoSession,
-    private val now: () -> Long,
-    private val elapsed: () -> Long,
+    private val phoneTime: PhoneTime,
     private val deadlineMillis: Long = DEADLINE_MILLIS
 ) {
 
@@ -77,7 +77,7 @@ class YpsoScheduleReader(
             val after = program()
             if (after != before) return ScheduleRead.ChangedDuringRead("the active program was $before before the rates and $after after them")
             val counter = session.rebootCounter ?: return ScheduleRead.NotRead("no reboot counter")
-            return ScheduleRead.Read(PumpSchedule(before, rates, now(), counter, clock))
+            return ScheduleRead.Read(PumpSchedule(before, rates, phoneTime.now(), counter, clock))
         }
 
         private suspend fun program(): BasalProgram = decoded(setting(YpsoSettings.ACTIVE_PROGRAM), "active program", YpsoSettings::decodeActiveProgram)
@@ -113,9 +113,9 @@ class YpsoScheduleReader(
         private suspend fun date(): LocalDate = decoded(body(YpsoCharacteristic.SYSTEM_DATE), "pump date", YpsoClock::decodeDate)
 
         private suspend fun time(): TimeRead {
-            val before = elapsed()
+            val before = phoneTime.elapsed()
             val time = decoded(body(YpsoCharacteristic.SYSTEM_TIME), "pump time", YpsoClock::decodeTime)
-            return TimeRead(time, before..elapsed(), now())
+            return TimeRead(time, before..phoneTime.elapsed(), phoneTime.now())
         }
 
         private fun <T> decoded(body: ByteArray, what: String, decode: (ByteArray) -> YpsoDecoding<T>): T = when (val decoded = decode(body)) {

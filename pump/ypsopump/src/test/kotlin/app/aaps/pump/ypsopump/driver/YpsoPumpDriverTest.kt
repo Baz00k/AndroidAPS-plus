@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.pump.emulator.EmulatedAlarm
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.Rig
 import app.aaps.pump.ypsopump.TestVault
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
 import app.aaps.pump.ypsopump.protocol.Reservoir
@@ -96,10 +97,10 @@ class YpsoPumpDriverTest {
 
         fun newDriver() = YpsoPumpDriver(
             transport, YpsoSession(store, vault), alerts, logger, StandardTestDispatcher(test.testScheduler),
-            elapsed = { test.testScheduler.currentTime }, wallClock = {
+            FakePhoneTime(elapsed = { test.testScheduler.currentTime }, now = {
                 atClock?.also { atClock = null }?.invoke()
                 Rig.PHONE_START + test.testScheduler.currentTime + phoneAhead
-            }
+            })
         )
 
         /** Bonded, started for the pump, its key offered and verified through a link of its own. */
@@ -559,7 +560,7 @@ class YpsoPumpDriverTest {
                     }
                     return phone.vault.seal(key)
                 }
-            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), FakePhoneTime(now = { 0L }, elapsed = { testScheduler.currentTime })
         )
         phone.driver.start(phone.rig.address)
         phone.driver.offerKey(phone.rig.pump.key)
@@ -587,7 +588,7 @@ class YpsoPumpDriverTest {
                     }
                     return phone.vault.seal(key)
                 }
-            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), FakePhoneTime(now = { 0L }, elapsed = { testScheduler.currentTime })
         )
         phone.driver.start(phone.rig.address)
         phone.driver.offerKey(phone.rig.pump.key)
@@ -613,7 +614,7 @@ class YpsoPumpDriverTest {
                     sealed = key
                     throw IllegalStateException("keystore unavailable")
                 }
-            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), FakePhoneTime(now = { 0L }, elapsed = { testScheduler.currentTime })
         )
         phone.driver.start(phone.rig.address)
         phone.driver.offerKey(phone.rig.pump.key)
@@ -662,7 +663,7 @@ class YpsoPumpDriverTest {
                     }
                     return phone.vault.seal(key)
                 }
-            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, { 0L }
+            }), phone.alerts, phone.logger, StandardTestDispatcher(testScheduler), FakePhoneTime(now = { 0L }, elapsed = { testScheduler.currentTime })
         )
         phone.driver.start(phone.rig.address)
         assertThat(phone.driver.offerKey(new)).isEqualTo(KeyOffer.Pending)

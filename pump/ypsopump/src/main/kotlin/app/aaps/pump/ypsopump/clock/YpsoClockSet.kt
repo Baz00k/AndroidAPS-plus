@@ -15,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
 
 enum class ClockPart { TIME, DATE }
 
@@ -74,8 +73,7 @@ class YpsoClockSet(
     private val readHistory: suspend (serial: String) -> HistoryOutcome,
     private val serial: () -> String?,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long,
-    private val zone: () -> ZoneId
+    private val phoneTime: PhoneTime
 ) {
 
     suspend fun set(part: ClockPart): ClockSetOutcome = run(part, null).also { aapsLogger.info(LTag.PUMP, "YpsoPump clock set of the $part: $it") }
@@ -90,8 +88,8 @@ class YpsoClockSet(
     private suspend fun run(part: ClockPart, dst: DstAttempts?): ClockSetOutcome {
         val pump = serial() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
         val start = driver.beginCommand() ?: return ClockSetOutcome.Refused(ClockRefusal.NoPump)
-        if (part == ClockPart.DATE) phoneClock(now()).toLocalDate().takeIf { it.year !in YpsoLimits.PUMP_YEARS }?.let { return ClockSetOutcome.Refused(ClockRefusal.OutOfRange(it)) }
-        val transition = dst?.let { dueAt(now()) ?: return ClockSetOutcome.NotDue }
+        if (part == ClockPart.DATE) phoneClock(phoneTime.now()).toLocalDate().takeIf { it.year !in YpsoLimits.PUMP_YEARS }?.let { return ClockSetOutcome.Refused(ClockRefusal.OutOfRange(it)) }
+        val transition = dst?.let { dueAt(phoneTime.now()) ?: return ClockSetOutcome.NotDue }
         fun withheld(outcome: ClockSetOutcome): ClockSetOutcome {
             if (dst != null && transition != null) dst.withheld(transition)
             return outcome
@@ -99,14 +97,14 @@ class YpsoClockSet(
         val read = readHistory(pump)
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
         if (read !is HistoryOutcome.Read) return withheld(ClockSetOutcome.NotRead("history: $read"))
-        if (dst != null && dueAt(now()) != transition) return ClockSetOutcome.NotDue
+        if (dst != null && dueAt(phoneTime.now()) != transition) return ClockSetOutcome.NotDue
         if (driver.restartSeen) return withheld(ClockSetOutcome.Refused(ClockRefusal.RestartNotAcknowledged))
         val bolus = driver.readBolusStatus()
         if (!driver.isCurrent(start)) return ClockSetOutcome.Abandoned
         if (bolus == null) return withheld(ClockSetOutcome.NotRead("bolus status not read"))
         if (bolus.fast.state != BolusState.IDLE) return withheld(ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.FAST)))
         if (bolus.slow.state != BolusState.IDLE) return withheld(ClockSetOutcome.Refused(ClockRefusal.BolusRunning(BolusBlock.SLOW)))
-        val snapshot = now()
+        val snapshot = phoneTime.now()
         if (dst != null && transition != null && (dueAt(snapshot) != transition || !dst.take(transition))) return ClockSetOutcome.NotDue
         val phone = phoneClock(snapshot)
         val (characteristic, encoded) = when (part) {
@@ -144,7 +142,7 @@ class YpsoClockSet(
     }
 
     private fun dueAt(phoneMillis: Long): Instant? =
-        driver.basal.pumpWallClock()?.let { (DstStep.of(it, phoneMillis, zone()) as? DstStep.Due)?.transition }
+        driver.basal.pumpWallClock()?.let { (DstStep.of(it, phoneMillis, phoneTime.zone()) as? DstStep.Due)?.transition }
 
-    private fun phoneClock(millis: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone())
+    private fun phoneClock(millis: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), phoneTime.zone())
 }

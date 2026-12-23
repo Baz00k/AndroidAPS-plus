@@ -23,6 +23,7 @@ import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -129,16 +130,13 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
 
     /** The rates of the profile AAPS runs, in the pump's units; null when it runs none. */
     @Volatile var running: List<Int>? = rates
+    val phoneTime = FakePhoneTime(now = { phone + phoneClockSetBy }, elapsed = { phone }, zone = { zone ?: ZoneId.systemDefault() }, pause = { phone += it })
     val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce { running?.let { runningProfile(profile(it), concentration) } }, { FakeResult() }
+        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce { running?.let { runningProfile(profile(it), concentration) } }, phoneTime, { FakeResult() }
     )
 
     init {
-        plugin.now = { phone + phoneClockSetBy }
-        plugin.elapsed = { phone }
-        plugin.pause = { phone += it }
-        zone?.let { fixed -> plugin.zone = { fixed } }
         pump.switchProgramOnPump(BasalProgram.A)
         repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.A, hour, rates[hour] / 100.0) }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)

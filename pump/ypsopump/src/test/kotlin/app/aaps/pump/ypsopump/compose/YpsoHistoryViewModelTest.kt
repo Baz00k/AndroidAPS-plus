@@ -27,6 +27,7 @@ import app.aaps.pump.ypsopump.RecordingLogger
 import app.aaps.pump.ypsopump.TestVault
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.YpsoReadHistory
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
@@ -124,14 +125,12 @@ class YpsoHistoryViewModelTest {
     private val logger = RecordingLogger()
     private val plugin = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
-        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
     )
     private val viewModels = ViewModelStore()
     private val viewModelJobs = mutableListOf<Job>()
 
     init {
-        plugin.now = { phone }
-        plugin.elapsed = { phone }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 

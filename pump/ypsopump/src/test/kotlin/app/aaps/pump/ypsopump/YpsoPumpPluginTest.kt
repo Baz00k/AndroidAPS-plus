@@ -24,6 +24,7 @@ import app.aaps.core.keys.interfaces.NonPreferenceKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.core.keys.interfaces.TextRef
+import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.KeyOffer
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.driver.checkOfferedKey
@@ -146,14 +147,13 @@ class YpsoPumpPluginTest {
         emulator, hookedStore, TestVault(), pumpSync, uel, mock<YpsoHistoryLedger> {
             on { tempBasalAttempts } doReturn mock()
             on { bolusAttempts } doReturn mock()
-        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), { FakeResult() }
+        }, mock<PersistenceLayer>(), mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), FakePhoneTime(), { FakeResult() }
     )
     private val identity = YpsoIdentity(pump.serial, pump.address)
 
     @Volatile private var deselected = false
 
     init {
-        plugin.elapsed = { System.nanoTime() / 1_000_000 }
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         plugin.pluginDescription.enforce(EnforcedState.Disabled) { deselected }
     }

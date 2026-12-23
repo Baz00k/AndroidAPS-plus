@@ -1,6 +1,5 @@
 package app.aaps.pump.ypsopump
 
-import android.os.SystemClock
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.pump.defs.ManufacturerType
 import app.aaps.core.data.pump.defs.PumpDescription
@@ -59,6 +58,7 @@ import app.aaps.pump.ypsopump.clock.ClockRefusal
 import app.aaps.pump.ypsopump.clock.ClockSetOutcome
 import app.aaps.pump.ypsopump.clock.DstAttempts
 import app.aaps.pump.ypsopump.clock.DstStep
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.clock.YpsoClockSet
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
@@ -111,7 +111,6 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
@@ -185,6 +184,7 @@ class YpsoPumpPlugin(
     private val ch: ConcentrationHelper,
     private val uiInteraction: UiInteraction,
     private val profileFunction: ProfileFunction,
+    private val phoneTime: PhoneTime,
     private val pumpEnactResultProvider: () -> PumpEnactResult
 ) : PumpPluginBase(
     pluginDescription = PluginDescription()
@@ -231,21 +231,8 @@ class YpsoPumpPlugin(
         override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
     }
 
-    /** Phone time. Only tests replace it, to run the plugin with the emulator in virtual time. */
-    internal var now: () -> Long = System::currentTimeMillis
-
-    /** A wait on the queue's thread. Only tests replace it, with one that moves their virtual time. */
-    internal var pause: suspend (Long) -> Unit = { delay(it) }
-
-    /** Time since boot, deep sleep included, which a change of the phone's clock does not move. Only tests replace it, as [now]. */
-    internal var elapsed: () -> Long = SystemClock::elapsedRealtime
-
-    /** The phone's time zone, read at each use. Only tests replace it, as [now]. */
-    internal var zone: () -> ZoneId = ZoneId::systemDefault
-
     val driver: YpsoPumpDriver = YpsoPumpDriver(
-        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO,
-        elapsed = { elapsed() }, wallClock = { now() }
+        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO, phoneTime
     )
 
     private val historyAlerts: YpsoHistoryAlerts = object : YpsoHistoryAlerts {
@@ -277,8 +264,8 @@ class YpsoPumpPlugin(
     private val lastBolus = MutableStateFlow<LastBolus?>(null)
 
     private val history = YpsoHistorySync(
-        ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger,
-        now = { now() }, elapsed = { elapsed() }, afterImport = { serial, read ->
+        ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger, phoneTime,
+        afterImport = { serial, read ->
             lastBolus.value = ledger.lastBolus(serial)
             tempBasalRecords.settleUnknown(serial, read, startedAt)
             settleTempBasal(serial, read)
@@ -286,7 +273,6 @@ class YpsoPumpPlugin(
             bolusRecords.settle(serial, read)
         },
         holdsStartRecord = { serial -> extendedRecords.held(serial).isNotEmpty() },
-        zone = { zone() },
         clockDeferred = { reading -> dstSetComing(reading) },
         clockRead = { reading -> followDstIfDue(reading) },
         backlogLeft = { queueStatusRead(R.string.ypsopump_reading_history) }
@@ -294,7 +280,7 @@ class YpsoPumpPlugin(
 
     private val dstAttempts = DstAttempts()
 
-    private fun dstStep(reading: PumpClockReading): DstStep = DstStep.of(reading.carriedTo(elapsed()), now(), zone())
+    private fun dstStep(reading: PumpClockReading): DstStep = DstStep.of(reading.carriedTo(phoneTime.elapsed()), phoneTime.now(), phoneTime.zone())
 
     private fun dstSetComing(reading: PumpClockReading): Boolean = when (val step = dstStep(reading)) {
         is DstStep.Due     -> dstAttempts.defers(step.transition)
@@ -313,7 +299,7 @@ class YpsoPumpPlugin(
 
     private val bolusRecords = BolusRecords(pumpSync, ledger)
 
-    private val extendedRecords = ExtendedRecords(pumpSync, persistenceLayer, ledger) { now() }
+    private val extendedRecords = ExtendedRecords(pumpSync, persistenceLayer, ledger, phoneTime)
 
     /** When this plugin last started: a write from before then, if it went out, went out before. */
     @Volatile private var startedAt: Long? = null
@@ -327,23 +313,23 @@ class YpsoPumpPlugin(
         progress = { bolusProgressData.updateProgress(it) },
         stopPressed = { bolusProgressData.isStopPressed },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, elapsed = { elapsed() }, pause = { pause(it) }
+        aapsLogger = aapsLogger, phoneTime = phoneTime
     )
 
     private val extendedBoluses = YpsoExtendedBoluses(
         driver, extendedRecords, ledger,
         readHistory = { serial -> driver.readHistory(serial, history).also { queueScheduleRead() } },
-        holdsRunning = { serial -> persistenceLayer.getExtendedBolusActiveAt(now())?.ids?.let { it.pumpType == PumpType.YPSOPUMP && it.pumpSerial == serial } == true },
-        countsOne = { persistenceLayer.getExtendedBolusActiveAt(now()) != null },
+        holdsRunning = { serial -> persistenceLayer.getExtendedBolusActiveAt(phoneTime.now())?.ids?.let { it.pumpType == PumpType.YPSOPUMP && it.pumpSerial == serial } == true },
+        countsOne = { persistenceLayer.getExtendedBolusActiveAt(phoneTime.now()) != null },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }
+        aapsLogger = aapsLogger, phoneTime = phoneTime
     )
 
     private val clockSet = YpsoClockSet(
         driver,
         readHistory = { serial -> driver.readHistory(serial, history) },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, zone = { zone() }
+        aapsLogger = aapsLogger, phoneTime = phoneTime
     )
 
     private val tempBasals = YpsoTempBasals(
@@ -351,7 +337,7 @@ class YpsoPumpPlugin(
         runningProfileCheck = { runningProfileCheck() },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
         serial = { identity?.serial },
-        aapsLogger = aapsLogger, now = { now() }, pause = { pause(it) }, zone = { zone() }
+        aapsLogger = aapsLogger, phoneTime = phoneTime
     )
 
     /** After an import that left nothing waiting, the last status read settles what AAPS counts now. */
@@ -363,12 +349,12 @@ class YpsoPumpPlugin(
 
     override suspend fun onStart() {
         super.onStart()
-        startedAt = now()
+        startedAt = phoneTime.now()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
         identity?.serial?.let { serial ->
             withContext(Dispatchers.IO) {
                 tempBasalRecords.interrupted(serial)
-                bolusRecords.started(serial, now())
+                bolusRecords.started(serial, phoneTime.now())
                 lastBolus.value = ledger.lastBolus(serial)
             }
         }
@@ -695,7 +681,7 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
-    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(zone()).format(DAY_TIME_FORMAT)
+    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(phoneTime.zone()).format(DAY_TIME_FORMAT)
 
     private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
         val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))

@@ -7,6 +7,7 @@ import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 
@@ -15,7 +16,7 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
  * phone time it was sent at negated, which no history row's id can be. It counts the request until the pump's history
  * shows the bolus under its row's own record, or shows that nothing came of the start.
  */
-class ExtendedRecords(private val pumpSync: PumpSync, private val persistence: PersistenceLayer, private val ledger: YpsoHistoryLedger, private val now: () -> Long) {
+class ExtendedRecords(private val pumpSync: PumpSync, private val persistence: PersistenceLayer, private val ledger: YpsoHistoryLedger, private val phoneTime: PhoneTime) {
 
     /** Written at [sentAt], before the write: false when AAPS took no record, and then nothing may be sent. */
     suspend fun write(serial: String, centiUnits: Int, minutes: Int, sentAt: Long): Boolean =
@@ -32,7 +33,7 @@ class ExtendedRecords(private val pumpSync: PumpSync, private val persistence: P
 
     /** The valid start records of the pump of [serial] from the last [HELD_MILLIS]; one cut by a row's record included. */
     suspend fun held(serial: String): List<EB> =
-        persistence.getExtendedBolusesStartingFromTime(now() - HELD_MILLIS, true)
+        persistence.getExtendedBolusesStartingFromTime(phoneTime.now() - HELD_MILLIS, true)
             .filter { it.ids.pumpType == PumpType.YPSOPUMP && it.ids.pumpSerial == serial && (it.ids.pumpId ?: 0L) < 0L }
 
     /**

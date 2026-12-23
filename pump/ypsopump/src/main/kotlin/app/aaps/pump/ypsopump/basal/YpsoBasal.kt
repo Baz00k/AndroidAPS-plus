@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump.basal
 
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.history.PumpClockReading
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.HistoryRow
@@ -55,7 +56,7 @@ sealed interface UnfitProfile {
  * restarted, history shows a program change, or a status read shows a rate the held schedule does not explain. A read
  * that failed, and a schedule that differs from the profile, are read again at the growing intervals of [waitBefore].
  */
-class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> Long = System::currentTimeMillis, private val elapsed: () -> Long) {
+class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: PhoneTime) {
 
     private val lock = Any()
     private var held: HeldSchedule? = null
@@ -97,7 +98,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     /** A restart wants one read; a read that fails after it is retried as any failed read is. */
     val wanted: Boolean
         get() = synchronized(lock) {
-            wantedFlag || (held?.let(::restartedSince) == true && triedUnder != rebootCounter()) || (failures > 0 && now() - failedAt >= waitBefore(failures - 1))
+            wantedFlag || (held?.let(::restartedSince) == true && triedUnder != rebootCounter()) || (failures > 0 && phoneTime.now() - failedAt >= waitBefore(failures - 1))
         }
 
     fun want() = synchronized(lock) {
@@ -129,7 +130,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
                 if (triggers == began) wantedFlag = false
                 triedUnder = rebootCounter()
                 failures++
-                failedAt = now()
+                failedAt = phoneTime.now()
             }
         }
     }
@@ -141,7 +142,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     fun requested(profileSwitch: Long?) = synchronized(lock) {
         if (profileSwitch != lastRequested) {
             lastRequested = profileSwitch
-            requestedAt = now()
+            requestedAt = phoneTime.now()
         }
     }
 
@@ -161,9 +162,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
             rechecks = 0
         }
         val since = maxOf(confirmed.readAt, recheckedAt)
-        if (since >= requestedAt && now() - since < waitBefore(rechecks)) return false
+        if (since >= requestedAt && phoneTime.now() - since < waitBefore(rechecks)) return false
         rechecks++
-        recheckedAt = now()
+        recheckedAt = phoneTime.now()
         true
     }
 
@@ -227,7 +228,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val now: () -> L
     fun clockReading(): PumpClockReading? = synchronized(lock) { clock }
 
     /** The pump's wall clock now, from the newest clock reading; null before any. */
-    fun pumpWallClock(): LocalDateTime? = synchronized(lock) { clock?.carriedTo(elapsed()) }
+    fun pumpWallClock(): LocalDateTime? = synchronized(lock) { clock?.carriedTo(phoneTime.elapsed()) }
 
     fun pumpHour(): Int? = pumpWallClock()?.hour
 

@@ -2,6 +2,7 @@ package app.aaps.pump.ypsopump.link
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.pump.ypsopump.clock.PhoneTime
 import app.aaps.pump.ypsopump.protocol.FirmwareVersion
 import app.aaps.pump.ypsopump.protocol.ServiceVersion
 import app.aaps.pump.ypsopump.protocol.SystemStatus
@@ -117,7 +118,7 @@ class YpsoLink(
     private val transport: YpsoBleTransport,
     private val session: YpsoSession,
     private val aapsLogger: AAPSLogger,
-    private val now: () -> Long
+    private val phoneTime: PhoneTime
 ) {
 
     private val operations = Mutex()
@@ -131,15 +132,15 @@ class YpsoLink(
     val isReady: Boolean get() = opened?.let { transport.link.value == GattLink.Ready(it) } == true
 
     suspend fun open(address: String): LinkOpen = exclusive {
-        val wait = pacedUntil - now()
+        val wait = pacedUntil - phoneTime.elapsed()
         if (wait > 0) delay(wait)
-        val started = now()
+        val started = phoneTime.elapsed()
         val result = connect(address)
         if (result !is LinkOpen.Ready) {
-            val elapsed = now() - started
+            val elapsed = phoneTime.elapsed() - started
             aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump connect failed after $elapsed ms: $result")
             closeLocked()
-            if (elapsed < FAST_FAILURE_MILLIS) pacedUntil = now() + PACING_MILLIS
+            if (elapsed < FAST_FAILURE_MILLIS) pacedUntil = phoneTime.elapsed() + PACING_MILLIS
         }
         result
     }
