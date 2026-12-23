@@ -146,19 +146,17 @@ internal class HomeViewModelTest : TestBase() {
         assertThat(carbs().required).isNull()
     }
 
-    private suspend fun insulinOnBoard(bolus: Double, basal: Double) {
-        whenever(iobCobCalculator.calculateIobFromBolus()).thenReturn(IobTotal(0).apply { iob = bolus })
-        whenever(iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended()).thenReturn(IobTotal(0).apply { basaliob = basal })
-    }
-
     @Test
     fun `insulin on board counts a new bolus, temporary basal and extended bolus without the graph's calculation`() = runBlocking<Unit> {
-        insulinOnBoard(bolus = 1.0, basal = -0.2)
+        // Read on another thread, where stubbing the mocks anew would race with their calls.
+        val calculated = MutableStateFlow(InsulinParts(1.0, -0.2))
+        whenever(iobCobCalculator.calculateIobFromBolus()).thenAnswer { IobTotal(0).apply { iob = calculated.value.bolus } }
+        whenever(iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended()).thenAnswer { IobTotal(0).apply { basaliob = calculated.value.basal } }
         val viewModel = viewModel()
         viewModel.insulin.first { it == InsulinParts(1.0, -0.2) }
 
         suspend fun <T> follows(bolus: Double, basal: Double, records: MutableSharedFlow<List<T>>) {
-            insulinOnBoard(bolus, basal)
+            calculated.value = InsulinParts(bolus, basal)
             records.subscriptionCount.first { it > 0 }
             records.emit(emptyList())
             withTimeout(5_000) { viewModel.insulin.first { it == InsulinParts(bolus, basal) } }
