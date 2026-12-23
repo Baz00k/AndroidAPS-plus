@@ -44,27 +44,33 @@ class YpsoComposeContent(
         var bleReady by rememberSaveable { mutableStateOf(false) }
         var confirmUnpair by rememberSaveable { mutableStateOf(false) }
         var history by rememberSaveable { mutableStateOf(false) }
+        var settings by rememberSaveable { mutableStateOf(false) }
         var confirmClock by rememberSaveable { mutableStateOf<ClockPart?>(null) }
         var clockFailure by rememberSaveable { mutableStateOf<String?>(null) }
         val pairingTitle = stringResource(R.string.ypsopump_pairing)
         val back = stringResource(app.aaps.core.ui.R.string.back)
         val historyTitle = stringResource(app.aaps.core.ui.R.string.pump_history)
+        val settingsTitle = stringResource(app.aaps.core.ui.R.string.settings)
         val leaveWizard = {
             pairing.end()
             wizard = null
             bleReady = false
         }
 
-        LaunchedEffect(wizard, history) {
+        LaunchedEffect(wizard, history, settings) {
             setToolbarConfig(
                 if (wizard == null && history) ToolbarConfig(
                     title = historyTitle,
                     navigationIcon = { IconButton(onClick = { history = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
                     actions = {}
+                ) else if (wizard == null && settings) ToolbarConfig(
+                    title = settingsTitle,
+                    navigationIcon = { IconButton(onClick = { settings = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
+                    actions = {}
                 ) else if (wizard == null) ToolbarConfig(
                     title = pluginName,
                     navigationIcon = { IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
-                    actions = { onSettings?.let { IconButton(onClick = it) { Icon(Icons.Filled.Settings, contentDescription = null) } } }
+                    actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, contentDescription = settingsTitle) } }
                 ) else ToolbarConfig(
                     title = pairingTitle,
                     navigationIcon = { IconButton(onClick = leaveWizard) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = back) } },
@@ -79,8 +85,11 @@ class YpsoComposeContent(
         )
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
-            isBackEnabled = wizard == null && history,
-            onBackCompleted = { history = false }
+            isBackEnabled = wizard == null && (history || settings),
+            onBackCompleted = {
+                history = false
+                settings = false
+            }
         )
         LaunchedEffect(overview) {
             overview.events.collect { event ->
@@ -124,7 +133,7 @@ class YpsoComposeContent(
         clockFailure?.let { OkDialog(title = pluginName, message = it, onDismiss = { clockFailure = null }) }
 
         when (val mode = wizard) {
-            null -> if (history) YpsoHistoryScreen(viewModel = metroViewModel()) else {
+            null -> if (history) YpsoHistoryScreen(viewModel = metroViewModel()) else if (settings) YpsoSettingsScreen(viewModel = metroViewModel()) else {
                 val state by overview.uiState.collectAsStateWithLifecycle()
                 PumpOverviewScreen(state = state)
             }

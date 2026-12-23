@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.CoroutineContext
 
@@ -58,6 +59,10 @@ interface YpsoAlerts {
     /** The pump may stop taking the key at [endsAt]. */
     fun keyEndingSoon(createdAt: Long, endsAt: Long)
 
+    /** The day the user set has come, and the key's date is not known or its 28 days are over. */
+    fun keyReminderDayCame()
+
+    /** Takes back either reminder of the key. */
     fun keyEndingSoonWithdrawn()
 }
 
@@ -209,13 +214,28 @@ class YpsoPumpDriver(
 
     val keyCreatedAt: Long? get() = session.keyCreatedAt
 
-    /** Reminds once, until the key is replaced or rejected or the pump forgotten. */
+    val keyReminderDay: LocalDate? get() = session.keyReminderDay
+
+    val keyReminderAt: Long? get() = YpsoKeyAge.reminderAt(session.keyCreatedAt, session.keyReminderDay, phoneTime.zone())
+
+    /** Null goes back to the day that follows from the key's date. False when nothing was stored. */
+    fun setKeyReminderDay(day: LocalDate?): Boolean = synchronized(lock) {
+        if (!hasKey) return false
+        if (day == session.keyReminderDay) return true
+        if (!session.setKeyReminderDay(day)) return false
+        withdrawKeyReminder()
+        true
+    }
+
+    /** Reminds once, until the key is replaced or rejected, its reminder set to another day, or the pump forgotten. */
     fun remindOfKeyAge() = synchronized(lock) {
         if (keyReminded || connectScope == null || !hasKey) return
-        val createdAt = session.keyCreatedAt ?: return
-        if (!YpsoKeyAge.reminderDue(createdAt, phoneTime.now())) return
+        val now = phoneTime.now()
+        if (now < (keyReminderAt ?: return)) return
         keyReminded = true
-        alerts.keyEndingSoon(createdAt, YpsoKeyAge.endsAt(createdAt))
+        val createdAt = session.keyCreatedAt
+        if (createdAt == null || (session.keyReminderDay != null && now >= YpsoKeyAge.endsAt(createdAt))) alerts.keyReminderDayCame()
+        else alerts.keyEndingSoon(createdAt, YpsoKeyAge.endsAt(createdAt))
     }
 
     private fun withdrawKeyReminder() = synchronized(lock) {
