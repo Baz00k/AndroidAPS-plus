@@ -13,9 +13,7 @@ import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.logging.UserEntryLogger
-import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
-import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.plugin.PluginDescription
@@ -42,19 +40,14 @@ import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.pump.ypsopump.basal.ProfileCheck
 import app.aaps.pump.ypsopump.basal.ScheduleRead
-import app.aaps.pump.ypsopump.basal.UnfitProfile
-import app.aaps.pump.ypsopump.basal.text
 import app.aaps.pump.ypsopump.bolus.BolusOutcome
 import app.aaps.pump.ypsopump.bolus.BolusRecords
-import app.aaps.pump.ypsopump.bolus.BolusRefusal
 import app.aaps.pump.ypsopump.bolus.ExtendedCancelOutcome
 import app.aaps.pump.ypsopump.bolus.ExtendedRecords
-import app.aaps.pump.ypsopump.bolus.ExtendedRefusal
 import app.aaps.pump.ypsopump.bolus.ExtendedStartOutcome
 import app.aaps.pump.ypsopump.bolus.YpsoBoluses
 import app.aaps.pump.ypsopump.bolus.YpsoExtendedBoluses
 import app.aaps.pump.ypsopump.clock.ClockPart
-import app.aaps.pump.ypsopump.clock.ClockRefusal
 import app.aaps.pump.ypsopump.clock.ClockSetOutcome
 import app.aaps.pump.ypsopump.clock.DstAttempts
 import app.aaps.pump.ypsopump.clock.DstStep
@@ -63,23 +56,18 @@ import app.aaps.pump.ypsopump.clock.YpsoClockSet
 import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
-import app.aaps.pump.ypsopump.driver.YpsoAlerts
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
-import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.HistoryOutcome
-import app.aaps.pump.ypsopump.history.HistoryProblem
 import app.aaps.pump.ypsopump.history.LastBolus
 import app.aaps.pump.ypsopump.history.PumpClockReading
-import app.aaps.pump.ypsopump.history.YpsoHistoryAlerts
 import app.aaps.pump.ypsopump.history.YpsoHistoryImporter
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.history.YpsoHistorySync
 import app.aaps.pump.ypsopump.keys.YpsoStringNonKey
 import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.link.StatusRead
-import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
@@ -87,7 +75,6 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.KeyVault
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.YpsoSession
-import app.aaps.pump.ypsopump.tempbasal.Refusal
 import app.aaps.pump.ypsopump.tempbasal.TempBasalOutcome
 import app.aaps.pump.ypsopump.tempbasal.TempBasalRecords
 import app.aaps.pump.ypsopump.tempbasal.YpsoTempBasals
@@ -107,59 +94,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
-import java.math.MathContext
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-
-/**
- * Queued so the command queue opens the link: the pump answers under the offered key, or it is not installed. The queue
- * hands a custom command to whichever pump is active and reads no answer as success, so only [outcome] counts.
- */
-class YpsoVerifyKey(override val statusDescription: String, val offer: Long) : CustomCommand {
-
-    @Volatile var outcome: KeyCheck? = null
-        internal set
-}
-
-/** Queued before a removal: the pump is reached if a status read succeeds. Only [reached] counts, as for [YpsoVerifyKey]. */
-class YpsoReachForRemoval(override val statusDescription: String) : CustomCommand {
-
-    @Volatile var reached = false
-        internal set
-}
-
-/** A custom command whose history reads write records: a pump removal waits while one runs. */
-sealed interface YpsoRecordingCommand : CustomCommand
-
-/** Queued by a status read: one read of the pump's history and its import into AAPS. The queue takes one at a time. */
-class YpsoReadHistory(override val statusDescription: String) : YpsoRecordingCommand {
-
-    @Volatile var outcome: HistoryOutcome? = null
-        internal set
-}
-
-/** Queued when the driver wants the pump's basal schedule read: one read of the active program and its rates. */
-class YpsoReadSchedule(override val statusDescription: String) : CustomCommand {
-
-    @Volatile var outcome: ScheduleRead? = null
-        internal set
-}
-
-/** Sets the pump's clock to the phone's, the time or the date. Only [outcome] counts, as for [YpsoVerifyKey]. */
-sealed class YpsoSetClock(val part: ClockPart) : YpsoRecordingCommand {
-
-    @Volatile var outcome: ClockSetOutcome? = null
-        internal set
-}
-
-class YpsoSetTime(override val statusDescription: String) : YpsoSetClock(ClockPart.TIME)
-
-class YpsoSetDate(override val statusDescription: String) : YpsoSetClock(ClockPart.DATE)
-
-/** Queued by a read that finds the pump on the phone's time from before a change of the phone's local time. */
-class YpsoFollowDst(override val statusDescription: String) : YpsoSetClock(ClockPart.TIME)
 
 @ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
 @PumpDriver
@@ -181,8 +115,8 @@ class YpsoPumpPlugin(
     private val ledger: YpsoHistoryLedger,
     persistenceLayer: PersistenceLayer,
     private val bolusProgressData: BolusProgressData,
-    private val ch: ConcentrationHelper,
-    private val uiInteraction: UiInteraction,
+    ch: ConcentrationHelper,
+    uiInteraction: UiInteraction,
     private val profileFunction: ProfileFunction,
     private val phoneTime: PhoneTime,
     private val pumpEnactResultProvider: () -> PumpEnactResult
@@ -196,75 +130,18 @@ class YpsoPumpPlugin(
     aapsLogger, rh, preferences, commandQueue, notificationManager
 ), Pump {
 
-    private val alerts: YpsoAlerts = object : YpsoAlerts {
-        override fun keyRejected() {
-            notificationManager.post(
-                NotificationId.PUMP_ERROR, rh.gs(R.string.ypsopump_key_rejected), NotificationLevel.URGENT, validMinutes = 0,
-                validityCheck = { driver.problem.value == YpsoProblem.KEY_REJECTED }
-            )
-        }
+    private val notifications = YpsoNotifications(rh, notificationManager, uiInteraction, phoneTime) { driver.problem.value }
 
-        override fun bondLost() {
-            notificationManager.post(
-                NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), validMinutes = 0,
-                validityCheck = { driver.problem.value == YpsoProblem.BOND_LOST }
-            )
-        }
-
-        override fun unsupported() {
-            notificationManager.post(NotificationId.UNSUPPORTED_FIRMWARE, rh.gs(R.string.ypsopump_unsupported), validMinutes = 0)
-        }
-
-        override fun notReachedOnRemoval() {
-            notificationManager.post(NotificationId.YPSOPUMP_REMOVED_NOT_REACHED, rh.gs(R.string.ypsopump_removed_not_reached), validMinutes = 0)
-        }
-
-        override fun cartridgeEmpty() {
-            uiInteraction.runAlarm(rh.gs(R.string.ypsopump_cartridge_empty), rh.gs(R.string.ypsopump_cartridge_empty_title), AlarmSound.ALARM)
-        }
-
-        override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
-            val text = rh.gs(R.string.ypsopump_key_ending_soon, dayAndTime(createdAt), dayAndTime(endsAt))
-            notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, text, validMinutes = 0)
-        }
-
-        override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
-    }
+    private val results = YpsoPumpResults(rh, ch, pumpEnactResultProvider)
 
     val driver: YpsoPumpDriver = YpsoPumpDriver(
-        transport, YpsoSession(sessionStore, keyVault), alerts, aapsLogger, Dispatchers.IO, phoneTime
+        transport, YpsoSession(sessionStore, keyVault), notifications, aapsLogger, Dispatchers.IO, phoneTime
     )
-
-    private val historyAlerts: YpsoHistoryAlerts = object : YpsoHistoryAlerts {
-        override fun accountingIncomplete(problems: Set<HistoryProblem>) {
-            val causes = problems.sortedBy { it.ordinal }.joinToString("\n") { rh.gs(problemText(it)) }
-            notificationManager.post(NotificationId.PUMP_SYNC_ERROR, rh.gs(R.string.ypsopump_history_incomplete, causes), NotificationLevel.IMPORTANT, validMinutes = 0)
-        }
-
-        override fun accountingComplete() = notificationManager.dismiss(NotificationId.PUMP_SYNC_ERROR)
-
-        override fun pumpClockOff(minutes: Long) {
-            val text = if (minutes >= 0) rh.gs(R.string.ypsopump_clock_ahead, minutes) else rh.gs(R.string.ypsopump_clock_behind, -minutes)
-            notificationManager.post(NotificationId.PUMP_WARNING, text, NotificationLevel.NORMAL, validMinutes = 0)
-        }
-
-        override fun pumpClockRight() = notificationManager.dismiss(NotificationId.PUMP_WARNING)
-    }
-
-    private fun problemText(problem: HistoryProblem): Int = when (problem) {
-        HistoryProblem.GENERATION_CHANGED     -> R.string.ypsopump_history_generation_changed
-        HistoryProblem.BOLUS_BELOW_ANCHOR     -> R.string.ypsopump_history_bolus_below_anchor
-        HistoryProblem.ROW_WITHOUT_TIME       -> R.string.ypsopump_history_row_without_time
-        HistoryProblem.UNREADABLE_ROW         -> R.string.ypsopump_history_unreadable_row
-        HistoryProblem.ROW_NOT_TAKEN          -> R.string.ypsopump_history_row_not_taken
-        HistoryProblem.NOT_READ               -> R.string.ypsopump_history_not_read
-        HistoryProblem.NOT_READ_AFTER_RESTART -> R.string.ypsopump_history_not_read_after_restart
-    }
 
     private val lastBolus = MutableStateFlow<LastBolus?>(null)
 
     private val history = YpsoHistorySync(
-        ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), historyAlerts, aapsLogger, phoneTime,
+        ledger, YpsoHistoryImporter(pumpSync, persistenceLayer, ledger, rh.gs(R.string.ypsopump_priming_finished)), notifications, aapsLogger, phoneTime,
         afterImport = { serial, read ->
             lastBolus.value = ledger.lastBolus(serial)
             tempBasalRecords.settleUnknown(serial, read, startedAt)
@@ -446,16 +323,16 @@ class YpsoPumpPlugin(
      */
     suspend fun verifyOfferedKey(): PumpEnactResult {
         val offer = driver.offered
-            ?: return result(false, if (isEnabled()) R.string.ypsopump_key_none_offered else R.string.ypsopump_not_active_pump)
+            ?: return results.of(false, if (isEnabled()) R.string.ypsopump_key_none_offered else R.string.ypsopump_not_active_pump)
         val command = YpsoVerifyKey(rh.gs(R.string.ypsopump_verifying_key), offer)
         try {
             while (isEnabled() && commandQueue.isCustomCommandInQueue(YpsoVerifyKey::class)) delay(QUEUE_POLL_MILLIS)
-            if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
-            if (driver.offered != offer) return result(false, R.string.ypsopump_key_none_offered)
+            if (!isEnabled()) return results.of(false, R.string.ypsopump_not_active_pump)
+            if (driver.offered != offer) return results.of(false, R.string.ypsopump_key_none_offered)
             val queued = commandQueue.customCommand(command)
-            command.outcome?.let { return keyResult(it) }
+            command.outcome?.let { return results.key(it) }
             aapsLogger.info(LTag.PUMP, "YpsoPump key check did not run: ${queued.comment}")
-            return result(false, R.string.ypsopump_key_not_checked)
+            return results.of(false, R.string.ypsopump_key_not_checked)
         } finally {
             if (command.outcome == null) driver.dropOfferedKey(offer)
         }
@@ -489,7 +366,7 @@ class YpsoPumpPlugin(
                     aapsLogger.info(LTag.PUMP, "YpsoPump removed; reached: $reached")
                     if (isEnabled()) pumpSync.connectNewPump(endRunning = true)
                     uel.log(Action.CLEAR_PAIRING_KEYS, Sources.Pump)
-                    if (!reached) alerts.notReachedOnRemoval()
+                    if (!reached) notifications.notReachedOnRemoval()
                 } finally {
                     _removing.value = false
                 }
@@ -603,7 +480,7 @@ class YpsoPumpPlugin(
 
     /** Sets the pump's [part] to the phone's through the queue. Fails with the reason when the set did not run. */
     suspend fun setClock(part: ClockPart): PumpEnactResult {
-        if (!isEnabled()) return result(false, R.string.ypsopump_not_active_pump)
+        if (!isEnabled()) return results.of(false, R.string.ypsopump_not_active_pump)
         val command = when (part) {
             ClockPart.TIME -> YpsoSetTime(rh.gs(R.string.ypsopump_setting_time))
             ClockPart.DATE -> YpsoSetDate(rh.gs(R.string.ypsopump_setting_date))
@@ -611,7 +488,7 @@ class YpsoPumpPlugin(
         val queued = commandQueue.customCommand(command)
         if (command.outcome != null) return queued
         aapsLogger.info(LTag.PUMP, "YpsoPump clock set of the $part did not run: ${queued.comment}")
-        return result(false, R.string.ypsopump_clock_not_set)
+        return results.of(false, R.string.ypsopump_clock_not_set)
     }
 
     private suspend fun readSchedule(): ScheduleRead {
@@ -635,7 +512,7 @@ class YpsoPumpPlugin(
                 readScheduleNow()
                 driver.remindOfKeyAge()
             }
-        }.let(::keyResult)
+        }.let(results::key)
 
         is YpsoReachForRemoval -> {
             customCommand.reached = runBlocking { driver.readStatus() } is StatusRead.Read
@@ -660,7 +537,7 @@ class YpsoPumpPlugin(
         is YpsoFollowDst       -> {
             val outcome = settingClock { clockSet.followDst(dstAttempts) }
             customCommand.outcome = outcome
-            if (outcome is ClockSetOutcome.Set && outcome.pumpBefore != null) clockFollowed(outcome.pumpBefore, outcome.written)
+            if (outcome is ClockSetOutcome.Set && outcome.pumpBefore != null) notifications.clockFollowed(outcome.pumpBefore, outcome.written)
             driver.basal.clockReading()?.let(history::checkClock)
             pumpEnactResultProvider().success(outcome.success).enacted(outcome is ClockSetOutcome.Set).comment(outcome.toString())
         }
@@ -668,7 +545,7 @@ class YpsoPumpPlugin(
         is YpsoSetClock        -> {
             val outcome = settingClock { clockSet.set(customCommand.part) }
             customCommand.outcome = outcome
-            clockResult(customCommand.part, outcome)
+            results.clock(customCommand.part, outcome)
         }
 
         else                   -> null
@@ -681,44 +558,6 @@ class YpsoPumpPlugin(
         queueScheduleRead()
     }
 
-    private fun dayAndTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(phoneTime.zone()).format(DAY_TIME_FORMAT)
-
-    private fun clockFollowed(from: LocalDateTime, to: LocalDateTime) {
-        val text = rh.gs(R.string.ypsopump_clock_followed, from.format(TIME_FORMAT), to.format(TIME_FORMAT))
-        notificationManager.post(NotificationId.INSIGHT_DATE_TIME_UPDATED, text, NotificationLevel.INFO, validMinutes = 60)
-    }
-
-    private fun clockResult(part: ClockPart, outcome: ClockSetOutcome): PumpEnactResult {
-        val result = pumpEnactResultProvider().success(outcome.success).enacted(outcome is ClockSetOutcome.Set)
-        return result.comment(
-            when (outcome) {
-                is ClockSetOutcome.Set      -> outcome.pumpAfter?.let { rh.gs(if (part == ClockPart.TIME) R.string.ypsopump_clock_time_set else R.string.ypsopump_clock_date_set, it.format(CLOCK_FORMAT)) }
-                    ?: rh.gs(if (part == ClockPart.TIME) R.string.ypsopump_clock_time_set_not_read else R.string.ypsopump_clock_date_set_not_read)
-
-                is ClockSetOutcome.Refused  -> when (val refusal = outcome.refusal) {
-                    ClockRefusal.NoPump                 -> rh.gs(R.string.ypsopump_clock_no_pump)
-                    ClockRefusal.RestartNotAcknowledged -> rh.gs(R.string.ypsopump_clock_restart)
-                    is ClockRefusal.BolusRunning        -> rh.gs(if (refusal.block == BolusBlock.FAST) R.string.ypsopump_clock_standard_bolus else R.string.ypsopump_clock_extended_bolus)
-                    is ClockRefusal.OutOfRange          -> rh.gs(R.string.ypsopump_clock_year, refusal.date.year)
-                }
-
-                is ClockSetOutcome.NotRead  -> rh.gs(R.string.ypsopump_clock_not_read)
-                is ClockSetOutcome.NotSet   -> rh.gs(R.string.ypsopump_clock_not_set)
-                is ClockSetOutcome.Unknown  -> rh.gs(R.string.ypsopump_clock_unknown)
-                ClockSetOutcome.Abandoned   -> rh.gs(R.string.ypsopump_tbr_abandoned)
-                ClockSetOutcome.NotDue      -> outcome.toString()
-            }
-        )
-    }
-
-    private fun keyResult(check: KeyCheck): PumpEnactResult = when (check) {
-        is KeyCheck.Verified   -> result(true, R.string.ypsopump_key_verified)
-        KeyCheck.NotAccepted   -> result(false, R.string.ypsopump_key_not_accepted)
-        is KeyCheck.NotChecked -> result(false, R.string.ypsopump_key_not_checked)
-    }
-
-    private fun result(success: Boolean, comment: Int) = pumpEnactResultProvider().success(success).comment(rh.gs(comment))
-
     /** A standard bolus of [DetailedBolusInfo.insulin] in pump units, as the concentration wrapper hands it over. */
     override suspend fun deliverTreatment(detailedBolusInfo: DetailedBolusInfo): PumpEnactResult =
         bolusResult(boluses.deliver(detailedBolusInfo.insulin, detailedBolusInfo.bolusType))
@@ -729,39 +568,8 @@ class YpsoPumpPlugin(
     private fun bolusResult(outcome: BolusOutcome): PumpEnactResult {
         aapsLogger.info(LTag.PUMP, "YpsoPump bolus result: $outcome")
         if (outcome is BolusOutcome.Unknown) queueStatusRead(R.string.ypsopump_bolus_check_status)
-        val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
-        return when (outcome) {
-            is BolusOutcome.Given          -> result.enacted(true).bolusDelivered(outcome.centiUnits / CENTI).comment(rh.gs(R.string.ypsopump_bolus_given, insulin(outcome.centiUnits)))
-            is BolusOutcome.Partly         -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
-                .comment(rh.gs(R.string.ypsopump_bolus_partly, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
-
-            is BolusOutcome.Stopped        -> result.enacted(outcome.givenCentiUnits > 0).bolusDelivered(outcome.givenCentiUnits / CENTI)
-                .comment(rh.gs(R.string.ypsopump_bolus_stopped, insulin(outcome.givenCentiUnits), insulin(outcome.requestedCentiUnits)))
-
-            BolusOutcome.StoppedBeforeSent -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_stopped_before_sent))
-            is BolusOutcome.NotGiven       -> result.bolusDelivered(0.0).comment(rh.gs(R.string.ypsopump_bolus_not_given))
-            is BolusOutcome.Unknown        -> result.comment(rh.gs(R.string.ypsopump_bolus_unknown, insulin(outcome.requestedCentiUnits)))
-            is BolusOutcome.Refused        -> result.comment(bolusRefusalText(outcome.refusal))
-            is BolusOutcome.NotRead        -> result.comment(rh.gs(R.string.ypsopump_bolus_not_read))
-            BolusOutcome.NotRecorded       -> result.comment(rh.gs(R.string.ypsopump_bolus_not_recorded))
-            BolusOutcome.Abandoned         -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
-        }
+        return results.bolus(outcome)
     }
-
-    private fun bolusRefusalText(refusal: BolusRefusal): String = when (refusal) {
-        is BolusRefusal.OutOfRange           -> rh.gs(
-            R.string.ypsopump_bolus_out_of_range, insulin(YpsoLimits.BOLUS_STEP_CENTI_UNITS), insulin(YpsoLimits.STANDARD_BOLUS_MAX_CENTI_UNITS), ch.fromPump(PumpInsulin(refusal.units))
-        )
-        BolusRefusal.NoPump                  -> rh.gs(R.string.ypsopump_tbr_no_pump)
-        BolusRefusal.RestartNotAcknowledged  -> rh.gs(R.string.ypsopump_tbr_restart)
-        BolusRefusal.PumpStopped             -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
-        BolusRefusal.NoInsulin               -> rh.gs(R.string.ypsopump_tbr_no_insulin)
-        is BolusRefusal.AboveLevel           -> rh.gs(R.string.ypsopump_bolus_above_level, insulin(refusal.levelCentiUnits))
-        BolusRefusal.BolusRunning            -> rh.gs(R.string.ypsopump_bolus_running)
-    }
-
-    /** Insulin units, which the user reads, from centi-units of pump insulin. */
-    private fun insulin(centiUnits: Number): Double = ch.fromPump(PumpInsulin(centiUnits.toDouble() / CENTI))
 
     /** [absoluteRate] is in pump units, as the concentration wrapper hands it over, and is sent as a percent of the pump's rate now. */
     override suspend fun setTempBasalAbsolute(absoluteRate: Double, durationInMinutes: Int, enforceNew: Boolean, tbrType: PumpSync.TemporaryBasalType) =
@@ -775,38 +583,7 @@ class YpsoPumpPlugin(
     private fun tempBasalResult(outcome: TempBasalOutcome): PumpEnactResult {
         aapsLogger.info(LTag.PUMP, "YpsoPump temporary basal result: $outcome")
         if (outcome is TempBasalOutcome.StartUnknown || outcome is TempBasalOutcome.StopUnknown) queueStatusRead(R.string.ypsopump_tbr_check_status)
-        val result = pumpEnactResultProvider().success(outcome.success).enacted(false)
-        val stoppedFirst = rh.gs(R.string.ypsopump_tbr_stopped_first)
-        return when (outcome) {
-            is TempBasalOutcome.Started      -> result.enacted(true).percent(outcome.percent).isPercent(true).duration(outcome.minutes)
-                .comment(rh.gs(R.string.ypsopump_tbr_started, outcome.percent, outcome.minutes))
-
-            is TempBasalOutcome.Kept         -> result.percent(outcome.percent).isPercent(true).duration(outcome.remainingMinutes)
-                .comment(rh.gs(R.string.ypsopump_tbr_kept, outcome.percent, outcome.remainingMinutes))
-
-            is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
-            is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
-            is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read))
-            is TempBasalOutcome.NotRecorded  -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_recorded), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.StartUnknown -> result.comment(listOfNotNull(rh.gs(if (outcome.percent > 100) R.string.ypsopump_tbr_increase_unknown else R.string.ypsopump_tbr_start_unknown), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
-            is TempBasalOutcome.NotStopped   -> result.comment(rh.gs(R.string.ypsopump_tbr_not_stopped))
-            is TempBasalOutcome.StopUnknown  -> result.comment(rh.gs(R.string.ypsopump_tbr_stop_unknown))
-            TempBasalOutcome.Abandoned       -> result.comment(rh.gs(R.string.ypsopump_tbr_abandoned))
-        }
-    }
-
-    private fun refusalText(refusal: Refusal): String = when (refusal) {
-        is Refusal.OutOfRange            -> rh.gs(R.string.ypsopump_tbr_out_of_range, refusal.percent, refusal.minutes)
-        is Refusal.AboveLimit            -> rh.gs(R.string.ypsopump_tbr_above_limit, refusal.percent)
-        Refusal.NoPump                   -> rh.gs(R.string.ypsopump_tbr_no_pump)
-        Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
-        Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
-        is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
-        Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
-        Refusal.NoInsulin                -> rh.gs(R.string.ypsopump_tbr_no_insulin)
-        Refusal.RestartNotAcknowledged   -> rh.gs(R.string.ypsopump_tbr_restart)
-        Refusal.ClockOff                 -> rh.gs(R.string.ypsopump_tbr_clock_off)
+        return results.tempBasal(outcome)
     }
 
     /** [insulin] in pump units, as the concentration wrapper hands it over. */
@@ -818,32 +595,7 @@ class YpsoPumpPlugin(
             is ExtendedStartOutcome.StartUnknown -> queueStatusRead(R.string.ypsopump_extended_check_status)
             else                                 -> Unit
         }
-        val result = pumpEnactResultProvider().success(outcome.success).enacted(outcome.success)
-        return result.comment(
-            when (outcome) {
-                ExtendedStartOutcome.Started         -> rh.gs(R.string.ypsopump_extended_started)
-                is ExtendedStartOutcome.NotStarted   -> rh.gs(R.string.ypsopump_extended_not_started)
-                is ExtendedStartOutcome.StartUnknown -> rh.gs(R.string.ypsopump_extended_start_unknown, insulin(outcome.centiUnits), outcome.minutes)
-                is ExtendedStartOutcome.Refused      -> extendedRefusalText(outcome.refusal)
-                is ExtendedStartOutcome.NotRead      -> rh.gs(R.string.ypsopump_extended_not_read)
-                ExtendedStartOutcome.NotRecorded     -> rh.gs(R.string.ypsopump_extended_not_recorded)
-                ExtendedStartOutcome.Abandoned       -> rh.gs(R.string.ypsopump_tbr_abandoned)
-            }
-        )
-    }
-
-    private fun extendedRefusalText(refusal: ExtendedRefusal): String = when (refusal) {
-        is ExtendedRefusal.OutOfRange          -> rh.gs(
-            R.string.ypsopump_extended_out_of_range, ch.fromPump(PumpInsulin(refusal.units)), refusal.minutes, insulin(YpsoLimits.BOLUS_STEP_CENTI_UNITS),
-            insulin(YpsoLimits.EXTENDED_BOLUS_MAX_CENTI_UNITS), YpsoLimits.EXTENDED_BOLUS_MIN_MINUTES, YpsoLimits.EXTENDED_BOLUS_MAX_MINUTES, YpsoLimits.EXTENDED_BOLUS_MINUTE_STEP
-        )
-        ExtendedRefusal.NoPump                 -> rh.gs(R.string.ypsopump_tbr_no_pump)
-        ExtendedRefusal.RestartNotAcknowledged -> rh.gs(R.string.ypsopump_tbr_restart)
-        ExtendedRefusal.PumpStopped            -> rh.gs(R.string.ypsopump_tbr_pump_stopped)
-        ExtendedRefusal.NoInsulin              -> rh.gs(R.string.ypsopump_tbr_no_insulin)
-        is ExtendedRefusal.AboveLevel          -> rh.gs(R.string.ypsopump_bolus_above_level, insulin(refusal.levelCentiUnits))
-        ExtendedRefusal.SlowBolusRunning       -> rh.gs(R.string.ypsopump_extended_running)
-        ExtendedRefusal.AapsCountsOne          -> rh.gs(R.string.ypsopump_extended_counted)
+        return results.extendedStart(outcome)
     }
 
     override suspend fun cancelExtendedBolus(): PumpEnactResult {
@@ -856,18 +608,7 @@ class YpsoPumpPlugin(
             is ExtendedCancelOutcome.NothingRunning -> if (outcome.holdsRunning) queueStatusRead(R.string.ypsopump_extended_check_status)
             else                                    -> Unit
         }
-        val result = pumpEnactResultProvider().success(outcome.success).enacted(outcome is ExtendedCancelOutcome.Stopped).isTempCancel(true)
-        val heldText = rh.gs(R.string.ypsopump_extended_still_held)
-        return result.comment(
-            when (outcome) {
-                is ExtendedCancelOutcome.Stopped        -> listOfNotNull(rh.gs(R.string.ypsopump_extended_stopped), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
-                is ExtendedCancelOutcome.NothingRunning -> listOfNotNull(rh.gs(R.string.ypsopump_extended_nothing_running), heldText.takeIf { outcome.holdsRunning }).joinToString(" ")
-                is ExtendedCancelOutcome.NotStopped     -> rh.gs(R.string.ypsopump_extended_not_stopped)
-                is ExtendedCancelOutcome.StopUnknown    -> rh.gs(R.string.ypsopump_extended_stop_unknown)
-                is ExtendedCancelOutcome.NotRead        -> rh.gs(R.string.ypsopump_extended_not_read)
-                ExtendedCancelOutcome.Abandoned         -> rh.gs(R.string.ypsopump_tbr_abandoned)
-            }
-        )
+        return results.extendedCancel(outcome)
     }
 
     /**
@@ -885,16 +626,10 @@ class YpsoPumpPlugin(
         driver.basal.requested(profileFunction.getRequestedProfile()?.id)
         if (driver.basal.check(rates) != ProfileCheck.Set && readStatus() && scheduleReadDue(rates)) readSchedule()
         val check = driver.basal.check(rates)
-        val reason = when (check) {
-            ProfileCheck.Set              -> return pumpEnactResultProvider().success(true).enacted(false).comment(rh.gs(R.string.ypsopump_no_basal_program))
-            ProfileCheck.NotRead          -> rh.gs(R.string.ypsopump_basal_not_read)
-            ProfileCheck.NotConfirmed     -> rh.gs(R.string.ypsopump_basal_not_confirmed)
-            is ProfileCheck.Differs       -> check.text(rh)
-            is ProfileCheck.Unfit         -> unfitText(check.reason)
-        }
+        if (check == ProfileCheck.Set) return results.profile(check)
         val unknown = check == ProfileCheck.NotRead || check == ProfileCheck.NotConfirmed
         unknownAnswers = if (unknown) unknownAnswers + 1 else 0
-        return pumpEnactResultProvider().success(false).enacted(false).cancelled(unknownAnswers in 1..QUIET_ANSWERS).comment(reason)
+        return results.profile(check, cancelled = unknownAnswers in 1..QUIET_ANSWERS)
     }
 
     /** Requests in a row answered for want of a schedule. A schedule read ends the row too: core requests nothing while the profile is set. */
@@ -905,14 +640,6 @@ class YpsoPumpPlugin(
         is ProfileCheck.Differs                         -> driver.basal.recheckDue(rates)
         ProfileCheck.Set, is ProfileCheck.Unfit         -> false
     }
-
-    private fun unfitText(reason: UnfitProfile): String = when (reason) {
-        UnfitProfile.NotFromMidnight   -> rh.gs(R.string.ypsopump_profile_not_from_midnight)
-        is UnfitProfile.OffTheHour     -> rh.gs(R.string.ypsopump_profile_off_the_hour, reason.secondsOfDay.joinToString(", ") { "%02d:%02d".format(it / 3600, it / 60 % 60) })
-        is UnfitProfile.OutOfRange     -> rh.gs(R.string.ypsopump_profile_out_of_range, rates(reason.rates))
-    }
-
-    private fun rates(rates: List<Double>): String = rates.joinToString(", ") { BigDecimal(it).round(MathContext(8)).stripTrailingZeros().toPlainString() }
 
     /** Set only while a schedule read from the pump is confirmed and has the pump rate of each of the profile's at the pump's own hours. */
     override fun isThisProfileSet(profile: PumpProfile): Boolean = driver.basal.check(basalOf(profile)) == ProfileCheck.Set
@@ -977,9 +704,5 @@ class YpsoPumpPlugin(
 
         /** Commands whose records must be written before a removal tells AAPS of a new pump. */
         val RECORDING_COMMANDS = listOf(Command.CommandType.TEMPBASAL, Command.CommandType.BOLUS, Command.CommandType.SMB_BOLUS, Command.CommandType.EXTENDEDBOLUS)
-
-        val CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-        val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-        val DAY_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }
