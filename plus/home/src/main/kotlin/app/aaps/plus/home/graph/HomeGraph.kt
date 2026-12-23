@@ -4,6 +4,7 @@ import android.content.res.Resources
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.rememberScrollableState
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -40,6 +42,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,6 +61,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -69,6 +74,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.aaps.core.data.time.T
 import app.aaps.core.ui.compose.LeftToRight
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
@@ -82,9 +88,12 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
-/** [room] is the height left for the graph on the screen; the plot grows into it. */
+/**
+ * [room] is the height left for the graph on the screen, without that of one lane. The plot grows into it. Further lanes
+ * take their height from the plot until it is as small as may be; then they go on below, where the user scrolls to them.
+ */
 @Composable
-fun HomeGraph(viewModel: HomeGraphViewModel, room: Dp, onInteraction: () -> Unit, modifier: Modifier = Modifier) {
+fun HomeGraph(viewModel: HomeGraphViewModel, room: Dp, onInteraction: () -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier = Modifier) {
     val data by viewModel.data.collectAsStateWithLifecycle()
     val window = remember { GraphWindow(viewModel.storedRange) }
     // Whoever comes back wants to know how things are now, not where they left the graph.
@@ -98,6 +107,7 @@ fun HomeGraph(viewModel: HomeGraphViewModel, room: Dp, onInteraction: () -> Unit
         onScene = { viewModel.scene = it },
         onRange = viewModel::storeRange,
         onInteraction = onInteraction,
+        onInsulinOnBoard = onInsulinOnBoard,
         modifier = modifier
     )
 }
@@ -113,22 +123,29 @@ internal fun HomeGraph(
     onScene: (GraphScene) -> Unit,
     onRange: (GraphRange) -> Unit,
     onInteraction: () -> Unit,
+    onInsulinOnBoard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val current = data ?: firstScene?.spec?.data
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        GraphHeader(
-            hasForecast = current?.forecast?.isNotEmpty() == true,
-            window = window,
-            onRange = {
-                window.show(it, current?.now ?: 0)
-                onRange(it)
-                onInteraction()
-            }
-        )
+        BoxWithConstraints {
+            GraphHeader(
+                hasForecast = current?.forecast?.isNotEmpty() == true,
+                // On a small phone the key would push the ranges to a line of their own. Holding the graph names the forecasts.
+                hasOthers = current?.otherForecasts?.isNotEmpty() == true && (isBigText || maxWidth >= 360.dp),
+                window = window,
+                onRange = {
+                    window.show(it, current?.now ?: 0)
+                    onRange(it)
+                    onInteraction()
+                }
+            )
+        }
         LeftToRight {
             BoxWithConstraints {
-                GraphPlot(data, window, mmol, constraints.maxWidth, room - HEADER_HEIGHT, firstScene, onScene, onInteraction)
+                val laneHeight = LanePicture.HEIGHT + with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() }
+                val plotRoom = room - HEADER_HEIGHT - laneHeight * ((current?.lanes?.size ?: 1) - 1)
+                GraphPlot(data, window, mmol, constraints.maxWidth, plotRoom, firstScene, onScene, onInteraction, onInsulinOnBoard)
             }
         }
     }
@@ -144,7 +161,8 @@ private fun GraphPlot(
     room: Dp,
     firstScene: GraphScene?,
     onScene: (GraphScene) -> Unit,
-    onInteraction: () -> Unit
+    onInteraction: () -> Unit,
+    onInsulinOnBoard: () -> Unit
 ) {
     val density = LocalDensity.current
     val colors = graphColors
@@ -161,7 +179,11 @@ private fun GraphPlot(
     LaunchedEffect(sceneState, words) {
         snapshotFlow { newest?.let { Triple(it, window.range, window.start(it.now)) } }.filterNotNull().conflate().collect { (data, range, start) ->
             val made = withContext(Dispatchers.Default) {
-                val spec = SceneSpec(data, range, scaleTop(data, start, start + range.span, mmol), mmol, ZoneId.systemDefault(), width, plotPx, density.density, density.fontScale)
+                val end = start + range.span
+                val spec = SceneSpec(
+                    data, range, scaleTop(data, start, end, mmol), mmol, ZoneId.systemDefault(), width, plotPx, density.density, density.fontScale,
+                    data.lanes.map { laneScale(it, start, end, mmol) }
+                )
                 if (spec == scene?.spec) null else GraphScene(spec, words, TextMeasurer(fonts, density, LayoutDirection.Ltr))
             } ?: return@collect
             scene = made
@@ -180,38 +202,60 @@ private fun GraphPlot(
     }
     val shown = scene
     val resources = LocalResources.current
-    Box {
+    // The gestures belong to the box, so that they also start on the link that lies on the picture.
+    Box(
+        Modifier
+            .scrollable(drag, Orientation.Horizontal, interactionSource = interactions)
+            .pointerInput(window, sceneState) {
+                fun inspect(at: Offset) {
+                    val now = scene ?: return
+                    val start = window.start(now.spec.data.now)
+                    val x = at.x.coerceIn(0f, now.layout.plotWidth)
+                    window.inspected = readOut(now.spec.data, now.time.time(x + now.time.x(start))).time
+                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        inspect(it)
+                    },
+                    onDragEnd = { window.inspected = null },
+                    onDragCancel = { window.inspected = null },
+                    onDrag = { change, _ -> inspect(change.position) }
+                )
+            }
+    ) {
         Canvas(
             Modifier
                 .fillMaxWidth()
                 .height(shown?.let { with(density) { it.height.toDp() } } ?: (plotHeight + AROUND_PLOT + with(density) { 36.sp.toDp() }))
                 .semantics { contentDescription = resources.summary(scene?.spec?.data, window, words) }
-                .scrollable(drag, Orientation.Horizontal, interactionSource = interactions)
-                .pointerInput(window, sceneState) {
-                    fun inspect(at: Offset) {
-                        val now = scene ?: return
-                        val start = window.start(now.spec.data.now)
-                        val x = at.x.coerceIn(0f, now.layout.plotWidth)
-                        window.inspected = readOut(now.spec.data, now.time.time(x + now.time.x(start))).time
-                    }
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            inspect(it)
-                        },
-                        onDragEnd = { window.inspected = null },
-                        onDragCancel = { window.inspected = null },
-                        onDrag = { change, _ -> inspect(change.position) }
-                    )
-                }
         ) {
             val picture = scene ?: return@Canvas
             // The picture's own range: for a frame after a change it is not yet the chosen one.
             val now = picture.spec.data.now
             picture.draw(this, colors, start = if (window.live) now - picture.spec.range.past else window.start(now), window.inspected, window.live)
         }
+        shown?.lanes?.firstNotNullOfOrNull { it.link }?.let { link ->
+            // Letting go after holding the graph is no tap.
+            InsulinLink(link, density) { if (window.inspected == null) onInsulinOnBoard() }
+        }
         val moment = window.inspected
         if (moment != null && shown != null) Popup(popupPositionProvider = AbovePlot) { ReadOutPanel(readOut(shown.spec.data, moment), words) }
+    }
+}
+
+/** [title] is drawn by the picture. This is what the finger and a screen reader find there. */
+@Composable
+private fun InsulinLink(title: Rect, density: Density, onClick: () -> Unit) {
+    val spoken = stringResource(R.string.home_a11y_insulin_details)
+    with(density) {
+        Box(
+            Modifier
+                .offset(y = title.center.y.toDp() - LINK_HEIGHT / 2)
+                .size(maxOf(LINK_HEIGHT, title.right.toDp() + 16.dp), LINK_HEIGHT)
+                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = spoken }
+        )
     }
 }
 
@@ -242,19 +286,20 @@ private fun graphWords(): GraphWords {
             },
             clock = dateUtil::timeString,
             units = { resources.getString(R.string.home_graph_units, formatUnits(it)) },
-            grams = { resources.getString(R.string.home_graph_grams, formatGrams(it)) }
+            grams = { resources.getString(R.string.home_graph_grams, formatGrams(it)) },
+            lanes = laneWords(resources, profileUtil)
         )
     }
 }
 
 @Composable
-private fun GraphHeader(hasForecast: Boolean, window: GraphWindow, onRange: (GraphRange) -> Unit) {
+private fun GraphHeader(hasForecast: Boolean, hasOthers: Boolean, window: GraphWindow, onRange: (GraphRange) -> Unit) {
     FlowRow(
         modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT),
         horizontalArrangement = Arrangement.SpaceBetween,
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        if (window.live) ForecastKey(hasForecast)
+        if (window.live) ForecastKey(hasForecast, hasOthers)
         else TextButton(onClick = window::toPresent, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.home_graph_back_to_now), style = homeText(14.sp, FontWeight.Medium))
         }
@@ -263,8 +308,9 @@ private fun GraphHeader(hasForecast: Boolean, window: GraphWindow, onRange: (Gra
 }
 
 @Composable
-private fun ForecastKey(hasForecast: Boolean) {
+private fun ForecastKey(hasForecast: Boolean, hasOthers: Boolean) {
     val color = graphColors.forecast
+    val otherColor = graphColors.other
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (hasForecast) Canvas(Modifier.size(22.dp, 4.dp)) {
             drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), 2.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
@@ -274,6 +320,12 @@ private fun ForecastKey(hasForecast: Boolean) {
             style = homeText(12.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (hasOthers) {
+            Canvas(Modifier.padding(start = 4.dp).size(22.dp, 4.dp)) {
+                drawPath(Path().apply { moveTo(1.dp.toPx(), center.y); lineTo(size.width, center.y) }, otherColor, style = otherForecastStroke(this))
+            }
+            Text(stringResource(R.string.home_graph_others), style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -321,12 +373,16 @@ private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
     val unknown = stringResource(R.string.home_unknown)
     val parts = buildList {
         add(stringResource(if (moment.ahead) R.string.home_graph_forecast else R.string.home_graph_glucose) to (moment.glucose?.let(if (moment.ahead) words.forecast else words.glucose) ?: unknown))
+        for ((kind, mgdl) in moment.otherForecasts) add(stringResource(kind.label) to words.forecast(mgdl))
         if (!moment.ahead) {
+            for (measured in moment.bloodGlucose) add(stringResource(if (measured.calibration) R.string.home_entry_calibration else R.string.home_graph_finger_stick) to words.glucose(measured.mgdl))
             add(stringResource(R.string.home_graph_iob) to (moment.insulinOnBoard?.let(words.units) ?: unknown))
             add(stringResource(R.string.home_graph_cob) to (moment.carbsOnBoard?.let(words.grams) ?: unknown))
             add(stringResource(R.string.home_graph_basal) to (moment.basal?.let { stringResource(R.string.home_graph_rate, formatUnits(it)) } ?: unknown))
             for (bolus in moment.boluses) add(stringResource(if (bolus.automatic) R.string.home_graph_automatic_bolus else R.string.home_graph_bolus) to words.units(bolus.units))
+            for (bolus in moment.extendedBoluses) add(stringResource(R.string.home_entry_extended_bolus) to stringResource(R.string.home_graph_over, words.units(bolus.units), duration(bolus.to - bolus.from)))
             for (entry in moment.carbs) add(stringResource(R.string.home_carbs) to words.grams(entry.grams))
+            for ((kind, value) in moment.lanes) add(words.lanes.name(kind) to (value?.let { words.lanes.value(kind, it) } ?: unknown))
         }
     }
     Surface(
@@ -354,6 +410,25 @@ private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
     }
 }
 
+@Composable
+private fun duration(ms: Long): String {
+    val minutes = T.msecs(ms).mins().toInt()
+    return when {
+        minutes < 60      -> stringResource(R.string.home_duration_minutes, minutes)
+        minutes % 60 == 0 -> stringResource(R.string.home_duration_hours, minutes / 60)
+        else              -> stringResource(R.string.home_duration_hours_minutes, minutes / 60, minutes % 60)
+    }
+}
+
+private val ForecastKind.label: Int
+    get() = when (this) {
+        ForecastKind.CARBS            -> R.string.home_forecast_carbs
+        ForecastKind.FASTER_CARBS     -> R.string.home_forecast_faster_carbs
+        ForecastKind.UNANNOUNCED_MEAL -> R.string.home_forecast_unannounced
+        ForecastKind.INSULIN_ONLY     -> R.string.home_forecast_insulin
+        ForecastKind.ZERO_BASAL       -> R.string.home_forecast_zero_basal
+    }
+
 /** The graph in words, for the time it shows. */
 private fun Resources.summary(data: GraphData?, window: GraphWindow, words: GraphWords): String {
     if (data == null) return getString(R.string.home_a11y_graph_empty)
@@ -363,6 +438,8 @@ private fun Resources.summary(data: GraphData?, window: GraphWindow, words: Grap
     val forecast = data.visibleForecast(data.now + window.range.future).lastOrNull()?.takeIf { window.live }
     val units = data.boluses.filter { it.time in start..end }.sumOf { it.units }
     val grams = data.carbs.filter { it.time in start..end }.sumOf { it.grams }
+    val extended = data.extendedBoluses.filter { it.to > start && it.from <= end }.sumOf { it.units }
+    val measured = data.bloodGlucose.filter { it.time in start..end }
     return listOfNotNull(
         getString(R.string.home_a11y_graph, words.clock(start), words.clock(end)),
         if (readings.isEmpty()) getString(R.string.home_a11y_graph_no_readings)
@@ -376,11 +453,26 @@ private fun Resources.summary(data: GraphData?, window: GraphWindow, words: Grap
         },
         forecast?.let { getString(R.string.home_a11y_graph_forecast, words.forecast(it.value), words.clock(it.time)) },
         if (units > 0) getString(R.string.home_a11y_graph_boluses, formatUnits(units)) else null,
-        if (grams > 0) getString(R.string.home_a11y_graph_carbs, formatGrams(grams)) else null
+        if (extended > 0) getString(R.string.home_a11y_graph_extended, formatUnits(extended)) else null,
+        if (grams > 0) getString(R.string.home_a11y_graph_carbs, formatGrams(grams)) else null,
+        measured.filterNot { it.calibration }.maxByOrNull { it.time }?.let { getString(R.string.home_a11y_graph_finger_stick, words.glucose(it.mgdl), words.clock(it.time)) },
+        measured.filter { it.calibration }.maxByOrNull { it.time }?.let { getString(R.string.home_a11y_graph_calibration, words.glucose(it.mgdl), words.clock(it.time)) },
+        *data.lanes.map { summary(it, start, end, words.lanes) }.toTypedArray()
     ).joinToString(" ")
 }
 
+private fun Resources.summary(lane: Lane, start: Long, end: Long, words: LaneWords): String {
+    val name = words.name(lane.kind)
+    val points = (lane.runs + lane.second).flatten().filter { it.time in start..end }
+    if (points.isEmpty()) return getString(R.string.home_a11y_lane_unknown, name)
+    fun say(value: LaneValue) = words.value(lane.kind, value)
+    return getString(
+        R.string.home_a11y_lane, name, lane.at(end)?.let(::say) ?: getString(R.string.home_a11y_unknown), say(LaneValue(points.minOf { it.value })), say(LaneValue(points.maxOf { it.value }))
+    )
+}
+
 private val HEADER_HEIGHT = 48.dp
+private val LINK_HEIGHT = 48.dp
 private val MIN_PLOT = 170.dp
 private val MAX_PLOT = 300.dp
 private val BIG_TEXT_PLOT = 200.dp

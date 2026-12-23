@@ -164,4 +164,16 @@ internal class GraphGeometryTest {
         // Between two that are close, it goes past the nearer one.
         assertThat(clearOf(104f, others = listOf(95f, 115f), distance = 15f)).isEqualTo(80f)
     }
+
+    @Test
+    fun `an extended bolus is as long as it takes, solid as far as it is given`() {
+        assertThat(extendedShape(ExtendedBolus(min(-60), min(60), 2.0), now, time)).isEqualTo(ExtendedShape(left = 2300f, given = 2400f, right = 2500f))
+        assertThat(extendedShape(ExtendedBolus(min(-120), min(-60), 2.0), now, time)).isEqualTo(ExtendedShape(left = 2200f, given = 2300f, right = 2300f))
+    }
+
+    @Test
+    fun `a finger stick or another forecast above the scale raises it`() {
+        assertThat(scaleTop(data().copy(bloodGlucose = listOf(BloodGlucose(min(-60), 320.0, calibration = false))), min(-360), min(180), mmol = false)).isEqualTo(350.0)
+        assertThat(scaleTop(data().copy(otherForecasts = listOf(OtherForecast(ForecastKind.CARBS, listOf(point(60, 320.0))))), min(-360), min(180), mmol = false)).isEqualTo(350.0)
+    }
 }

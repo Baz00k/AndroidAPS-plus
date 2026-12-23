@@ -1,6 +1,5 @@
 package app.aaps.plus.home.graph
 
-import app.aaps.core.data.time.T
 import kotlin.math.abs
 
 /** What the graph says about one moment. A null value is not known. */
@@ -13,14 +12,21 @@ data class ReadOut(
     val carbsOnBoard: Double? = null,
     val basal: Double? = null,
     val boluses: List<Bolus> = emptyList(),
-    val carbs: List<CarbEntry> = emptyList()
+    val carbs: List<CarbEntry> = emptyList(),
+    val extendedBoluses: List<ExtendedBolus> = emptyList(),
+    val bloodGlucose: List<BloodGlucose> = emptyList(),
+    val otherForecasts: List<Pair<ForecastKind, Double>> = emptyList(),
+    /** The shown lanes that have no value above, in their order. */
+    val lanes: List<Pair<LaneKind, LaneValue?>> = emptyList()
 )
 
 /** Goes to the reading beside [time], if there is one, so that a value is never shown with another one's time. */
 fun readOut(data: GraphData, time: Long): ReadOut {
     if (time > data.now) {
         val point = data.visibleForecast(until = Long.MAX_VALUE).nearest(time)
-        return ReadOut(point?.time ?: time, ahead = true, glucose = point?.value)
+        return ReadOut(point?.time ?: time, ahead = true, glucose = point?.value, otherForecasts = data.otherForecasts.mapNotNull { other ->
+            other.points.nearest(point?.time ?: time)?.let { other.kind to it.value }
+        })
     }
     val reading = data.glucose.flatten().nearest(time)
     val at = reading?.time ?: time
@@ -32,11 +38,13 @@ fun readOut(data: GraphData, time: Long): ReadOut {
         carbsOnBoard = data.carbsOnBoard.nearest(at)?.value,
         basal = data.basal.at(at),
         boluses = data.boluses.filter { abs(it.time - at) <= HALF_STEP_MS },
-        carbs = data.carbs.filter { abs(it.time - at) <= HALF_STEP_MS }
+        carbs = data.carbs.filter { abs(it.time - at) <= HALF_STEP_MS },
+        extendedBoluses = data.extendedBoluses.filter { at in it.from - HALF_STEP_MS..it.to },
+        bloodGlucose = data.bloodGlucose.filter { abs(it.time - at) <= HALF_STEP_MS },
+        lanes = data.lanes.filter { it.kind != LaneKind.IOB && it.kind != LaneKind.COB }.map { it.kind to it.at(at) }
     )
 }
 
 private fun List<GraphPoint>.nearest(time: Long): GraphPoint? = minByOrNull { abs(it.time - time) }?.takeIf { abs(it.time - time) <= STEP_MS }
 
-private val STEP_MS = T.mins(5).msecs()
 private val HALF_STEP_MS = STEP_MS / 2

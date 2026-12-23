@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.overview.graph.BasalGraphData
 import app.aaps.core.interfaces.overview.graph.BgDataPoint
 import app.aaps.core.interfaces.overview.graph.BolusType
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
+import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import kotlin.math.abs
 
@@ -35,6 +36,19 @@ data class Bolus(val time: Long, val units: Double, val automatic: Boolean)
 @Immutable
 data class CarbEntry(val time: Long, val grams: Double)
 
+/** Given over the time [from] to [to], which lies ahead while it runs. It is not in the basal. */
+@Immutable
+data class ExtendedBolus(val from: Long, val to: Long, val units: Double)
+
+/** Glucose measured in blood. */
+@Immutable
+data class BloodGlucose(val time: Long, val mgdl: Double, val calibration: Boolean)
+
+enum class ForecastKind { CARBS, FASTER_CARBS, UNANNOUNCED_MEAL, INSULIN_ONLY, ZERO_BASAL }
+
+@Immutable
+data class OtherForecast(val kind: ForecastKind, val points: List<GraphPoint>)
+
 /**
  * What the home graph knows, over all the time it can show. Glucose is in mg/dL whatever the user's unit, so that a
  * changed unit cannot mix two scales in one picture.
@@ -56,7 +70,11 @@ data class GraphData(
     val boluses: List<Bolus> = emptyList(),
     val carbs: List<CarbEntry> = emptyList(),
     val insulinOnBoard: List<GraphPoint> = emptyList(),
-    val carbsOnBoard: List<GraphPoint> = emptyList()
+    val carbsOnBoard: List<GraphPoint> = emptyList(),
+    val extendedBoluses: List<ExtendedBolus> = emptyList(),
+    val bloodGlucose: List<BloodGlucose> = emptyList(),
+    val otherForecasts: List<OtherForecast> = emptyList(),
+    val lanes: List<Lane> = emptyList()
 ) {
 
     val earliest: Long get() = now - HISTORY_MS
@@ -84,26 +102,34 @@ fun graphData(
     basal: BasalGraphData,
     treatments: TreatmentGraphData,
     insulinOnBoard: List<GraphDataPoint>,
-    carbsOnBoard: List<GraphDataPoint>
+    carbsOnBoard: List<GraphDataPoint>,
+    withOtherForecasts: Boolean = false,
+    lanes: List<LaneSource> = emptyList()
 ): GraphData {
     val measured = readings.map { GraphPoint(it.timestamp, toMgdl(it.value)) }.sortedBy { it.time }
     val smoothed = buckets.map { GraphPoint(it.timestamp, toMgdl(it.value)) }.sortedBy { it.time }
     val runs = glucoseRuns(measured, smoothed)
     val old = runs.lastOrNull()?.lastOrNull()?.let { now - it.time >= OLD_MS } ?: true
+    val trusted = forecast?.takeIf { !old && abs(now - it.date) < OLD_MS }
+    val unread = unreadTimes(measured, now)
     return GraphData(
         now = now,
         lowMark = toMgdl(lowMark),
         highMark = toMgdl(highMark),
         glucose = runs,
         old = old,
-        forecast = forecast?.takeIf { !old && abs(now - it.date) < OLD_MS }?.let(::mainForecast).orEmpty(),
+        forecast = trusted?.let { run -> run.mainForecast()?.let { run.points(it) } }.orEmpty(),
         target = target,
         basal = steps(basal.actualBasal, now),
         profileBasal = steps(basal.profileBasal, now),
         boluses = treatments.boluses.filter { it.isValid && it.amount > 0 }.map { Bolus(it.timestamp, it.amount, it.bolusType == BolusType.SMB) },
         carbs = treatments.carbs.filter { it.isValid && it.amount > 0 }.map { CarbEntry(it.timestamp, it.amount) },
         insulinOnBoard = insulinOnBoard.upTo(now),
-        carbsOnBoard = carbsOnBoard.upTo(now)
+        carbsOnBoard = carbsOnBoard.upTo(now).outside(unread),
+        extendedBoluses = treatments.extendedBoluses.filter { it.amount > 0 && it.duration > 0 }.map { ExtendedBolus(it.timestamp, it.timestamp + it.duration, it.amount) },
+        bloodGlucose = bloodGlucose(treatments, toMgdl).filter { it.time <= now },
+        otherForecasts = if (withOtherForecasts) trusted?.otherForecasts().orEmpty() else emptyList(),
+        lanes = lanes.map { lane(it, now, unread) }
     )
 }
 
@@ -111,22 +137,62 @@ fun graphData(
  * Upstream's [buckets] are what the loop works with, but they run on through a gap with made-up values. Only the
  * [readings] show where the gaps are. Without buckets, as with fewer than three readings, the readings are drawn.
  */
-internal fun glucoseRuns(readings: List<GraphPoint>, buckets: List<GraphPoint>): List<List<GraphPoint>> {
-    val gaps = readings.zipWithNext().filter { (a, b) -> b.time - a.time > LONGEST_STEP_MS }.map { (a, b) -> a.time to b.time }
-    val points = if (buckets.isEmpty()) readings else buckets.filter { p -> gaps.none { (from, to) -> p.time > from && p.time < to } }
+internal fun glucoseRuns(readings: List<GraphPoint>, buckets: List<GraphPoint>): List<List<GraphPoint>> =
+    runs(buckets.ifEmpty { readings }, gaps(readings), LONGEST_STEP_MS)
+
+private fun gaps(readings: List<GraphPoint>): List<Pair<Long, Long>> =
+    readings.zipWithNext().filter { (a, b) -> b.time - a.time > LONGEST_STEP_MS }.map { (a, b) -> a.time to b.time }
+
+private fun List<GraphPoint>.outside(gaps: List<Pair<Long, Long>>) = filter { p -> gaps.none { (from, to) -> p.time > from && p.time < to } }
+
+private fun runs(points: List<GraphPoint>, gaps: List<Pair<Long, Long>>, longestStep: Long): List<List<GraphPoint>> {
     val runs = mutableListOf<MutableList<GraphPoint>>()
-    for (p in points) {
+    for (p in points.outside(gaps)) {
         val previous = runs.lastOrNull()?.last()
-        val broken = previous == null || p.time - previous.time > LONGEST_STEP_MS || gaps.any { (from, to) -> previous.time <= from && p.time >= to }
+        val broken = previous == null || p.time - previous.time > longestStep || gaps.any { (from, to) -> previous.time <= from && p.time >= to }
         if (broken) runs.add(mutableListOf(p)) else runs.last().add(p)
     }
     return runs
 }
 
 /** The forecast the loop leans on: with carbs on board the one that counts them, else the one for a meal nobody entered. */
-private fun mainForecast(run: LoopForecast): List<GraphPoint> =
-    with(run.predictions) { listOf(COB, UAM, IOB).firstOrNull { !it.isNullOrEmpty() } }.orEmpty()
-        .mapIndexed { i, mgdl -> GraphPoint(run.date + i * FORECAST_STEP_MS, mgdl.toDouble()) }
+private fun LoopForecast.mainForecast(): ForecastKind? =
+    listOf(ForecastKind.CARBS, ForecastKind.UNANNOUNCED_MEAL, ForecastKind.INSULIN_ONLY).firstOrNull { !values(it).isNullOrEmpty() }
+
+private fun LoopForecast.otherForecasts(): List<OtherForecast> =
+    (ForecastKind.entries - setOfNotNull(mainForecast())).map { OtherForecast(it, points(it)) }.filter { it.points.isNotEmpty() }
+
+private fun LoopForecast.values(kind: ForecastKind): List<Int>? = when (kind) {
+    ForecastKind.CARBS            -> predictions.COB
+    ForecastKind.FASTER_CARBS     -> predictions.aCOB
+    ForecastKind.UNANNOUNCED_MEAL -> predictions.UAM
+    ForecastKind.INSULIN_ONLY     -> predictions.IOB
+    ForecastKind.ZERO_BASAL       -> predictions.ZT
+}
+
+private fun LoopForecast.points(kind: ForecastKind): List<GraphPoint> =
+    values(kind).orEmpty().mapIndexed { i, mgdl -> GraphPoint(date + i * FORECAST_STEP_MS, mgdl.toDouble()) }
+
+private fun bloodGlucose(treatments: TreatmentGraphData, toMgdl: (Double) -> Double): List<BloodGlucose> {
+    val measured = treatments.therapyEvents.filter { it.eventType == TherapyEventType.FINGER_STICK || it.eventType == TherapyEventType.MBG }
+        .mapNotNull { event -> event.glucoseUserUnits?.takeIf { it > 0 }?.let { BloodGlucose(event.timestamp, toMgdl(it), calibration = false) } }
+    return measured + treatments.calibrations.filter { it.isValid }.map { BloodGlucose(it.timestamp, toMgdl(it.fingerstickUserUnits), calibration = true) }
+}
+
+/** The times without readings. Upstream goes on calculating through them, and repeats its last result after the last reading. */
+private fun unreadTimes(readings: List<GraphPoint>, now: Long): List<Pair<Long, Long>> {
+    if (readings.isEmpty()) return listOf(Long.MIN_VALUE to Long.MAX_VALUE)
+    val end = readings.last().time.takeIf { now - it > LONGEST_STEP_MS }?.let { it to Long.MAX_VALUE }
+    return listOf(Long.MIN_VALUE to readings.first().time) + gaps(readings) + listOfNotNull(end)
+}
+
+private fun lane(source: LaneSource, now: Long, unread: List<Pair<Long, Long>>): Lane {
+    val gaps = if (source.kind.fromReadings) unread else emptyList()
+    // How far apart heart rates may be depends on the watch, which upstream has allowed for.
+    val longestStep = if (source.kind == LaneKind.HEART_RATE) Long.MAX_VALUE else LONGEST_STEP_MS
+    fun runs(points: List<GraphPoint>) = runs(points.filter { it.time <= now }, gaps, longestStep)
+    return Lane(source.kind, source.stretches.flatMap(::runs), runs(source.second))
+}
 
 private fun steps(points: List<GraphDataPoint>, now: Long): Steps =
     if (points.isEmpty()) Steps.None
@@ -138,4 +204,5 @@ private fun List<GraphDataPoint>.upTo(now: Long) = filter { it.timestamp <= now 
 /** One missed reading, at five minutes each, is no gap. */
 private val LONGEST_STEP_MS = T.mins(11).msecs()
 private val OLD_MS = T.mins(Constants.OLD_BG_MINUTES.toLong()).msecs()
-private val FORECAST_STEP_MS = T.mins(5).msecs()
+internal val STEP_MS = T.mins(5).msecs()
+private val FORECAST_STEP_MS = STEP_MS

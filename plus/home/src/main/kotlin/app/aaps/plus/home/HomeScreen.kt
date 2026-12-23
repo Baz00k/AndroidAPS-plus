@@ -285,6 +285,15 @@ fun HomeScreen(
         HomeDestination.AUTOMATIONS     -> open(ElementType.AUTOMATION_MANAGEMENT)
     }
 
+    fun use(target: EntryTarget) = when (target) {
+        is EntryTarget.Launch           -> onQuickLaunchActionClick(target.action)
+        is EntryTarget.PumpAction       -> manageViewModel.executeCustomAction(target.type)
+        EntryTarget.CancelTempBasal     -> manageViewModel.cancelTempBasal()
+        EntryTarget.CancelExtendedBolus -> manageViewModel.cancelExtendedBolus()
+        EntryTarget.InsulinOnBoard      -> sheet = HomeSheet.INSULIN_ON_BOARD
+        EntryTarget.Search              -> searchViewModel.onSearchModeActivated()
+    }
+
     // Upstream reads these when a sheet opens and on some events. Here they are always on screen, and none of the events
     // comes when a temporary basal ends or a quick wizard's hours begin.
     LaunchedEffect(tick, bgInfo.bgInfo, pump, main.runningMode, main.isProfileLoaded, main.tbrState, sheet == HomeSheet.MORE) {
@@ -329,22 +338,16 @@ fun HomeScreen(
                 onAlerts = { sheet = HomeSheet.ALERTS },
                 onMore = { sheet = HomeSheet.MORE },
                 onOpen = ::open,
-                onUse = { target ->
-                    when (target) {
-                        is EntryTarget.Launch           -> onQuickLaunchActionClick(target.action)
-                        is EntryTarget.PumpAction       -> manageViewModel.executeCustomAction(target.type)
-                        EntryTarget.CancelTempBasal     -> manageViewModel.cancelTempBasal()
-                        EntryTarget.CancelExtendedBolus -> manageViewModel.cancelExtendedBolus()
-                        EntryTarget.InsulinOnBoard      -> sheet = HomeSheet.INSULIN_ON_BOARD
-                        EntryTarget.Search              -> searchViewModel.onSearchModeActivated()
-                    }
-                }
+                onUse = ::use
             ),
             overlay = { HomeOverlay(mainViewModel) },
             sheets = { use ->
                 when (sheet) {
                     HomeSheet.MORE             -> MoreSheet(state, unfinishedObjectives, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
-                    HomeSheet.CUSTOMIZE        -> CustomizeSheet(state, homeActionsViewModel::setBar, onDismiss = { sheet = null })
+                    HomeSheet.CUSTOMIZE        -> {
+                        val graph by homeGraphViewModel.choices.collectAsStateWithLifecycle()
+                        CustomizeSheet(state, homeActionsViewModel::setBar, graph, homeGraphViewModel::choose, onDismiss = { sheet = null })
+                    }
 
                     HomeSheet.INSULIN_ON_BOARD -> {
                         val parts by produceState<InsulinParts?>(null, iob) { value = homeActionsViewModel.insulinParts() }
@@ -355,7 +358,7 @@ fun HomeScreen(
                 }
             }
         ) { room ->
-            HomeGraph(homeGraphViewModel, room, onInteraction = graphViewModel::onGraphInteraction)
+            HomeGraph(homeGraphViewModel, room, onInteraction = graphViewModel::onGraphInteraction, onInsulinOnBoard = { use(EntryTarget.InsulinOnBoard) })
         }
         if (search.isSearchActive) HomeSearch(search, searchViewModel, onSearchResultClick)
     }
