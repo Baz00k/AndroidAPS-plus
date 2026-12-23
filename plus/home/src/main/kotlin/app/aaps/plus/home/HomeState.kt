@@ -15,11 +15,17 @@ data class HomeState(
     val therapy: Therapy,
     val alerts: Alerts,
     val conditions: ActionConditions,
+    val actions: HomeActions,
     /** Something behind More waits for the user. */
     val moreNeedsAttention: Boolean
 ) {
 
     fun availabilityOf(action: HomeAction): Availability = availabilityOf(action, conditions)
+
+    fun availabilityOf(entry: HomeEntry): Availability {
+        val byConditions = entry.needs?.let(::availabilityOf) ?: Availability.On
+        return if (byConditions == Availability.On) entry.refusal ?: byConditions else byConditions
+    }
 }
 
 @Immutable
@@ -82,5 +88,5 @@ data class Alerts(val count: Int, val urgent: Boolean)
 enum class HomeDestination {
 
     INSULIN, CARBS, CALCULATOR, TEMP_TARGETS, PROFILES, LOOP_MODE, LOOP_SUGGESTION, SUPPLIES, FILL, CANNULA_CHANGE, SENSOR_CHANGE, BATTERY_CHANGE,
-    PUMP, CGM_APP, GLUCOSE_SOURCE
+    PUMP, CGM_APP, GLUCOSE_SOURCE, QUICK_WIZARDS, SCENES, AUTOMATIONS
 }

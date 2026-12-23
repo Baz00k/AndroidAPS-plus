@@ -22,6 +22,11 @@
   the pump, and trusts its 0 only once the pump is ready and was read since the app started: many drivers start at 0.
 - **A record ends on time.** Upstream's cache looks again when the database changes, not when a mode, target or profile
   ends, so `TherapyViewModel` asks it to.
+- **One set of actions.** `homeEntries()` makes the entries of More and of the bar, so both open an action the same way
+  and with the same gate. Something the pump cannot do has no entry; something off for now has one with its reason.
+  After a rebase, `HomeEntriesTest` names a screen upstream added to its sheets that has no entry yet.
+- **The bar is stored as entry keys,** in `home_bar_actions`. A key without an entry is skipped, so keep keys stable.
+  Upstream's own toolbar preference cannot serve: its default does not read back as the Calculator.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
 - **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
   `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything

@@ -33,7 +33,7 @@ internal class HomeStateMapperTest {
         main: MainUiState = MainUiState(isProfileLoaded = true),
         notifications: List<AapsNotification> = emptyList()
     ) = homeState(
-        now = now, units = units, bgInfo = bgInfo, iob = iob, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), main = main,
+        now = now, units = units, bgInfo = bgInfo, iob = iob, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
         activeScene = scene, sceneExpired = false, notifications = notifications, hasCgmApp = true, hasSourceScreen = true, moreNeedsAttention = false
     )
 

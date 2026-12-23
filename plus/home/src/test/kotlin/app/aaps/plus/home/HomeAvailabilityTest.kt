@@ -30,9 +30,10 @@ internal class HomeAvailabilityTest {
             HomeAction.CARBS to On,
             HomeAction.TEMP_TARGET to On,
             HomeAction.PROFILE to On,
-            HomeAction.LOG_ENTRY to On
+            HomeAction.LOG_ENTRY to On,
+            HomeAction.TREATMENT to insulin
         )
-        for (action in HomeAction.entries) assertWithMessage("$action").that(availabilityOf(action, conditions)).isEqualTo(expected[action])
+        for (action in expected.keys) assertWithMessage("$action").that(availabilityOf(action, conditions)).isEqualTo(expected[action])
     }
 
     @Test
@@ -87,5 +88,23 @@ internal class HomeAvailabilityTest {
     fun `a super bolus keeps its zero basal but allows a bolus`() {
         val off = Off(OffReason.SUPER_BOLUS)
         assertAvailability(ready.copy(runningMode = RM.Mode.SUPER_BOLUS), On, On, On, off, off, On)
+    }
+
+    @Test
+    fun `cancelling a temporary basal or an extended bolus needs a pump that listens, whatever the loop does`() {
+        for (mode in listOf(RM.Mode.CLOSED_LOOP, RM.Mode.SUPER_BOLUS, RM.Mode.SUSPENDED_BY_USER, RM.Mode.SUSPENDED_BY_DST))
+            assertWithMessage("$mode").that(availabilityOf(HomeAction.CANCEL_RUNNING, ready.copy(runningMode = mode))).isEqualTo(On)
+        assertWithMessage("suspended").that(availabilityOf(HomeAction.CANCEL_RUNNING, ready.copy(pumpSuspended = true))).isEqualTo(Off(OffReason.PUMP_SUSPENDED))
+        assertWithMessage("not ready").that(availabilityOf(HomeAction.CANCEL_RUNNING, ready.copy(pumpInitialized = false))).isEqualTo(Off(OffReason.PUMP_NOT_READY))
+    }
+
+    @Test
+    fun `scenes and automations need a profile and a loop that is not held`() {
+        for (action in listOf(HomeAction.SCENE, HomeAction.AUTOMATION)) {
+            for (mode in RM.Mode.entries.filter { it.pausesLoopExecution() })
+                assertWithMessage("$action $mode").that(availabilityOf(action, ready.copy(runningMode = mode))).isInstanceOf(Off::class.java)
+            assertWithMessage("$action open loop").that(availabilityOf(action, ready.copy(runningMode = RM.Mode.OPEN_LOOP))).isEqualTo(On)
+            assertWithMessage("$action no profile").that(availabilityOf(action, ready.copy(profileActive = false))).isEqualTo(Off(OffReason.NO_PROFILE))
+        }
     }
 }
