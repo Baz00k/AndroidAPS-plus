@@ -230,7 +230,7 @@ class BenchBolusTest {
         assertThat(run.bench.ops.count { it == "W ${YpsoCharacteristic.EVENT_INDEX}" }).isEqualTo(4)
     }
 
-    // Q28: a 0.1 U bolus while a menu bolus delivers
+    // A 0.1 U bolus while a menu bolus delivers
 
     @Test
     fun `without waitForFastSeconds a fast block that delivers is still a refusal`() = runTest {
@@ -261,7 +261,7 @@ class BenchBolusTest {
         assertThat(run.delivered()).isLessThan(20.0)
     }
 
-    // Q24: a standard bolus of 30.1 U
+    // A standard bolus of 30.1 U
 
     @Test
     fun `the probe's standard bolus encoder matches the driver's wherever the driver's accepts`() {

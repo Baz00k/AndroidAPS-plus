@@ -12,12 +12,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * The situations of issue 16's seven shared scenarios (`AbstractPumpScenarioTest`), through the plugin and the queue's
- * commands on the emulator, until the scenario adapter for this pump runs them. The test profile is one block of
- * 0.5 U/h, as the scenarios' is, so their rates are the same percents here. After each step the queued commands run, as
- * the scenarios wait for an idle queue, and AAPS and the pump must agree as `PumpScenario.checkTempBasal` asks.
- */
+// The temporary basal situations of `AbstractPumpScenarioTest`, without a device. The profile is one block of 0.5 U/h,
+// as the scenarios' is, so their rates are the same percents here. After each step the queued commands run, and AAPS
+// and the pump must agree as `PumpScenario.checkTempBasal` asks.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class YpsoTempBasalScenarioTest {

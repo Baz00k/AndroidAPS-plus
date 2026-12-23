@@ -19,11 +19,9 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/**
- * The bench probe's entry point on a phone, run with `am instrument` against a bench pump connected to no one.
- * It passes the probe only the arguments the probe knows and writes the report to logcat, live to the instrumentation
- * output (frame lines omitted) and, line by line as the run goes, to a file in this test package's external files directory.
- */
+// Run with `am instrument` against a bench pump connected to no one. The report goes to logcat, live to the
+// instrumentation output without the frame lines, and line by line to a file in this test package's external files
+// directory.
 @RunWith(AndroidJUnit4::class)
 class YpsoBenchProbe {
 

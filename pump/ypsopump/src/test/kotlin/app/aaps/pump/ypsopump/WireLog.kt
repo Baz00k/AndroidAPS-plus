@@ -9,11 +9,9 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import com.google.common.truth.Truth.assertThat
 
-/**
- * Records the characteristic, write counter and body of every encrypted write whose final frame reaches the
- * transport, opened under the pump's current key. [answer] may answer a final frame in the pump's place; null passes it on.
- * [acceptsFrames] answers success to the earlier frames of a write in the pump's place.
- */
+// Records every encrypted write whose final frame reaches the transport, opened under the pump's current key. [answer]
+// may answer a final frame in the pump's place; null passes it on. [acceptsFrames] answers the earlier frames of a
+// write with success in the pump's place.
 class WireLog(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTransport by emulator {
 
     class Send(val characteristic: YpsoCharacteristic, val counter: Long, val body: ByteArray)
