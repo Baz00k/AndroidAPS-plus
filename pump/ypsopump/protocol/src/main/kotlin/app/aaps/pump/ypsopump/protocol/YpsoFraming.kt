@@ -18,10 +18,9 @@ object YpsoFraming {
 
     fun totalFrames(firstFrame: ByteArray): YpsoDecoding<Int> = header(firstFrame, 1, null)
 
-    /** Checks frame [number] of a message whose first frame declared [total]; returns the total. */
     fun checkFrame(frame: ByteArray, number: Int, total: Int): YpsoDecoding<Int> = header(frame, number, total)
 
-    /** Frame 1 of a read comes from the named characteristic, frames 2..n from [YpsoCharacteristic.EXTENDED_READ]. */
+    /** The pump gives frames 2 to n of every read through one shared characteristic. */
     fun readSource(named: YpsoCharacteristic, frameNumber: Int): YpsoCharacteristic =
         if (frameNumber == 1) named else YpsoCharacteristic.EXTENDED_READ
 

@@ -6,7 +6,7 @@ enum class BolusBlock(val wire: Int) {
     SLOW(2)
 }
 
-/** Plaintext bodies of the encrypted writes; the caller seals them with a counter tail. */
+/** Plaintext bodies: the caller seals them with a counter tail. */
 object YpsoCommands {
 
     val STANDARD_BOLUS_CENTI_UNITS = YpsoLimits.BOLUS_STEP_CENTI_UNITS..YpsoLimits.STANDARD_BOLUS_MAX_CENTI_UNITS
@@ -49,7 +49,6 @@ object YpsoCommands {
         if (id !in READABLE_SETTINGS) YpsoEncoding.Refused("setting $id was never read from a pump")
         else YpsoSafeVariable.encode(id.toLong())
 
-    /** Selects a row of the event ring only; the alarm and system rings have no selector here. */
     fun selectEvent(index: Int): YpsoEncoding<ByteArray> =
         if (index !in EVENT_INDEXES) YpsoEncoding.Refused("event index $index outside $EVENT_INDEXES")
         else YpsoSafeVariable.encode(index.toLong())

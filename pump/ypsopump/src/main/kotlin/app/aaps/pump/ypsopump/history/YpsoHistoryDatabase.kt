@@ -19,10 +19,6 @@ import app.aaps.pump.ypsopump.bolus.BolusAttemptEntity
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttemptDao
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttemptEntity
 
-/**
- * The driver's own memory of the pump's event history: every row seen, what was done with it, and where to read next;
- * and the temporary basals and boluses it sent that wait for their row.
- */
 @Database(
     entities = [LedgerRowEntity::class, LedgerPumpEntity::class, TempBasalAttemptEntity::class, BolusAttemptEntity::class],
     exportSchema = true,
@@ -47,12 +43,8 @@ abstract class YpsoHistoryDatabase : RoomDatabase() {
 }
 
 /**
- * One history row of one pump, under its identity: serial, generation and sequence.
- *
- * [offsetMillis] is the phone time minus the pump wall clock in force for this row and the rows below it, so that a
- * later scan can go on placing below it. [pending] is [importable] and [revision] not yet handled, kept as a column so
- * that the rows waiting for an import are found by index. [importedType] is the type the row had when it was last
- * imported, so that a rewrite into another meaning is seen.
+ * [offsetMillis] is phone time minus pump wall clock for this row and the rows below it. [pending] is a column of its
+ * own so that the rows waiting for an import are found by index.
  */
 @Entity(
     tableName = "ypso_history_rows",
@@ -79,7 +71,6 @@ internal data class LedgerRowEntity(
     val importedType: Int? = null
 )
 
-/** Per pump: the generation, the cursor and, while a backlog is read, where the next scan resumes. */
 @Entity(tableName = "ypso_history_pumps")
 internal data class LedgerPumpEntity(
     @PrimaryKey val serial: String,
@@ -93,7 +84,7 @@ internal data class LedgerPumpEntity(
 
 internal data class LedgerRowRef(val generation: Int, val sequence: Long)
 
-/** Every statement the ledger runs; each searches by key. */
+/** Each searches by key. */
 internal object LedgerSql {
 
     const val PUMP = "SELECT * FROM ypso_history_pumps WHERE serial = :serial"
@@ -124,7 +115,7 @@ internal object LedgerSql {
     const val NEWEST_OF_TYPES =
         "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND type IN (:types) ORDER BY sequence DESC LIMIT 1"
     const val NEWEST = "SELECT * FROM ypso_history_rows WHERE serial = :serial AND generation = :generation ORDER BY sequence DESC LIMIT 1"
-    /** Standard bolus rows without a time, and bolus-aborted rows: the import takes neither. */
+    /** The import takes neither: standard bolus rows without a time, and bolus-aborted rows. */
     const val UNCOUNTED_BOLUS_ABOVE =
         "SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial AND generation = :generation AND sequence > :above " +
             "AND ((type IN (2, 19) AND placedAt IS NULL) OR type IN (29, 30, 31))"
@@ -163,7 +154,7 @@ internal interface LedgerDao {
     @Query(LedgerSql.ROWS_ABOVE)
     fun rowsAbove(serial: String, generation: Int, above: Long, limit: Int): List<LedgerRowEntity>
 
-    /** The lowest row from [lowest] up that bounds the times of the rows below it: any but a daily total. */
+    /** A daily total row is left out: its time does not bound the times of the rows below it. */
     @Query(LedgerSql.LOWEST_PLACING_FROM)
     fun lowestPlacingFrom(serial: String, generation: Int, lowest: Long): LedgerRowEntity?
 
@@ -224,7 +215,7 @@ internal interface LedgerDao {
     @Query(LedgerSql.FORGET_PUMP)
     fun forgetPump(serial: String): Int
 
-    /** Reads every row of [serial]: for tests only. */
+    /** For tests only: it reads every row of [serial]. */
     @Query("SELECT COUNT(*) FROM ypso_history_rows WHERE serial = :serial")
     fun count(serial: String): Int
 }

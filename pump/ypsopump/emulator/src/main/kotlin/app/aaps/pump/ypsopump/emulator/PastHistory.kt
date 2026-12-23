@@ -8,14 +8,9 @@ import java.time.LocalDateTime
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-/**
- * The event ring of a pump in use, as its own rules would have filled it over the past weeks of looping: temporary
- * basals, boluses, stops, cartridge changes, program switches, clock sets and each day's total. Every delivery
- * ended before [until], and the pump is left running program A with nothing running.
- *
- * The pump's sequence counter is shared with its alarm and system rings, which leaves gaps in this one. Which events
- * take a number there is not known: here one does before each cartridge change, as for an alarm.
- */
+// The event ring of a pump after weeks of looping, with every delivery ended and program A active. The pump shares its
+// sequence counter with its alarm and system rings, which leaves gaps in this one. Which events take a number there is
+// not known: here one does before each cartridge change, as for an alarm.
 internal object PastHistory {
 
     /** [dayTotal] is what the pump gave since the last midnight, in centi-units. */
@@ -152,7 +147,7 @@ internal object PastHistory {
             pass(random.nextLong(2, 120))
         }
 
-        /** The user sets the drifted clock by hand: the row is stamped with the clock it replaced. */
+        /** The row is stamped with the clock it replaced. */
         private fun setTime() {
             if (clock.hour !in 9..20) return pass(60)
             val set = clock.plusSeconds(random.nextLong(-90, 91).takeIf { it != 0L } ?: 1L)

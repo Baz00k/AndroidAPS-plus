@@ -5,69 +5,53 @@ import app.aaps.pump.ypsopump.protocol.HistoryRow
 import app.aaps.pump.ypsopump.protocol.YpsoLimits
 import app.aaps.pump.ypsopump.tempbasal.TempBasalAttempts
 
-/** What the importer did with a row. */
 enum class RowHandling { IMPORTED, IGNORED }
 
-/** A row's identity. The pump has no generation: the ledger raises it when the ring is no longer the one it stored. */
+/** The pump has no generation: the ledger raises it when the ring is no longer the one it stored. */
 data class RowKey(val serial: String, val generation: Int, val sequence: Long)
 
-/**
- * A row as the ledger holds it. [row]'s ring index is 0: a stored row has no place in the ring. [time] is the phone
- * time the row happened at, or null when it cannot be established; it never moves once set. [revision] rises each time
- * the pump rewrites the row. [importedType] is the row's type when a revision of it was last marked
- * [RowHandling.IMPORTED], or null when none was.
- */
+// [row]'s ring index is 0, as a stored row has no place in the ring. [time] is the phone time the row happened at, or
+// null when that cannot be established; it never moves once set. [revision] rises each time the pump rewrites the row.
+// [importedType] is the type it had when it was last imported.
 data class LedgerRow(val key: RowKey, val row: HistoryRow, val time: Long?, val revision: Int, val importedType: Int? = null)
 
-/** Insulin the pump gave at once, at phone time [time]. */
 data class LastBolus(val time: Long, val centiUnits: Int)
 
 enum class LedgerNote {
 
     /**
-     * The ledger anchored at the scan's newest row, or at an older bolus the pump delivered: no row below the anchor is
-     * importable, and a row at or above it only when it still runs or is that bolus.
+     * Anchored at the scan's newest row, or at an older bolus the pump delivered. No row below the anchor is imported,
+     * and a row at or above it only when it still runs or is that bolus.
      */
     ANCHORED,
 
-    /** A bolus the pump delivered when the ledger anchored lies below the anchor, too deep for the scan: it is not imported. */
+    /** A bolus the pump delivered when the ledger anchored lies too deep for the scan: its insulin is not imported. */
     BOLUS_BELOW_ANCHOR,
 
-    /** The ring is no longer the one stored. Rows the ledger had not read yet are lost to it, and the next scan anchors. */
+    /** The ring is no longer the one stored. Rows not read yet are lost, and the next scan anchors. */
     GENERATION_CHANGED,
 
     /** The scan did not start where [YpsoHistoryLedger.next] said: nothing was recorded. */
     STALE,
 
-    /** A row below the recorded ones does not decode. The cursor stays above it until it does. */
+    /** A row does not decode. The cursor stays above it until it does. */
     UNREADABLE
 }
 
-/** Rows first seen and rows rewritten since the last call, oldest first, and where the next scan starts. */
+/** [new] and [changed] are oldest first. */
 data class Recorded(val new: List<LedgerRow>, val changed: List<LedgerRow>, val next: ScanFrom, val notes: Set<LedgerNote>)
 
-/**
- * The driver's account of the pump's event history, between [YpsoHistoryScanner] and the imports.
- *
- * The cursor is the newest row at or below which no row can change any more; every scan reads the rows above it again.
- * The pump rewrites a running row into a finished one the moment the delivery ends, and a finished row is final. So only
- * a running row holds the cursor, until [settled]: for a bounded time, also when the pump never finishes it. A row
- * without a time cannot be imported and holds nothing.
- *
- * Each call is one transaction. A row is reported by [record] once when first seen and once per rewrite; one whose
- * import was cut short stays in [unhandled] until [markHandled]. The table keeps the rows above each pump's cursor, which
- * the ring bounds, [keepBelowCursor] rows below it, and as many of its earlier generations.
- */
+// The cursor is the newest row at or below which no row can change any more; every scan reads the rows above it again.
+// The pump rewrites a running row in place when the delivery ends, and a finished row is final, so only a running row
+// holds the cursor, and only for a bounded time in case the pump never finishes it.
 class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDatabase, private val keepBelowCursor: Int) {
 
     constructor(database: YpsoHistoryDatabase) : this(database, KEEP_BELOW_CURSOR)
 
     private val dao = database.ledgerDao()
 
-    /** The temporary basals the driver sent that wait for their row; forgotten with the pump. */
     val tempBasalAttempts = TempBasalAttempts(database)
 
-    /** The standard boluses the driver sent that wait for their row; forgotten with the pump. */
     val bolusAttempts = BolusAttempts(database)
 
     fun next(serial: String): ScanFrom = nextOf(dao.pump(serial))
@@ -88,8 +72,8 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     }
 
     /**
-     * False when [revision] is no longer the row's: the pump rewrote it since, and [record] reported it again. Otherwise
-     * the bolus attempt of [boundAttempt], which the row bound, is done with in the same transaction.
+     * False when the pump rewrote the row since [revision]: [record] reported it again. A bolus attempt the row bound
+     * ends in the same transaction, so that a crash cannot leave it to be set to 0 U.
      */
     fun markHandled(key: RowKey, revision: Int, handling: RowHandling, boundAttempt: Long? = null): Boolean = database.runInTransaction<Boolean> {
         val marked = dao.markHandled(key.serial, key.generation, key.sequence, revision, handling) == 1
@@ -97,21 +81,19 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         marked
     }
 
-    /** The oldest row of any of [types] newer than [key] in its generation. */
     fun nextOfType(key: RowKey, vararg types: Int): LedgerRow? = dao.nextOfType(key.serial, key.generation, key.sequence, types.toList())?.toLedgerRow()
 
-    /** The newest row of any of [types] in the generation the ledger holds now. */
+    /** Only in the generation the ledger holds now. */
     fun newestOfTypes(serial: String, types: List<Int>): LedgerRow? =
         dao.pump(serial)?.let { pump -> dao.newestOfTypes(serial, pump.generation, types)?.toLedgerRow() }
 
-    /** The newest row the ledger holds in its generation now. */
     fun newest(serial: String): RowKey? =
         dao.pump(serial)?.let { pump -> dao.newest(serial, pump.generation)?.let { RowKey(serial, it.generation, it.sequence) } }
 
-    /** Whether a standard bolus row newer than [key] has no time, or a bolus-aborted row is newer than it: AAPS took neither. */
+    /** AAPS took none of these: a standard bolus row without a time, or a bolus-aborted row. */
     fun uncountedBolusAbove(key: RowKey): Boolean = dao.uncountedBolusAbove(key.serial, key.generation, key.sequence) > 0
 
-    /** The newest row, by sequence, of the generation the ledger holds now that a scan before [time] first recorded. */
+    /** By sequence, among the rows a scan before [time] first recorded in the generation the ledger holds now. */
     fun newestSeenBefore(serial: String, time: Long): RowKey? =
         dao.pump(serial)?.let { pump -> dao.newestSeenBefore(serial, pump.generation, time)?.let { RowKey(serial, it.generation, it.sequence) } }
 
@@ -119,27 +101,26 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
     fun slowAbove(key: RowKey): Boolean = dao.slowAbove(key.serial, key.generation, key.sequence) > 0
 
     /**
-     * Whether such a row newer than [key] is not settled in its current revision: settled is imported, or finished having
-     * given 0 U. A bolus-aborted row is never imported.
+     * Settled is imported in its current revision, or finished having given 0 U. A bolus-aborted row is never imported.
      */
     fun unsettledSlowAbove(key: RowKey): Boolean = dao.unsettledSlowAbove(key.serial, key.generation, key.sequence) > 0
 
-    /** Whether a temporary basal row newer than [key] has no time, or a temporary-basal-aborted row is newer: neither is bound to an attempt. */
+    /** Neither can be bound to an attempt: a temporary basal row without a time, or a temporary-basal-aborted row. */
     fun unboundTempBasalAbove(key: RowKey): Boolean = dao.unboundTempBasalAbove(key.serial, key.generation, key.sequence) > 0
 
-    /** The rows of [types] the ledger holds for [serial], of every generation it keeps, newest first. */
+    /** Of every generation it keeps, newest first. */
     fun ofTypes(serial: String, types: List<Int>): List<LedgerRow> = dao.ofTypes(serial, types).map { it.toLedgerRow() }
 
     /**
-     * The newest standard bolus, or immediate part of a combination bolus, that gave insulin. A combination bolus still
-     * running counts with the immediate part it was programmed to, as in AAPS, until its finished row corrects it.
+     * A combination bolus still running counts with the immediate part it was programmed to, as in AAPS, until its
+     * finished row corrects it.
      */
     fun lastBolus(serial: String): LastBolus? = ofTypes(serial, listOf(STANDARD_BOLUS_DONE, COMBINATION_RUNNING, COMBINATION_DONE)).firstNotNullOfOrNull { (_, row, time) ->
         val centiUnits = if (row.type == STANDARD_BOLUS_DONE) row.value1 else row.value2
         time?.takeIf { centiUnits > 0 }?.let { LastBolus(it, centiUnits) }
     }
 
-    /** Every row and the state of the pump of [serial]: a pump paired again after this anchors afresh. */
+    /** A pump paired again after this anchors afresh. */
     fun forget(serial: String) {
         database.runInTransaction {
             dao.forgetRows(serial)
@@ -149,7 +130,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         }
     }
 
-    /** Importable rows whose current revision is not handled, oldest first. */
+    /** Oldest first. */
     fun unhandled(serial: String, limit: Int = UNHANDLED_PAGE): List<LedgerRow> = dao.pending(serial, limit).map { it.toLedgerRow() }
 
     private inner class Recording(private val serial: String, private val pump: LedgerPumpEntity?, private val from: ScanFrom, private val scan: HistoryScan.Read) {
@@ -179,7 +160,10 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
         private fun stale() = Recorded(emptyList(), emptyList(), nextOf(pump), setOf(LedgerNote.STALE))
 
-        /** Only a scan from the newest row reads which bolus the pump delivers, so the next scan anchors the new generation. */
+        /**
+         * Only a scan from the newest row reads which bolus the pump delivers, so the next scan anchors the new
+         * generation.
+         */
         private fun renew(): Recorded {
             val renewed = LedgerPumpEntity(serial, pump!!.generation + 1, UNANCHORED, null, null, null, null)
             dao.savePump(renewed)
@@ -202,7 +186,10 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
             return Recorded(new, emptyList(), nextOf(anchored), setOf(LedgerNote.ANCHORED) + below)
         }
 
-        /** [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the stored one. */
+        /**
+         * [rows] are newest first; with [advance] the last is the cursor's row, read afresh, which must still be the
+         * stored one.
+         */
         private fun merge(rows: List<HistoryRow>, saved: LedgerPumpEntity, advance: Boolean, vararg notes: LedgerNote): Recorded {
             val generation = saved.generation
             val placements = placements(rows)
@@ -245,8 +232,8 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         }
 
         /**
-         * The cursor stays at a row that can still change: only the anchor can be one. It passes a running row only when
-         * [read] holds it: what an earlier scan of the same backlog read may have been rewritten since.
+         * The cursor passes a running row only when [read] holds it: what an earlier scan of the same backlog read may
+         * have been rewritten since.
          */
         private fun advanceCursor(pump: LedgerPumpEntity, read: List<HistoryRow>): Long {
             val sequences = read.mapTo(HashSet()) { it.sequence }
@@ -274,7 +261,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         )
     }
 
-    /** Keeps [keepBelowCursor] rows below the cursor, as many of the earlier generations, and every row still waiting for its import. */
+    /** Every row still waiting for its import is kept as well. */
     private fun prune(pump: LedgerPumpEntity) {
         dao.firstPrunableBelowCursor(pump.serial, pump.generation, pump.cursor, keepBelowCursor)?.let { dao.pruneGenerationFrom(pump.serial, it.generation, it.sequence) }
         dao.firstPrunableOlder(pump.serial, pump.generation, keepBelowCursor)?.let {
@@ -285,7 +272,7 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
 
     internal companion object {
 
-        /** Room for the rows below the cursor, which the scans no longer read, to stay visible for a few days. */
+        /** Chosen: the rows below the cursor, which the scans no longer read, stay visible for a few days. */
         const val KEEP_BELOW_CURSOR = 1_000
 
         const val UNHANDLED_PAGE = 100
@@ -293,7 +280,10 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         /** The rows above the cursor are all in the ring. */
         private const val ROWS_ABOVE_LIMIT = YpsoLimits.EVENT_RING_SIZE
 
-        /** Chosen: how long past the latest end it could have a running row that the pump never rewrote still holds the cursor. */
+        /**
+         * Chosen: how long past the latest end it could have a running row the pump never rewrote still holds the
+         * cursor.
+         */
         const val SETTLE_MILLIS = 60 * 60_000L
 
         /** The longest a delivery can run: a temporary basal of 1440 minutes. */
@@ -309,8 +299,8 @@ class YpsoHistoryLedger internal constructor(private val database: YpsoHistoryDa
         private val RUNNING = setOf(1, TEMP_BASAL_STARTED, 17, 19)
 
         /**
-         * The pump rewrites a row in place, keeping its sequence and timestamp. The type is not compared: a rewrite into a
-         * type not known here would otherwise pass for another ring, and rows not read yet would be dropped.
+         * The type is not compared: a rewrite into a type not known here would otherwise pass for another ring, and
+         * rows not read yet would be dropped.
          */
         private fun sameRow(stored: LedgerRowEntity, row: HistoryRow): Boolean =
             stored.sequence == row.sequence && stored.pumpSeconds == row.pumpSeconds

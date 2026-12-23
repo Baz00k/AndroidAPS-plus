@@ -46,9 +46,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The radio between a driver and a [YpsoPumpEmulator], answering as the Android transport does: one operation at a
- * time, `NoCallback` after [callbackTimeoutMillis] when the pump does not answer, and then the link closed as
- * [GattLink.Abandoned]. Each GATT operation takes [frameMillis], as one frame does over the air.
+ * Answers as the Android transport does, down to closing the link as [GattLink.Abandoned] when the pump does not
+ * answer. Each operation takes [frameMillis], as one frame does over the air.
  */
 class YpsoEmulatorBleTransport(
     val pump: YpsoPumpEmulator = YpsoPumpEmulator(),
@@ -164,10 +163,7 @@ class YpsoEmulatorBleTransport(
         return null
     }
 
-    /**
-     * Sends each notification when it is due, to a phone that listens on the link that is up then. It waits for the
-     * operation in flight, so the answer to a write goes out before what the write set off.
-     */
+    /** Waits for the operation in flight, so the answer to a write goes out before what the write set off. */
     private suspend fun tick(opened: Link) {
         while (true) {
             val due = pump.takeDueNotifications()
@@ -277,7 +273,10 @@ class YpsoEmulatorBleTransport(
         return true
     }
 
-    /** Out of range, a link that is up still reads ready, and every operation on it waits for a callback in vain. */
+    /**
+     * A link that is up still reads ready, and every operation on it waits for a callback in vain. What a real link
+     * does then is not known.
+     */
     override fun setOutOfRange(outOfRange: Boolean): Boolean {
         this.outOfRange = outOfRange
         return true
@@ -286,16 +285,15 @@ class YpsoEmulatorBleTransport(
     /** False for [EmulatedCommand.BASAL_PROFILE]: the pump takes no basal program over Bluetooth. */
     override fun loseCommand(command: EmulatedCommand): Boolean = addFault(lostCommands, command)
 
-    /** False for [EmulatedCommand.BASAL_PROFILE]: the pump takes no basal program over Bluetooth. */
     override fun loseAnswer(command: EmulatedCommand): Boolean = addFault(lostAnswers, command)
 
-    /** The next write of the pump's date or time is lost before the pump takes it: the clock stays as it was. */
+    /** The write is lost before the pump takes it: the clock stays as it was. */
     fun loseClockWrite(): Boolean = addFault(lostCommands, YpsoPumpEmulator.Faulted.ClockWrite)
 
-    /** The pump carries out the next write of its date or time, and its answer is lost. */
+    /** The pump carries out the write, and only its answer is lost. */
     fun loseClockAnswer(): Boolean = addFault(lostAnswers, YpsoPumpEmulator.Faulted.ClockWrite)
 
-    /** The answer to the next read of a setting is lost, and with it the link: the basal schedule is not read whole. */
+    /** The link goes with the lost answer, so the basal schedule is not read whole. */
     fun loseSettingRead(): Boolean = addFault(lostAnswers, YpsoPumpEmulator.Faulted.SettingRead)
 
     private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, command: EmulatedCommand): Boolean =
@@ -304,8 +302,8 @@ class YpsoEmulatorBleTransport(
     private fun addFault(faults: MutableList<YpsoPumpEmulator.Faulted>, faulted: YpsoPumpEmulator.Faulted): Boolean = synchronized(lostCommands) { faults.add(faulted) }
 
     /**
-     * An empty cartridge stops the pump as a bolus that empties the count does. Every other alarm is false: an occlusion,
-     * a low reservoir, a low battery and a long stop were never seen on the pump, in its status or in its rows.
+     * An empty cartridge stops the pump as a bolus that empties the count does. Every other alarm is false: how the
+     * pump shows one in its status or rows was never seen.
      */
     override fun raise(alarm: EmulatedAlarm): Boolean = alarm == EmulatedAlarm.EMPTY_RESERVOIR && pump.emptyCartridge()
 
@@ -320,7 +318,6 @@ class YpsoEmulatorBleTransport(
 
     override fun programBasalOnPump(rates: List<Double>): Boolean = pump.programBasalOnPump(rates)
 
-    /** Another YpsoPump, in range: a new serial, address and key, nothing running, not yet bonded. */
     override fun replaceWithNewPump(): Boolean {
         synchronized(lock) { if (current != null) closeLink(GattLink.Dropped(CONNECTION_TIMEOUT)) }
         pump.replaceWithNewPump()
@@ -332,7 +329,6 @@ class YpsoEmulatorBleTransport(
         return true
     }
 
-    /** The pump restarts, as from storage mode: the link drops, and see [YpsoPumpEmulator.reboot]. */
     fun reboot() {
         synchronized(lock) { if (current != null) closeLink(GattLink.Dropped(CONNECTION_TIMEOUT)) }
         pump.reboot()
@@ -345,7 +341,6 @@ class YpsoEmulatorBleTransport(
 
     companion object {
 
-        /** As the Android transport's. */
         const val CALLBACK_TIMEOUT_MILLIS = 8_000L
 
         const val FRAME_MILLIS = 60L

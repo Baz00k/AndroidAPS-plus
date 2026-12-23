@@ -7,20 +7,12 @@ import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import java.time.Duration
 import java.time.LocalDateTime
 
-/**
- * A row's phone time [time], and the [offset] (phone time minus pump wall clock) in force for it and the rows below it.
- * Both are null once the chain is broken.
- */
+/** [offset] is phone time minus pump wall clock, for this row and the rows below it. Null once the chain is broken. */
 internal data class Placement(val time: Long?, val offset: Long?)
 
-/**
- * Places rows, newest first, from one offset chained down through the clock-change rows: a type 12 or 13 row is stamped
- * with the clock it replaced and carries the clock it set, so the offset below it differs by the size of the change.
- *
- * The chain breaks, leaving that row and every older one unplaced, at a change row that does not decode, at a row placed
- * after [notAfter], and at a row placed after the newer row before it: either shows a clock change the history does not
- * record. A daily total row (type 23) is stamped with its day, not its moment, so it is placed but never breaks the chain.
- */
+// A type 12 or 13 row is stamped with the clock it replaced and carries the clock it set, so the offset below it
+// differs by the size of the change. A change row that does not decode, or a row placed after [notAfter] or after a
+// newer row, shows a clock change the history does not record: that row and every older one get no time.
 internal object HistoryPlacing {
 
     const val DAILY_TOTAL = 23
@@ -31,7 +23,7 @@ internal object HistoryPlacing {
 
     fun notAfter(clock: PumpClockReading): Long = clock.phoneMillis + clock.uncertaintyMillis
 
-    /** [newerTime] is the time of the row above [rows], when one is known. */
+    /** [rows] are newest first, and [newerTime] is the time of the row above them, when one is known. */
     fun place(rows: List<HistoryRow>, offset: Long?, newerTime: Long?, notAfter: Long): List<Placement> {
         var current = offset
         var newer = newerTime
@@ -45,6 +37,7 @@ internal object HistoryPlacing {
                     Placement(null, null)
                 }
 
+                // A daily total is stamped with its day, not its moment, so it never breaks the chain.
                 row.type == DAILY_TOTAL                            -> Placement(time.takeIf { it <= notAfter }, rowOffset)
 
                 time > notAfter || (newer != null && time > newer) -> {

@@ -11,14 +11,9 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import kotlinx.coroutines.awaitCancellation
 
-/**
- * The radio between the link and the emulated pump, with faults a radio or a faulty pump could cause. It counts each
- * message read and each message written by characteristic. [afterRead] runs once a message's last frame has been read,
- * and [afterFirstFrame] once its first frame has, with how many messages of that characteristic were read so far; [rewrite] may replace a message's plaintext body
- * before it is sealed again under the pump's key; [damage] may change the sealed message itself; [stall] makes the
- * first frame of a read never answer and [stallWrite] the first frame of a write; [answerWrite] may answer a write's
- * final frame in the pump's place, and [afterWrite] runs once the pump answered a write's final frame.
- */
+// The radio to the emulated pump, with faults a radio or a faulty pump could cause. The number a hook gets is how many
+// messages of that characteristic were read or written so far. [rewrite] replaces a message's plaintext, which is
+// sealed again under the pump's key; [damage] changes the sealed message.
 class ScanRadio(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTransport by emulator {
 
     val reads = mutableMapOf<YpsoCharacteristic, Int>()
@@ -30,6 +25,7 @@ class ScanRadio(private val emulator: YpsoEmulatorBleTransport) : YpsoBleTranspo
     var damage: (YpsoCharacteristic, Int, ByteArray) -> ByteArray? = { _, _, _ -> null }
     var stall: (YpsoCharacteristic, Int) -> Boolean = { _, _ -> false }
     var stallWrite: (YpsoCharacteristic, Int) -> Boolean = { _, _ -> false }
+    // In the pump's place, on a write's final frame.
     var answerWrite: (YpsoCharacteristic) -> GattWrite? = { null }
     var afterWrite: (YpsoCharacteristic, GattWrite) -> Unit = { _, _ -> }
 

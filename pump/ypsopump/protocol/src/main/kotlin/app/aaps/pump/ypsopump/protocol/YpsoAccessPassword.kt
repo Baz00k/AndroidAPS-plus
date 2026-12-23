@@ -2,7 +2,7 @@ package app.aaps.pump.ypsopump.protocol
 
 import java.security.MessageDigest
 
-/** Written unencrypted to [YpsoCharacteristic.ACCESS_PASSWORD]. */
+/** The password is written unencrypted. */
 object YpsoAccessPassword {
 
     // The same for every pump.

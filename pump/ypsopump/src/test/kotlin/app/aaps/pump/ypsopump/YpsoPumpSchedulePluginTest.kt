@@ -62,9 +62,8 @@ import java.time.LocalDateTime
 import kotlin.random.Random
 
 /**
- * The plugin's schedule command on the emulator in real time with instant frames. The command queue keeps the history
- * and schedule commands queued, as the real one does until the command that queued them has ended; the test then runs
- * them in the queue's order. The scenario harness has no YpsoPump adapter yet, so this stands for a scenario.
+ * In real time with instant frames. Queued commands wait, as on the real queue until the command that queued them has
+ * ended; the test then runs them in the queue's order.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

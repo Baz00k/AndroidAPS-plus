@@ -23,11 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * The record AAPS holds for an extended bolus start, written as the start writes it: before the write, at the phone
- * time it was sent at, under that time negated as its pump id. The emulator then runs the bolus as the pump runs one it
- * was sent, or runs none when the command was lost. Each history read settles the record or keeps it.
- */
+// Each test writes the record as the start does: before the write, at the phone time it was sent at, under that time
+// negated as its pump id. The emulator then runs the bolus, or runs none when the command was lost.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class YpsoExtendedStartRecordPluginTest {

@@ -31,7 +31,6 @@ enum class YpsoWizardMode { PAIR, IMPORT_KEY, BOND_AGAIN }
 
 enum class YpsoPairStep { SCAN, BOND, KEY, CHECK, DONE }
 
-/** [mode] is null until [YpsoPairWizardViewModel.begin]; no step is shown before it. */
 data class YpsoPairUiState(
     val mode: YpsoWizardMode? = null,
     val step: YpsoPairStep = YpsoPairStep.SCAN,
@@ -69,7 +68,7 @@ class YpsoPairWizardViewModel(
         }
     }
 
-    /** Starts the wizard in [mode], once until [end]: a screen composed again does not restart it, nor drop a pump found. */
+    /** Once until [end]: a screen composed again does not restart the wizard, nor drop a pump found. */
     fun begin(mode: YpsoWizardMode) {
         if (this.mode == mode) return
         work?.cancel()
@@ -84,7 +83,6 @@ class YpsoPairWizardViewModel(
         }
     }
 
-    /** Stops the scan and whatever the wizard was doing, so the next [begin] starts clean. */
     fun end() {
         mode = null
         stopScan()

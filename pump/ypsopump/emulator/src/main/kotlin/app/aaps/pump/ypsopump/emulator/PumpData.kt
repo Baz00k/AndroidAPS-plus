@@ -18,8 +18,8 @@ internal class HistoryEntry(
 internal enum class BolusKind { STANDARD, SQUARE, COMBINATION }
 
 /**
- * Amounts in centi-units, times on the phone clock. A standard bolus stops at [deliverable], what the count held when
- * it began, when that is below its total.
+ * Amounts in centi-units, times on the phone clock. [deliverable] is what the count held when a standard bolus began,
+ * if that is below its total.
  */
 internal class RunningBolus(
     val sequence: Long,
@@ -46,7 +46,6 @@ internal class RunningBolus(
 
     fun immediateGiven(at: Long): Int = min(deliverable.toLong(), (at - startedAt).coerceAtLeast(0) * CENTI / msPerUnit).toInt()
 
-    /** In [EXTENDED_STEPS] equal steps, one at the end of each step's share of the duration. */
     fun extendedGiven(at: Long): Int {
         if (minutes == 0) return 0
         val steps = min(EXTENDED_STEPS.toLong(), (at - startedAt).coerceAtLeast(0) * EXTENDED_STEPS / (minutes * MS_PER_MINUTE)).toInt()
@@ -64,7 +63,7 @@ internal class RunningBolus(
     }
 }
 
-/** A standard bolus that ended at [endedAt] having given [given]: status shows it for a moment longer. */
+/** Kept because status shows a bolus as delivering for a moment after its end. */
 internal class EndedBolus(val bolus: RunningBolus, val given: Int, val endedAt: Long) : Serializable
 
 internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int, val startedAt: Long) : Serializable {
@@ -74,10 +73,9 @@ internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int,
     fun elapsedMinutes(at: Long): Int = min(minutes.toLong(), (at - startedAt).coerceAtLeast(0) / MS_PER_MINUTE).toInt()
 }
 
-/** A notification the pump sends at [dueAt] on the phone clock, if a phone listens then. */
+/** [dueAt] is on the phone clock. Lost if no phone listens then. */
 internal class Notification(val dueAt: Long, val value: ByteArray) : Serializable
 
-/** Everything the pump holds, and the phone's bond with it. Saved whole by [YpsoPumpEmulator.saveState]. */
 internal class PumpData(
     val serial: String,
     val address: String,

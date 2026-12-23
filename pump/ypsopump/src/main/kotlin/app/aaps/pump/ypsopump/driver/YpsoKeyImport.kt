@@ -9,7 +9,7 @@ import java.time.OffsetDateTime
 
 sealed interface KeyImport {
 
-    /** [pump] is the identity a session file names and [createdAt] when it says the key was made; both null for a bare key. */
+    /** [pump] and [createdAt] are what a session file says; both are null for a bare key. */
     class Candidate(val key: ByteArray, val pump: YpsoIdentity?, val createdAt: Long? = null) : KeyImport
 
     data class Invalid(val reason: Reason) : KeyImport
@@ -17,7 +17,7 @@ sealed interface KeyImport {
     enum class Reason { NOT_A_KEY, ZERO_KEY, NOT_A_SESSION_FILE, IDENTITY_INCONSISTENT, OTHER_PUMP }
 }
 
-/** Reads a key given as 64 hex characters or as the key extractor's session file (schema version 1). */
+/** A key comes as 64 hex characters or as the key extractor's session file, schema version 1. */
 object YpsoKeyImport {
 
     private val hex = Regex("""[0-9A-Fa-f]{64}""")

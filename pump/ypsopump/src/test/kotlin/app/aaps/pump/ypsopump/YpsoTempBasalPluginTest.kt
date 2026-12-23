@@ -55,10 +55,8 @@ import kotlin.math.sign
 import kotlin.random.Random
 
 /**
- * Temporary basal commands through the plugin on the emulator, with the phone's and the pump's time virtual: refusals,
- * the driver's interlocks and limits, the change as a stop and a start, `enforceNew`, the records and their binding to
- * the history row. The pump's program A gives 1.00 U/h at 06:00, when every test starts, 1.20 U/h at 07:00 and 0.80 U/h
- * at every other hour.
+ * The pump's program A gives 1.00 U/h at 06:00, when every test starts, 1.20 U/h at 07:00 and 0.80 U/h at every other
+ * hour.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -1303,11 +1301,9 @@ class YpsoTempBasalPluginTest {
         assertThat(running()).isNull()
     }
 
-    /**
-     * A start for the pump begins on the queue's thread right after the checks before the pump is forgotten found no
-     * command running, and is held at its first record for AAPS until the pump has been forgotten and the plugin either
-     * checks again for a temporary basal command or tells AAPS of a new pump: the latest it can be let go in either order.
-     */
+    // A start begins right after the checks before the pump is forgotten found no command running, and is held at its
+    // first record for AAPS until the pump has been forgotten and the plugin either checks again or tells AAPS of a new
+    // pump: the latest it can be let go in either order.
     private inner class StartBehindTheCheck {
 
         private val scope = CoroutineScope(Dispatchers.Default)

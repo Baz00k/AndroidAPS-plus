@@ -30,7 +30,7 @@ class BenchStep(
     val sends: String,
     val restores: String,
     val provokes139: Boolean = false,
-    /** What insulin the run is about to deliver, from its checked arguments; null for a step that delivers none. */
+    /** What insulin the run is about to deliver; null for a step that delivers none. */
     val delivers: (BenchArguments.() -> String)? = null,
     /** A check across arguments, run with the others before anything is sent. */
     val validate: (BenchArguments.() -> Unit)? = null,
@@ -392,7 +392,6 @@ object BenchSteps {
         }
     ) + HistoryScan.step + BolusSteps.all + TempBasalStep.step + TempBasalClockStep.step
 
-    /** Left out, with the reason, so the list shows what the probe does not ask. */
     val notCovered: List<String> = listOf(
         "bench questions 10, 15-18, 21-24, 26 and transport observations 4, 5 and 8: they need delivery, a pump-menu action that cannot be bounded, or a key exchange",
         "bench questions 19 and 20 and transport observations 7 and 9: the transport reaches only the characteristics in YpsoCharacteristic and exposes no service table; see the pull request",
@@ -437,8 +436,8 @@ object BenchSteps {
         )
 
     /**
-     * A clock step: reads the pump's clock and its offset from the phone, refuses near midnight on either, makes one
-     * test write, reads back, and always ends by writing the phone's date and time and comparing both.
+     * Refuses near midnight on either clock, and always ends by writing the phone's date and time to the pump and
+     * comparing both.
      */
     private fun clockStep(
         name: String,
@@ -471,7 +470,7 @@ object BenchSteps {
         if (session.linkReady) newestEvents(NEWEST_ROWS)
     }
 
-    /** Reads the pump's clock and says how far it is from the phone's; refuses near midnight on either, or when a read fails. */
+    /** Refuses near midnight on either clock, or when a read fails. */
     suspend fun StepRun.clockBefore(nothing: String): Pair<LocalDateTime, LocalDateTime> {
         val pumpDate = date("pump date") ?: throw ProbeRefusal("the pump's date did not read, so $nothing")
         val pumpTime = time("pump time") ?: throw ProbeRefusal("the pump's time did not read, so $nothing")
@@ -486,7 +485,7 @@ object BenchSteps {
         return now to pumpClock
     }
 
-    /** The phone's time [now] plus offsetMinutes, to the second; refused when it is not on [now]'s date or comes within 15 minutes of midnight. */
+    /** Refused when it is not on [now]'s date or comes within 15 minutes of midnight. */
     fun StepRun.testTime(now: LocalDateTime): LocalTime {
         val offset = args.number(offsetMinutes)
         if (abs(offset) < 2) throw ProbeRefusal("-e offsetMinutes must be at least 2 either way, so the change shows on the pump's screen")

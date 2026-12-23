@@ -1,21 +1,21 @@
 package app.aaps.pump.ypsopump.protocol
 
-/** Final-frame write statuses seen on a pump. What each calls for is the driver's decision. */
+/** Final-frame write statuses after which the pump is known to have done nothing. */
 enum class YpsoWriteStatus(val code: Int) {
 
     /**
-     * A temporary basal out of range, or a standard bolus with its total also in the combination field. Neither had an
-     * effect.
+     * A temporary basal out of range, a standard bolus above the pump's maximum, or one with its total also in the
+     * combination field.
      */
     VALUE_INVALID(130),
 
-    /** A temporary basal start while one ran; the new one did not start. */
+    /** A temporary basal start while one runs. */
     TEMP_BASAL_RUNNING(134),
 
-    /** A temporary basal start while the pump was in Stop; it did not start. */
+    /** A temporary basal or standard bolus start in Stop, or a standard bolus start while another one delivers. */
     PUMP_STOPPED(135),
 
-    /** The write counter was not above the last one the pump accepted. The write was not carried out. */
+    /** The write counter was not above the last one the pump accepted. */
     COUNTER_BELOW_FLOOR(139);
 
     companion object {
@@ -27,7 +27,6 @@ enum class YpsoWriteStatus(val code: Int) {
 /** Read callback statuses seen on a pump. */
 enum class YpsoReadStatus(val code: Int) {
 
-    /** On a setting value read. */
     INVALID_ID(131),
 
     KEY_NOT_ACCEPTED(140);

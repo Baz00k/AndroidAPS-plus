@@ -21,33 +21,31 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-/** Where a scan stops reading toward older rows. Sequences are event sequences, never ring indexes. */
+/** Sequences are event sequences, never ring indexes, which shift as rows are added. */
 sealed interface ScanFrom {
 
-    /** First connection: the newest row, or an older bolus the pump delivers, becomes the anchor (see [ScanEnd.Anchored]). */
+    /** The newest row, or an older bolus the pump delivers, becomes the anchor. */
     data object Newest : ScanFrom
 
-    /** Rows newer than [sequence], the newest row the caller has accounted. */
+    /** [sequence] is the newest row the caller has accounted. */
     data class Cursor(val sequence: Long) : ScanFrom
 
-    /** Continues a scan that ended in [ScanEnd.Backlog]. */
     data class Resume(val point: ResumePoint) : ScanFrom
 }
 
 /**
- * Where a scan with a backlog stopped: [headSequence] was the newest row then, and [rowSequence] the oldest row read,
- * at [ringIndex] then.
+ * [headSequence] was the newest row when the scan stopped, and [rowSequence] the oldest row read, at [ringIndex] then.
  */
 data class ResumePoint(val cursor: Long, val headSequence: Long, val rowSequence: Long, val ringIndex: Int)
 
-/** The pump clock read once, at phone time [phoneMillis] and monotonic time [elapsedMillis], give or take [uncertaintyMillis]. */
+/** [elapsedMillis] is monotonic. The reading was taken at [phoneMillis], give or take [uncertaintyMillis]. */
 data class PumpClockReading(val pumpWallClock: LocalDateTime, val phoneMillis: Long, val uncertaintyMillis: Long, val elapsedMillis: Long) {
 
-    /** The pump's wall clock at monotonic time [elapsedMillis]: the pump's clock does not move when the phone's does. */
+    /** Carried by monotonic time: the pump's clock does not move when the phone's does. */
     fun carriedTo(elapsedMillis: Long): LocalDateTime = pumpWallClock.plus(Duration.ofMillis(elapsedMillis - this.elapsedMillis))
 }
 
-/** The pump's time of day, read over the monotonic [span], with the phone's clock as it stood at the end of it. */
+/** [span] is monotonic, and [phoneAfter] is the phone's clock at the end of it. */
 class TimeRead(val wall: LocalTime, val span: LongRange, private val phoneAfter: Long) {
 
     fun reading(date: LocalDate): PumpClockReading {
@@ -59,34 +57,30 @@ class TimeRead(val wall: LocalTime, val span: LongRange, private val phoneAfter:
 
 sealed interface ScanEnd {
 
-    /**
-     * [delivering] is the sequence of the oldest bolus the pump delivered when the scan began. [row] is the anchor: that
-     * bolus's row when it is older than the newest row and the scan read down to it, with every row above it in
-     * [HistoryScan.Read.rows]; else the newest row.
-     */
+    // [delivering] is the sequence of the oldest bolus the pump delivered when the scan began. [row] is that bolus's
+    // row when it is older than the newest row and the scan read down to it, with every row above it in
+    // [HistoryScan.Read.rows]; else the newest row.
     data class Anchored(val row: HistoryRow, val delivering: Long?) : ScanEnd
 
-    /** The cursor's row, as read in this scan. */
     data class ReachedCursor(val row: HistoryRow) : ScanEnd
 
-    /** The cursor's row is not in the ring: [olderRow] is the first row read below the cursor, null at the ring's end. */
+    /**
+     * The cursor's row is not in the ring: [olderRow] is the first row read below the cursor, null at the ring's end.
+     */
     data class CursorMissing(val olderRow: HistoryRow?) : ScanEnd
 
     /** The row or time budget ran out above the cursor. */
     data class Backlog(val resume: ResumePoint) : ScanEnd
 
-    /** The row at [ringIndex] did not decode; no row below it was read. */
+    /** No row below the one at [ringIndex] was read. */
     data class Unreadable(val ringIndex: Int, val reason: String) : ScanEnd
 }
 
 sealed interface HistoryScan {
 
-    /**
-     * [clock] was read before any row was written that [rows] or [head] holds: read before [head] when no row read shows
-     * one written later, else again after the rows, with [head] reading the same before and after. [rows] are newest first and every one is
-     * newer than the cursor. They are contiguous in the ring, except after a [ScanFrom.Resume]: there the rows down to the
-     * earlier head, which may have been rewritten since, come first, then those below the resume point.
-     */
+    // [clock] was read after the pump wrote every row in [rows], so it places them. [rows] are newest first, newer than
+    // the cursor, and contiguous in the ring. Only after a [ScanFrom.Resume] is there a gap: the rows down to the
+    // earlier head, which may have been rewritten since, come first, then those below the resume point.
     class Read(
         val rebootCounter: Long,
         val clock: PumpClockReading,
@@ -102,7 +96,7 @@ sealed interface HistoryScan {
     /** The earlier head is not in the ring any more: the next scan starts from the cursor again. */
     data class ResumeLost(val reason: String) : HistoryScan
 
-    /** No clock read, so no row is returned. The link is left as the clock read left it. */
+    /** Without the clock no row can be placed, so none is returned. */
     data class ClockNotRead(val reason: String) : HistoryScan
 
     /** The reboot counter rose after the scan's first read. */
@@ -119,18 +113,12 @@ sealed interface HistoryScan {
     data object TimedOut : HistoryScan
 }
 
-/**
- * @property maxRows rows read toward the cursor in one scan, the head included.
- * @property walkMillis after this the scan reads no further row and finishes, so that a command waiting in the queue goes next.
- * @property deadlineMillis the whole scan; reaching it cancels the step in flight, which closes the link.
- */
+// [maxRows] counts the head too. After [walkMillis] no further row is read, so that a command waiting in the queue goes
+// next. [deadlineMillis] is for the whole scan: reaching it cancels the step in flight, which closes the link.
 data class ScanLimits(val maxRows: Int = 100, val walkMillis: Long = 15_000L, val deadlineMillis: Long = 90_000L)
 
-/**
- * Reads the newest part of the event history and the pump clock over [link], with selector writes and reads only.
- * Each row's own ring index shows where the selector stood when it was read, so the selector is written to the newest
- * row once and then left to advance by itself, and written again only where a row shows it elsewhere.
- */
+// Each row's own ring index shows where the selector stood when it was read, and reading a row moves the selector to
+// the next older one. So the selector is written to the newest row once, and again only where a row shows it elsewhere.
 class YpsoHistoryScanner(
     private val link: YpsoLink,
     private val session: YpsoSession,
@@ -176,15 +164,13 @@ class YpsoHistoryScanner(
             return HistoryScan.Read(rebootCounter!!, clock, count, head, rows.toList(), end)
         }
 
-        /**
-         * Whether [clock], read before the newest row, places the rows read. A row written after it, a clock set's change
-         * row included, is stamped at or after it by the clock it was written under. The rows of an anchor or of a broken
-         * walk are not all new rows read from the newest down, so those always read the clock again.
-         */
+        // Whether [clock], read before the newest row, places the rows read. A row written after it, a clock set's
+        // change row included, is stamped at or after it by the clock it was written under. The rows of an anchor or of
+        // a broken walk are not all new rows read from the newest down, so those always read the clock again.
         private fun placesRows(clock: PumpClockReading, end: ScanEnd): Boolean =
             (end is ScanEnd.ReachedCursor || end is ScanEnd.Backlog) && rows.none { !it.pumpWallClock.isBefore(clock.pumpWallClock) }
 
-        /** The older of the bolus blocks delivering, by the sequence of its row. */
+        /** By the sequence of its row. */
         private suspend fun oldestBolusDelivering(): Long? =
             when (val status = YpsoStatus.decodeBolusStatus(body(YpsoCharacteristic.BOLUS_STATUS))) {
                 is YpsoDecoding.Ok      -> with(status.value) {
@@ -255,7 +241,6 @@ class YpsoHistoryScanner(
 
         private fun budgetSpent(): Boolean = rows.size >= limits.maxRows || phoneTime.now() - started >= limits.walkMillis
 
-        /** The row at [index]: the one the selector stands on, or, when that row shows it elsewhere, the one read after selecting [index]. */
         private suspend fun next(index: Int): HistoryRow? {
             while (true) {
                 val row = (YpsoHistory.decodeRow(body(YpsoCharacteristic.EVENT_VALUE)) as? YpsoDecoding.Ok)?.value ?: return null
@@ -282,7 +267,10 @@ class YpsoHistoryScanner(
             }
         }
 
-        /** Midnight can fall between the date and the time read only when the time read is no further into the day than the two reads took. */
+        /**
+         * Date and time are two reads. Midnight can fall between them only when the time read is no further into the
+         * day than the two reads took.
+         */
         private suspend fun readClock(): PumpClockReading {
             val started = phoneTime.elapsed()
             val dateBefore = clockPart(YpsoCharacteristic.SYSTEM_DATE, YpsoClock::decodeDate)
@@ -319,7 +307,7 @@ class YpsoHistoryScanner(
             is Got.NotRead -> stop(HistoryScan.NotRead("$characteristic: ${read.reason}"))
         }
 
-        /** Ends the scan on a lost link, a rejected key, or a reboot after the scan's first read; any other failure is the caller's. */
+        /** Any failure other than a lost link, a rejected key or a reboot is the caller's. */
         private suspend fun encrypted(characteristic: YpsoCharacteristic): Got = when (val read = link.read(characteristic)) {
             is EncryptedRead.Body      -> {
                 sameBoot()
@@ -331,7 +319,9 @@ class YpsoHistoryScanner(
             is EncryptedRead.NotRead   -> if (link.isReady) Got.NotRead(read.reason) else stop(HistoryScan.NotConnected)
         }
 
-        /** A selector write on a reopened link reads status first, which can take a reboot the scan's reads never show. */
+        /**
+         * A selector write on a reopened link reads status first, which can take a reboot the scan's reads never show.
+         */
         private fun sameBoot() {
             val current = session.rebootCounter
             if (rebootCounter == null) rebootCounter = current

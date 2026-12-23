@@ -24,7 +24,6 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.time.format.DateTimeFormatter
 
-/** The answers of the driver's commands as AAPS takes them, with their texts. */
 class YpsoPumpResults(private val rh: ResourceHelper, private val ch: ConcentrationHelper, private val pumpEnactResultProvider: () -> PumpEnactResult) {
 
     fun clock(part: ClockPart, outcome: ClockSetOutcome): PumpEnactResult {

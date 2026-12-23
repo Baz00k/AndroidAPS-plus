@@ -15,8 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 /**
- * Steps that watch or deliver a bolus. A delivery step sends its one bolus start once ([BenchSession.write] refuses a
- * second), and from that attempt on its restore reads the block it started and cancels it while it delivers.
+ * A delivery step sends its one bolus start once. From that attempt on its restore reads the block it started and
+ * cancels it while it delivers.
  */
 object BolusSteps {
 
@@ -159,7 +159,7 @@ object BolusSteps {
         }
     )
 
-    /** One delivery write and what the run has seen of the block it started; times are [BenchPhone.elapsedMillis]. */
+    /** Times are [BenchPhone.elapsedMillis]. */
     class Delivery(val block: BolusBlock, val settleMillis: Long) {
 
         var startedAt = 0L
@@ -176,7 +176,10 @@ object BolusSteps {
             throw ProbeRefusal("-e ${waitForFastSeconds.name} needs -e ${centiUnits.name} $Q28_CENTI_UNITS")
     }
 
-    /** With [waitForFastSeconds], the fast block must read delivering within that time; without, the block must read idle. */
+    /**
+     * With [waitForFastSeconds], the fast block must read delivering within that time; without, the block must read
+     * idle.
+     */
     private suspend fun StepRun.before(block: BolusBlock, waitForFastSeconds: Long? = null): BolusStatus {
         status("system status before the bolus")
         val before = bolusStatus("bolus status before the bolus") ?: throw ProbeRefusal("the bolus status did not read or decode, so no bolus was sent")
@@ -227,11 +230,9 @@ object BolusSteps {
         observe("$label, ${phone.elapsedMillis() - delivery.answeredAt} ms after the bolus write's answer: ${SessionText.write(written)}")
     }
 
-    /**
-     * True when the block reads idle and that can be trusted to mean the bolus this step started is not delivering.
-     * After a cancel, status may read the block delivering a little longer, so it is read again until
-     * [CANCEL_SHOWS_MILLIS] after the cancel before the cancel counts as failed.
-     */
+    // True when the block reads idle and that can be trusted to mean the bolus this step started is not delivering.
+    // Status may read the block delivering a little longer after a cancel, so the cancel counts as failed only after
+    // [CANCEL_SHOWS_MILLIS].
     private suspend fun StepRun.ended(delivery: Delivery, restore: StepRun.Restore): Boolean? {
         while (true) {
             val status = bolusStatus("bolus status for the restore") ?: return null
@@ -249,11 +250,9 @@ object BolusSteps {
             delivery.block == BolusBlock.FAST && phone.elapsedMillis() - delivery.startedAt >= delivery.settleMillis
     }
 
-    /**
-     * Reads the bolus status as fast as the link allows, and with [rows] the newest history row in between, until
-     * [until], or until the block has read idle for [IDLE_MILLIS] after delivering when [stopWhenEnded] and no cancel
-     * is still due. [cancelAt] is when, after the write's answer, to send one cancel of the block.
-     */
+    // Runs until [until], or with [stopWhenEnded] until the block has read idle for [IDLE_MILLIS] after delivering and
+    // no cancel is still due. [rows] reads the newest history row in between. [cancelAt] is when, after the write's
+    // answer, to send one cancel of the block.
     private suspend fun StepRun.watch(delivery: Delivery, until: Long, rows: Boolean, stopWhenEnded: Boolean, cancelAt: Long?) {
         var cancelDue = cancelAt
         var idleSince: Long? = null

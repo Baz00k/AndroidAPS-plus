@@ -20,37 +20,31 @@ import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import kotlinx.coroutines.CancellationException
 
-/** Why an extended bolus was not sent, found before anything went to the pump. Nothing was stored. */
 sealed interface ExtendedRefusal {
 
-    /** [units] over [minutes] is not an extended bolus the pump takes. */
     data class OutOfRange(val units: Double, val minutes: Int) : ExtendedRefusal
 
-    /** No pump, no usable key, or the driver is stopped. */
     data object NoPump : ExtendedRefusal
 
-    /** The pump restarted and its history has not been read since. */
     data object RestartNotAcknowledged : ExtendedRefusal
 
     data object PumpStopped : ExtendedRefusal
 
-    /** The pump does not know its insulin level, or has none. */
     data object NoInsulin : ExtendedRefusal
 
-    /** The pump holds [levelCentiUnits], less than asked for. */
     data class AboveLevel(val levelCentiUnits: Long) : ExtendedRefusal
 
-    /** The slow block is not idle: a square or combination bolus runs. */
+    /** A square or combination bolus runs: the pump has one slow block for both. */
     data object SlowBolusRunning : ExtendedRefusal
 
     /** AAPS counts an extended bolus now, of any pump. */
     data object AapsCountsOne : ExtendedRefusal
 }
 
-/** How a start of an extended bolus ended. Amounts are in centi-units of pump insulin. */
+/** Amounts are centi-units of pump insulin. */
 sealed interface ExtendedStartOutcome {
 
-    /** The pump accepted the write. */
+    /** The pump accepted the write, which does not say what it gives: its history does. */
     data object Started : ExtendedStartOutcome
 
     /** The pump refused the write, or it never went out: the pump gives nothing, and AAPS counts nothing for it. */
@@ -64,22 +58,21 @@ sealed interface ExtendedStartOutcome {
     /** AAPS took no record of it, so it was not sent. */
     data object NotRecorded : ExtendedStartOutcome
 
-    /** Status or history could not be read before anything was sent. */
+    /** Nothing was sent. */
     data class NotRead(val reason: String) : ExtendedStartOutcome
 
-    /** The driver was stopped, the pump forgotten or the key changed before anything was sent. */
+    /** Nothing was sent. */
     data object Abandoned : ExtendedStartOutcome
 
     val success: Boolean get() = this is Started
 }
 
-/** How a cancel of the extended bolus ended. [holdsRunning]: AAPS still counts one as running after the command's history read. */
+/** [holdsRunning]: AAPS still counts one as running after the command's history read. */
 sealed interface ExtendedCancelOutcome {
 
-    /** The pump accepted the cancel of its slow block. */
     data class Stopped(val holdsRunning: Boolean) : ExtendedCancelOutcome
 
-    /** The slow block was idle, so nothing was sent. */
+    /** Nothing was sent. */
     data class NothingRunning(val holdsRunning: Boolean) : ExtendedCancelOutcome
 
     /** The pump refused the cancel, or it never went out: what ran still runs. */
@@ -88,21 +81,18 @@ sealed interface ExtendedCancelOutcome {
     /** The cancel may have gone out and may have stopped it. */
     data class StopUnknown(val reason: String) : ExtendedCancelOutcome
 
-    /** The bolus status could not be read; nothing was sent. */
+    /** Nothing was sent. */
     data class NotRead(val reason: String) : ExtendedCancelOutcome
 
-    /** No pump, no usable key, or the driver changed before anything was sent. */
+    /** Nothing was sent. */
     data object Abandoned : ExtendedCancelOutcome
 
     val success: Boolean get() = this is Stopped || this is NothingRunning
 }
 
-/**
- * The start and the cancel of a square bolus, run by the command queue on a link it opened. The start records the
- * request in AAPS before it sends it once; the pump's history settles that record. The cancel stops any square or
- * combination bolus, whoever started it: the pump has one slow block and the cancel names no bolus. AAPS's records of
- * what the pump gave change only from its history.
- */
+// A start is recorded in AAPS before it is sent, once, and the pump's history settles that record. A cancel stops any
+// square or combination bolus, whoever started it, as it names no bolus. AAPS's records of what the pump gave change
+// only from its history.
 class YpsoExtendedBoluses(
     private val driver: YpsoPumpDriver,
     private val records: ExtendedRecords,
@@ -115,7 +105,6 @@ class YpsoExtendedBoluses(
     private val phoneTime: PhoneTime
 ) {
 
-    /** [units] of pump insulin over [minutes], rounded to the pump's step as the protocol rounds it. */
     suspend fun start(units: Double, minutes: Int): ExtendedStartOutcome {
         val centiUnits = (YpsoAmounts.bolusCentiUnits(units) as? YpsoEncoding.Ok)?.value
         val body = centiUnits?.let { (YpsoCommands.extendedBolus(it, minutes) as? YpsoEncoding.Ok)?.value }
@@ -129,7 +118,7 @@ class YpsoExtendedBoluses(
         val slow = driver.readBolusStatus()?.slow ?: return ExtendedStartOutcome.NotRead("bolus status not read")
         if (!driver.isCurrent(start)) return ExtendedStartOutcome.Abandoned
         refusal(status, slow, centiUnits)?.let { return ExtendedStartOutcome.Refused(it) }
-        // The start record is settled against a row the ledger saw before it: a pump paired, or its ring renewed, since
+        // The start record is settled against a row the ledger saw before it. A pump paired, or its ring renewed, since
         // history was last read has none yet.
         if (ledger.newest(pump) == null) {
             val read = readHistory(pump)
@@ -178,7 +167,7 @@ class YpsoExtendedBoluses(
         val start = driver.beginCommand() ?: return ExtendedCancelOutcome.Abandoned
         // What the pump answers to a cancel of an idle slow block is not known, and an unknown answer closes the link.
         val slow = driver.readBolusStatus()?.slow ?: return ExtendedCancelOutcome.NotRead("bolus status not read")
-        // A restart is acknowledged by a status and a history read under its counter; until then no command goes out.
+        // A status and a history read acknowledge a restart; until then no command goes out.
         val restartRead = if (driver.restartSeen) {
             driver.readStatus()
             readHistory(pump)

@@ -29,10 +29,6 @@ import java.io.File
 @Qualifier
 annotation class YpsoBle
 
-/**
- * The YpsoPump link: the in-tree emulator when the `emulate_ypsopump` option is on, otherwise the phone's Bluetooth.
- * The choice is read once, when the graph is built.
- */
 @ContributesTo(AppScope::class)
 @BindingContainer
 object YpsoBindings {

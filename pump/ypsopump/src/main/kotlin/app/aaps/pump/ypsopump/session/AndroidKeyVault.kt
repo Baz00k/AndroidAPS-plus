@@ -11,10 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Seals with an AES-GCM key that never leaves the Android Keystore: the IV size, the IV, then the ciphertext and its
- * tag. [keystoreKey] returns the existing key, or with `create` a new one when there is none.
- */
+/** Sealed as the IV size, the IV, then the ciphertext and its tag. The AES key never leaves the Android Keystore. */
 class AndroidKeyVault(private val keystoreKey: (create: Boolean) -> SecretKey? = ::androidKeystoreKey) : KeyVault {
 
     override fun seal(key: ByteArray): ByteArray? = try {

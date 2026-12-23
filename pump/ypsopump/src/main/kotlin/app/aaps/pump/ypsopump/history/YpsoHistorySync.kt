@@ -14,46 +14,41 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.math.abs
 
-/** Why insulin accounting may be incomplete. */
+/** Each may leave insulin accounting incomplete. */
 enum class HistoryProblem {
 
-    /** The pump's history is no longer the one the ledger held: rows written in between are lost to it. */
     GENERATION_CHANGED,
 
-    /** A bolus the pump delivered when the ledger anchored lies too deep to be read: its insulin is not imported. */
     BOLUS_BELOW_ANCHOR,
 
     /** A row about insulin cannot be placed in time, so it is not imported. */
     ROW_WITHOUT_TIME,
 
-    /** A row does not decode: no row below it is read until it does. */
     UNREADABLE_ROW,
 
     /** AAPS did not take a bolus row, or a row changed into one of another meaning. */
     ROW_NOT_TAKEN,
 
-    /** History has not been read and imported for longer than [YpsoHistorySync.STALE_MILLIS]. */
     NOT_READ,
 
     /** History could not be read after the pump restarted. Commands are let through anyway. */
     NOT_READ_AFTER_RESTART
 }
 
-/** What the user is told about the pump's history and clock, as notifications. */
 interface YpsoHistoryAlerts {
 
-    /** [problems] are all that are current or new; the alert says insulin accounting may be incomplete. */
+    /** [problems] are all that are current or new. */
     fun accountingIncomplete(problems: Set<HistoryProblem>)
 
     fun accountingComplete()
 
-    /** Informs only: nothing sets the pump's clock. [minutes] the pump is ahead of the phone, or behind when negative. */
+    /** [minutes] the pump is ahead of the phone, or behind when negative. */
     fun pumpClockOff(minutes: Long)
 
     fun pumpClockRight()
 }
 
-/** The pump as [YpsoHistorySync.read] sees it, bound to the driver as it was when the read began. */
+/** Bound to the driver as it was when the read began. */
 interface HistoryPump {
 
     suspend fun scan(from: ScanFrom): HistoryScan
@@ -61,36 +56,31 @@ interface HistoryPump {
     /** False once the driver was stopped, the pump forgotten or the key changed since the read began. */
     val current: Boolean
 
-    /** Runs [block] unless the read is no longer current; nothing can forget the pump while it runs. */
+    /** Null, with [block] not run, once the read is no longer current; nothing can forget the pump while it runs. */
     fun <T> whileCurrent(block: () -> T): T?
 
     val linkUp: Boolean
 
-    /** Rows of a recorded scan that the ledger did not hold before, and the clock read with them. */
     fun recorded(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean)
 
     val restartSeen: Boolean
 
-    /** The reboot counter of the last status read since the driver started, or null. */
+    /** Of the last status read since the driver started, or null. */
     val statusRebootCounter: Long?
 
     suspend fun acknowledgeRestart(rebootCounter: Long): Boolean
 
-    /** Read now; null when it could not be read. */
     suspend fun bolusStatus(): BolusStatus?
 }
 
-/**
- * A read that imported every row waiting. It [began] at that phone time; its scan [reachedCursor], so the ledger holds
- * every row of its generation above the cursor; and with [fastIdle] a bolus status read before the scan, on the same
- * link, showed no standard bolus delivering, and with [slowIdle] no square or combination bolus.
- */
+// A read that imported every row waiting, begun at the phone time [began]. With [reachedCursor] the ledger holds every
+// row of its generation above the cursor. [fastIdle] and [slowIdle]: a bolus status read before the scan, on the same
+// link, showed no standard bolus, and no square or combination bolus, delivering.
 data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdle: Boolean, val slowIdle: Boolean = false)
 
-/** How a history read ended a bolus attempt. */
 sealed interface BolusEnd {
 
-    /** Its row bound it: [centiUnits] the pump gave, or null while the row still runs. */
+    /** [centiUnits] the pump gave, or null while the row still runs. */
     data class Bound(val centiUnits: Int?) : BolusEnd
 
     /** The read showed the pump gave none of it. */
@@ -100,9 +90,8 @@ sealed interface BolusEnd {
 sealed interface HistoryOutcome {
 
     /**
-     * The scan was recorded; [imported] rows were handled, and [complete] when none the ledger holds is left waiting,
-     * which says nothing of rows a backlog left unread. [boluses]: how the
-     * read ended bolus attempts, by temporary id.
+     * [complete]: no row the ledger holds is left waiting, which says nothing of rows a backlog left unread. [boluses]
+     * is by temporary id.
      */
     data class Read(val imported: Int, val complete: Boolean, val boluses: Map<Long, BolusEnd> = emptyMap()) : HistoryOutcome
 
@@ -112,14 +101,9 @@ sealed interface HistoryOutcome {
     data object Abandoned : HistoryOutcome
 }
 
-/**
- * One history command: a scan from where the ledger says, scanned again while the ring moves, recorded, and the rows
- * waiting for an import brought into AAPS. It acknowledges a pump restart once status and history were read under its
- * reboot counter. A history problem ends in an alert, never in a refused command. Its work follows the rows new since
- * the last command, in pages, and stops after [IMPORT_MILLIS]; what is left waits for the next one. [backlogLeft] runs
- * when the scan left rows unread and got further than the one before: the ring is finite, so reads that follow one
- * another on it come to an end.
- */
+// A history problem ends in an alert, never in a refused command. The work stops after [IMPORT_MILLIS]; what is left
+// waits for the next command. [backlogLeft] runs only when the scan got further than the one before: the ring is
+// finite, so reads that follow one another on it come to an end.
 class YpsoHistorySync(
     private val ledger: YpsoHistoryLedger,
     private val importer: YpsoHistoryImporter,
@@ -138,7 +122,6 @@ class YpsoHistorySync(
     private var accountedAt: Long? = null
     private var clockOff = false
 
-    /** The pump was removed or replaced: what was said about it no longer holds. */
     fun reset() {
         board.reset()
         synchronized(lock) {
@@ -148,10 +131,7 @@ class YpsoHistorySync(
         }
     }
 
-    /**
-     * For the pump of [serial]. Runs on the command queue's thread, one at a time. [fastIdle], when not null, is what a
-     * bolus status read on the same link just before showed, so the read does not read it again.
-     */
+    /** [fastIdle], when not null, is what a bolus status read on the same link just before showed. */
     suspend fun read(serial: String, fastIdle: Boolean?, pump: HistoryPump): HistoryOutcome = try {
         val began = phoneTime.now()
         synchronized(lock) { if (accountedAt == null) accountedAt = began }
@@ -167,7 +147,8 @@ class YpsoHistorySync(
         val statusUnder = pump.statusRebootCounter
         importer.register(serial, began)
         var from = ledger.next(serial)
-        // Only for a waiting bolus attempt or start record; a scan from the newest row anchors a generation neither can settle in.
+        // Only for a waiting bolus attempt or start record; a scan from the newest row anchors a generation neither can
+        // settle in.
         val attempts = from != ScanFrom.Newest && ledger.bolusAttempts.all(serial).isNotEmpty()
         val startRecord = from != ScanFrom.Newest && holdsStartRecord(serial)
         val status = if (attempts && knownFastIdle == null || startRecord) pump.bolusStatus() else null
@@ -244,8 +225,8 @@ class YpsoHistorySync(
     }
 
     /**
-     * Also given the clock a schedule read took, so that one alert stands for the pump clock. Compared as it is now. A
-     * clock that is off while the driver is about to set it is not told, and an alert already shown stays.
+     * A schedule read gives its clock here too, so that one alert stands for the pump clock. A clock that is off while
+     * the driver is about to set it is not told, and an alert already shown stays.
      */
     internal fun checkClock(clock: PumpClockReading) {
         val ahead = clockAheadMillis(clock.carriedTo(phoneTime.elapsed()), phoneTime.now(), phoneTime.zone())
@@ -279,7 +260,7 @@ class YpsoHistorySync(
         /** Chosen, as the legacy driver's alert: a few minutes is what "off" means to the user. */
         const val CLOCK_OFF_MILLIS = 5 * 60_000L
 
-        /** How far [pumpWallClock] is ahead of the phone's wall clock at [phoneMillis] in [zone]; behind when negative. */
+        /** Behind when negative. */
         fun clockAheadMillis(pumpWallClock: LocalDateTime, phoneMillis: Long, zone: ZoneId): Long =
             Duration.between(LocalDateTime.ofInstant(Instant.ofEpochMilli(phoneMillis), zone), pumpWallClock).toMillis()
 
@@ -288,9 +269,8 @@ class YpsoHistorySync(
 }
 
 /**
- * One alert for every problem. A problem that can go is [raise]d and [drop]ped; one that cannot is an [event], named on
- * the alert for [EVENT_LISTED_MILLIS]. The alert is posted when a problem is new, naming every current one, and taken
- * back once none is left.
+ * A problem that can go is [raise]d and [drop]ped; one that cannot is an [event], named on the alert for
+ * [EVENT_LISTED_MILLIS].
  */
 internal class ProblemBoard(private val alerts: YpsoHistoryAlerts, private val phoneTime: PhoneTime) {
 

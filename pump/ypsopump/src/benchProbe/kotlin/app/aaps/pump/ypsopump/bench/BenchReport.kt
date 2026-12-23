@@ -1,8 +1,8 @@
 package app.aaps.pump.ypsopump.bench
 
 /**
- * Lines in the order they happened, except that a failed restore or a changed active program always comes first.
- * [sync] makes what the sink holds survive the process; it runs after every line that records pump state.
+ * In the order they happened, except that a failed restore or a changed active program always comes first. [sync] makes
+ * what the sink holds survive the process.
  */
 class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () -> Unit = {}) {
 
@@ -14,7 +14,10 @@ class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () 
         sink(text)
     }
 
-    /** Written and synced before a write that changes the pump, so that a run killed after it still says what to restore. */
+    /**
+     * Written and synced before a write that changes the pump, so that a run killed after it still says what to
+     * restore.
+     */
     fun pending(text: String) {
         line("PUMP CHANGE PENDING: $text")
         sync()
@@ -47,7 +50,7 @@ class BenchReport(private val sink: (String) -> Unit = {}, private val sync: () 
 
 open class ProbeRefusal(message: String) : Exception(message)
 
-/** A write was due on a link that is not ready; it was not handed to the transport. */
+/** The write was not handed to the transport. */
 class LinkDown(label: String, state: Any) : ProbeRefusal("$label not sent: link down ($state)")
 
 internal fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }

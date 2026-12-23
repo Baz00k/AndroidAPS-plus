@@ -64,12 +64,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.random.Random
 
-/**
- * The plugin's history command on the emulator, with the phone's and the pump's time virtual and the frames instant, its
- * ledger on a Room database in a file.
- * The command queue keeps a queued [YpsoReadHistory] waiting, as the real one does until the status command has ended;
- * the test then runs it as the queue would.
- */
+/** A queued [YpsoReadHistory] waits, as on the real queue until the status command has ended; the test then runs it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class YpsoPumpHistoryPluginTest {
@@ -434,11 +429,9 @@ class YpsoPumpHistoryPluginTest {
         assertThat(ledger.next(pump.serial)).isEqualTo(ScanFrom.Newest)
     }
 
-    /**
-     * [command] starts on the queue's thread right after the first check found no history read running, and is held at
-     * its first record for AAPS until the pump has been forgotten and the plugin either checks the queue again or tells
-     * AAPS of a new pump: the latest it can be let go in either order.
-     */
+    // [command] starts right after the first check found no history read running, and is held at its first record for
+    // AAPS until the pump has been forgotten and the plugin either checks the queue again or tells AAPS of a new pump:
+    // the latest it can be let go in either order.
     private inner class ReadStartingBehindTheCheck(command: YpsoReadHistory) {
 
         private val held = CompletableDeferred<Unit>()

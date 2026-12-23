@@ -235,7 +235,7 @@ class YpsoExtendedStartPluginTest {
 
         const val FILE = "ypso_extended_start_plugin_test.db"
 
-        /** The time the pump takes at most to show a bolus it started, the protocol document says. */
+        /** The time the pump takes at most to show a bolus it started. */
         const val START_SHOWS_MILLIS = 1_500L
     }
 }

@@ -19,16 +19,9 @@ import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * AAPS's records as [PumpSync] documents them: a record is found by its pump id, an update keeps whether it is valid,
- * a start cuts the one running before it, a stop of a temporary basal or an extended bolus is taken once per end id.
- * An extended bolus found by its pump id is found also when removed.
- * Records placed before [registeredFrom] are not taken, as for a pump registered after them, but for an extended bolus
- * still running then, which is taken from then with the part to come. After [connectNewPump] the
- * first record registers the pump under its serial, and records are taken from a minute before it and of that serial only.
- * A temporary basal or bolus recorded under a temporary id is found by it until it is given a pump id, and then by both;
- * a bolus is found by its temporary id even when removed.
- */
+// Holds records as [PumpSync] documents them: an update keeps whether a record is valid, and a start cuts the record
+// running before it. A temporary basal or bolus recorded under a temporary id is found by it until it is given a pump
+// id, and then by both. A bolus is found by its temporary id, and an extended bolus by its pump id, even when removed.
 class FakeAaps : PumpSync {
 
     class Bolus(
@@ -80,6 +73,9 @@ class FakeAaps : PumpSync {
     /** The valid extended bolus running at [at], as AAPS's active-at query gives it. */
     @Synchronized fun extendedAt(at: Long): Extended? = validExtended.filter { it.timestamp <= at && it.end > at }.maxByOrNull { it.timestamp }
     val events = mutableListOf<Event>()
+    // Earlier records are not taken, but of an extended bolus still running then the part to come is. After
+    // [connectNewPump] the first record registers the pump, and records are taken from a minute before it and of its
+    // serial only.
     @Volatile var registeredFrom: Long? = Long.MIN_VALUE
 
     /** The serial the pump was registered under since the last [connectNewPump], or null for any. */
@@ -338,11 +334,8 @@ class FakeAaps : PumpSync {
     private fun eb(id: Long, record: Extended) =
         EB(id = id, timestamp = record.timestamp, amount = record.amount, duration = record.duration, ids = IDs(pumpType = PumpType.YPSOPUMP, pumpSerial = record.serial, pumpId = id))
 
-    /**
-     * As PumpSyncImplementation: with [endRunning] the running temporary basal and extended bolus end now, and every
-     * valid record that has only a temporary id is kept as a new record with that id as its pump id, the old one
-     * invalidated.
-     */
+    // As PumpSyncImplementation: with [endRunning] the running temporary basal and extended bolus end now. Every valid
+    // record that has only a temporary id is kept as a new record with that id as its pump id, the old one invalidated.
     @Synchronized override fun connectNewPump(endRunning: Boolean) {
         if (endRunning) {
             val at = now()

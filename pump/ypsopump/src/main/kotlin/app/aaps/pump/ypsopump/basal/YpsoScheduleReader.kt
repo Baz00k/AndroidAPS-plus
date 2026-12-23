@@ -17,14 +17,9 @@ import app.aaps.pump.ypsopump.session.YpsoSession
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
-/**
- * A basal program as read from the pump: [rates] are its hourly rates in centi-units per hour, from 00:00 to 23:00 on
- * the pump's clock. [readAt] is the phone time the read ended, [rebootCounter] the pump's while it was read, and
- * [clock] the pump clock read with it.
- */
+/** [rates] are hourly, in centi-units per hour, from 00:00 to 23:00 on the pump's clock. */
 data class PumpSchedule(val program: BasalProgram, val rates: List<Int>, val readAt: Long, val rebootCounter: Long, val clock: PumpClockReading)
 
-/** What one schedule read found. Only [Read] says what the pump runs. */
 sealed interface ScheduleRead {
 
     data class Read(val schedule: PumpSchedule) : ScheduleRead
@@ -32,7 +27,7 @@ sealed interface ScheduleRead {
     /** The active program differed before and after the rates: what was read may mix two programs. */
     data class ChangedDuringRead(val reason: String) : ScheduleRead
 
-    /** The link went down during the read, or a step's answer did not come: what that step did on the pump is unknown. */
+    /** A step's answer did not come, so what that step did on the pump is unknown. */
     data class AnswerLost(val reason: String) : ScheduleRead
 
     /** The pump refused a step, answered what does not decode, or was not reached before the read began. */
@@ -43,8 +38,7 @@ sealed interface ScheduleRead {
 }
 
 /**
- * Reads the active program, its 24 hourly rates and the pump clock, then the active program again, over [link] with
- * selector writes and reads only. A setting is read only after the pump accepted the write that selects it.
+ * A setting's value does not name its setting, so it is read only after the pump accepted the write that selects it.
  */
 class YpsoScheduleReader(
     private val link: YpsoLink,

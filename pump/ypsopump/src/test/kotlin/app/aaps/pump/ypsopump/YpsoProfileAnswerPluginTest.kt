@@ -67,14 +67,9 @@ import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.random.Random
 
-/**
- * The answer to a profile switch AAPS asks for, through the plugin on the emulator, with the phone's and the pump's time
- * virtual and the frames instant. [keepAlive] does for this pump what `KeepAliveWorker.checkPump` does every 5 minutes;
- * [request] what `EventProfileChangeRequested` leads to: `CommandQueueImplementation.setProfile`, then
- * `CommandSetProfile` on a link the queue opened. The command queue keeps the history and schedule commands queued
- * until the test runs them in the queue's order, after the command that queued them. A schedule read is counted by the
- * settings it selects, whether a queued command or the request made it.
- */
+// [keepAlive] does for this pump what `KeepAliveWorker.checkPump` does every 5 minutes, and [request] what
+// `EventProfileChangeRequested` leads to. History and schedule commands wait until the test runs them in the queue's
+// order. A schedule read is counted by the settings it selects, whether a queued command or the request made it.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class YpsoProfileAnswerPluginTest {

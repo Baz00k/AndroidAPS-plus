@@ -69,11 +69,9 @@ class YpsoClockSetPluginTest {
         expect.withMessage("the pump's hour's rate").that(rig.plugin.baseBasalRate.cU).isEqualTo(rate(7))
     }
 
-    /**
-     * A 50 % temporary basal for 60 min runs and a menu bolus was given; the time set moves the pump's clock across an
-     * hour boundary to the phone's. Then AAPS takes the phone's hour as the pump's, the clock notification is gone, an
-     * increase goes out, and the temporary basal record keeps its start and length through its end.
-     */
+    // The time set moves the pump's clock across an hour boundary. AAPS must then take the phone's hour as the pump's,
+    // withdraw the clock notification and let an increase out, and the temporary basal record must keep its start and
+    // length through its end.
     private fun setAcrossTheHourDuringATempBasal(what: String, bolusUnits: Double): Pair<Long, Double> {
         val started = rig.percent(50, 60)
         expect.withMessage("$what: ${started.comment}").that(started.success).isTrue()

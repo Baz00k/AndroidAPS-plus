@@ -53,14 +53,10 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlin.random.Random
 
-/**
- * The plugin on the emulator with the phone's and the pump's time virtual and the frames instant, for the temporary basal
- * and bolus commands. The command queue is a stand-in: it runs a delivery command on the link it opened, and keeps what
- * the commands queue (history, schedule and status reads, and the automatic clock set) until [runQueue] runs them in order,
- * as the queue would.
- * The plugin's waits move the virtual time. [rates] is program A, the pump's active program, in centi-units per hour.
- * [zone], when given, is the phone's zone throughout and the one the pump's clock was set in; otherwise the default, at each use.
- */
+// The plugin on the emulator in virtual time: the plugin's waits move it, and frames take none. A delivery command runs
+// at once; what the commands queue waits until [runQueue] runs it in order, as the queue would. [rates] is the active
+// program A in centi-units per hour. [zone] is the phone's zone and the one the pump's clock was set in; without it the
+// default is read at each use.
 class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: Long = START, seed: Int = 61, zone: ZoneId? = null) {
 
     private val context = context

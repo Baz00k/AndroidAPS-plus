@@ -24,9 +24,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * The plugin on the emulator across a change of the phone's local time, with the phone's and the pump's time virtual.
  * The pump's clock is set right before the change and has no zone. Program A gives another rate in every hour, so the
- * rate tells the hour the driver takes for the pump's.
+ * rate tells which hour the driver takes for the pump's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

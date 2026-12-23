@@ -57,7 +57,9 @@ import app.aaps.pump.ypsopump.clock.PhoneTime
 
 enum class YpsoOverviewEvent { PAIR, IMPORT_KEY, BOND_AGAIN, CONFIRM_UNPAIR, CONFIRM_SET_TIME, CONFIRM_SET_DATE, HISTORY }
 
-/** What a set of the pump's clock would do, as the user confirms it; [dateToo] when the result lies on another date than the phone's. */
+/**
+ * [dateToo]: the set would leave the pump on another date than the phone's, so the user is told to set the date too.
+ */
 data class ClockQuestion(val message: String, val dateToo: String?)
 
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
@@ -80,7 +82,6 @@ class YpsoOverviewViewModel(
 
     private val _failures = MutableSharedFlow<String>(extraBufferCapacity = 5)
 
-    /** Why a clock set the user confirmed did not succeed. */
     val failures: SharedFlow<String> = _failures
 
     private val communicationStatus = PumpCommunicationStatus(rxBus, commandQueue, rh, viewModelScope)

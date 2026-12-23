@@ -26,7 +26,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.math.abs
 
-/** What a step can do, each action reported as it happens. */
 class StepRun(val session: BenchSession, val args: BenchArguments) {
 
     val report: BenchReport get() = session.report
@@ -41,12 +40,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
 
     enum class Undo { RESTORED, FAILED, LINK_LOST }
 
-    /**
-     * A change to the pump and how to undo it. [read] says whether the pump holds what the restore wants (null when it
-     * did not read); [write] puts it there. The first restore write is unconditional when [writeFirst]; any later one
-     * follows a read that shows it is needed. [probable] is what the pump most probably holds now. The failure of an
-     * [urgent] restore heads the report.
-     */
+    // [read] says whether the pump holds what the restore wants, null when it did not read; [write] puts it there. Only
+    // the first write with [writeFirst] is unconditional: any other follows a read that shows it is needed. [probable]
+    // is what the pump most probably holds now. A failed [urgent] restore heads the report.
     class Restore(
         val subject: String,
         val held: String,
@@ -61,11 +57,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         var restoredText: String = "$subject holds $held"
     }
 
-    /**
-     * Records [restore], writes and syncs the line that says what the pump held and is about to hold, then makes the
-     * change once. The restore runs in [restoreAll], which cancellation and exceptions cannot skip, before the
-     * restores recorded earlier when [first].
-     */
+    // What the pump held and is about to hold is written and synced before the change, which is made once. The restore
+    // runs in [restoreAll], which cancellation and exceptions cannot skip, before the restores recorded earlier when
+    // [first].
     suspend fun change(restore: Restore, intended: String, first: Boolean = false, write: suspend () -> MessageWrite): MessageWrite {
         if (first) restores.add(0, restore) else restores += restore
         report.pending("${restore.subject} holds ${restore.held}, about to hold $intended. If no line \"RESTORED: ${restore.subject}\" follows, ${restore.manual.replaceFirstChar { it.lowercase() }}")
@@ -90,14 +84,13 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
     }
 
     /**
-     * Undoes every recorded change; never cancelled. A lost link is reconnected and the pump read before anything is
-     * written again. No reconnect starts after [RESTORE_RECONNECT_MILLIS].
+     * Never cancelled. After a lost link the pump is read before anything is written again. No reconnect starts after
+     * [RESTORE_RECONNECT_MILLIS].
      */
     suspend fun restoreAll() = withContext(NonCancellable) {
         while (restores.isNotEmpty()) undo(restores.removeAt(0))
     }
 
-    /** Undoes [restore] now, as [restoreAll] would, if it is still recorded. */
     suspend fun restoreNow(restore: Restore) = withContext(NonCancellable) {
         if (restores.remove(restore)) undo(restore)
     }
@@ -139,7 +132,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         else report.restoreFailed("${restore.subject} most probably holds ${restore.probable}; it held ${restore.held} before. ${restore.manual}", top = restore.urgent)
     }
 
-    /** Waits [seconds] while reading status every few seconds, because how long the pump keeps an idle link is unknown. */
+    /** Reads status every few seconds, because how long the pump keeps an idle link is unknown. */
     suspend fun waitKeepingLink(seconds: Long, why: String) {
         say("waiting $seconds s, reading status every ${KEEPALIVE_MILLIS / 1000} s: $why")
         val until = phone.elapsedMillis() + seconds * 1000
@@ -171,7 +164,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         }
     }
 
-    /** Leaves the setting selector on [id], confirmed by reading it back; writes only when it reads otherwise. */
+    /** Writes only when the selector reads otherwise. */
     suspend fun ensureSetting(id: Int): Boolean {
         val current = glb(YpsoCharacteristic.SETTING_ID, "setting selector")
         if (current == id.toLong()) return true
@@ -231,11 +224,9 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         }
     }
 
-    /**
-     * One event selector write whose effect is told from auto-advance: the index is read twice
-     * before (an index read must not move it), the target is at least [MIN_DISTANCE] from the index and from the index
-     * plus one and from every target in [avoid], no value is read in between, and the index is read once after.
-     */
+    // Reading a row moves the event selector as well, so the effect of a write must be told from that: the index is
+    // read twice before, which must not move it, no value is read in between, and the target is at least [MIN_DISTANCE]
+    // from the index, from the index plus one and from every target in [avoid].
     suspend fun witnessedEventWrite(label: String, counter: Long? = null, avoid: Set<Long> = emptySet(), tamper: Boolean = false): Witness? {
         val count = glb(YpsoCharacteristic.EVENT_COUNT, "event count") ?: return null
         val first = glb(YpsoCharacteristic.EVENT_INDEX, "event index") ?: return null
@@ -256,7 +247,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         return Witness(second, target, after, write).also { observe("$label: ${SessionText.write(write)}; ${it.classify()}") }
     }
 
-    /** Selects the newest event and reads [rows] rows, returning those that decode; each value read moves the selector one row older. */
+    /** Each value read moves the selector one row older. */
     suspend fun newestEvents(rows: Int): List<HistoryRow> {
         val read = mutableListOf<HistoryRow>()
         val plaintext = (YpsoCommands.selectEvent(0) as YpsoEncoding.Ok).value
@@ -277,7 +268,7 @@ class StepRun(val session: BenchSession, val args: BenchArguments) {
         return read
     }
 
-    /** Milliseconds from now until the pump is first seen advertising, or null within [seconds]. */
+    /** Null when the pump is not seen within [seconds]. */
     suspend fun advertisingWithin(seconds: Long): Long? = coroutineScope {
         val started = phone.elapsedMillis()
         val seen = async(start = CoroutineStart.UNDISPATCHED) { session.pump.scanner.scannedDevices.first { session.isPump(it) } }
