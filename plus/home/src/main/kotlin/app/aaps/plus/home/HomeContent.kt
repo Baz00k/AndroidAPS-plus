@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.aaps.core.ui.CoreUiStrings
@@ -76,7 +77,7 @@ class HomeCallbacks(
 
 /**
  * Draws [state] and nothing else. [overlay] lies over the end of [graphs], above the bar: what comes and goes is put
- * there, so that it moves nothing.
+ * there, so that it moves nothing. [graphs] gets the height left on the first screen, 0 when there is none to fill.
  */
 @Composable
 fun HomeContent(
@@ -84,7 +85,7 @@ fun HomeContent(
     callbacks: HomeCallbacks,
     modifier: Modifier = Modifier,
     overlay: @Composable () -> Unit = {},
-    graphs: @Composable () -> Unit
+    graphs: @Composable (room: Dp) -> Unit
 ) {
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -132,11 +133,12 @@ fun HomeContent(
             Column {
                 TopRow(state, callbacks, onAlerts = ::showAlerts)
                 if (pinned) values()
-                Box(Modifier.weight(1f)) {
+                BoxWithConstraints(Modifier.weight(1f)) {
+                    val room = if (pinned) this.maxHeight else 0.dp
                     var overlayHeight by remember { mutableIntStateOf(0) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if (!pinned) values()
-                        graphs()
+                        graphs(room)
                         Spacer(Modifier.height(with(LocalDensity.current) { overlayHeight.toDp() }))
                     }
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }

@@ -1,0 +1,140 @@
+package app.aaps.plus.home.graph
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.profile.ProfileUtil
+import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.ui.compose.LocalDateUtil
+import app.aaps.core.ui.compose.LocalProfileUtil
+import com.google.common.truth.Truth.assertThat
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h914dp")
+class HomeGraphTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    private val now = 1_800_000_000_000L
+    private fun min(minutes: Int) = now + T.mins(minutes.toLong()).msecs()
+
+    /** Says a time as minutes from now. */
+    private val dateUtil = mock<DateUtil> { on { timeString(any()) } doAnswer { "t${((it.arguments[0] as Long) - now) / 60_000}" } }
+    private val profileUtil = mock<ProfileUtil> {
+        on { units } doReturn GlucoseUnit.MGDL
+        on { fromMgdlToStringInUnits(anyOrNull(), any()) } doAnswer { "%.0f".format(it.arguments[0] as Double) }
+    }
+
+    private val readings = (-300..-1 step 5).map { GraphPoint(min(it), if (it == -200) 64.0 else 120.0) }
+    private var data: GraphData? by mutableStateOf(
+        GraphData(
+            now, lowMark = 72.0, highMark = 180.0, glucose = listOf(readings),
+            forecast = listOf(GraphPoint(min(60), 60.0), GraphPoint(min(120), 39.0)),
+            basal = Steps(listOf(GraphPoint(min(-600), 0.8)), now),
+            boluses = listOf(Bolus(min(-100), 2.5, automatic = false)), carbs = listOf(CarbEntry(min(-100), 30.0))
+        )
+    )
+    private val window = GraphWindow(GraphRange.H6)
+    private var onHome by mutableStateOf(true)
+    private var interactions = 0
+    private val stored = mutableListOf<GraphRange>()
+    private var scene: GraphScene? = null
+
+    private fun show() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
+                MaterialTheme { if (onHome) HomeGraph(data, window, mmol = false, room = 400.dp, firstScene = scene, onScene = { scene = it }, onRange = stored::add, onInteraction = { interactions++ }) }
+            }
+        }
+        compose.waitUntil { scene != null }
+    }
+
+    private val graph get() = compose.onNodeWithContentDescription("Glucose graph from", substring = true)
+
+    @Test
+    fun `a screen reader hears what the graph shows`() {
+        show()
+        compose.onNodeWithContentDescription(
+            "Glucose graph from t-360 to t0. Lowest 64 at t-200, highest 120 at t-300, last 120 at t-5. Forecast <40 at t120. Boluses 2.50 units. Carbs 30 grams."
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun `coming back to home shows the last picture before anything is worked out again`() {
+        show()
+        compose.runOnIdle { onHome = false }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            data = null
+            onHome = true
+        }
+        compose.waitForIdle()
+        graph.assertIsDisplayed()
+    }
+
+    @Test
+    fun `a chosen range is kept and counts as using the scale`() {
+        show()
+        compose.onNodeWithText("12 h").performClick().assertIsSelected()
+        assertThat(stored).containsExactly(GraphRange.H12)
+        assertThat(interactions).isEqualTo(1)
+    }
+
+    @Test
+    fun `dragged back it stays there when a reading comes, until the user goes back to now`() {
+        show()
+        graph.performTouchInput { swipeRight(startX = left + 10f, endX = right - 100f, durationMillis = 600) }
+        compose.waitForIdle()
+        assertThat(interactions).isEqualTo(1)
+        val start = window.start(now)
+        assertThat(start).isLessThan(min(-360))
+
+        val later = min(5)
+        compose.runOnIdle { data = data!!.copy(now = later, glucose = listOf(readings + GraphPoint(later, 130.0))) }
+        compose.waitForIdle()
+        compose.waitUntil { scene?.spec?.data?.now == later }
+        assertThat(window.start(later)).isEqualTo(start)
+
+        compose.onNodeWithText("Back to now").performClick()
+        assertThat(window.start(later)).isEqualTo(later - GraphRange.H6.past)
+    }
+
+    @Test
+    fun `holding the graph reads out that moment`() {
+        show()
+        val layout = scene!!.layout
+        // 260 of the 540 minutes in view: 100 minutes ago.
+        graph.performTouchInput { down(Offset(layout.plotWidth * 260 / 540, layout.plotTop + 50f)); advanceEventTime(1_000); move() }
+        compose.waitForIdle()
+        for (part in listOf("t-100", "Glucose 120", "IOB --", "COB --", "Basal 0.80 U/h", "Bolus 2.50 U", "Carbs 30 g")) compose.onNodeWithText(part).assertIsDisplayed()
+        graph.performTouchInput { up() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Glucose 120").assertDoesNotExist()
+    }
+}

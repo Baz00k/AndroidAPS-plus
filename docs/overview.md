@@ -16,5 +16,10 @@
   off with a reason and a remedy. "Log insulin" must follow the same gate as upstream's insulin dialog, or the label
   would promise a delivery the dialog does not make.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
+- **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
+  `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything
+  drawn on the same time axis shares its `GraphWindow` and `TimeScale`.
+- **A gap in the readings is a gap in the line.** Upstream's buckets fill gaps with made-up values, so the raw readings
+  decide where the line breaks. Its forecast flow leaves out values below 40 mg/dL, so the forecast comes from the loop.
 - **Minimal,** with therapy state, dose units and consequential actions unambiguous.
 - **The dosing and action screens the home opens are upstream's.** Ask the maintainer before redesigning one.
