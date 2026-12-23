@@ -6,10 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -107,9 +109,18 @@ class HomeGraphTest {
     @Test
     fun `a chosen range is kept and counts as using the scale`() {
         show()
-        compose.onNodeWithText("12 h").performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("Show 12 hours").performClick().assertIsSelected()
         assertThat(stored).containsExactly(GraphRange.H12)
         assertThat(interactions).isEqualTo(1)
+    }
+
+    @Test
+    fun `a screen reader hears each range once and not the key of the forecast`() {
+        show()
+        compose.onAllNodesWithText("12 h", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("Forecast").assertCountEquals(0)
+        compose.runOnIdle { data = data!!.copy(forecast = emptyList()) }
+        compose.onNodeWithText("No forecast").assertIsDisplayed()
     }
 
     @Test

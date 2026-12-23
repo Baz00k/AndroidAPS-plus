@@ -5,8 +5,8 @@
 - **One seam.** `ComposeMainActivity` imports `HomeScreen` under the name of upstream's `OverviewScreen`, whose
   parameters it takes. `HomeScreen` decides which of the two homes shows. Upstream's overview code stays intact.
 - **It hosts what upstream's home hosts.** Scenes and automations run only from the confirmation dialog in the home;
-  the drawer, search, alerts, permissions, maintenance dialogs and Stop for an automatic bolus live there too. After a
-  rebase, compare upstream's `OverviewScreen` for something new to host.
+  the drawer, search, alerts, permissions, maintenance dialogs and Stop for an automatic bolus live there too.
+  [rebasing.md](rebasing.md) says what to compare when upstream changes.
 - **One state, one mapper.** `homeState()` turns upstream's flows into `HomeState`, and `HomeContent` draws that and
   nothing else. Put a display rule in the mapper, where a plain unit test reaches it.
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
@@ -20,6 +20,8 @@
 - **One availability function.** Ask `availabilityOf(action, conditions)` whether an action is on, only records, or is
   off with a reason and a remedy. "Log insulin" must follow the same gate as upstream's insulin dialog, or the label
   would promise a delivery the dialog does not make.
+- **Pass a local function on as `{ use(it) }`, not `::use`.** References to a local function are equal whatever state
+  they captured, so Compose kept the first one and judged taps by the state home started with.
 - **A bolus has ended only when the queue says so.** Upstream drops the progress of an automatic bolus as soon as Stop
   is tapped, whether or not the pump stops. `AutomaticBolus` therefore follows `smbBeingDelivered` too, and what was
   given comes from AAPS's record: one with a higher id than the newest from before the bolus, because a pump may date

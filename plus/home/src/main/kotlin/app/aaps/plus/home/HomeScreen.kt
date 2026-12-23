@@ -329,8 +329,8 @@ fun HomeScreen(
                 onScene = mainViewModel::requestSceneDeactivation,
                 onAlerts = { sheet = HomeSheet.ALERTS },
                 onMore = { sheet = HomeSheet.MORE },
-                onOpen = ::open,
-                onUse = ::use
+                onOpen = { open(it) },
+                onUse = { use(it) }
             ),
             overlay = { HomeOverlay(mainViewModel) },
             sheets = { use ->
@@ -364,7 +364,7 @@ fun HomeScreen(
         HomeSheet.SUPPLIES   -> SuppliesSheet(
             supplies = state.therapy.supplies,
             availabilityOf = state::availabilityOf,
-            onOpen = ::open,
+            onOpen = { open(it) },
             onDismiss = { sheet = null }
         )
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -175,7 +176,7 @@ private fun DoseCard(
         border = border,
         modifier = modifier.semantics { role = Role.Button }
     ) { card(Modifier, Modifier) }
-    else Surface(modifier, shape = shape, color = homeColors.card, contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
+    else Surface(modifier.semantics { isTraversalGroup = true }, shape = shape, color = homeColors.card, contentColor = MaterialTheme.colorScheme.onSurface, border = border) {
         card(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onValueClick), Modifier.clickable(role = Role.Button, onClick = onClick))
     }
 }

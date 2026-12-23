@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -44,11 +45,12 @@ internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, tight: Boolean, 
         else                                               -> null
     }
     val description = spokenGlucose(glucose)
+    val padding = if (tight && !isBigText) 4.dp else 8.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = if (isBigText) 146.dp else if (tight) 72.dp else 92.dp)
-            .padding(vertical = if (tight && !isBigText) 4.dp else 8.dp),
+            .heightIn(min = if (isBigText) 146.dp else maxOf(if (tight) 72.dp else 92.dp, wrappedHeight() + padding * 2))
+            .padding(vertical = padding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -56,6 +58,10 @@ internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, tight: Boolean, 
         if (help != null) HelpButton(stringResource(help.second)) { onOpen(help.first) }
     }
 }
+
+/** Kept free where the range may take a line of its own, so that the cards stay where they are when glucose leaves its range. */
+@Composable
+private fun wrappedHeight(): Dp = if (LocalDensity.current.fontScale <= ONE_LINE_SCALE) 0.dp else movementHeight() + textHeight(14) * 1.15f * 2 + LINE_GAP
 
 @Composable
 private fun Reading(glucose: Glucose, modifier: Modifier) {
@@ -87,7 +93,7 @@ private fun Details(modifier: Modifier = Modifier, content: @Composable () -> Un
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(LINE_GAP),
         itemVerticalAlignment = Alignment.CenterVertically
     ) { content() }
 }
@@ -118,7 +124,7 @@ private fun Number(glucose: Glucose) {
 /** At large text it keeps its height for an old reading, so that the unit stays where it is. */
 @Composable
 private fun Movement(glucose: Glucose) {
-    val iconSize = (34 * (1 + (LocalDensity.current.fontScale - 1) * 0.3f)).dp
+    val iconSize = movementHeight()
     if (glucose is Glucose.None) {
         Text(stringResource(R.string.home_no_glucose), style = homeText(16.sp, FontWeight.Medium))
         return
@@ -223,6 +229,9 @@ private fun Glucose.rangeColor(): Color = when ((this as? Glucose.Current)?.rang
 @Composable
 private fun oldAgeHeight() = textHeight(18) + 8.dp
 
+@Composable
+private fun movementHeight() = (34 * (1 + (LocalDensity.current.fontScale - 1) * 0.3f)).dp
+
 /** The size of an icon that grows with the text beside it. */
 @Composable
 private fun textHeight(size: Int) = with(LocalDensity.current) { size.sp.toDp() }
@@ -256,5 +265,6 @@ private fun spokenGlucose(glucose: Glucose): String {
     }
 }
 
+private val LINE_GAP = 4.dp
 private const val STRIKE_HEIGHT = 0.55f
 private const val STRIKE_WIDTH = 0.08f

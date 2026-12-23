@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,32 +93,29 @@ internal fun ActionBarSection(state: HomeState, onBarChange: (List<String>) -> U
             ActionBar(state, onUse = {}, onMore = {}, modifier = Modifier.padding(8.dp))
         }
     }
-    if (actions.bar.isNotEmpty()) Rows(actions.bar, state, controlsBelow = isBigText) { entry, name ->
+    if (actions.bar.isNotEmpty()) Rows(actions.bar, state) { entry, name, detail ->
         val position = actions.bar.indexOf(entry)
-        MoveButton(Icons.Filled.ArrowUpward, stringResource(R.string.home_a11y_move_earlier, name), enabled = position > 0) { onBarChange(actions.moved(entry.key, -1)) }
-        MoveButton(Icons.Filled.ArrowDownward, stringResource(R.string.home_a11y_move_later, name), enabled = position < actions.bar.lastIndex) { onBarChange(actions.moved(entry.key, 1)) }
-        Switch(checked = true, onCheckedChange = { onBarChange(actions.without(entry.key)) }, modifier = Modifier.semantics { contentDescription = name })
+        SettingRow(name, detail, controlsBelow = isBigText, entry.icon) {
+            MoveButton(Icons.Filled.ArrowUpward, stringResource(R.string.home_a11y_move_earlier, name), enabled = position > 0) { onBarChange(actions.moved(entry.key, -1)) }
+            MoveButton(Icons.Filled.ArrowDownward, stringResource(R.string.home_a11y_move_later, name), enabled = position < actions.bar.lastIndex) { onBarChange(actions.moved(entry.key, 1)) }
+            Switch(checked = true, onCheckedChange = { onBarChange(actions.without(entry.key)) }, modifier = Modifier.semantics { contentDescription = name })
+        }
     }
     for ((group, entries) in actions.notInBar) {
         SheetHeading(stringResource(group.label))
-        Rows(entries, state) { entry, name ->
-            Switch(
-                checked = false,
-                onCheckedChange = { onBarChange(actions.with(entry.key)) },
-                enabled = !actions.barIsFull,
-                modifier = Modifier.semantics { contentDescription = name }
-            )
+        Rows(entries, state) { entry, name, detail ->
+            SwitchRow(name, detail, checked = false, entry.icon, enabled = !actions.barIsFull) { onBarChange(actions.with(entry.key)) }
         }
     }
 }
 
 @Composable
-private fun Rows(entries: List<HomeEntry>, state: HomeState, controlsBelow: Boolean = false, controls: @Composable RowScope.(HomeEntry, String) -> Unit) = SettingCard {
+private fun Rows(entries: List<HomeEntry>, state: HomeState, row: @Composable (entry: HomeEntry, name: String, detail: String?) -> Unit) = SettingCard {
     entries.forEachIndexed { index, entry ->
         if (index > 0) HorizontalDivider(color = homeColors.cardEdge)
         val name = entry.label(state.availabilityOf(entry))
         val detail = if (entry.onCard) stringResource(R.string.home_also_on_card) else entry.detail
-        SettingRow(name, detail, controlsBelow, entry.icon) { controls(entry, name) }
+        row(entry, name, detail)
     }
 }
 
@@ -137,14 +136,33 @@ internal fun SettingRow(name: String, detail: String?, controlsBelow: Boolean, i
             .padding(start = 16.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 12.dp).size(24.dp))
-        Column(Modifier.weight(1f).padding(top = 6.dp, end = 8.dp, bottom = 6.dp)) {
-            Text(name, style = homeText(14.sp))
-            if (!detail.isNullOrEmpty()) Text(detail, style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        SettingText(name, detail, icon, Modifier.semantics(mergeDescendants = true) { })
         if (!controlsBelow) controls()
     }
     if (controlsBelow) Row(Modifier.fillMaxWidth().padding(end = 12.dp), Arrangement.End, Alignment.CenterVertically) { controls() }
+}
+
+/** A setting with nothing but its switch: all of the row switches it, and a screen reader stops there once. */
+@Composable
+internal fun SwitchRow(name: String, detail: String?, checked: Boolean, icon: ImageVector? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) = Row(
+    modifier = Modifier
+        .fillMaxWidth()
+        .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+        .heightIn(min = 56.dp)
+        .padding(start = 16.dp, end = 12.dp),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    SettingText(name, detail, icon)
+    Switch(checked, onCheckedChange = null, enabled = enabled)
+}
+
+@Composable
+private fun RowScope.SettingText(name: String, detail: String?, icon: ImageVector?, modifier: Modifier = Modifier) {
+    if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 12.dp).size(24.dp))
+    Column(modifier.weight(1f).padding(top = 6.dp, end = 8.dp, bottom = 6.dp)) {
+        Text(name, style = homeText(14.sp))
+        if (!detail.isNullOrEmpty()) Text(detail, style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable
