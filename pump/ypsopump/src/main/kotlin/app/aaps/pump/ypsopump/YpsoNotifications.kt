@@ -55,6 +55,10 @@ class YpsoNotifications(
         notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, text, validMinutes = 0)
     }
 
+    override fun keyReminderDayCame() {
+        notificationManager.post(NotificationId.YPSOPUMP_KEY_ENDING, rh.gs(R.string.ypsopump_key_reminder_day_came), validMinutes = 0)
+    }
+
     override fun keyEndingSoonWithdrawn() = notificationManager.dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
 
     override fun accountingIncomplete(problems: Set<HistoryProblem>) {

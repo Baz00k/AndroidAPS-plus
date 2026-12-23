@@ -23,6 +23,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import java.time.LocalDate
 import kotlin.random.Random
 
 class YpsoSessionCountersTest {
@@ -458,6 +459,26 @@ class YpsoSessionCountersTest {
         assertThat(session.install(ADDRESS, Random(3).nextBytes(32), CounterTail(4, 102))).isTrue()
         assertThat(store.session!!.keyCreatedAt).isNull()
         assertThat(session.keyCreatedAt).isNull()
+    }
+
+    @Test
+    fun `the day set for the reminder survives a commit and a restart, and a new key starts without it`() {
+        val store = MemorySessionStore()
+        val session = YpsoSession(store, TestVault())
+        val day = LocalDate.of(2026, 12, 24)
+        session.install(ADDRESS, Random(1).nextBytes(32), CounterTail(4, 100), createdAt = MADE)
+        assertThat(session.setKeyReminderDay(day)).isTrue()
+        assertThat(session.seal(Rig.SELECT_NEWEST)).isInstanceOf(Sealed.Message::class.java)
+
+        val restarted = YpsoSession(store, TestVault())
+        assertThat(restarted.load(ADDRESS)).isTrue()
+        assertThat(restarted.keyReminderDay).isEqualTo(day)
+        assertThat(restarted.keyCreatedAt).isEqualTo(MADE)
+        assertThat(restarted.writeCounter).isEqualTo(1L)
+
+        assertThat(restarted.install(ADDRESS, Random(2).nextBytes(32), CounterTail(4, 101), createdAt = MADE + 1)).isTrue()
+        assertThat(restarted.keyReminderDay).isNull()
+        assertThat(store.session!!.keyReminderDay).isNull()
     }
 
     private fun envelope(key: ByteArray, tail: CounterTail): ByteArray =
