@@ -153,7 +153,7 @@ class AutomaticBolusCardTest {
         bolus = AutomaticBolus.Ended(0.4, recorded = 0.2)
         compose.onNodeWithText("AAPS recorded 0.20 of 0.40 U.").assertIsDisplayed()
         bolus = AutomaticBolus.Ended(0.4, recorded = null)
-        compose.onNodeWithText("AAPS has no record of insulin from it.").assertIsDisplayed()
+        compose.onNodeWithText("AAPS cannot tell yet how much it gave. Check the pump before you give more insulin.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Stop", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 }

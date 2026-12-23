@@ -1,13 +1,18 @@
 package app.aaps.plus.home
 
 import app.aaps.core.data.iob.CobInfo
+import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
+import app.aaps.core.data.model.EB
 import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TB
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.overview.graph.CobGraphData
+import app.aaps.core.interfaces.overview.graph.IobGraphData
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
 import app.aaps.core.interfaces.plugin.ActivePlugin
@@ -16,20 +21,27 @@ import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
+import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.shared.tests.TestBase
 import app.aaps.ui.compose.navigation.ElementAvailability
 import com.google.common.truth.Truth.assertThat
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -48,11 +60,15 @@ internal class HomeViewModelTest : TestBase() {
     @Mock lateinit var activePlugin: ActivePlugin
     @Mock lateinit var elementAvailability: ElementAvailability
     @Mock lateinit var pump: PumpWithConcentration
+    @Mock lateinit var dateUtil: DateUtil
 
     private val reservoir = MutableStateFlow<PumpInsulin?>(null)
     private val lastDataTime = MutableStateFlow(0L)
     private val dispatcher = UnconfinedTestDispatcher()
     private val carbEntries = MutableSharedFlow<List<CA>>()
+    private val boluses = MutableSharedFlow<List<BS>>()
+    private val temporaryBasals = MutableSharedFlow<List<TB>>()
+    private val extendedBoluses = MutableSharedFlow<List<EB>>()
     private val decidedAt = 1_800_000_000_000L
 
     @BeforeEach
@@ -61,7 +77,12 @@ internal class HomeViewModelTest : TestBase() {
         whenever(cache.cobGraphFlow).thenReturn(MutableStateFlow(CobGraphData(emptyList(), emptyList())))
         whenever(cache.predictionsFlow).thenReturn(MutableStateFlow(emptyList()))
         whenever(cache.runningModeFlow).thenReturn(MutableStateFlow<RunningModeDisplayData?>(null))
+        whenever(cache.iobGraphFlow).thenReturn(MutableStateFlow(IobGraphData(emptyList(), emptyList())))
         whenever(persistenceLayer.observeChanges(CA::class)).thenReturn(carbEntries)
+        whenever(persistenceLayer.observeChanges(BS::class)).thenReturn(boluses)
+        whenever(persistenceLayer.observeChanges(TB::class)).thenReturn(temporaryBasals)
+        whenever(persistenceLayer.observeChanges(EB::class)).thenReturn(extendedBoluses)
+        whenever(dateUtil.now()).thenReturn(decidedAt)
         whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, 8.0, 0.0))
         whenever(activePlugin.activePump).thenReturn(pump)
         whenever(pump.isInitialized()).thenReturn(true)
@@ -72,7 +93,7 @@ internal class HomeViewModelTest : TestBase() {
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun viewModel() = HomeViewModel(cache, iobCobCalculator, loop, persistenceLayer, activePlugin, elementAvailability, rxBus)
+    private fun viewModel() = HomeViewModel(cache, iobCobCalculator, loop, persistenceLayer, activePlugin, elementAvailability, dateUtil, rxBus)
 
     private fun loopRequires(grams: Int) {
         val result = mock<APSResult>()
@@ -112,6 +133,41 @@ internal class HomeViewModelTest : TestBase() {
         carbEntries.emit(emptyList())
 
         assertThat(carbs().required).isNull()
+    }
+
+    @Test
+    fun `carbs required are gone with the loop run that asked for them`() = runTest(dispatcher) {
+        loopRequires(grams = 25)
+        val carbs = carbsOf(viewModel())
+        whenever(dateUtil.now()).thenReturn(decidedAt + T.mins(9).msecs())
+        advanceTimeBy(T.secs(31).msecs())
+        assertThat(carbs().required).isEqualTo(25)
+
+        whenever(dateUtil.now()).thenReturn(decidedAt + T.mins(9).msecs() + 1)
+        advanceTimeBy(T.secs(31).msecs())
+        assertThat(carbs().required).isNull()
+    }
+
+    private suspend fun insulinOnBoard(bolus: Double, basal: Double) {
+        whenever(iobCobCalculator.calculateIobFromBolus()).thenReturn(IobTotal(0).apply { iob = bolus })
+        whenever(iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended()).thenReturn(IobTotal(0).apply { basaliob = basal })
+    }
+
+    @Test
+    fun `insulin on board counts a new bolus, temporary basal and extended bolus without the graph's calculation`() = runBlocking<Unit> {
+        insulinOnBoard(bolus = 1.0, basal = -0.2)
+        val viewModel = viewModel()
+        viewModel.insulin.first { it == InsulinParts(1.0, -0.2) }
+
+        suspend fun follows(bolus: Double, basal: Double, recorded: suspend () -> Unit) {
+            insulinOnBoard(bolus, basal)
+            recorded()
+            withTimeout(5_000) { viewModel.insulin.first { it == InsulinParts(bolus, basal) } }
+        }
+        follows(6.0, -0.2) { boluses.emit(emptyList()) }
+        follows(6.0, 0.1) { temporaryBasals.emit(emptyList()) }
+        follows(6.5, 0.1) { extendedBoluses.emit(emptyList()) }
+        viewModel.viewModelScope.cancel()
     }
 
     @Test

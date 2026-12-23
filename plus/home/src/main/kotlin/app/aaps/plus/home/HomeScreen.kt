@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -155,8 +154,7 @@ fun HomeScreen(
     val sceneExpired by mainViewModel.sceneExpired.collectAsStateWithLifecycle()
     val bgInfo by graphViewModel.bgInfoState.collectAsStateWithLifecycle()
     val tick by graphViewModel.nowTimestamp.collectAsStateWithLifecycle()
-    val iob by chipsViewModel.iobUiState.collectAsStateWithLifecycle()
-    val cob by chipsViewModel.cobUiState.collectAsStateWithLifecycle()
+    val insulin by homeViewModel.insulin.collectAsStateWithLifecycle()
     val carbs by homeViewModel.carbs.collectAsStateWithLifecycle()
     val pump by homeViewModel.pump.collectAsStateWithLifecycle()
     val automaticBolus by automaticBolusViewModel.bolus.collectAsStateWithLifecycle()
@@ -183,16 +181,6 @@ fun HomeScreen(
         onActionsError = { comment, title -> uiInteraction.runAlarm(comment, title, AlarmSound.BOLUS_ERROR) }
     )
 
-    LaunchedEffect(autoShowNotificationSheet) {
-        if (autoShowNotificationSheet) {
-            if (notifications.isNotEmpty()) sheet = HomeSheet.ALERTS
-            onAutoShowConsumed()
-        }
-    }
-    LaunchedEffect(notifications.isEmpty()) {
-        if (notifications.isEmpty() && sheet == HomeSheet.ALERTS) sheet = null
-    }
-
     fun open(type: ElementType) = onNavigate(NavigationRequest.Element(type))
     fun open(plugin: PluginBase) = onNavigate(NavigationRequest.Plugin(plugin::class.simpleName.orEmpty()))
 
@@ -209,10 +197,14 @@ fun HomeScreen(
             add(ToFix(plugin.label(), detail, HomeIcons.Sensor, onOpen = { open(plugin) }.takeIf { plugin.hasComposeContent() }))
         }
     }
-    // Else the sheet would come back by itself with the next one.
-    LaunchedEffect(notifications.isEmpty() && toFix.isEmpty()) {
-        if (notifications.isEmpty() && toFix.isEmpty() && sheet == HomeSheet.ALERTS) sheet = null
-    }
+    AlertsSheetRules(
+        sheet = sheet,
+        onSheet = { sheet = it },
+        hasAlerts = notifications.isNotEmpty(),
+        hasToFix = toFix.isNotEmpty(),
+        autoShow = autoShowNotificationSheet,
+        onAutoShown = onAutoShowConsumed
+    )
     // Finishing them takes months and stops nothing, so they do not mark the bell.
     val unfinishedObjectives = buildList {
         val objectivesPlugin = objectives as? PluginBase
@@ -242,7 +234,7 @@ fun HomeScreen(
         now = now,
         units = LocalProfileUtil.current.units,
         bgInfo = bgInfo.bgInfo,
-        iob = iob,
+        insulin = insulin,
         carbs = carbs,
         therapy = therapy(
             now = now,
@@ -349,10 +341,8 @@ fun HomeScreen(
                         CustomizeSheet(state, homeActionsViewModel::setBar, graph, homeGraphViewModel::choose, onDismiss = { sheet = null })
                     }
 
-                    HomeSheet.INSULIN_ON_BOARD -> {
-                        val parts by produceState<InsulinParts?>(null, iob) { value = homeActionsViewModel.insulinParts() }
-                        InsulinSheet(parts.takeIf { state.insulinOnBoard != null }, state.automaticBolus, onStop = automaticBolusViewModel::stop, onDismiss = { sheet = null })
-                    }
+                    HomeSheet.INSULIN_ON_BOARD ->
+                        InsulinSheet(insulin.takeIf { state.insulinOnBoard != null }, state.automaticBolus, onStop = automaticBolusViewModel::stop, onDismiss = { sheet = null })
 
                     else                       -> Unit
                 }
@@ -413,8 +403,6 @@ fun HomeScreen(
         onOpenBatteryHelp = if (mainViewModel.showBatteryHelp) ({ mainViewModel.openBatteryHelp() }) else null
     )
 }
-
-private enum class HomeSheet { MORE, CUSTOMIZE, INSULIN_ON_BOARD, LOOP, SUPPLIES, ALERTS }
 
 @Composable
 private fun PluginBase.label(): String = pluginDescription.pluginName?.let { stringResource(it) } ?: name

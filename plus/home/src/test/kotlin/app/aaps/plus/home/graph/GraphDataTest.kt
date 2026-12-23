@@ -2,7 +2,9 @@ package app.aaps.plus.home.graph
 
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.Predictions
+import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
+import app.aaps.core.interfaces.overview.graph.RunningModeSegment
 import app.aaps.core.interfaces.overview.graph.BgDataPoint
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.core.interfaces.overview.graph.BgType
@@ -34,11 +36,12 @@ internal class GraphDataTest {
         basal: BasalGraphData = BasalGraphData(emptyList(), emptyList(), 0.0),
         treatments: TreatmentGraphData = TreatmentGraphData(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         iob: List<GraphDataPoint> = emptyList(),
+        runningModes: List<RunningModeSegment> = emptyList(),
         withOtherForecasts: Boolean = false,
         lanes: List<LaneSource> = emptyList()
     ) = graphData(
         now, lowMark, highMark, toMgdl = { if (it < 36) it * 18 else it }, readings, buckets, forecast, target = emptyList(), basal, treatments,
-        insulinOnBoard = iob, carbsOnBoard = emptyList(), withOtherForecasts, lanes
+        insulinOnBoard = iob, carbsOnBoard = emptyList(), runningModes, withOtherForecasts, lanes
     )
 
     @Test
@@ -98,6 +101,21 @@ internal class GraphDataTest {
         assertThat(basal.at(min(0))).isEqualTo(0.0)
         assertThat(basal.at(min(1))).isNull()
         assertThat(basalTo(end = -10).at(min(-5))).isNull()
+    }
+
+    @Test
+    fun `no basal is given while the pump is suspended, only while it is`() {
+        val rates = BasalGraphData(emptyList(), listOf(GraphDataPoint(min(-90), 1.0), GraphDataPoint(min(-50), 0.6), GraphDataPoint(min(120), 0.6)), 1.0)
+        fun basal(vararg modes: RunningModeSegment) = data(emptyList(), basal = rates, runningModes = modes.toList()).basal
+        val loop = RunningModeSegment(RM.Mode.CLOSED_LOOP, min(-90), min(-60))
+        val suspended = RunningModeSegment(RM.Mode.SUSPENDED_BY_PUMP, min(-60), min(-20))
+        val over = basal(loop, suspended, RunningModeSegment(RM.Mode.CLOSED_LOOP, min(-20), min(0)))
+        assertThat(listOf(-61, -60, -50, -21, -20, 0).map { over.at(min(it)) }).containsExactly(1.0, 0.0, 0.0, 0.0, 0.6, 0.6).inOrder()
+
+        // Upstream has not read the modes since 20 minutes ago.
+        assertThat(basal(loop, suspended).at(min(0))).isEqualTo(0.0)
+        // The basal goes on when the user suspends the loop.
+        assertThat(basal(RunningModeSegment(RM.Mode.SUSPENDED_BY_USER, min(-90), min(0))).at(min(0))).isEqualTo(0.6)
     }
 
     @Test

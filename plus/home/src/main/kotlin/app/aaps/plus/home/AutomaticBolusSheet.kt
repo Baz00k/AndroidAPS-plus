@@ -198,7 +198,7 @@ private fun AutomaticBolus.note(): String = when (this) {
         val recorded = recorded
         val amount = amount
         when {
-            recorded == null -> stringResource(R.string.home_bolus_not_recorded)
+            recorded == null -> stringResource(R.string.home_bolus_record_unknown)
             amount == null   -> stringResource(R.string.home_bolus_recorded, units(recorded))
             else             -> stringResource(R.string.home_bolus_recorded_of, units(recorded), units(amount))
         }

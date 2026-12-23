@@ -8,7 +8,6 @@ import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.ui.compose.main.MainUiState
-import app.aaps.ui.compose.overview.chips.IobUiState
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
@@ -25,11 +24,11 @@ internal class HomeStateMapperTest {
     private fun state(
         bgInfo: BgInfoData? = reading(ageMs = 0),
         units: GlucoseUnit = GlucoseUnit.MGDL,
-        iob: IobUiState = IobUiState("1.42 U", 1.42),
+        insulin: InsulinParts? = InsulinParts(1.62, -0.2),
         scene: ActiveSceneState? = null,
         main: MainUiState = MainUiState(isProfileLoaded = true)
     ) = homeState(
-        now = now, units = units, bgInfo = bgInfo, iob = iob, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
+        now = now, units = units, bgInfo = bgInfo, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
         activeScene = scene, sceneExpired = false, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
     )
 
@@ -79,14 +78,14 @@ internal class HomeStateMapperTest {
 
     @Test
     fun `insulin on board is unknown until it is calculated and without a profile`() {
-        assertThat(state().insulinOnBoard).isEqualTo(1.42)
-        assertThat(state(iob = IobUiState()).insulinOnBoard).isNull()
+        assertThat(state().insulinOnBoard).isWithin(1e-9).of(1.42)
+        assertThat(state(insulin = null).insulinOnBoard).isNull()
         assertThat(state(main = MainUiState(isProfileLoaded = false)).insulinOnBoard).isNull()
     }
 
     @Test
     fun `insulin on board that rounds to zero is not negative`() {
-        assertThat("%.2f".format(state(iob = IobUiState("0.00 U", -1e-17)).insulinOnBoard)).isEqualTo("0.00")
-        assertThat(state(iob = IobUiState("-0.35 U", -0.35)).insulinOnBoard).isEqualTo(-0.35)
+        assertThat("%.2f".format(state(insulin = InsulinParts(0.0, -1e-17)).insulinOnBoard)).isEqualTo("0.00")
+        assertThat(state(insulin = InsulinParts(0.0, -0.35)).insulinOnBoard).isEqualTo(-0.35)
     }
 }

@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 /** In units. Basal counts against the profile, so less basal than the profile gives is negative. */
-data class InsulinParts(val bolus: Double, val basal: Double)
+data class InsulinParts(val bolus: Double, val basal: Double) {
+
+    val total: Double get() = bolus + basal
+}
 
 /** Null [parts] are not known. */
 @Composable
@@ -59,7 +62,7 @@ internal fun InsulinPartsList(parts: InsulinParts?) {
             HorizontalDivider(color = homeColors.cardEdge)
             Part(stringResource(R.string.home_from_basal), parts?.basal)
             HorizontalDivider(color = homeColors.cardEdge)
-            Part(stringResource(R.string.home_total), parts?.let { it.bolus + it.basal })
+            Part(stringResource(R.string.home_total), parts?.total)
         }
     }
 }

@@ -124,6 +124,7 @@ internal class TherapyStateMapperTest {
     fun `a suspended pump delivers no basal`() {
         val facts = TherapyFacts(basal = BasalFacts(1.0, 1.0, temporary = false))
         assertThat(therapy(facts, pump = PumpFacts(initialized = true, suspended = true)).basal).isEqualTo(Basal.Zero)
+        assertThat(therapy(facts.copy(runningMode = mode(RM.Mode.SUSPENDED_BY_PUMP))).basal).isEqualTo(Basal.Zero)
     }
 
     private fun tempTarget(startedAgo: Long, duration: Long, scene: ActiveSceneState? = null) = therapy(

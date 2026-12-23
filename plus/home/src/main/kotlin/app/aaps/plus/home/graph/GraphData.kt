@@ -8,8 +8,10 @@ import app.aaps.core.interfaces.overview.graph.BasalGraphData
 import app.aaps.core.interfaces.overview.graph.BgDataPoint
 import app.aaps.core.interfaces.overview.graph.BolusType
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
+import app.aaps.core.interfaces.overview.graph.RunningModeSegment
 import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
+import app.aaps.plus.home.BASAL_STOPS_IN
 import kotlin.math.abs
 
 @Immutable
@@ -20,6 +22,13 @@ data class GraphPoint(val time: Long, val value: Double)
 data class Steps(val points: List<GraphPoint>, val until: Long) {
 
     fun at(time: Long): Double? = if (time > until) null else points.lastOrNull { it.time <= time }?.value
+
+    /** 0 from the start of each of [spans] to its end. What is not known stays so. */
+    fun zeroIn(spans: List<Pair<Long, Long>>): Steps {
+        if (spans.isEmpty()) return this
+        val times = (points.map { it.time } + spans.flatMap { (from, to) -> listOf(from, to) }).filter { it <= until }.distinct().sorted()
+        return copy(points = times.mapNotNull { time -> at(time)?.let { GraphPoint(time, if (spans.any { (from, to) -> time in from until to }) 0.0 else it) } })
+    }
 
     companion object {
 
@@ -103,6 +112,7 @@ fun graphData(
     treatments: TreatmentGraphData,
     insulinOnBoard: List<GraphDataPoint>,
     carbsOnBoard: List<GraphDataPoint>,
+    runningModes: List<RunningModeSegment> = emptyList(),
     withOtherForecasts: Boolean = false,
     lanes: List<LaneSource> = emptyList()
 ): GraphData {
@@ -120,7 +130,7 @@ fun graphData(
         old = old,
         forecast = trusted?.let { run -> run.mainForecast()?.let { run.points(it) } }.orEmpty(),
         target = target,
-        basal = steps(basal.actualBasal, now),
+        basal = steps(basal.actualBasal, now).zeroIn(withoutBasal(runningModes)),
         profileBasal = steps(basal.profileBasal, now),
         boluses = treatments.boluses.filter { it.isValid && it.amount > 0 }.map { Bolus(it.timestamp, it.amount, it.bolusType == BolusType.SMB) },
         carbs = treatments.carbs.filter { it.isValid && it.amount > 0 }.map { CarbEntry(it.timestamp, it.amount) },
@@ -193,6 +203,10 @@ private fun lane(source: LaneSource, now: Long, unread: List<Pair<Long, Long>>):
     fun runs(points: List<GraphPoint>) = runs(points.filter { it.time <= now }, gaps, longestStep)
     return Lane(source.kind, source.stretches.flatMap(::runs), runs(source.second))
 }
+
+/** Upstream draws the modes no further than its axis went then. The last one still runs. */
+private fun withoutBasal(modes: List<RunningModeSegment>): List<Pair<Long, Long>> =
+    modes.filter { it.mode == BASAL_STOPS_IN }.map { it.startTime to if (it == modes.last()) Long.MAX_VALUE else it.endTime }
 
 private fun steps(points: List<GraphDataPoint>, now: Long): Steps =
     if (points.isEmpty()) Steps.None

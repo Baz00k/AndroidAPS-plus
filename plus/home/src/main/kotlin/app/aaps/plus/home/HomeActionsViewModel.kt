@@ -8,7 +8,6 @@ import app.aaps.core.data.model.SceneEndAction
 import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.ExternalOptions
-import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.plugin.PluginBase
@@ -22,7 +21,6 @@ import app.aaps.core.interfaces.tempTargets.toTTPresets
 import app.aaps.core.keys.StringNonKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.interfaces.VisibilityContext
-import app.aaps.core.objects.extensions.round
 import app.aaps.core.objects.wizard.QuickWizard
 import app.aaps.core.objects.wizard.QuickWizardEntry
 import app.aaps.core.ui.CoreUiStrings
@@ -59,14 +57,9 @@ class HomeActionsViewModel(
     private val resolver: QuickLaunchResolver,
     private val elementAvailability: ElementAvailability,
     private val visibilityContext: VisibilityContext,
-    private val iobCobCalculator: IobCobCalculator,
     private val rh: TextResolver,
     private val rxBus: RxBus
 ) : ViewModel() {
-
-    init {
-        preferences.registerPreferences(HomeStringKey.entries)
-    }
 
     private val storedBar = preferences.observe(HomeStringKey.BarActions)
 
@@ -93,12 +86,6 @@ class HomeActionsViewModel(
     fun setBar(keys: List<String>) = preferences.put(HomeStringKey.BarActions, barToJson(keys))
 
     fun pumpActions(actions: List<CustomAction>): List<PumpActionItem> = actions.map { PumpActionItem(rh.gs(it.name), it) }
-
-    /** Rounded like the sum on the insulin card, so that the parts add up to it. */
-    suspend fun insulinParts() = InsulinParts(
-        bolus = iobCobCalculator.calculateIobFromBolus().round().iob,
-        basal = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
-    )
 
     private suspend fun readCatalog(): ActionCatalog {
         val automations = if (!automation.executionEnabled || config.isEnabled(ExternalOptions.SHOW_USER_ACTIONS_ON_WATCH_ONLY)) emptyList()

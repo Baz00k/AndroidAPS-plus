@@ -46,7 +46,7 @@ class ContributedPluginsTest {
             // calibration
             700, 710,
             // constraints, every-build bucket only
-            800, 850, 860,
+            800, 850, 860, 900 /* AAPS+ home */,
             1000
         )
     }
