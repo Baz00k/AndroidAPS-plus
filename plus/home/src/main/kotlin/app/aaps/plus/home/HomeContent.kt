@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -116,6 +117,7 @@ fun HomeContent(
 
     Surface(modifier.fillMaxSize(), color = homeColors.page, contentColor = MaterialTheme.colorScheme.onSurface) {
         BoxWithConstraints(Modifier.statusBarsPadding().navigationBarsPadding()) {
+            val cardsWidth = maxWidth - 32.dp
             val narrow = maxWidth < NARROW_WIDTH
             val pinned = maxHeight >= PINNED_MIN_HEIGHT
             val values: @Composable () -> Unit = {
@@ -138,7 +140,22 @@ fun HomeContent(
                     var overlayHeight by remember { mutableIntStateOf(0) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if (!pinned) values()
-                        graphs(room)
+                        AboveGraphs(
+                            room = room,
+                            above = {
+                                TherapyCards(
+                                    therapy = state.therapy,
+                                    width = cardsWidth,
+                                    narrow = narrow,
+                                    onOpen = {
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        callbacks.onOpen(it)
+                                    },
+                                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp)
+                                )
+                            },
+                            graphs = graphs
+                        )
                         Spacer(Modifier.height(with(LocalDensity.current) { overlayHeight.toDp() }))
                     }
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }
@@ -147,6 +164,18 @@ fun HomeContent(
                 BottomBar(state, onCalculator = { use(HomeAction.CALCULATOR, HomeDestination.CALCULATOR, R.string.home_calculator) }, onMore = callbacks.onMore)
             }
         }
+    }
+}
+
+/** Measures [above] first, so that [graphs] knows from its first frame what it leaves of [room]. */
+@Composable
+private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Composable (room: Dp) -> Unit) = SubcomposeLayout { constraints ->
+    val cards = subcompose("above", above).map { it.measure(constraints) }
+    val cardsHeight = cards.maxOf { it.height }
+    val drawn = subcompose("graphs") { graphs((room - cardsHeight.toDp()).coerceAtLeast(0.dp)) }.map { it.measure(constraints) }
+    layout(constraints.maxWidth, cardsHeight + (drawn.maxOfOrNull { it.height } ?: 0)) {
+        for (card in cards) card.place(0, 0)
+        for (graph in drawn) graph.place(0, cardsHeight)
     }
 }
 

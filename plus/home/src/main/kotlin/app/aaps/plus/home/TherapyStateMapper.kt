@@ -1,0 +1,208 @@
+package app.aaps.plus.home
+
+import app.aaps.core.data.configuration.Constants
+import app.aaps.core.data.model.ActiveSceneState
+import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.TT
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
+import app.aaps.core.interfaces.overview.graph.TempTargetDisplayData
+import app.aaps.core.interfaces.overview.graph.TempTargetState
+import app.aaps.core.ui.compose.StatusLevel
+import app.aaps.ui.compose.overview.statusLights.StatusItem
+import app.aaps.ui.compose.overview.statusLights.StatusUiState
+import kotlin.math.abs
+import app.aaps.core.ui.R as CoreUiR
+
+/** What [TherapyViewModel] reads. Null is not known yet. */
+data class TherapyFacts(
+    val target: TempTargetDisplayData? = null,
+    val runningMode: RunningModeDisplayData? = null,
+    val profile: ProfileFacts? = null,
+    val basal: BasalFacts? = null,
+    val loopRun: LoopRunFacts? = null
+)
+
+sealed interface ProfileFacts {
+
+    data object None : ProfileFacts
+
+    /** Times in ms, [duration] is 0 without an end. */
+    data class Running(val name: String, val percent: Int, val timeShift: Long, val timestamp: Long, val duration: Long) : ProfileFacts
+}
+
+/** In U/h. [profileRate] is null without a profile. */
+data class BasalFacts(val rate: Double, val profileRate: Double?, val temporary: Boolean)
+
+data class LoopRunFacts(val time: Long, val request: Suggestion)
+
+@Suppress("LongParameterList")
+fun therapy(
+    now: Long,
+    facts: TherapyFacts,
+    pump: PumpFacts,
+    suggestionWaits: Boolean,
+    activeScene: ActiveSceneState?,
+    supplies: StatusUiState
+): Therapy = Therapy(
+    target = target(now, facts.target, activeScene),
+    loop = loop(now, facts, suggestionWaits),
+    basal = basal(facts.basal, pump),
+    profile = profile(now, facts.profile),
+    supplies = supplies(supplies, pump)
+)
+
+private fun target(now: Long, data: TempTargetDisplayData?, activeScene: ActiveSceneState?): Target {
+    val value = data?.targetRangeText?.takeIf { it.isNotEmpty() }?.replace(" - ", "–")
+    return when (data?.state) {
+        TempTargetState.ACTIVE     -> {
+            val end = end(now, data.timestamp, data.duration)
+            if (end is End.Passed) Target(null, TargetSource.Profile)
+            else Target(
+                value,
+                TargetSource.Temporary(
+                    reason = reasonText(data.reason),
+                    scene = activeScene?.takeIf { data.recordId > 0 && it.scopedRecords.ttId == data.recordId }?.scene?.name,
+                    timeLeft = (end as? End.In)?.let { TimeLeft(it.minutes, (it.ms.toFloat() / data.duration).coerceIn(0f, 1f)) }
+                )
+            )
+        }
+
+        TempTargetState.ADJUSTED   -> Target(value, TargetSource.Loop)
+        TempTargetState.NONE, null -> Target(value, TargetSource.Profile)
+    }
+}
+
+private fun reasonText(reason: TT.Reason?): Int = when (reason) {
+    TT.Reason.HYPOGLYCEMIA    -> CoreUiR.string.hypo
+    TT.Reason.ACTIVITY        -> CoreUiR.string.activity
+    TT.Reason.EATING_SOON     -> CoreUiR.string.eatingsoon
+    TT.Reason.AUTOMATION      -> CoreUiR.string.automation
+    TT.Reason.WEAR            -> CoreUiR.string.wear
+    TT.Reason.CUSTOM, null    -> CoreUiR.string.custom
+}
+
+private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean): LoopState {
+    val data = facts.runningMode
+    val end = data?.let { end(now, it.timestamp, it.duration) }
+    val mode = if (data == null || end is End.Passed) LoopMode.UNKNOWN else loopMode(data.mode)
+    val run = facts.loopRun
+    val lastRun = when {
+        mode != LoopMode.CLOSED && mode != LoopMode.LOW_SUSPEND && mode != LoopMode.OPEN -> null
+        run == null                                                                     -> LastRun.NotYet
+        now - run.time > T.mins(Constants.OLD_BG_MINUTES).msecs()                       -> LastRun.Late(T.msecs(now - run.time).mins().toInt())
+        else                                                                            -> null
+    }
+    return LoopState(
+        mode = mode,
+        minutesLeft = (end as? End.In)?.minutes,
+        lastRun = lastRun,
+        // Upstream refuses to accept a suggestion that is older than an old reading.
+        suggestion = run?.request?.takeIf { suggestionWaits && mode == LoopMode.OPEN && lastRun == null }
+    )
+}
+
+private fun loopMode(mode: RM.Mode): LoopMode = when (mode) {
+    RM.Mode.CLOSED_LOOP       -> LoopMode.CLOSED
+    RM.Mode.CLOSED_LOOP_LGS   -> LoopMode.LOW_SUSPEND
+    RM.Mode.OPEN_LOOP         -> LoopMode.OPEN
+    RM.Mode.DISABLED_LOOP     -> LoopMode.DISABLED
+    RM.Mode.SUPER_BOLUS       -> LoopMode.SUPER_BOLUS
+    RM.Mode.DISCONNECTED_PUMP -> LoopMode.DISCONNECTED
+    RM.Mode.SUSPENDED_BY_USER -> LoopMode.SUSPENDED_BY_USER
+    RM.Mode.SUSPENDED_BY_PUMP -> LoopMode.SUSPENDED_BY_PUMP
+    RM.Mode.SUSPENDED_BY_DST  -> LoopMode.SUSPENDED_BY_CLOCK_CHANGE
+    // A command, never the mode that runs.
+    RM.Mode.RESUME            -> LoopMode.UNKNOWN
+}
+
+private fun basal(facts: BasalFacts?, pump: PumpFacts): Basal = when {
+    // The records of AAPS keep the profile's basal while the pump is suspended.
+    pump.suspended                                  -> Basal.Zero
+    facts == null                                   -> Basal.Unknown
+    facts.temporary && facts.rate < SMALLEST_RATE   -> Basal.Zero
+    !facts.temporary || facts.profileRate == null   -> Basal.Rate(facts.rate, change = null)
+    abs(facts.rate - facts.profileRate) < SAME_RATE -> Basal.Rate(facts.rate, change = null)
+    facts.rate > facts.profileRate                  -> Basal.Rate(facts.rate, BasalChange.INCREASED)
+    else                                            -> Basal.Rate(facts.rate, BasalChange.REDUCED)
+}
+
+private fun profile(now: Long, facts: ProfileFacts?): ProfileState = when (facts) {
+    null                    -> ProfileState.Unknown
+    ProfileFacts.None       -> ProfileState.None
+
+    // A profile runs on after its end until upstream has switched the pump to the next one.
+    is ProfileFacts.Running -> ProfileState.Active(
+        name = facts.name,
+        percent = facts.percent,
+        shiftHours = T.msecs(facts.timeShift).hours().toInt(),
+        minutesLeft = (end(now, facts.timestamp, facts.duration) as? End.In)?.minutes
+    )
+}
+
+private fun supplies(status: StatusUiState, pump: PumpFacts): List<Supply> {
+    val patch = status.isPatchPump
+    fun refill(change: SupplyChange) = when {
+        patch                                  -> SupplyChange.PATCH_PUMP
+        // Upstream's showFill is also false for a pump that can be filled but is not ready.
+        pump.initialized && !status.showFill -> null
+        else                                   -> change
+    }
+    return listOfNotNull(
+        Supply(SupplyKind.RESERVOIR, status.insulinStatus?.level).rated(level = status.insulinStatus?.levelStatus).copy(change = refill(SupplyChange.FILL)),
+        status.cannulaStatus?.let {
+            Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA))
+        },
+        status.sensorStatus?.let { Supply(SupplyKind.SENSOR, it.knownAge, change = SupplyChange.SENSOR).rated(age = it.ageStatus) },
+        status.sensorStatus?.takeIf { it.level != null }?.let { Supply(SupplyKind.SENSOR_BATTERY, it.level).rated(level = it.levelStatus) },
+        status.insulinStatus?.takeIf { it.compactAge }?.let {
+            Supply(SupplyKind.INSULIN, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.INSULIN))
+        },
+        status.batteryStatus?.let {
+            Supply(
+                kind = SupplyKind.PUMP_BATTERY,
+                value = listOfNotNull(it.level, it.knownAge).joinToString(", ").ifEmpty { null },
+                change = SupplyChange.PUMP_BATTERY.takeIf { status.showPumpBatteryChange }
+            ).rated(level = it.levelStatus, age = it.ageStatus)
+        }
+    ).sortedBy { it.level }
+}
+
+/** Takes the worse of how much is left and how old it is, by the limits the user set upstream. */
+private fun Supply.rated(level: StatusLevel? = null, age: StatusLevel? = null): Supply = when {
+    level == StatusLevel.CRITICAL -> copy(level = SupplyLevel.CRITICAL, note = R.string.home_almost_empty)
+    age == StatusLevel.CRITICAL   -> copy(level = SupplyLevel.CRITICAL, note = R.string.home_overdue)
+    level == StatusLevel.WARNING  -> copy(level = SupplyLevel.WARNING, note = R.string.home_running_low)
+    age == StatusLevel.WARNING    -> copy(level = SupplyLevel.WARNING, note = R.string.home_due_soon)
+    else                          -> this
+}
+
+/** Upstream writes "-" for a change that was never logged. */
+private val StatusItem.knownAge: String? get() = age.takeIf { it != "-" }
+
+private sealed interface End {
+
+    data object Never : End
+
+    /** The record is over and the one that follows was not read yet. */
+    data object Passed : End
+
+    /** A started minute counts as one. */
+    data class In(val ms: Long) : End {
+
+        val minutes: Int get() = T.msecs(ms + T.mins(1).msecs() - 1).mins().toInt()
+    }
+}
+
+private fun end(now: Long, timestamp: Long, duration: Long): End {
+    if (!hasEnd(duration)) return End.Never
+    // The clock ticks every 30 s, so a record can have started after now.
+    val left = (timestamp + duration - now).coerceAtMost(duration)
+    return if (left <= 0) End.Passed else End.In(left)
+}
+
+/** Upstream writes a very long duration, up to [Long.MAX_VALUE], for "until it is changed". */
+internal fun hasEnd(duration: Long): Boolean = duration > 0 && duration < T.days(30).msecs()
+
+private const val SMALLEST_RATE = 0.005
+private const val SAME_RATE = 0.01

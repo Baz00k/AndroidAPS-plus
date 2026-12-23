@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.RM
 import com.google.common.truth.Truth.assertThat
+import app.aaps.core.ui.R as CoreUiR
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +36,7 @@ class HomeContentTest {
         insulinOnBoard = 1.42,
         carbs = Carbs(onBoard = 8.0, required = null),
         scene = null,
+        therapy = normalTherapy,
         alerts = Alerts(0, urgent = false),
         conditions = ActionConditions(profileActive = true, runningMode = RM.Mode.CLOSED_LOOP, pumpInitialized = true, pumpSuspended = false),
         moreNeedsAttention = false
@@ -110,12 +112,30 @@ class HomeContentTest {
     @Test
     @Config(qualifiers = "w360dp-h740dp")
     fun `on a small phone at 200 percent text everything to act on is on the screen`() {
-        show(home.copy(carbs = Carbs(onBoard = 8.0, required = 12), alerts = Alerts(1, urgent = true)), fontScale = 2f)
+        show(
+            home.copy(
+                carbs = Carbs(onBoard = 8.0, required = 12),
+                alerts = Alerts(1, urgent = true),
+                therapy = normalTherapy.copy(
+                    target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, TimeLeft(45, 0.5f))),
+                    loop = LoopState(LoopMode.DISCONNECTED, minutesLeft = 150, lastRun = null, suggestion = null),
+                    basal = Basal.Zero
+                )
+            ),
+            fontScale = 2f
+        )
         compose.onNodeWithContentDescription("1 alert").assertIsDisplayed()
         compose.onNodeWithContentDescription("Glucose 62", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("12 grams of carbs required", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").assertIsFullyDisplayed()
         compose.onNodeWithText("Calculator").assertIsDisplayed()
         compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    /** assertIsDisplayed is content with a part. */
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertIsFullyDisplayed() {
+        assertIsDisplayed()
+        with(fetchSemanticsNode()) { assertThat(boundsInRoot.height).isEqualTo(size.height.toFloat()) }
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTextIs(text: String) =
