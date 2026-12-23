@@ -39,6 +39,30 @@
     <string name="home_loop_mode">Loop mode</string>
     <string name="home_pump">Pump</string>
 
+    <string name="home_graph_now">Now</string>
+    <string name="home_graph_back_to_now">Back to now</string>
+    <string name="home_graph_forecast">Forecast</string>
+    <string name="home_graph_no_forecast">No forecast</string>
+    <string name="home_graph_range">%1$d h</string>
+    <string name="home_graph_glucose">Glucose</string>
+    <string name="home_graph_iob">IOB</string>
+    <string name="home_graph_cob">COB</string>
+    <string name="home_graph_basal">Basal</string>
+    <string name="home_graph_bolus">Bolus</string>
+    <string name="home_graph_automatic_bolus">Automatic bolus</string>
+    <string name="home_graph_units">%1$s U</string>
+    <string name="home_graph_grams">%1$s g</string>
+    <string name="home_graph_rate">%1$s U/h</string>
+
+    <string name="home_a11y_graph_range">Show %1$d hours</string>
+    <string name="home_a11y_graph_empty">Glucose graph, loading</string>
+    <string name="home_a11y_graph">Glucose graph from %1$s to %2$s.</string>
+    <string name="home_a11y_graph_no_readings">No readings.</string>
+    <string name="home_a11y_graph_readings">Lowest %1$s at %2$s, highest %3$s at %4$s, last %5$s at %6$s.</string>
+    <string name="home_a11y_graph_forecast">Forecast %1$s at %2$s.</string>
+    <string name="home_a11y_graph_boluses">Boluses %1$s units.</string>
+    <string name="home_a11y_graph_carbs">Carbs %1$s grams.</string>
+
     <string name="home_a11y_glucose">Glucose %1$s %2$s</string>
     <string name="home_a11y_old_glucose">Old reading, %1$s. It was %2$s %3$s</string>
     <string name="home_a11y_change">change %1$s</string>

@@ -48,6 +48,8 @@ import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
 import app.aaps.core.ui.compose.smallestScreenWidthDp
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
+import app.aaps.plus.home.graph.HomeGraph
+import app.aaps.plus.home.graph.HomeGraphViewModel
 import app.aaps.ui.compose.aboutDialog.AboutAlertDialog
 import app.aaps.ui.compose.loopSheet.LoopActionBottomSheet
 import app.aaps.ui.compose.loopSheet.LoopActionViewModel
@@ -61,7 +63,6 @@ import app.aaps.ui.compose.manageSheet.ManageViewModel
 import app.aaps.ui.compose.notificationsSheet.NotificationBottomSheet
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
-import app.aaps.ui.compose.overview.graphs.GraphsSection
 import app.aaps.ui.compose.overview.statusLights.StatusViewModel
 import app.aaps.ui.compose.permissionsSheet.PermissionsViewModel
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
@@ -155,6 +156,7 @@ fun HomeScreen(
     }
 
     val homeViewModel = metroViewModel<HomeViewModel>()
+    val homeGraphViewModel = metroViewModel<HomeGraphViewModel>()
     val main by mainViewModel.uiState.collectAsStateWithLifecycle()
     val notifications by notificationManager.notifications.collectAsStateWithLifecycle()
     val activeScene by mainViewModel.activeSceneState.collectAsStateWithLifecycle()
@@ -281,8 +283,8 @@ fun HomeScreen(
             overlay = {
                 HomeOverlay(mainViewModel, bolusProgressData, pumpCommunicationStatus, onStopBolus = { commandQueue.cancelAllBoluses(null) })
             }
-        ) {
-            GraphsSection(graphViewModel = graphViewModel, isSimpleMode = main.isSimpleMode, iobText = iob.text, cobText = cob.text)
+        ) { room ->
+            HomeGraph(homeGraphViewModel, room, onInteraction = graphViewModel::onGraphInteraction)
         }
         if (search.isSearchActive) HomeSearch(search, searchViewModel, onSearchResultClick)
     }

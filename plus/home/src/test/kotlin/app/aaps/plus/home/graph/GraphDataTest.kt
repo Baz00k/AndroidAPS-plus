@@ -1,0 +1,126 @@
+package app.aaps.plus.home.graph
+
+import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.aps.Predictions
+import app.aaps.core.interfaces.overview.graph.BasalGraphData
+import app.aaps.core.interfaces.overview.graph.BgDataPoint
+import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.core.interfaces.overview.graph.BgType
+import app.aaps.core.interfaces.overview.graph.BolusGraphPoint
+import app.aaps.core.interfaces.overview.graph.BolusType
+import app.aaps.core.interfaces.overview.graph.GraphDataPoint
+import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
+import com.google.common.truth.Truth.assertThat
+import org.junit.jupiter.api.Test
+
+internal class GraphDataTest {
+
+    private val now = 1_800_000_000_000L
+
+    private fun min(minutes: Int) = now + T.mins(minutes.toLong()).msecs()
+
+    private fun bg(minutes: Int, value: Double) = BgDataPoint(min(minutes), value, BgRange.IN_RANGE, BgType.REGULAR)
+
+    private fun data(
+        readings: List<BgDataPoint>,
+        buckets: List<BgDataPoint> = readings,
+        forecast: LoopForecast? = null,
+        lowMark: Double = 72.0,
+        highMark: Double = 180.0,
+        basal: BasalGraphData = BasalGraphData(emptyList(), emptyList(), 0.0),
+        treatments: TreatmentGraphData = TreatmentGraphData(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        iob: List<GraphDataPoint> = emptyList()
+    ) = graphData(
+        now, lowMark, highMark, toMgdl = { if (it < 36) it * 18 else it }, readings, buckets, forecast, target = emptyList(), basal, treatments,
+        insulinOnBoard = iob, carbsOnBoard = emptyList()
+    )
+
+    @Test
+    fun `values made up for a gap are not drawn`() {
+        val readings = listOf(bg(-3, 160.0), bg(-33, 100.0), bg(-38, 98.0))
+        val buckets = listOf(bg(-3, 160.0), bg(-8, 150.0), bg(-13, 140.0), bg(-18, 130.0), bg(-23, 120.0), bg(-28, 110.0), bg(-33, 100.0), bg(-38, 98.0))
+        assertThat(data(readings, buckets).glucose).containsExactly(
+            listOf(GraphPoint(min(-38), 98.0), GraphPoint(min(-33), 100.0)),
+            listOf(GraphPoint(min(-3), 160.0))
+        ).inOrder()
+    }
+
+    @Test
+    fun `one missed reading is not a gap, two are`() {
+        assertThat(data(listOf(bg(-1, 100.0), bg(-11, 100.0))).glucose).hasSize(1)
+        assertThat(data(listOf(bg(-1, 100.0), bg(-16, 100.0))).glucose).hasSize(2)
+    }
+
+    @Test
+    fun `fewer than three readings are drawn although upstream makes no buckets of them`() {
+        assertThat(data(listOf(bg(-1, 100.0), bg(-6, 101.0)), buckets = emptyList()).glucose.single()).hasSize(2)
+    }
+
+    @Test
+    fun `values in mmol and marks in mg per dL are brought to one scale`() {
+        val data = data(listOf(bg(-1, 10.0)), lowMark = 4.0, highMark = 180.0)
+        assertThat(data.lastReading!!.value).isEqualTo(180.0)
+        assertThat(data.lowMark).isEqualTo(72.0)
+        assertThat(data.highMark).isEqualTo(180.0)
+    }
+
+    private val predictions = Predictions(IOB = listOf(100, 90), COB = listOf(100, 39), UAM = listOf(100, 120))
+
+    @Test
+    fun `the forecast counts carbs on board and keeps what lies below the sensor's lowest value`() {
+        assertThat(data(listOf(bg(-1, 100.0)), forecast = LoopForecast(min(0), predictions)).forecast)
+            .containsExactly(GraphPoint(min(0), 100.0), GraphPoint(min(5), 39.0)).inOrder()
+        assertThat(data(listOf(bg(-1, 100.0)), forecast = LoopForecast(min(0), predictions.copy(COB = null))).forecast.last().value).isEqualTo(120.0)
+    }
+
+    @Test
+    fun `there is no forecast from an old reading or an old loop run`() {
+        val fresh = LoopForecast(min(-8), predictions)
+        assertThat(data(listOf(bg(-8, 100.0)), forecast = fresh).forecast).isNotEmpty()
+        assertThat(data(listOf(bg(-9, 100.0)), forecast = fresh).forecast).isEmpty()
+        assertThat(data(listOf(bg(-9, 100.0))).old).isTrue()
+        assertThat(data(listOf(bg(-1, 100.0)), forecast = fresh.copy(date = min(-9))).forecast).isEmpty()
+        assertThat(data(emptyList(), forecast = fresh).forecast).isEmpty()
+    }
+
+    @Test
+    fun `basal is known up to now, or to where upstream stopped`() {
+        fun basalTo(end: Int) = data(emptyList(), basal = BasalGraphData(emptyList(), listOf(GraphDataPoint(min(-60), 1.0), GraphDataPoint(min(-30), 0.0), GraphDataPoint(min(end), 0.0)), 1.0)).basal
+        val basal = basalTo(end = 120)
+        assertThat(basal.at(min(-61))).isNull()
+        assertThat(basal.at(min(-31))).isEqualTo(1.0)
+        assertThat(basal.at(min(0))).isEqualTo(0.0)
+        assertThat(basal.at(min(1))).isNull()
+        assertThat(basalTo(end = -10).at(min(-5))).isNull()
+    }
+
+    @Test
+    fun `a deleted bolus is not drawn`() {
+        val deleted = BolusGraphPoint(min(-5), 2.0, BolusType.NORMAL, isValid = false, label = "2 U")
+        val given = BolusGraphPoint(min(-6), 0.3, BolusType.SMB, isValid = true, label = "0.3 U")
+        assertThat(data(emptyList(), treatments = TreatmentGraphData(listOf(deleted, given), emptyList(), emptyList(), emptyList(), emptyList())).boluses)
+            .containsExactly(Bolus(min(-6), 0.3, automatic = true))
+    }
+
+    @Test
+    fun `holding reads the values beside the finger with the time of the reading`() {
+        val data = data(listOf(bg(-60, 90.0), bg(-55, 95.0), bg(-1, 120.0)), iob = listOf(GraphDataPoint(min(-57), 1.5), GraphDataPoint(min(-52), 1.4)))
+            .copy(boluses = listOf(Bolus(min(-54), 2.0, automatic = false), Bolus(min(-40), 1.0, automatic = false)))
+        assertThat(readOut(data, min(-54))).isEqualTo(
+            ReadOut(min(-55), ahead = false, glucose = 95.0, insulinOnBoard = 1.5, boluses = listOf(Bolus(min(-54), 2.0, automatic = false)))
+        )
+    }
+
+    @Test
+    fun `holding a gap reads no glucose`() {
+        val data = data(listOf(bg(-60, 90.0), bg(-1, 120.0)))
+        assertThat(readOut(data, min(-30))).isEqualTo(ReadOut(min(-30), ahead = false, glucose = null))
+    }
+
+    @Test
+    fun `holding the time ahead reads the forecast alone`() {
+        val data = data(listOf(bg(-1, 100.0)), forecast = LoopForecast(min(0), Predictions(IOB = listOf(100, 110, 120))), iob = listOf(GraphDataPoint(min(0), 1.0), GraphDataPoint(min(5), 0.9)))
+        assertThat(readOut(data, min(9))).isEqualTo(ReadOut(min(10), ahead = true, glucose = 120.0))
+        assertThat(readOut(data, min(60)).glucose).isNull()
+    }
+}
