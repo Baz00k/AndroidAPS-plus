@@ -24,6 +24,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -57,6 +61,10 @@ class RecordingAlerts : YpsoAlerts {
 
     override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
         raised += "key ending soon $createdAt $endsAt"
+    }
+
+    override fun keyReminderDayCame() {
+        raised += "key reminder day came"
     }
 
     override fun keyEndingSoonWithdrawn() {
@@ -100,7 +108,7 @@ class YpsoPumpDriverTest {
             FakePhoneTime(elapsed = { test.testScheduler.currentTime }, now = {
                 atClock?.also { atClock = null }?.invoke()
                 Rig.PHONE_START + test.testScheduler.currentTime + phoneAhead
-            })
+            }, zone = { ZoneOffset.UTC })
         )
 
         /** Bonded, started for the pump, its key offered and verified through a link of its own. */
@@ -221,10 +229,91 @@ class YpsoPumpDriverTest {
     @Test
     fun `the reminder is due from 25 days after the key was made to the millisecond`() {
         val made = Rig.PHONE_START
-        assertThat(YpsoKeyAge.reminderDue(made, made + 25 * DAY - 1)).isFalse()
-        assertThat(YpsoKeyAge.reminderDue(made, made + 25 * DAY)).isTrue()
-        assertThat(YpsoKeyAge.reminderDue(made, made + 24 * DAY)).isFalse()
+        assertThat(YpsoKeyAge.reminderAt(made, null, ZoneOffset.UTC)).isEqualTo(made + 25 * DAY)
+        assertThat(YpsoKeyAge.reminderAt(null, null, ZoneOffset.UTC)).isNull()
         assertThat(YpsoKeyAge.endsAt(made)).isEqualTo(made + 28 * DAY)
+    }
+
+    @Test
+    fun `a day the user set is due at nine by the phone's clock, whatever the key's date, also on the day the clocks change`() {
+        val warsaw = ZoneId.of("Europe/Warsaw")
+        for (day in listOf(LocalDate.of(2026, 12, 24), LocalDate.of(2027, 3, 28))) {
+            val nine = ZonedDateTime.of(day.year, day.monthValue, day.dayOfMonth, 9, 0, 0, 0, warsaw).toInstant().toEpochMilli()
+            assertThat(YpsoKeyAge.reminderAt(null, day, warsaw)).isEqualTo(nine)
+            assertThat(YpsoKeyAge.reminderAt(Rig.PHONE_START, day, warsaw)).isEqualTo(nine)
+        }
+    }
+
+    /** From [Rig.PHONE_START], 06:00 on [TODAY], to nine [days] later. */
+    private fun untilNine(days: Int) = days * DAY + 3 * 60 * 60_000L
+
+    @Test
+    fun `a day set for a key with no date brings the reminder once from nine that day, in its own words`() = runTest {
+        val phone = Phone(this)
+        phone.pair()
+        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(2))).isTrue()
+
+        phone.phoneAhead = untilNine(2) - 1 - testScheduler.currentTime
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).isEmpty()
+
+        phone.phoneAhead++
+        phone.driver.remindOfKeyAge()
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised).containsExactly("key reminder day came")
+    }
+
+    @Test
+    fun `a set day goes before the automatic one, and names the key's dates only while its 28 days last`() = runTest {
+        val phone = Phone(this)
+        val made = Rig.PHONE_START - 24 * DAY
+        phone.pair(createdAt = made)
+        phone.driver.setKeyReminderDay(TODAY.plusDays(3))
+        phone.phoneAhead = 2 * DAY
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).isEmpty()
+
+        phone.phoneAhead = untilNine(3)
+        phone.driver.remindOfKeyAge()
+        phone.driver.setKeyReminderDay(TODAY.plusDays(5))
+        phone.phoneAhead = untilNine(5)
+        phone.driver.remindOfKeyAge()
+
+        assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}", "key ending soon withdrawn", "key reminder day came").inOrder()
+    }
+
+    @Test
+    fun `setting a later day takes back the reminder that is showing, and going back to automatic brings it again`() = runTest {
+        val phone = Phone(this)
+        val made = Rig.PHONE_START - 26 * DAY
+        phone.pair(createdAt = made)
+        phone.driver.remindOfKeyAge()
+
+        phone.driver.setKeyReminderDay(TODAY.plusDays(1))
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}", "key ending soon withdrawn").inOrder()
+
+        phone.driver.setKeyReminderDay(null)
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).hasSize(3)
+        assertThat(phone.alerts.raised.last()).isEqualTo("key ending soon $made ${made + 28 * DAY}")
+    }
+
+    @Test
+    fun `a day that could not be stored changes nothing, and none is set without a usable key`() = runTest {
+        val phone = Phone(this)
+        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
+        phone.driver.remindOfKeyAge()
+        (phone.store as MemorySessionStore).failNext = true
+
+        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(1))).isFalse()
+        assertThat(phone.driver.keyReminderDay).isNull()
+        assertThat(phone.alerts.raised).hasSize(1)
+
+        phone.rig.pump.expireKey()
+        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
+        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(1))).isFalse()
     }
 
     @Test
@@ -703,5 +792,6 @@ class YpsoPumpDriverTest {
     private companion object {
 
         const val DAY = 24 * 60 * 60_000L
+        val TODAY: LocalDate = LocalDate.of(2026, 12, 15)
     }
 }

@@ -47,7 +47,9 @@ during one.
 ## When the key gets old
 
 The pump is expected to accept a key for about 28 days. The **Key** row shows when that ends, and AAPS reminds you from
-three days before. If the row says "date not known", no reminder comes: note the date yourself.
+three days before. To choose the day yourself, tap the gear on the YpsoPump screen, then **Key reminder**. The reminder
+comes when AAPS first reads the pump after 09:00 that day. A new key starts without the day you set. If the row says
+"date not known", no reminder comes unless you set a day.
 
 If the pump stops accepting the key, AAPS shows an urgent message. AAPS then cannot give, stop or see any insulin. The
 pump carries on with its basal and anything already running. Give and cancel boluses on the pump until you import a new

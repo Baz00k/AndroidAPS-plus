@@ -12,6 +12,7 @@ import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 class YpsoKeyReminderPluginTest {
@@ -44,6 +45,20 @@ class YpsoKeyReminderPluginTest {
         fixture.plugin.removePump().join()
 
         verify(fixture.notificationManager).dismiss(NotificationId.YPSOPUMP_KEY_ENDING)
+    }
+
+    @Test
+    fun `a day set for a key with no date is reminded of at the first status read after nine, in words with no date`() = runBlocking<Unit> {
+        val text = fixture.rh.gs(R.string.ypsopump_key_reminder_day_came)
+        fixture.pairWithKey()
+        fixture.plugin.driver.setKeyReminderDay(LocalDate.parse("2026-12-22"))
+        fixture.plugin.getPumpStatus("test")
+        verify(fixture.notificationManager, never()).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), any<String>(), any(), any<Int>(), anyOrNull(), any(), anyOrNull())
+
+        now = Instant.parse("2026-12-22T09:00:00Z").toEpochMilli()
+        fixture.plugin.getPumpStatus("test")
+
+        verify(fixture.notificationManager).post(eq(NotificationId.YPSOPUMP_KEY_ENDING), eq<String>(text), eq(NotificationLevel.NORMAL), eq<Int>(0), anyOrNull(), any(), anyOrNull())
     }
 
     @Test

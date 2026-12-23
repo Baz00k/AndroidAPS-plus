@@ -67,6 +67,14 @@
     <string name="ypsopump_key_ok_dated">In use · made %1$s; 28 days end %2$s</string>
     <string name="ypsopump_key_ok">In use · date not known</string>
     <string name="ypsopump_key_ending_soon">The YpsoPump\'s key was made on %1$s. The pump may stop accepting it after %2$s, and AAPS could then no longer control the pump. Import a new pump key before that.</string>
+    <string name="ypsopump_key_reminder_day_came">The YpsoPump may soon stop accepting its key. AAPS could then no longer control the pump. Import a new pump key.</string>
+    <string name="ypsopump_key_reminder">Key reminder</string>
+    <string name="ypsopump_key_reminder_automatic">Automatic: %1$s</string>
+    <string name="ypsopump_key_reminder_not_set">Not set</string>
+    <string name="ypsopump_key_reminder_no_key">No reminder: no pump key is in use.</string>
+    <string name="ypsopump_key_reminder_back_to_automatic">Use automatic date</string>
+    <string name="ypsopump_key_reminder_remove">Remove reminder</string>
+    <string name="ypsopump_key_reminder_not_saved">The reminder was not changed. Try again.</string>
     <string name="ypsopump_reading_history">READ PUMP HISTORY</string>
     <string name="ypsopump_history_incomplete">YpsoPump: insulin on board (IOB) may be wrong. Compare the pump\'s own history with the treatments in AAPS.\n%1$s</string>
     <string name="ypsopump_history_generation_changed">AAPS missed part of the pump\'s history and does not count it.</string>

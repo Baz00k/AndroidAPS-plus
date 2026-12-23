@@ -19,7 +19,7 @@ class YpsoUiTest : AbstractPumpUiTest() {
 
 /**
  * The YpsoPump pairing wizard (left once with the system Back, then a scan, the pump picked, its key typed and checked on
- * the pump), the history screen, the pump's time set and the unpair confirmation. The driver's screens cannot stop or
+ * the pump), the history screen, the key reminder's page, the pump's time set and the unpair confirmation. The driver's screens cannot stop or
  * start the insulin.
  */
 object YpsoScreens : PumpScreens {
@@ -57,6 +57,11 @@ object YpsoScreens : PumpScreens {
     }
 
     override fun otherFlows(screen: ScreenDriver, scenario: PumpScenario) {
+        screen.openVia("Settings", expect = "Key reminder")
+        screen.waitForExactOrThrow("Not set")
+        screen.pressBack()
+        screen.waitForExactOrThrow(pairedMark)
+
         val pump = (scenario.control as YpsoEmulatorBleTransport).pump
         fun minutesOff() = Duration.between(LocalDateTime.now(), pump.clockOnPump()).abs().toMinutes()
         // Setting the time keeps the pump's date, so the shift stays within the day.

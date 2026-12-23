@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.LocalDate
 
 class FileSessionStoreTest {
 
@@ -48,6 +49,19 @@ class FileSessionStoreTest {
         assertThat(listOf(loaded.rebootCounter, loaded.readFloor, loaded.writeCounter)).containsExactly(7L, 1234L, (1L shl 32) + 5).inOrder()
         assertThat(loaded.keyRejected).isFalse()
         assertThat(loaded.restartSeen).isTrue()
+        assertThat(loaded.keyReminderDay).isNull()
+    }
+
+    @Test
+    fun `the day set for the reminder is read back, none writes no line, and one cut short is no session`() {
+        val day = LocalDate.of(2026, 12, 24)
+        assertThat(store().commit(session.copy(keyReminderDay = day))).isTrue()
+        assertThat(store().load()!!.keyReminderDay).isEqualTo(day)
+        file.writeText(file.readText().dropLast(1))
+        assertThat(store().load()).isNull()
+
+        assertThat(store().commit(session.copy(keyReminderDay = null))).isTrue()
+        assertThat(file.readText()).isEqualTo(written)
     }
 
     @Test

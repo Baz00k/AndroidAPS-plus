@@ -4,6 +4,7 @@ import app.aaps.pump.ypsopump.protocol.CounterTail
 import app.aaps.pump.ypsopump.protocol.YpsoDecoding
 import app.aaps.pump.ypsopump.protocol.YpsoEncoding
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
+import java.time.LocalDate
 
 sealed interface Opened {
 
@@ -103,6 +104,16 @@ class YpsoSession(private val store: SessionStore, private val vault: KeyVault) 
     val writeCounter: Long? get() = synchronized(lock) { stored?.writeCounter }
 
     val keyCreatedAt: Long? get() = synchronized(lock) { stored?.keyCreatedAt }
+
+    val keyReminderDay: LocalDate? get() = synchronized(lock) { stored?.keyReminderDay }
+
+    /** Null clears it. False when there is no usable key or nothing was stored. */
+    fun setKeyReminderDay(day: LocalDate?): Boolean = synchronized(lock) {
+        val next = stored?.takeIf { key != null }?.copy(keyReminderDay = day) ?: return false
+        if (!store.commit(next)) return false
+        stored = next
+        true
+    }
 
     val rebootCounter: Long? get() = synchronized(lock) { stored?.rebootCounter }
 
