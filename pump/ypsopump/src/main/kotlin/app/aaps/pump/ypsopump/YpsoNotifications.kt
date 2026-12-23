@@ -16,7 +16,6 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/** What the driver tells the user outside a command's result. The notification of a problem goes once [problem] is another. */
 class YpsoNotifications(
     private val rh: ResourceHelper,
     private val notificationManager: NotificationManager,
