@@ -178,6 +178,7 @@ dependencies {
     implementation(project(":core:utils"))
     implementation(project(":core:ui"))
     implementation(project(":ui"))
+    implementation(project(":plus:home"))
     // The shell carries the navigation graph and, with it, the feature plugins - as `api`, so the DI
     // graph built here still sees every plugin that self-registers into the plugin map.
     implementation(project(":appshell"))
