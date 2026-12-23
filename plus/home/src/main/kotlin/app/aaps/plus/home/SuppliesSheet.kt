@@ -28,11 +28,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import app.aaps.core.ui.compose.icons.IcCannulaChange
-import app.aaps.core.ui.compose.icons.IcCgmInsert
-import app.aaps.core.ui.compose.icons.IcPatchPump
-import app.aaps.core.ui.compose.icons.IcPumpBattery
-import app.aaps.core.ui.compose.icons.IcPumpCartridge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,12 +99,12 @@ private fun SupplyRow(supply: Supply, availabilityOf: (HomeAction) -> Availabili
 private val SupplyKind.icon: ImageVector
     get() = when (this) {
         SupplyKind.RESERVOIR,
-        SupplyKind.INSULIN        -> IcPumpCartridge
+        SupplyKind.INSULIN        -> HomeIcons.Reservoir
 
-        SupplyKind.CANNULA        -> IcCannulaChange
-        SupplyKind.PATCH_PUMP     -> IcPatchPump
-        SupplyKind.SENSOR         -> IcCgmInsert
+        SupplyKind.CANNULA        -> HomeIcons.Cannula
+        SupplyKind.PATCH_PUMP     -> HomeIcons.PatchPump
+        SupplyKind.SENSOR         -> HomeIcons.Sensor
 
         SupplyKind.SENSOR_BATTERY,
-        SupplyKind.PUMP_BATTERY   -> IcPumpBattery
+        SupplyKind.PUMP_BATTERY   -> HomeIcons.Battery
     }

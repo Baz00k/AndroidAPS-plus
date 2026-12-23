@@ -1,13 +1,7 @@
 package app.aaps.plus.home
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fastfood
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GppMaybe
-import androidx.compose.material.icons.filled.ManageAccounts
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
@@ -15,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -33,13 +28,10 @@ import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.ui.UiInteraction
-import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.core.ui.compose.LocalSnackbarHostState
 import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
-import app.aaps.core.ui.compose.icons.IcAutomation
-import app.aaps.core.ui.compose.icons.Pump
 import app.aaps.core.ui.compose.isLandscape
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.navigation.NavigationRequest
@@ -65,9 +57,7 @@ import app.aaps.ui.compose.overview.graphs.GraphViewModel
 import app.aaps.ui.compose.overview.statusLights.StatusViewModel
 import app.aaps.ui.compose.permissionsSheet.PermissionsViewModel
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
-import app.aaps.ui.compose.scenesSheet.ScenesBottomSheet
 import app.aaps.ui.compose.scenesSheet.ScenesViewModel
-import app.aaps.ui.compose.treatmentsSheet.TreatmentBottomSheet
 import app.aaps.ui.compose.treatmentsSheet.TreatmentViewModel
 import app.aaps.ui.search.BuiltInSearchables
 import app.aaps.ui.search.SearchIndexEntry
@@ -155,6 +145,7 @@ fun HomeScreen(
     }
 
     val homeViewModel = metroViewModel<HomeViewModel>()
+    val homeActionsViewModel = metroViewModel<HomeActionsViewModel>()
     val homeGraphViewModel = metroViewModel<HomeGraphViewModel>()
     val therapyViewModel = metroViewModel<TherapyViewModel>()
     val main by mainViewModel.uiState.collectAsStateWithLifecycle()
@@ -171,6 +162,10 @@ fun HomeScreen(
     val supplies by statusViewModel.uiState.collectAsStateWithLifecycle()
     val search by searchViewModel.uiState.collectAsStateWithLifecycle()
     val permissions by permissionsViewModel.uiState.collectAsStateWithLifecycle()
+    val treatments by treatmentViewModel.uiState.collectAsStateWithLifecycle()
+    val manage by manageViewModel.uiState.collectAsStateWithLifecycle()
+    val catalog by homeActionsViewModel.catalog.collectAsStateWithLifecycle()
+    val bar by homeActionsViewModel.bar.collectAsStateWithLifecycle()
     val scenes by scenesViewModel.uiState.collectAsStateWithLifecycle()
     val loopAction by loopActionViewModel.uiState.collectAsStateWithLifecycle()
     val bgQuality by bgQualityCheck.stateFlow.collectAsStateWithLifecycle()
@@ -178,7 +173,8 @@ fun HomeScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
-    val manageSheet = ManageSheetHost(
+    // Only for the confirmation of a cancel and its alarm: More replaces the sheet itself.
+    ManageSheetHost(
         manageViewModel = manageViewModel,
         isSimpleMode = main.isSimpleMode,
         onNavigate = onNavigate,
@@ -202,21 +198,35 @@ fun HomeScreen(
     val attention = buildList {
         val waiting = stringResource(UiStrings.a11y_badge_attention)
         if (!pump.initialized || pump.suspended) (activePlugin.activePumpInternal as? PluginBase)?.takeIf { it.hasComposeContent() }?.let {
-            add(MoreItem(it.label(), it.pluginDescription.icon ?: Pump, waiting) { open(it) })
+            add(MoreItem(it.label(), HomeIcons.Pump, waiting) { open(it) })
         }
         if (bgQuality == BgQualityCheck.State.FLAT || bgQuality == BgQualityCheck.State.DOUBLED) sourcePlugin?.let {
-            add(MoreItem(it.label(), it.pluginDescription.icon ?: Icons.Default.Warning, bgQualityCheck.stateDescription()) { open(it) })
+            add(MoreItem(it.label(), HomeIcons.Sensor, bgQualityCheck.stateDescription()) { open(it) })
         }
         if (permissions.hasAnyMissing) add(MoreItem(stringResource(UiStrings.permission_nav_label), Icons.Default.GppMaybe, waiting) { permissionsViewModel.showSheet() })
         val objectivesPlugin = objectives as? PluginBase
         if (config.APS && objectives.accomplishedCount < objectives.size && objectivesPlugin?.isEnabled() == true && objectivesPlugin.hasComposeContent()) {
             val progress = stringResource(UiStrings.a11y_objectives_progress, objectives.accomplishedCount, objectives.size)
-            add(MoreItem(objectivesPlugin.label(), objectivesPlugin.pluginDescription.icon ?: Icons.Default.Flag, progress) { open(objectivesPlugin) })
+            add(MoreItem(objectivesPlugin.label(), HomeIcons.Objectives, progress) { open(objectivesPlugin) })
         }
     }
 
     val dateUtil = LocalDateUtil.current
     val now = remember(tick, bgInfo, therapyFacts) { dateUtil.now() }
+    val entries = remember(catalog, treatments, scenes, manage, main.isSimpleMode, bgInfo, now) {
+        homeEntries(
+            catalog,
+            ActionMoment(
+                simpleMode = main.isSimpleMode,
+                quickWizards = treatments.quickWizardItems,
+                scenes = scenes.sceneItems,
+                tempBasalRuns = manage.showCancelTempBasal,
+                extendedBolusRuns = manage.showCancelExtendedBolus,
+                glucoseIsCurrent = bgInfo.bgInfo?.isOld(now) == false,
+                pumpActions = homeActionsViewModel.pumpActions(manage.customActions)
+            )
+        )
+    }
     val state = homeState(
         now = now,
         units = LocalProfileUtil.current.units,
@@ -232,6 +242,7 @@ fun HomeScreen(
             supplies = supplies
         ),
         pump = pump,
+        actions = remember(entries, bar) { HomeActions(entries, bar) },
         main = main,
         activeScene = activeScene,
         sceneExpired = sceneExpired,
@@ -256,7 +267,18 @@ fun HomeScreen(
         HomeDestination.BATTERY_CHANGE  -> open(ElementType.BATTERY_CHANGE)
         HomeDestination.PUMP            -> open(ElementType.PUMP)
         HomeDestination.CGM_APP         -> homeViewModel.cgmApp()?.let { open(it) } ?: Unit
-        HomeDestination.GLUCOSE_SOURCE  -> sourcePlugin?.let { open(it) } ?: Unit
+        HomeDestination.GLUCOSE_SOURCE  -> sourcePlugin?.let { open(it) } ?: open(ElementType.CONFIGURATION)
+        HomeDestination.QUICK_WIZARDS   -> open(ElementType.QUICK_WIZARD_MANAGEMENT)
+        HomeDestination.SCENES          -> open(ElementType.SCENE_MANAGEMENT)
+        HomeDestination.AUTOMATIONS     -> open(ElementType.AUTOMATION_MANAGEMENT)
+    }
+
+    // Upstream reads these when a sheet opens and on some events. Here they are always on screen, and none of the events
+    // comes when a temporary basal ends or a quick wizard's hours begin.
+    LaunchedEffect(tick, bgInfo.bgInfo, pump, main.runningMode, main.isProfileLoaded, main.tbrState, sheet == HomeSheet.MORE) {
+        treatmentViewModel.refreshState()
+        scenesViewModel.refreshState()
+        manageViewModel.refreshState()
     }
 
     LaunchedEffect(main.isDrawerOpen) { if (main.isDrawerOpen) drawer.open() else drawer.close() }
@@ -294,10 +316,33 @@ fun HomeScreen(
                 onScene = mainViewModel::requestSceneDeactivation,
                 onAlerts = { sheet = HomeSheet.ALERTS },
                 onMore = { sheet = HomeSheet.MORE },
-                onOpen = ::open
+                onOpen = ::open,
+                onUse = { target ->
+                    when (target) {
+                        is EntryTarget.Launch           -> onQuickLaunchActionClick(target.action)
+                        is EntryTarget.PumpAction       -> manageViewModel.executeCustomAction(target.type)
+                        EntryTarget.CancelTempBasal     -> manageViewModel.cancelTempBasal()
+                        EntryTarget.CancelExtendedBolus -> manageViewModel.cancelExtendedBolus()
+                        EntryTarget.InsulinOnBoard      -> sheet = HomeSheet.INSULIN_ON_BOARD
+                        EntryTarget.Search              -> searchViewModel.onSearchModeActivated()
+                    }
+                }
             ),
             overlay = {
                 HomeOverlay(mainViewModel, bolusProgressData, pumpCommunicationStatus, onStopBolus = { commandQueue.cancelAllBoluses(null) })
+            },
+            sheets = { use ->
+                when (sheet) {
+                    HomeSheet.MORE             -> MoreSheet(state, attention, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
+                    HomeSheet.CUSTOMIZE        -> CustomizeSheet(state, homeActionsViewModel::setBar, onDismiss = { sheet = null })
+
+                    HomeSheet.INSULIN_ON_BOARD -> {
+                        val parts by produceState<InsulinParts?>(null, iob) { value = homeActionsViewModel.insulinParts() }
+                        InsulinSheet(parts.takeIf { state.insulinOnBoard != null }, onDismiss = { sheet = null })
+                    }
+
+                    else                       -> Unit
+                }
             }
         ) { room ->
             HomeGraph(homeGraphViewModel, room, onInteraction = graphViewModel::onGraphInteraction)
@@ -307,50 +352,6 @@ fun HomeScreen(
     SearchConfirmations(search, searchViewModel)
 
     when (sheet) {
-        HomeSheet.MORE       -> MoreSheet(
-            items = attention + listOfNotNull(
-                MoreItem(stringResource(CoreUiStrings.treatments), Icons.Default.Fastfood) {
-                    treatmentViewModel.refreshState()
-                    sheet = HomeSheet.TREATMENTS
-                },
-                MoreItem(stringResource(CoreUiStrings.scenes), IcAutomation) {
-                    scenesViewModel.refreshState()
-                    sheet = HomeSheet.SCENES
-                }.takeIf { scenes.items.isNotEmpty() || scenes.sceneItems.isNotEmpty() },
-                MoreItem(stringResource(CoreUiStrings.manage), Icons.Default.ManageAccounts) { manageSheet.show() },
-                MoreItem(stringResource(CoreUiStrings.search), Icons.Default.Search) { searchViewModel.onSearchModeActivated() },
-                MoreItem(stringResource(CoreUiStrings.settings), Icons.Default.Settings) { open(ElementType.SETTINGS) }
-            ),
-            onDismiss = { sheet = null }
-        )
-
-        HomeSheet.TREATMENTS -> {
-            val treatments by treatmentViewModel.uiState.collectAsStateWithLifecycle()
-            TreatmentBottomSheet(
-                onDismiss = { sheet = null },
-                showCgm = treatments.showCgm,
-                showCalibration = treatments.showCalibration,
-                showTreatment = treatments.showTreatment,
-                showInsulin = treatments.showInsulin,
-                showCarbs = treatments.showCarbs,
-                showCalculator = treatments.showCalculator,
-                isDexcomSource = treatments.isDexcomSource,
-                showSettingsIcon = treatments.showSettingsIcon,
-                quickWizardItems = treatments.quickWizardItems,
-                onNavigate = onNavigate,
-                treatmentButtonsDef = builtInSearchables.treatmentButtons
-            )
-        }
-
-        HomeSheet.SCENES     -> ScenesBottomSheet(
-            onDismiss = { sheet = null },
-            automationItems = scenes.items,
-            onItemClick = { mainViewModel.requestAutomationConfirmation(it.eventId) },
-            sceneItems = scenes.sceneItems,
-            onSceneClick = { mainViewModel.requestSceneConfirmation(it) },
-            onEditScenesClick = { open(ElementType.SCENE_MANAGEMENT) }
-        )
-
         HomeSheet.LOOP       -> LoopActionBottomSheet(
             state = loopAction,
             onPerform = { mainViewModel.performLoopAccept() },
@@ -372,6 +373,9 @@ fun HomeScreen(
             onNotificationActionClick = onNotificationActionClick
         )
 
+        HomeSheet.MORE,
+        HomeSheet.CUSTOMIZE,
+        HomeSheet.INSULIN_ON_BOARD,
         null                 -> Unit
     }
 
@@ -396,7 +400,7 @@ fun HomeScreen(
     )
 }
 
-private enum class HomeSheet { MORE, TREATMENTS, SCENES, LOOP, SUPPLIES, ALERTS }
+private enum class HomeSheet { MORE, CUSTOMIZE, INSULIN_ON_BOARD, LOOP, SUPPLIES, ALERTS }
 
 @Composable
 private fun PluginBase.label(): String = pluginDescription.pluginName?.let { stringResource(it) } ?: name

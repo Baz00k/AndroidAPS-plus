@@ -1,7 +1,5 @@
 package app.aaps.plus.home
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,10 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +53,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -73,12 +68,14 @@ class HomeCallbacks(
     val onScene: () -> Unit,
     val onAlerts: () -> Unit,
     val onMore: () -> Unit,
-    val onOpen: (HomeDestination) -> Unit
+    val onOpen: (HomeDestination) -> Unit,
+    val onUse: (EntryTarget) -> Unit
 )
 
 /**
  * Draws [state] and nothing else. [overlay] lies over the end of [graphs], above the bar: what comes and goes is put
  * there, so that it moves nothing. [graphs] gets the height left on the first screen, 0 when there is none to fill.
+ * [sheets] hands an entry the user chose to the same check the bar uses.
  */
 @Composable
 fun HomeContent(
@@ -86,28 +83,26 @@ fun HomeContent(
     callbacks: HomeCallbacks,
     modifier: Modifier = Modifier,
     overlay: @Composable () -> Unit = {},
+    sheets: @Composable (onUse: (HomeEntry) -> Unit) -> Unit = {},
     graphs: @Composable (room: Dp) -> Unit
 ) {
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
 
-    fun use(action: HomeAction, destination: HomeDestination, name: Int) {
+    fun useIfOn(availability: Availability, name: String, open: () -> Unit) {
         snackbars.currentSnackbarData?.dismiss()
-        when (val availability = state.availabilityOf(action)) {
-            Availability.On, Availability.RecordOnly -> callbacks.onOpen(destination)
-
-            is Availability.Off                      -> scope.launch {
-                val reason = availability.reason
-                val result = snackbars.showSnackbar(
-                    message = resources.getString(reason.message, resources.getString(name)),
-                    actionLabel = resources.getString(reason.remedyLabel),
-                    duration = SnackbarDuration.Long
-                )
-                if (result == SnackbarResult.ActionPerformed) callbacks.onOpen(reason.remedy)
-            }
+        val whyOff = availability.whyOff(name, resources) ?: return open()
+        scope.launch {
+            val result = snackbars.showSnackbar(whyOff.sentence, actionLabel = whyOff.remedyLabel, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) callbacks.onOpen(whyOff.remedy)
         }
     }
+
+    fun use(action: HomeAction, destination: HomeDestination, name: Int) =
+        useIfOn(state.availabilityOf(action), resources.getString(name)) { callbacks.onOpen(destination) }
+
+    fun use(entry: HomeEntry) = useIfOn(state.availabilityOf(entry), entry.plainName(resources)) { callbacks.onUse(entry.opens) }
 
     fun showAlerts() {
         snackbars.currentSnackbarData?.dismiss()
@@ -161,9 +156,10 @@ fun HomeContent(
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }
                     SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
                 }
-                BottomBar(state, onCalculator = { use(HomeAction.CALCULATOR, HomeDestination.CALCULATOR, R.string.home_calculator) }, onMore = callbacks.onMore)
+                ActionBar(state, onUse = ::use, onMore = callbacks.onMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
+        sheets(::use)
     }
 }
 
@@ -251,66 +247,6 @@ private fun Bell(alerts: Alerts, onClick: () -> Unit) {
                 modifier = Modifier.size(if (isBigText) 32.dp else 24.dp)
             )
             if (alerts.count > 0) Text("${alerts.count}", style = homeText(16.sp, FontWeight.Medium))
-        }
-    }
-}
-
-@Composable
-private fun BottomBar(state: HomeState, onCalculator: () -> Unit, onMore: () -> Unit) {
-    val big = isBigText
-    val off = state.availabilityOf(HomeAction.CALCULATOR) as? Availability.Off
-    val calculator = stringResource(R.string.home_calculator)
-    val whyOff = off?.let { stringResource(it.reason.message, calculator) }
-    val attention = if (state.moreNeedsAttention) stringResource(R.string.home_more_needs_attention) else null
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(homeColors.page)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(if (big) 70.dp else 56.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Surface(
-            onClick = onCalculator,
-            shape = RoundedCornerShape(16.dp),
-            color = if (off == null) MaterialTheme.colorScheme.primary else Color.Transparent,
-            contentColor = if (off == null) MaterialTheme.colorScheme.onPrimary else homeColors.old,
-            border = if (off == null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .weight(1f)
-                .semantics {
-                    role = Role.Button
-                    if (whyOff != null) stateDescription = whyOff
-                }
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (big) 6.dp else 10.dp, Alignment.CenterHorizontally)
-            ) {
-                Icon(HomeIcons.Calculator, contentDescription = null, modifier = Modifier.size(if (big) 32.dp else 24.dp))
-                Text(calculator, style = homeText(largeText(18, 0.8f), FontWeight.Medium), maxLines = 1)
-            }
-        }
-        Surface(
-            onClick = onMore,
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier
-                .width(if (big) 104.dp else 84.dp)
-                .semantics {
-                    role = Role.Button
-                    if (attention != null) stateDescription = attention
-                }
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Filled.MoreHoriz, contentDescription = null, modifier = Modifier.size(24.dp))
-                    Text(stringResource(R.string.home_more), style = homeText(12.sp, FontWeight.Medium), maxLines = 1)
-                }
-                if (attention != null) Badge(Modifier.align(Alignment.TopEnd).padding(10.dp))
-            }
         }
     }
 }

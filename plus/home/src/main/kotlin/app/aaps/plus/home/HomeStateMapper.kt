@@ -23,6 +23,7 @@ fun homeState(
     carbs: Carbs,
     therapy: Therapy,
     pump: PumpFacts,
+    actions: HomeActions,
     main: MainUiState,
     activeScene: ActiveSceneState?,
     sceneExpired: Boolean,
@@ -47,13 +48,18 @@ fun homeState(
         pumpInitialized = pump.initialized,
         pumpSuspended = pump.suspended
     ),
+    actions = actions,
     moreNeedsAttention = moreNeedsAttention
 )
 
+private fun BgInfoData.ageMinutes(now: Long): Long = T.msecs((now - timestamp).coerceAtLeast(0)).mins()
+
+internal fun BgInfoData.isOld(now: Long): Boolean = isOutdated || ageMinutes(now) >= Constants.OLD_BG_MINUTES
+
 private fun glucose(now: Long, unit: GlucoseUnitLabel, bgInfo: BgInfoData?, hasCgmApp: Boolean, hasSourceScreen: Boolean): Glucose {
     if (bgInfo == null) return Glucose.None(unit, hasSourceScreen)
-    val age = T.msecs((now - bgInfo.timestamp).coerceAtLeast(0)).mins()
-    if (bgInfo.isOutdated || age >= Constants.OLD_BG_MINUTES) return Glucose.Old(bgInfo.bgText, unit, age.toInt(), hasCgmApp)
+    val age = bgInfo.ageMinutes(now)
+    if (bgInfo.isOld(now)) return Glucose.Old(bgInfo.bgText, unit, age.toInt(), hasCgmApp)
     return Glucose.Current(
         value = bgInfo.bgText,
         unit = unit,
@@ -86,6 +92,6 @@ private fun glucose(now: Long, unit: GlucoseUnitLabel, bgInfo: BgInfoData?, hasC
 private fun signedChange(text: String): String =
     if (text.any { it.isDigit() && it.digitToInt() != 0 }) text.replace('-', MINUS) else text.trimStart('+', '-', MINUS)
 
-private fun Double.withoutNegativeZero(): Double = if ((this * 100).roundToInt() == 0) 0.0 else this
+internal fun Double.withoutNegativeZero(): Double = if ((this * 100).roundToInt() == 0) 0.0 else this
 
 private const val MINUS = '\u2212'

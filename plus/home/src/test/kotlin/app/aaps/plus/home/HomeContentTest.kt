@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.RM
+import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
 import app.aaps.core.ui.R as CoreUiR
 import org.junit.Rule
@@ -38,20 +39,12 @@ class HomeContentTest {
     private val opened = mutableListOf<HomeDestination>()
     private var alertsOpened = 0
 
-    private val home = HomeState(
-        glucose = Glucose.Current("62", GlucoseUnitLabel.MGDL, ageMinutes = 4, GlucoseRange.LOW, Trend.FALLING, change = "−8"),
-        insulinOnBoard = 1.42,
-        carbs = Carbs(onBoard = 8.0, required = null),
-        scene = null,
-        therapy = normalTherapy,
-        alerts = Alerts(0, urgent = false),
-        conditions = ActionConditions(profileActive = true, runningMode = RM.Mode.CLOSED_LOOP, pumpInitialized = true, pumpSuspended = false),
-        moreNeedsAttention = false
-    )
+    private val used = mutableListOf<EntryTarget>()
+    private val home = exampleHome
 
     private fun show(state: HomeState, fontScale: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-            MaterialTheme { HomeContent(state, HomeCallbacks({}, {}, { alertsOpened++ }, {}, opened::add)) {} }
+            MaterialTheme { HomeContent(state, HomeCallbacks({}, {}, { alertsOpened++ }, {}, opened::add, used::add)) {} }
         }
     }
 
@@ -80,7 +73,8 @@ class HomeContentTest {
         compose.onNodeWithText("Insulin", substring = true).performClick()
         compose.onNodeWithText("Carbs", substring = true).performClick()
         compose.onNodeWithText("Calculator").performClick()
-        assertThat(opened).containsExactly(HomeDestination.INSULIN, HomeDestination.CARBS, HomeDestination.CALCULATOR).inOrder()
+        assertThat(opened).containsExactly(HomeDestination.INSULIN, HomeDestination.CARBS).inOrder()
+        assertThat(used).containsExactly(EntryTarget.Launch(QuickLaunchAction.Wizard))
     }
 
     @Test
@@ -95,7 +89,7 @@ class HomeContentTest {
         show(home.copy(conditions = home.conditions.copy(profileActive = false)))
         compose.onNodeWithText("Calculator").performClick()
         compose.onNodeWithText("Calculator needs an active profile").assertIsDisplayed()
-        assertThat(opened).isEmpty()
+        assertThat(used).isEmpty()
         compose.onNodeWithText("Choose profile").performClick()
         compose.waitForIdle()
         assertThat(opened).containsExactly(HomeDestination.PROFILES)
@@ -142,7 +136,7 @@ class HomeContentTest {
     @Test
     fun `the graph gets the room the cards leave of the first screen, and leaves the end to its first lane`() {
         compose.setContent {
-            MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room).testTag("graph")) } }
+            MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room).testTag("graph")) } }
         }
         val graph = compose.onNodeWithTag("graph").getUnclippedBoundsInRoot()
         val cards = compose.onNodeWithContentDescription("Supplies", substring = true).getUnclippedBoundsInRoot()
