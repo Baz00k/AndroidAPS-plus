@@ -119,6 +119,9 @@ fun HomeContent(
                             HomeAction.CARBS -> use(it, HomeDestination.CARBS, R.string.home_carbs)
                             else             -> use(it, HomeDestination.INSULIN, R.string.home_insulin)
                         }
+                    }, onInsulinOnBoard = {
+                        snackbars.currentSnackbarData?.dismiss()
+                        callbacks.onUse(EntryTarget.InsulinOnBoard)
                     })
                 }
             }

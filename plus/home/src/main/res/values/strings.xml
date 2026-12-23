@@ -21,6 +21,23 @@
     <string name="home_more">More</string>
     <string name="home_scene_minutes">%1$d min</string>
 
+    <string name="home_automatic_bolus">Automatic bolus</string>
+    <string name="home_automatic_bolus_units">Automatic bolus %1$s U</string>
+    <string name="home_automatic_bolus_units_short">Auto %1$s U</string>
+    <string name="home_automatic_bolus_unknown">Progress not known</string>
+    <string name="home_automatic_bolus_ended">Automatic bolus ended</string>
+    <string name="home_bolus_of">of %1$s U</string>
+    <string name="home_bolus_waiting">Waiting for the pump</string>
+    <string name="home_bolus_not_counted">Insulin on board may not count this bolus yet.</string>
+    <string name="home_bolus_stop_sent">Stop sent, not confirmed. The pump may still be giving insulin. How much it gave shows here when the bolus ends.</string>
+    <string name="home_bolus_progress_unknown">The pump may still be giving insulin.</string>
+    <string name="home_bolus_recorded">AAPS recorded %1$s U.</string>
+    <string name="home_bolus_recorded_of">AAPS recorded %1$s of %2$s U.</string>
+    <string name="home_bolus_not_recorded">AAPS has no record of insulin from it.</string>
+    <string name="home_stop">Stop</string>
+    <string name="home_stop_again">Stop again</string>
+    <string name="home_stop_sent">Stop sent</string>
+
     <string name="home_target">Target</string>
     <string name="home_target_by_loop">Target, by loop</string>
     <string name="home_target_temporary">%1$s target</string>
@@ -187,6 +204,11 @@
     <string name="home_a11y_in_range">in range</string>
     <string name="home_a11y_insulin_on_board">%1$s units of insulin on board</string>
     <string name="home_a11y_insulin_unknown">Insulin on board not known</string>
+    <string name="home_a11y_automatic_bolus_details">Details and stop</string>
+    <string name="home_a11y_details">show details</string>
+    <string name="home_a11y_bolus_given">%1$s of %2$s units given</string>
+    <string name="home_a11y_stop_bolus">Stop bolus</string>
+    <string name="home_a11y_stop_bolus_again">Stop bolus again</string>
     <string name="home_a11y_carbs_on_board">%1$s grams of carbs on board</string>
     <string name="home_a11y_carbs_unknown">Carbs on board not known</string>
     <string name="home_a11y_carbs_required">%1$d grams of carbs required</string>
