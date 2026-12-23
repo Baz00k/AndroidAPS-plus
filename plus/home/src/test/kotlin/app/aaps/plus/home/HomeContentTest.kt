@@ -1,0 +1,123 @@
+package app.aaps.plus.home
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import app.aaps.core.data.model.RM
+import com.google.common.truth.Truth.assertThat
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h914dp")
+class HomeContentTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    private val opened = mutableListOf<HomeDestination>()
+    private var alertsOpened = 0
+
+    private val home = HomeState(
+        glucose = Glucose.Current("62", GlucoseUnitLabel.MGDL, ageMinutes = 4, GlucoseRange.LOW, Trend.FALLING, change = "−8"),
+        insulinOnBoard = 1.42,
+        carbs = Carbs(onBoard = 8.0, required = null),
+        scene = null,
+        alerts = Alerts(0, urgent = false),
+        conditions = ActionConditions(profileActive = true, runningMode = RM.Mode.CLOSED_LOOP, pumpInitialized = true, pumpSuspended = false),
+        moreNeedsAttention = false
+    )
+
+    private fun show(state: HomeState, fontScale: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            MaterialTheme { HomeContent(state, HomeCallbacks({}, {}, { alertsOpened++ }, {}, opened::add)) {} }
+        }
+    }
+
+    @Test
+    fun `a low reading says so in words`() {
+        show(home)
+        compose.onNodeWithContentDescription("Glucose 62 mg/dL, Low, falling, change −8, 4 min ago").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an old reading says its age and nothing about where it goes`() {
+        show(home.copy(glucose = Glucose.Old("62", GlucoseUnitLabel.MGDL, ageMinutes = 23, hasCgmApp = true)))
+        compose.onNodeWithContentDescription("Old reading, 23 min ago. It was 62 mg/dL").assertIsDisplayed()
+    }
+
+    @Test
+    fun `values that are not known are not zero`() {
+        show(home.copy(insulinOnBoard = null, carbs = Carbs(null, null)))
+        compose.onNodeWithContentDescription("Insulin on board not known", substring = true, useUnmergedTree = true).assertTextIs("--")
+        compose.onNodeWithContentDescription("Carbs on board not known", substring = true, useUnmergedTree = true).assertTextIs("--")
+    }
+
+    @Test
+    fun `each dose button opens its own screen`() {
+        show(home)
+        compose.onNodeWithText("Insulin", substring = true).performClick()
+        compose.onNodeWithText("Carbs", substring = true).performClick()
+        compose.onNodeWithText("Calculator").performClick()
+        assertThat(opened).containsExactly(HomeDestination.INSULIN, HomeDestination.CARBS, HomeDestination.CALCULATOR).inOrder()
+    }
+
+    @Test
+    fun `insulin is only logged while the pump is disconnected`() {
+        show(home.copy(conditions = home.conditions.copy(runningMode = RM.Mode.DISCONNECTED_PUMP)))
+        compose.onNodeWithText("Log insulin", substring = true).performClick()
+        assertThat(opened).containsExactly(HomeDestination.INSULIN)
+    }
+
+    @Test
+    fun `without a profile the calculator says why and leads to the profiles`() {
+        show(home.copy(conditions = home.conditions.copy(profileActive = false)))
+        compose.onNodeWithText("Calculator").performClick()
+        compose.onNodeWithText("Calculator needs an active profile").assertIsDisplayed()
+        assertThat(opened).isEmpty()
+        compose.onNodeWithText("Choose profile").performClick()
+        compose.waitForIdle()
+        assertThat(opened).containsExactly(HomeDestination.PROFILES)
+    }
+
+    @Test
+    fun `the bell opens the alerts`() {
+        show(home.copy(alerts = Alerts(2, urgent = false)))
+        compose.onNodeWithContentDescription("2 alerts").performClick()
+        assertThat(alertsOpened).isEqualTo(1)
+    }
+
+    @Test
+    fun `the bell without alerts says so and opens nothing`() {
+        show(home)
+        compose.onNodeWithContentDescription("No alerts").performClick()
+        compose.onNodeWithText("No alerts").assertIsDisplayed()
+        assertThat(alertsOpened).isEqualTo(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun `on a small phone at 200 percent text everything to act on is on the screen`() {
+        show(home.copy(carbs = Carbs(onBoard = 8.0, required = 12), alerts = Alerts(1, urgent = true)), fontScale = 2f)
+        compose.onNodeWithContentDescription("1 alert").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Glucose 62", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("12 grams of carbs required", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Calculator").assertIsDisplayed()
+        compose.onNodeWithText("More").assertIsDisplayed()
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTextIs(text: String) =
+        assertThat(fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("")).isEqualTo(text)
+}

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_unknown">--</string>
+    <string name="home_no_glucose">No glucose yet</string>
+    <string name="home_glucose_source">Source</string>
+    <string name="home_cgm_app">CGM app</string>
+    <string name="home_minutes_ago">%1$d min ago</string>
+    <string name="home_hours_ago">%1$d h ago</string>
+    <string name="home_days_ago">%1$d d ago</string>
+    <string name="home_low">Low</string>
+    <string name="home_high">High</string>
+    <string name="home_on_board">on board</string>
+    <string name="home_required">required</string>
+    <string name="home_unit_insulin">U</string>
+    <string name="home_unit_carbs">g</string>
+    <string name="home_carbs_on_board">%1$s g on board</string>
+    <string name="home_insulin">Insulin</string>
+    <string name="home_log_insulin">Log insulin</string>
+    <string name="home_carbs">Carbs</string>
+    <string name="home_calculator">Calculator</string>
+    <string name="home_more">More</string>
+    <string name="home_more_needs_attention">Something needs your attention</string>
+    <string name="home_scene_minutes">%1$d min</string>
+
+    <string name="home_no_alerts">No alerts</string>
+    <plurals name="home_alerts">
+        <item quantity="one">%1$d alert</item>
+        <item quantity="other">%1$d alerts</item>
+    </plurals>
+
+    <string name="home_off_no_profile">%1$s needs an active profile</string>
+    <string name="home_off_pump_disconnected">%1$s needs a connected pump</string>
+    <string name="home_off_pump_suspended">%1$s is off while the pump is suspended</string>
+    <string name="home_off_pump_not_ready">%1$s needs the pump to be ready</string>
+    <string name="home_off_clock_change">%1$s is off during the clock change</string>
+    <string name="home_off_super_bolus">%1$s is off during a super bolus</string>
+    <string name="home_choose_profile">Choose profile</string>
+    <string name="home_reconnect">Reconnect</string>
+    <string name="home_loop_mode">Loop mode</string>
+    <string name="home_pump">Pump</string>
+
+    <string name="home_a11y_glucose">Glucose %1$s %2$s</string>
+    <string name="home_a11y_old_glucose">Old reading, %1$s. It was %2$s %3$s</string>
+    <string name="home_a11y_change">change %1$s</string>
+    <string name="home_a11y_in_range">in range</string>
+    <string name="home_a11y_insulin_on_board">%1$s units of insulin on board</string>
+    <string name="home_a11y_insulin_unknown">Insulin on board not known</string>
+    <string name="home_a11y_carbs_on_board">%1$s grams of carbs on board</string>
+    <string name="home_a11y_carbs_unknown">Carbs on board not known</string>
+    <string name="home_a11y_carbs_required">%1$d grams of carbs required</string>
+    <string name="home_a11y_end_scene">End scene %1$s</string>
+</resources>
