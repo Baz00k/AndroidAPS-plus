@@ -90,7 +90,7 @@ import java.time.ZoneId
 
 /**
  * [room] is the height left for the graph on the screen, without that of one lane. The plot grows into it. Further lanes
- * take their height from the plot until it is as small as may be; then they go on below, where the user scrolls to them.
+ * take their height from the plot as long as that stays comfortable; then they go on below, where the user scrolls to them.
  */
 @Composable
 fun HomeGraph(viewModel: HomeGraphViewModel, room: Dp, onInteraction: () -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier = Modifier) {
@@ -144,8 +144,13 @@ internal fun HomeGraph(
         LeftToRight {
             BoxWithConstraints {
                 val laneHeight = LanePicture.HEIGHT + with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() }
-                val plotRoom = room - HEADER_HEIGHT - laneHeight * ((current?.lanes?.size ?: 1) - 1)
-                GraphPlot(data, window, mmol, constraints.maxWidth, plotRoom, firstScene, onScene, onInteraction, onInsulinOnBoard)
+                val around = AROUND_PLOT + with(LocalDensity.current) { 36.sp.toDp() }
+                val plotHeight = when {
+                    isBigText    -> BIG_TEXT_PLOT
+                    room == 0.dp -> COMFORTABLE_PLOT
+                    else         -> plotHeight(room + laneHeight - HEADER_HEIGHT - around, current?.lanes?.size ?: 1, laneHeight)
+                }
+                GraphPlot(data, window, mmol, constraints.maxWidth, plotHeight, firstScene, onScene, onInteraction, onInsulinOnBoard)
             }
         }
     }
@@ -158,7 +163,7 @@ private fun GraphPlot(
     window: GraphWindow,
     mmol: Boolean,
     width: Int,
-    room: Dp,
+    plotHeight: Dp,
     firstScene: GraphScene?,
     onScene: (GraphScene) -> Unit,
     onInteraction: () -> Unit,
@@ -168,7 +173,6 @@ private fun GraphPlot(
     val colors = graphColors
     val fonts = LocalFontFamilyResolver.current
     val words = graphWords()
-    val plotHeight = if (isBigText) BIG_TEXT_PLOT else (room - AROUND_PLOT - with(density) { 36.sp.toDp() }).coerceIn(MIN_PLOT, MAX_PLOT)
     val plotPx = with(density) { plotHeight.toPx() }
 
     val sceneState = remember(width, density, plotPx, mmol) {
@@ -257,6 +261,17 @@ private fun InsulinLink(title: Rect, density: Density, onClick: () -> Unit) {
                 .semantics { contentDescription = spoken }
         )
     }
+}
+
+/**
+ * Of the [room] for the plot and all lanes. All lanes fit if that leaves the plot a comfortable height. Otherwise it is
+ * comfortable, or on a small phone as much less as the title of the first lane needs to be seen.
+ */
+internal fun plotHeight(room: Dp, lanes: Int, laneHeight: Dp): Dp {
+    val besideAll = room - laneHeight * lanes
+    if (besideAll >= COMFORTABLE_PLOT) return besideAll.coerceAtMost(MAX_PLOT)
+    val besideTitle = if (lanes == 0) room else room - laneHeight + HIDDEN_LANE
+    return besideTitle.coerceIn(MIN_PLOT, COMFORTABLE_PLOT)
 }
 
 /** Above the plot, so that the finger never covers it, and as wide as the screen. */
@@ -473,8 +488,12 @@ private fun Resources.summary(lane: Lane, start: Long, end: Long, words: LaneWor
 
 private val HEADER_HEIGHT = 48.dp
 private val LINK_HEIGHT = 48.dp
-private val MIN_PLOT = 170.dp
+private val MIN_PLOT = 100.dp
+private val COMFORTABLE_PLOT = 170.dp
 private val MAX_PLOT = 300.dp
+
+/** Of a lane, what may stay below the edge of the screen: its title and the top of its line say that there is more. */
+private val HIDDEN_LANE = 44.dp
 private val BIG_TEXT_PLOT = 200.dp
 
 /** The parts of the graph over and under the plot, without their three lines of text. */

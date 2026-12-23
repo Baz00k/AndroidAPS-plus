@@ -111,9 +111,10 @@ fun HomeContent(
             val cardsWidth = maxWidth - 32.dp
             val narrow = maxWidth < NARROW_WIDTH
             val pinned = maxHeight >= PINNED_MIN_HEIGHT
+            val tight = maxHeight < TIGHT_HEIGHT
             val values: @Composable () -> Unit = {
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, onOpen = callbacks.onOpen)
+                    GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, tight = tight, onOpen = callbacks.onOpen)
                     Spacer(Modifier.height(8.dp))
                     DoseCards(state, cardsWidth, narrow, onAction = {
                         when (it) {
@@ -239,5 +240,8 @@ private val NARROW_WIDTH = 390.dp
 
 /** Below this height, as in split screen, the values scroll with the graphs; otherwise the graphs would have no room. */
 private val PINNED_MIN_HEIGHT = 560.dp
+
+/** Below this height without the system bars, the space around the glucose goes to the graph. */
+private val TIGHT_HEIGHT = 760.dp
 
 private val LANE_HEIGHT = LanePicture.HEIGHT

@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.sp
 
 /** [showHelp] is false where the button beside an old or missing reading has no room. */
 @Composable
-internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) {
+internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, tight: Boolean, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) {
     val help = when {
         !showHelp                                          -> null
         glucose is Glucose.None && glucose.hasSourceScreen -> HomeDestination.GLUCOSE_SOURCE to R.string.home_glucose_source
@@ -47,8 +47,8 @@ internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, onOpen: (HomeDes
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = if (isBigText) 146.dp else 92.dp)
-            .padding(vertical = 8.dp),
+            .heightIn(min = if (isBigText) 146.dp else if (tight) 72.dp else 92.dp)
+            .padding(vertical = if (tight && !isBigText) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {

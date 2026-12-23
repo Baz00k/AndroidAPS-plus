@@ -16,6 +16,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.aaps.plus.home.HomeCallbacks
+import app.aaps.plus.home.HomeContent
+import app.aaps.plus.home.exampleHome
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.profile.ProfileUtil
@@ -181,4 +185,30 @@ class HomeGraphTest {
         assertThat(scene!!.layout.plotHeight).isLessThan(alone)
         assertThat(scene!!.layout.plotHeight).isAtLeast(smallest)
     }
+
+    /** What lies on the first screen of a phone, whose system bars take about 74 of its height. */
+    private fun assertVisible(bottomOf: (GraphScene) -> Float) {
+        data = data!!.copy(lanes = listOf(insulin))
+        compose.setContent {
+            CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
+                MaterialTheme {
+                    HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, {}, {})) { room ->
+                        HomeGraph(data, window, mmol = false, room = room, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
+                    }
+                }
+            }
+        }
+        compose.waitUntil { scene != null }
+        compose.waitForIdle()
+        val top = graph.fetchSemanticsNode().positionInRoot.y
+        assertThat(top + bottomOf(scene!!)).isAtMost(compose.onNodeWithText("More").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h726dp")
+    fun `a small phone shows the times and the title of the first lane without scrolling`() = assertVisible { it.lanes.first().link!!.bottom }
+
+    @Test
+    @Config(qualifiers = "w360dp-h666dp")
+    fun `a shorter one still shows the times`() = assertVisible { it.layout.axis + with(compose.density) { 6.dp.toPx() + 12.sp.toPx() } }
 }
