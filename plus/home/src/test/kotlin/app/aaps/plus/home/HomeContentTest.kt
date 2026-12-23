@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.RM
+import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
 import app.aaps.core.ui.R as CoreUiR
@@ -97,8 +98,8 @@ class HomeContentTest {
 
     @Test
     fun `the bell opens the alerts`() {
-        show(home.copy(alerts = Alerts(2, urgent = false)))
-        compose.onNodeWithContentDescription("2 alerts").performClick()
+        show(home.copy(alerts = Alerts(List(2) { Alert(NotificationId.CARBS_REQUIRED, "", AlertUrgency.WARNING) }, toFix = 0)))
+        compose.onNodeWithContentDescription("2 alerts", substring = true).performClick()
         assertThat(alertsOpened).isEqualTo(1)
     }
 
@@ -116,7 +117,7 @@ class HomeContentTest {
         show(
             home.copy(
                 carbs = Carbs(onBoard = 8.0, required = 12),
-                alerts = Alerts(1, urgent = true),
+                alerts = Alerts(listOf(Alert(NotificationId.BOLUS_DELIVERY_FAILED, "Bolus failed", AlertUrgency.URGENT)), toFix = 0),
                 therapy = normalTherapy.copy(
                     target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, TimeLeft(45, 0.5f))),
                     loop = LoopState(LoopMode.DISCONNECTED, minutesLeft = 150, lastRun = null, suggestion = null),
@@ -125,7 +126,7 @@ class HomeContentTest {
             ),
             fontScale = 2f
         )
-        compose.onNodeWithContentDescription("1 alert").assertIsDisplayed()
+        compose.onNodeWithContentDescription("1 alert", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Glucose 62", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("12 grams of carbs required", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").assertIsFullyDisplayed()

@@ -17,13 +17,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,12 +38,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -106,7 +101,7 @@ fun HomeContent(
 
     fun showAlerts() {
         snackbars.currentSnackbarData?.dismiss()
-        if (state.alerts.count > 0) callbacks.onAlerts()
+        if (state.alerts.count > 0 || state.alerts.toFix > 0) callbacks.onAlerts()
         else scope.launch { snackbars.showSnackbar(resources.getString(R.string.home_no_alerts)) }
     }
 
@@ -128,7 +123,7 @@ fun HomeContent(
                 }
             }
             Column {
-                TopRow(state, callbacks, onAlerts = ::showAlerts)
+                TopRow(state, callbacks, narrow, spelledOut = state.alertToSpellOut(cardsInSight(pinned, isBigText)), onAlerts = ::showAlerts)
                 if (pinned) values()
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val room = if (pinned) this.maxHeight else 0.dp
@@ -179,7 +174,7 @@ private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Compos
 }
 
 @Composable
-private fun TopRow(state: HomeState, callbacks: HomeCallbacks, onAlerts: () -> Unit) {
+private fun TopRow(state: HomeState, callbacks: HomeCallbacks, narrow: Boolean, spelledOut: Alert?, onAlerts: () -> Unit) {
     val big = isBigText
     val iconSize = if (big) 32.dp else 24.dp
     Row(
@@ -193,20 +188,25 @@ private fun TopRow(state: HomeState, callbacks: HomeCallbacks, onAlerts: () -> U
         IconButton(onClick = callbacks.onMenu) {
             Icon(Icons.Filled.Menu, contentDescription = upstreamString(CoreUiStrings.open_navigation), modifier = Modifier.size(iconSize))
         }
-        Box(Modifier.weight(1f)) { state.scene?.let { SceneChip(it, callbacks.onScene) } }
-        Bell(state.alerts, onAlerts)
+        if (spelledOut == null) {
+            Box(Modifier.weight(1f)) { state.scene?.let { SceneChip(it, callbacks.onScene) } }
+            AlertsButton(state.alerts, null, onAlerts)
+        } else {
+            state.scene?.let { SceneChip(it, callbacks.onScene, showName = !narrow && LocalDensity.current.fontScale <= ONE_LINE_SCALE, showMinutes = !big, modifier = Modifier.widthIn(max = 160.dp)) }
+            AlertsButton(state.alerts, spelledOut, onAlerts, Modifier.weight(1f).padding(end = 12.dp))
+        }
     }
 }
 
 @Composable
-private fun SceneChip(scene: RunningScene, onClick: () -> Unit) {
+private fun SceneChip(scene: RunningScene, onClick: () -> Unit, modifier: Modifier = Modifier, showName: Boolean = true, showMinutes: Boolean = true) {
     val end = stringResource(R.string.home_a11y_end_scene, scene.name)
     val left = scene.minutesLeft?.let { stringResource(R.string.home_scene_minutes, it) }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = homeColors.card,
-        modifier = Modifier.semantics { role = Role.Button }
+        modifier = modifier.semantics { role = Role.Button }
     ) {
         Row(
             modifier = Modifier
@@ -216,39 +216,19 @@ private fun SceneChip(scene: RunningScene, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(scene.name, style = homeText(14.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (left != null) Text(left, style = homeText(14.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            // Without the name the icon has to say what this is.
+            if (!showName) Icon(HomeIcons.Scenes, contentDescription = null, modifier = Modifier.size(24.dp))
+            else Text(scene.name, style = homeText(14.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (left != null && showMinutes) Text(left, style = homeText(14.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
         }
     }
 }
 
-@Composable
-private fun Bell(alerts: Alerts, onClick: () -> Unit) {
-    val spoken = if (alerts.count == 0) stringResource(R.string.home_no_alerts) else pluralStringResource(R.plurals.home_alerts, alerts.count, alerts.count)
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.semantics { role = Role.Button }
-    ) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .widthIn(min = 48.dp)
-                .padding(horizontal = 12.dp)
-                .clearAndSetSemantics { contentDescription = spoken },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = if (alerts.urgent) Icons.Filled.Notifications else Icons.Outlined.Notifications,
-                contentDescription = null,
-                modifier = Modifier.size(if (isBigText) 32.dp else 24.dp)
-            )
-            if (alerts.count > 0) Text("${alerts.count}", style = homeText(16.sp, FontWeight.Medium))
-        }
-    }
+/** What is seen without scrolling. */
+private fun cardsInSight(pinned: Boolean, bigText: Boolean): Set<HomeCard> = when {
+    !pinned -> setOf(HomeCard.GLUCOSE)
+    bigText -> setOf(HomeCard.GLUCOSE, HomeCard.LOOP)
+    else    -> HomeCard.entries.toSet()
 }
 
 private val NARROW_WIDTH = 390.dp

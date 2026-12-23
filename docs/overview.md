@@ -28,6 +28,11 @@
 - **The bar is stored as entry keys,** in `home_bar_actions`. A key without an entry is skipped, so keep keys stable.
   Upstream's own toolbar preference cannot serve: its default does not read back as the Calculator.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
+- **An urgent alert is written out unless a card says the same now.** `cardShowing()` decides by the notification's id and
+  the card's state, and an id it does not list is written out. List one only when a card names that very fact.
+- **An alert that has actions has no Dismiss,** as in upstream's sheet: some confirm the alarm to the pump.
+- **What waits to be fixed is not an alert.** The pump, permissions and glucose quality stand in the alerts sheet until
+  solved and put a dot on the bell, uncounted. Unfinished objectives stop nothing and stay in More, without a mark.
 - **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
   `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.

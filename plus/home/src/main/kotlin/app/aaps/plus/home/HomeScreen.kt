@@ -51,7 +51,6 @@ import app.aaps.ui.compose.maintenance.MaintenanceDialogs
 import app.aaps.ui.compose.maintenance.MaintenanceViewModel
 import app.aaps.ui.compose.manageSheet.ManageSheetHost
 import app.aaps.ui.compose.manageSheet.ManageViewModel
-import app.aaps.ui.compose.notificationsSheet.NotificationBottomSheet
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
 import app.aaps.ui.compose.overview.statusLights.StatusViewModel
@@ -63,6 +62,7 @@ import app.aaps.ui.search.BuiltInSearchables
 import app.aaps.ui.search.SearchIndexEntry
 import app.aaps.ui.search.SearchViewModel
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource as homeString
 import app.aaps.ui.compose.main.OverviewScreen as UpstreamHome
 
 /** Takes upstream's parameters, so that the main activity calls either home. Phones in portrait get the new one. */
@@ -183,7 +183,7 @@ fun HomeScreen(
 
     LaunchedEffect(autoShowNotificationSheet) {
         if (autoShowNotificationSheet) {
-            sheet = HomeSheet.ALERTS
+            if (notifications.isNotEmpty()) sheet = HomeSheet.ALERTS
             onAutoShowConsumed()
         }
     }
@@ -195,15 +195,24 @@ fun HomeScreen(
     fun open(plugin: PluginBase) = onNavigate(NavigationRequest.Plugin(plugin::class.simpleName.orEmpty()))
 
     val sourcePlugin = (activePlugin.activeBgSource as? PluginBase)?.takeIf { it.hasComposeContent() }
-    val attention = buildList {
-        val waiting = stringResource(UiStrings.a11y_badge_attention)
-        if (!pump.initialized || pump.suspended) (activePlugin.activePumpInternal as? PluginBase)?.takeIf { it.hasComposeContent() }?.let {
-            add(MoreItem(it.label(), HomeIcons.Pump, waiting) { open(it) })
+    val toFix = buildList {
+        if (!pump.initialized || pump.suspended) (activePlugin.activePumpInternal as? PluginBase)?.let { plugin ->
+            val detail = homeString(if (pump.suspended) R.string.home_loop_pump_suspended else R.string.home_pump_not_ready)
+            add(ToFix(plugin.label(), detail, HomeIcons.Pump, onOpen = { open(plugin) }.takeIf { plugin.hasComposeContent() }))
         }
-        if (bgQuality == BgQualityCheck.State.FLAT || bgQuality == BgQualityCheck.State.DOUBLED) sourcePlugin?.let {
-            add(MoreItem(it.label(), HomeIcons.Sensor, bgQualityCheck.stateDescription()) { open(it) })
+        if (permissions.hasAnyMissing)
+            add(ToFix(stringResource(UiStrings.permission_nav_label), homeString(R.string.home_permissions_missing), Icons.Default.GppMaybe) { permissionsViewModel.showSheet() })
+        if (bgQuality == BgQualityCheck.State.FLAT || bgQuality == BgQualityCheck.State.DOUBLED) (activePlugin.activeBgSource as? PluginBase)?.let { plugin ->
+            val detail = homeString(if (bgQuality == BgQualityCheck.State.FLAT) R.string.home_glucose_flat else R.string.home_glucose_doubled)
+            add(ToFix(plugin.label(), detail, HomeIcons.Sensor, onOpen = { open(plugin) }.takeIf { plugin.hasComposeContent() }))
         }
-        if (permissions.hasAnyMissing) add(MoreItem(stringResource(UiStrings.permission_nav_label), Icons.Default.GppMaybe, waiting) { permissionsViewModel.showSheet() })
+    }
+    // Else the sheet would come back by itself with the next one.
+    LaunchedEffect(notifications.isEmpty() && toFix.isEmpty()) {
+        if (notifications.isEmpty() && toFix.isEmpty() && sheet == HomeSheet.ALERTS) sheet = null
+    }
+    // Finishing them takes months and stops nothing, so they do not mark the bell.
+    val unfinishedObjectives = buildList {
         val objectivesPlugin = objectives as? PluginBase
         if (config.APS && objectives.accomplishedCount < objectives.size && objectivesPlugin?.isEnabled() == true && objectivesPlugin.hasComposeContent()) {
             val progress = stringResource(UiStrings.a11y_objectives_progress, objectives.accomplishedCount, objectives.size)
@@ -249,7 +258,7 @@ fun HomeScreen(
         notifications = notifications,
         hasCgmApp = homeViewModel.cgmApp() != null,
         hasSourceScreen = sourcePlugin != null,
-        moreNeedsAttention = attention.isNotEmpty()
+        toFix = toFix.size
     )
 
     fun open(destination: HomeDestination) = when (destination) {
@@ -333,7 +342,7 @@ fun HomeScreen(
             },
             sheets = { use ->
                 when (sheet) {
-                    HomeSheet.MORE             -> MoreSheet(state, attention, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
+                    HomeSheet.MORE             -> MoreSheet(state, unfinishedObjectives, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
                     HomeSheet.CUSTOMIZE        -> CustomizeSheet(state, homeActionsViewModel::setBar, onDismiss = { sheet = null })
 
                     HomeSheet.INSULIN_ON_BOARD -> {
@@ -365,12 +374,13 @@ fun HomeScreen(
             onDismiss = { sheet = null }
         )
 
-        HomeSheet.ALERTS     -> if (notifications.isNotEmpty()) NotificationBottomSheet(
+        HomeSheet.ALERTS     -> if (notifications.isNotEmpty() || toFix.isNotEmpty()) AlertsSheet(
             notifications = notifications,
-            onDismissSheet = { sheet = null },
+            toFix = toFix,
             // By handle: an id can have several cards, and dismissing one must leave the others.
             onDismissNotification = { notificationManager.dismiss(NotificationHandle(it.instanceKey)) },
-            onNotificationActionClick = onNotificationActionClick
+            onNotificationActionClick = onNotificationActionClick,
+            onDismiss = { sheet = null }
         )
 
         HomeSheet.MORE,

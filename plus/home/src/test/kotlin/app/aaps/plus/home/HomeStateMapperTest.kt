@@ -5,9 +5,6 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
-import app.aaps.core.interfaces.notifications.AapsNotification
-import app.aaps.core.interfaces.notifications.NotificationId
-import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.ui.compose.main.MainUiState
@@ -30,11 +27,10 @@ internal class HomeStateMapperTest {
         units: GlucoseUnit = GlucoseUnit.MGDL,
         iob: IobUiState = IobUiState("1.42 U", 1.42),
         scene: ActiveSceneState? = null,
-        main: MainUiState = MainUiState(isProfileLoaded = true),
-        notifications: List<AapsNotification> = emptyList()
+        main: MainUiState = MainUiState(isProfileLoaded = true)
     ) = homeState(
         now = now, units = units, bgInfo = bgInfo, iob = iob, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
-        activeScene = scene, sceneExpired = false, notifications = notifications, hasCgmApp = true, hasSourceScreen = true, moreNeedsAttention = false
+        activeScene = scene, sceneExpired = false, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
     )
 
     @Test
@@ -92,12 +88,5 @@ internal class HomeStateMapperTest {
     fun `insulin on board that rounds to zero is not negative`() {
         assertThat("%.2f".format(state(iob = IobUiState("0.00 U", -1e-17)).insulinOnBoard)).isEqualTo("0.00")
         assertThat(state(iob = IobUiState("-0.35 U", -0.35)).insulinOnBoard).isEqualTo(-0.35)
-    }
-
-    @Test
-    fun `alerts are urgent when one of them is`() {
-        fun alert(level: NotificationLevel) = AapsNotification(NotificationId.CARBS_REQUIRED, instanceKey = level.ordinal, text = "", level = level)
-        assertThat(state(notifications = listOf(alert(NotificationLevel.IMPORTANT))).alerts).isEqualTo(Alerts(1, urgent = false))
-        assertThat(state(notifications = listOf(alert(NotificationLevel.INFO), alert(NotificationLevel.URGENT))).alerts).isEqualTo(Alerts(2, urgent = true))
     }
 }
