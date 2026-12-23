@@ -63,6 +63,17 @@ internal class HomeEntriesTest {
     }
 
     @Test
+    fun `an app of the glucose source that is not installed is off and not offered elsewhere`() {
+        val catalog = ActionCatalog(supported = setOf(ElementType.CGM_XDRIP), missingCgmApps = setOf(ElementType.CGM_XDRIP))
+        assertThat(availability(actions(catalog).entry("cgm_xdrip"))).isEqualTo(Availability.Off(OffReason.CGM_APP_MISSING))
+        assertThat(catalog.cgmApp).isNull()
+
+        val installed = catalog.copy(missingCgmApps = emptySet())
+        assertThat(availability(actions(installed).entry("cgm_xdrip"))).isEqualTo(Availability.On)
+        assertThat(installed.cgmApp).isEqualTo(ElementType.CGM_XDRIP)
+    }
+
+    @Test
     fun `simple mode hides what upstream hides in it, also from the bar`() {
         val simple = actions(moment = quietMoment.copy(simpleMode = true), bar = listOf("temp_basal", "sensor_insert"))
         assertThat(simple.moreKeys()).containsNoneOf("temp_basal", "extended_bolus", "bg_check", "note", "exercise", "question", "announcement")

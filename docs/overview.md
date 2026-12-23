@@ -32,6 +32,10 @@
 - **Other pump activity is not on home.** Connecting and history reads need nothing from the user; a failure raises an
   alert.
 - **An unknown loop mode is never drawn as a running one.** It has its own name and is marked like a stopped loop.
+- **A pump that is not ready stops the loop on its card.** The mode keeps its name, is marked like a stopped loop, and
+  "Pump not ready" stands and is read in place of the basal, which nobody knows then. A suggestion is not offered. Many
+  drivers are not ready after an app start until they have read the pump, so this is a mark, not an alert. A suspended
+  pump keeps its own state.
 - **Basal is what the pump gives.** It is 0 while the pump is suspended, on the card and in the graph, although AAPS's
   records keep the profile's rate then. The graph goes by the recorded running mode `BASAL_STOPS_IN`.
 - **An empty reservoir is not an unknown one,** but upstream's status shows both alike. `PumpFacts.reservoirEmpty` asks

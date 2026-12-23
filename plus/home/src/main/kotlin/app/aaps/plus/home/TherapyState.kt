@@ -34,11 +34,14 @@ sealed interface TargetSource {
 @Immutable
 data class TimeLeft(val minutes: Int, val share: Float)
 
-/** [minutesLeft] is null for a mode without an end, [lastRun] when there is nothing to say about it. */
+/**
+ * [minutesLeft] is null for a mode without an end, [lastRun] when there is nothing to say about it. Without [pumpReady]
+ * nothing the loop decides reaches the pump, and what the pump gives is not known.
+ */
 @Immutable
-data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: LastRun?, val suggestion: Suggestion?) {
+data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: LastRun?, val suggestion: Suggestion?, val pumpReady: Boolean = true) {
 
-    val needsAttention: Boolean get() = mode.stopped || lastRun is LastRun.Late
+    val needsAttention: Boolean get() = mode.stopped || !pumpReady || lastRun is LastRun.Late
 }
 
 /** [label] fits the card, [spoken] is the whole name. [stopped] is a loop that does not work, or may not. */

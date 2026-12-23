@@ -250,7 +250,7 @@ fun HomeScreen(
         activeScene = activeScene,
         sceneExpired = sceneExpired,
         notifications = notifications,
-        hasCgmApp = homeViewModel.cgmApp() != null,
+        hasCgmApp = catalog.cgmApp != null,
         hasSourceScreen = sourcePlugin != null,
         toFix = toFix.size,
         automaticBolus = automaticBolus
@@ -270,7 +270,7 @@ fun HomeScreen(
         HomeDestination.SENSOR_CHANGE   -> open(ElementType.SENSOR_INSERT)
         HomeDestination.BATTERY_CHANGE  -> open(ElementType.BATTERY_CHANGE)
         HomeDestination.PUMP            -> open(ElementType.PUMP)
-        HomeDestination.CGM_APP         -> homeViewModel.cgmApp()?.let { open(it) } ?: Unit
+        HomeDestination.CGM_APP         -> catalog.cgmApp?.let { open(it) } ?: Unit
         HomeDestination.GLUCOSE_SOURCE  -> sourcePlugin?.let { open(it) } ?: open(ElementType.CONFIGURATION)
         HomeDestination.QUICK_WIZARDS   -> open(ElementType.QUICK_WIZARD_MANAGEMENT)
         HomeDestination.SCENES          -> open(ElementType.SCENE_MANAGEMENT)

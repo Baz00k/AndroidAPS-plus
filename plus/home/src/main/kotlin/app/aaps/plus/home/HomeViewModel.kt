@@ -12,7 +12,6 @@ import app.aaps.core.data.model.TB
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.IobCobCalculator
-import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.rx.bus.RxBus
@@ -21,7 +20,6 @@ import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.objects.extensions.round
-import app.aaps.ui.compose.navigation.ElementAvailability
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -55,7 +53,6 @@ class HomeViewModel(
     private val loop: Loop,
     private val persistenceLayer: PersistenceLayer,
     private val activePlugin: ActivePlugin,
-    private val elementAvailability: ElementAvailability,
     private val dateUtil: DateUtil,
     private val rxBus: RxBus
 ) : ViewModel() {
@@ -95,9 +92,6 @@ class HomeViewModel(
         rxBus.toFlow(EventPumpStatusChanged::class),
         cache.runningModeFlow
     ).map { readPump() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), readPump())
-
-    /** The app of the current glucose source, null when it has none AAPS can open. */
-    fun cgmApp(): ElementType? = listOf(ElementType.CGM_DEX, ElementType.CGM_XDRIP).firstOrNull(elementAvailability::isAvailable)
 
     /** Rounded before they are added, as upstream does. */
     private suspend fun readInsulin() = InsulinParts(

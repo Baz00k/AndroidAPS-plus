@@ -44,11 +44,12 @@ fun therapy(
     activeScene: ActiveSceneState?,
     supplies: StatusUiState
 ): Therapy {
-    val loop = loop(now, facts, suggestionWaits)
+    val stopped = pump.suspended || facts.runningMode?.mode == BASAL_STOPS_IN
+    val loop = loop(now, facts, suggestionWaits, pumpReady = pump.initialized || stopped)
     return Therapy(
         target = target(now, facts.target, activeScene),
         loop = loop,
-        basal = basal(facts.basal, stopped = pump.suspended || loop.mode == loopMode(BASAL_STOPS_IN)),
+        basal = if (loop.pumpReady) basal(facts.basal, stopped) else Basal.Unknown,
         profile = profile(now, facts.profile),
         supplies = supplies(supplies, pump)
     )
@@ -87,7 +88,7 @@ private fun reasonText(reason: TT.Reason?): Int = when (reason) {
     TT.Reason.CUSTOM, null    -> CoreUiR.string.custom
 }
 
-private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean): LoopState {
+private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean, pumpReady: Boolean): LoopState {
     val data = facts.runningMode
     val end = data?.let { end(now, it.timestamp, it.duration) }
     val mode = if (data == null || end is End.Passed) LoopMode.UNKNOWN else loopMode(data.mode)
@@ -102,8 +103,9 @@ private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean): Loop
         mode = mode,
         minutesLeft = (end as? End.In)?.minutes,
         lastRun = lastRun,
-        // Upstream refuses to accept a suggestion that is older than an old reading.
-        suggestion = run?.request?.takeIf { suggestionWaits && mode == LoopMode.OPEN && lastRun == null }
+        // Upstream refuses to accept a suggestion that is older than an old reading, or while the pump is not ready.
+        suggestion = run?.request?.takeIf { suggestionWaits && pumpReady && mode == LoopMode.OPEN && lastRun == null },
+        pumpReady = pumpReady
     )
 }
 

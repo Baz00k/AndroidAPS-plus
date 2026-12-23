@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.RadioButtonChecked
@@ -218,11 +219,14 @@ internal fun LoopText(loop: LoopState, basal: Basal, width: Dp) {
         else                           -> loop.minutesLeft?.let { shortDuration(it) }
     }
     val basalLabel = stringResource(R.string.home_basal)
-    val second = if (suggestion != null) suggestionText(suggestion, basal) else when (basal) {
-        Basal.Unknown -> stringResource(R.string.home_unknown)
-        Basal.Zero    -> stringResource(R.string.home_basal_zero)
-        is Basal.Rate -> stringResource(R.string.home_basal_rate, rateText(basal.unitsPerHour))
+    val second = when {
+        suggestion != null    -> suggestionText(suggestion, basal)
+        !loop.pumpReady       -> stringResource(R.string.home_off_short_pump_not_ready)
+        basal is Basal.Rate   -> stringResource(R.string.home_basal_rate, rateText(basal.unitsPerHour))
+        basal == Basal.Zero   -> stringResource(R.string.home_basal_zero)
+        else                  -> stringResource(R.string.home_unknown)
     }
+    val showsBasal = suggestion == null && loop.pumpReady
     val basalIcon = when {
         suggestion != null                                      -> null
         basal == Basal.Zero                                     -> Icons.Filled.VerticalAlignBottom
@@ -241,7 +245,7 @@ internal fun LoopText(loop: LoopState, basal: Basal, width: Dp) {
         val room = (width - icon - iconGap).toPx()
         val firstLine = width(mode, size(16, scale), FontWeight.Medium) + (detail?.let { TEXT_GAP.toPx() + width(it, size(14, scale)) } ?: 0f)
         val secondLine = width(second, secondSize(scale), secondWeight()) +
-            (if (suggestion == null) TEXT_GAP.toPx() + width(basalLabel, size(14, scale)) else 0f) +
+            (if (showsBasal) TEXT_GAP.toPx() + width(basalLabel, size(14, scale)) else 0f) +
             (if (basalIcon != null) TEXT_GAP.toPx() + size(16, scale).toPx() else 0f)
         maxOf(firstLine, secondLine) <= room
     }
@@ -253,7 +257,7 @@ internal fun LoopText(loop: LoopState, basal: Basal, width: Dp) {
 
     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(iconGap)) {
         Icon(
-            imageVector = loop.mode.icon,
+            imageVector = if (loop.pumpReady || loop.mode.stopped) loop.mode.icon else Icons.Filled.Error,
             contentDescription = null,
             tint = if (loop.needsAttention) homeColors.warning else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(icon)
@@ -273,7 +277,7 @@ internal fun LoopText(loop: LoopState, basal: Basal, width: Dp) {
             }
             if (suggestion != null) Text(second, style = homeText(size(14, scale), FontWeight.Medium), color = MaterialTheme.colorScheme.primary)
             else FlowRow(horizontalArrangement = Arrangement.spacedBy(TEXT_GAP), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text(basalLabel, style = homeText(size(14, scale)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (showsBasal) Text(basalLabel, style = homeText(size(14, scale)), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(second, style = homeText(secondSize(scale), secondWeight()))
                 if (basalIcon != null) Icon(basalIcon, contentDescription = null, modifier = Modifier.size(iconSize(size(16, scale))))
             }
@@ -432,7 +436,7 @@ private fun spokenLoop(loop: LoopState, basal: Basal): String = listOfNotNull(
         LastRun.NotYet  -> stringResource(R.string.home_loop_not_run_yet)
         null            -> null
     },
-    when (basal) {
+    if (!loop.pumpReady) stringResource(R.string.home_off_short_pump_not_ready) else when (basal) {
         Basal.Unknown -> stringResource(R.string.home_a11y_basal_unknown)
         Basal.Zero    -> stringResource(R.string.home_a11y_basal_zero)
         is Basal.Rate -> stringResource(R.string.home_a11y_basal, rateText(basal.unitsPerHour))

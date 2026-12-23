@@ -59,6 +59,7 @@ class TherapyCardsTest {
         val examples = LoopMode.entries.map { LoopState(it, minutesLeft = 9 * 60 + 59, lastRun = null, suggestion = null) to Basal.Zero } +
             running.map { LoopState(it, null, LastRun.Late(59), null) to Basal.Rate(10.55, BasalChange.INCREASED) } +
             running.map { LoopState(it, null, LastRun.NotYet, null) to Basal.Unknown } +
+            running.map { LoopState(it, null, LastRun.NotYet, null, pumpReady = false) to Basal.Unknown } +
             (LoopState(LoopMode.OPEN, null, null, Suggestion.Rate(0.45, 30)) to Basal.Rate(1.0, change = null))
         var width by mutableStateOf(0.dp)
         var fontScale by mutableStateOf(1f)
@@ -94,6 +95,14 @@ class TherapyCardsTest {
     fun `a basal of zero is written as 0 percent`() {
         compose.setContent { MaterialTheme { LoopText(normalTherapy.loop, Basal.Zero, 198.dp) } }
         compose.onNodeWithText("0 %").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the loop card says that the pump is not ready instead of a basal`() {
+        show(normalTherapy.copy(loop = normalTherapy.loop.copy(pumpReady = false), basal = Basal.Unknown))
+        card("Closed loop, Pump not ready").assertIsDisplayed()
+        compose.onNodeWithText("Pump not ready", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Basal", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

@@ -101,6 +101,7 @@
     <string name="home_off_clock_change">%1$s is off during the clock change</string>
     <string name="home_off_super_bolus">%1$s is off during a super bolus</string>
     <string name="home_off_loop_suspended">%1$s is off while the loop is suspended</string>
+    <string name="home_off_not_installed">%1$s is not installed on this phone</string>
     <string name="home_off_no_glucose">%1$s needs a current glucose reading</string>
     <string name="home_off_outside_hours">%1$s is outside its hours, or was just used</string>
     <string name="home_off_conditions_not_met">The conditions of %1$s are not met now</string>
@@ -109,6 +110,7 @@
     <string name="home_off_short_pump_disconnected">Pump disconnected</string>
     <string name="home_off_short_pump_suspended">Pump suspended</string>
     <string name="home_off_short_pump_not_ready">Pump not ready</string>
+    <string name="home_off_short_not_installed">Not installed</string>
     <string name="home_off_short_clock_change">Clock change</string>
     <string name="home_off_short_super_bolus">Super bolus</string>
     <string name="home_off_short_loop_suspended">Loop suspended</string>
