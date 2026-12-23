@@ -2,7 +2,7 @@ package app.aaps.pump.ypsopump.bench
 
 import app.aaps.pump.ypsopump.protocol.YpsoEnvelope
 
-/** Every run argument the probe reads; the instrumented entry point passes only these on. */
+/** The instrumented entry point passes only these on. */
 object BenchArgumentNames {
 
     const val STEP = "step"
@@ -12,7 +12,7 @@ object BenchArgumentNames {
     const val START_COUNTER = "startCounter"
 }
 
-/** The operator's statement, passed as `-e bench connected-to-no-one`, that the pump is a bench pump connected to no one. */
+/** The operator's statement that the pump is a bench pump connected to no one. */
 const val BENCH_STATEMENT = "connected-to-no-one"
 
 sealed class ArgumentSpec(val name: String, val required: Boolean, val description: String) {

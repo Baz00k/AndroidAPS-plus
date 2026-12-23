@@ -10,7 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
-/** One temporary basal that can only lower delivery, always ended by the step or its restore. */
+/** The temporary basal can only lower delivery, and is always ended by the step or its restore. */
 object TempBasalStep {
 
     private val percent = ArgumentSpec.Number("percent", 0L..90L, false, "the temporary basal in percent of the basal rate: 0 to 90 in steps of 10", 0, step = 10)
@@ -81,7 +81,7 @@ object TempBasalStep {
         write = { stop(run, "restore: stop of the temporary basal") }
     )
 
-    /** Hands the start to the pump once; a start whose outcome is not a refusal before sending counts as handed over. */
+    /** A start whose outcome is not a refusal before sending counts as handed over. */
     suspend fun StepRun.start(run: Start, restore: StepRun.Restore, wanted: Int, plaintext: ByteArray): MessageWrite {
         run.startedAt = phone.elapsedMillis()
         val written = change(restore, "a temporary basal of $wanted %") {
@@ -98,7 +98,9 @@ object TempBasalStep {
         return written
     }
 
-    /** After a stop, status may show the change late, so it is read again for up to [STOP_SHOWS_MILLIS] before a stop counts as failed. */
+    /**
+     * Status may show a stop late, so it is read again for up to [STOP_SHOWS_MILLIS] before a stop counts as failed.
+     */
     private suspend fun StepRun.stopped(run: Start, restore: StepRun.Restore): Boolean? {
         val since = phone.elapsedMillis()
         while (true) {

@@ -3,12 +3,9 @@ package app.aaps.pump.ypsopump.bench
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import kotlinx.coroutines.CancellationException
 
-/**
- * Runs the one step a run names against a bench pump connected to no one. A missing statement, counter or argument
- * is refused before the first byte is sent; a step may still refuse after it has read the pump. Every change a step
- * makes is undone in a path that cancellation and exceptions cannot skip. The report holds no key, address, password
- * or serial.
- */
+// A missing statement, counter or argument is refused before the first byte is sent; a step may still refuse after it
+// has read the pump. Every change a step makes is undone in a path that cancellation and exceptions cannot skip. The
+// report holds no key, address, password or serial.
 class BenchProbe(
     private val transport: YpsoBleTransport,
     private val phone: BenchPhone,

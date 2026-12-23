@@ -8,12 +8,9 @@ import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 
-/**
- * Every frame the probe moves passes here and is reported with its status and time, unless it succeeds while [quiet]. A write reaches the transport
- * only for the access password and the characteristics the running step declares in [writable], which must lie in
- * [WRITABLE]. Bonding, enabling Bluetooth and the generic GATT calls are refused; reading the bond state, scanning,
- * disconnecting and closing pass.
- */
+// The guard every frame of the probe passes. A write reaches the transport only for the access password and the
+// characteristics the running step declares in [writable], which must lie in [WRITABLE]. Bonding, enabling Bluetooth
+// and the generic GATT calls are refused.
 class GuardedTransport(
     private val delegate: YpsoBleTransport,
     private val report: BenchReport,
@@ -21,7 +18,7 @@ class GuardedTransport(
     private val writable: Set<YpsoCharacteristic>
 ) : YpsoBleTransport by delegate {
 
-    /** While set, a frame that succeeds is not reported; a failed one still is. */
+    /** A frame that fails is reported all the same. */
     var quiet = false
 
     init {

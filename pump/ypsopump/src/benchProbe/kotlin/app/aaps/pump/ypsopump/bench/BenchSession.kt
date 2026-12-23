@@ -22,7 +22,7 @@ import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import kotlinx.coroutines.delay
 
-/** One link to the pump with the key, the counters and the report. Nothing here retries a write. */
+/** Nothing here retries a write. */
 class BenchSession(
     transport: YpsoBleTransport,
     private val key: ByteArray,
@@ -45,18 +45,18 @@ class BenchSession(
     var highestWriteCounter: Long? = null
         private set
 
-    /** Some write with [highestWriteCounter] had every frame answer 0, or a read-back showed its effect. */
+    /** Every frame of a write with that counter was answered with 0, or a read-back showed its effect. */
     val highestAccepted: Boolean get() = highestWriteCounter in acceptedCounters
     var lastCounter: Long? = null
         private set
 
-    /** Replaces the footer's next-run advice when a step knows better, as counter-floor does. */
+    /** Replaces the footer's next-run advice when a step knows better. */
     var nextRunAdvice: String? = null
     private var nextCounter: Long? = startCounter
 
     val linkReady: Boolean get() = pump.link.value is GattLink.Ready
 
-    /** Connect, access password, bolus notification enable as legacy did before every command, firmware. */
+    /** Enables bolus notifications as the legacy driver did before every command. */
     suspend fun open(): Boolean {
         report.line("connect")
         val started = phone.elapsedMillis()
@@ -77,7 +77,7 @@ class BenchSession(
         return true
     }
 
-    /** Reconnects after a drop, up to [REOPEN_ATTEMPTS] times, and reads status so a write has its reboot counter. */
+    /** Reads status too, so that a write has its reboot counter. */
     suspend fun reopen(deadline: Long = Long.MAX_VALUE): Boolean {
         repeat(REOPEN_ATTEMPTS) { attempt ->
             if (phone.elapsedMillis() > deadline) return false
@@ -92,7 +92,6 @@ class BenchSession(
     private val acceptedCounters = mutableSetOf<Long>()
     private var deliveryAttempted = false
 
-    /** A read-back showed the effect of the write with [counter]. */
     fun confirm(counter: Long) {
         acceptedCounters += counter
     }
@@ -105,7 +104,7 @@ class BenchSession(
         pump.gatt.close()
     }
 
-    /** The decrypted body, or null with the reason reported. [quiet] reports only a failure. */
+    /** Null when it was not read or does not open, with the reason reported. [quiet] reports only a failure. */
     suspend fun read(characteristic: YpsoCharacteristic, label: String, quiet: Boolean = false): ByteArray? {
         if (!quiet) report.line("$label: read $characteristic")
         val started = phone.elapsedMillis()
@@ -141,14 +140,11 @@ class BenchSession(
         }
     }
 
-    /** Opens a message read some other way, as [read] does. */
     fun open(message: ByteArray): YpsoDecoding<OpenedMessage> = YpsoEnvelope.open(key, message)
 
-    /**
-     * Seals [plaintext] with the pump's reboot counter and [counter], or the next counter of this run, and writes it once.
-     * [tamper] flips one byte of the tag. [quiet] reports only a write that is not accepted. A delivery write (any bolus
-     * or temporary basal start) is handed over at most once per session, whatever became of the first.
-     */
+    // Writes once. A delivery write, any bolus or temporary basal start, is handed over at most once per session,
+    // whatever became of the first. [tamper] flips one bit of the tag. [quiet] reports only a write that is not
+    // accepted.
     suspend fun write(
         characteristic: YpsoCharacteristic, plaintext: ByteArray, label: String, counter: Long? = null, tamper: Boolean = false, quiet: Boolean = false
     ): MessageWrite {
