@@ -18,6 +18,7 @@ import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plus.home.HomeBooleanKey
 import app.aaps.plus.home.HomeIntKey
 import app.aaps.plus.home.HomeStringKey
+import app.aaps.plus.home.currentRun
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -53,12 +54,6 @@ class HomeGraphViewModel(
     private val preferences: Preferences,
     private val dateUtil: DateUtil
 ) : ViewModel() {
-
-    init {
-        preferences.registerPreferences(HomeIntKey.entries)
-        preferences.registerPreferences(HomeStringKey.entries)
-        preferences.registerPreferences(HomeBooleanKey.entries)
-    }
 
     private val storedLanes = preferences.observe(HomeStringKey.GraphLanes)
     private val storedForecasts = preferences.observe(HomeBooleanKey.OtherForecasts)
@@ -99,6 +94,7 @@ class HomeGraphViewModel(
         cache.bucketedDataFlow,
         cache.predictionsFlow,
         cache.basalGraphFlow,
+        cache.runningModeGraphFlow,
         cache.treatmentGraphFlow,
         cache.iobGraphFlow,
         cache.cobGraphFlow,
@@ -163,12 +159,13 @@ class HomeGraphViewModel(
         readings = cache.bgReadingsFlow.value,
         buckets = cache.bucketedDataFlow.value,
         // From the loop itself: upstream's graph flow leaves out what is forecast below 40 mg/dL.
-        forecast = loop.lastRun?.constraintsProcessed?.let { result -> result.predictions()?.let { LoopForecast(result.date, it) } },
+        forecast = loop.currentRun(dateUtil.now())?.constraintsProcessed?.let { result -> result.predictions()?.let { LoopForecast(result.date, it) } },
         target = target.value,
         basal = cache.basalGraphFlow.value,
         treatments = cache.treatmentGraphFlow.value,
         insulinOnBoard = cache.iobGraphFlow.value.iob,
         carbsOnBoard = cache.cobGraphFlow.value.cob,
+        runningModes = cache.runningModeGraphFlow.value.segments,
         withOtherForecasts = choices.value.otherForecasts,
         lanes = choices.value.lanes.map { readLane(it) }
     )

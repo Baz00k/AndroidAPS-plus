@@ -8,7 +8,6 @@ import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpInsulin
 import app.aaps.core.interfaces.queue.CommandQueue
-import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.shared.tests.TestBase
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +39,6 @@ internal class AutomaticBolusViewModelTest : TestBase() {
 
     @Mock lateinit var commandQueue: CommandQueue
     @Mock lateinit var persistenceLayer: PersistenceLayer
-    @Mock lateinit var dateUtil: DateUtil
     @Mock lateinit var concentrationHelper: ConcentrationHelper
 
     private val dispatcher = StandardTestDispatcher()
@@ -56,7 +54,6 @@ internal class AutomaticBolusViewModelTest : TestBase() {
         whenever(commandQueue.smbBeingDelivered).thenReturn(delivering)
         doAnswer { progress.clear() }.whenever(commandQueue).cancelAllBoluses(anyOrNull())
         whenever(persistenceLayer.observeChanges(BS::class)).thenReturn(recordChanges)
-        whenever(dateUtil.now()).thenReturn(now)
         whenever(concentrationHelper.concentration).thenReturn(1.0)
         whenever(concentrationHelper.bolusProgressString(any(), any<Boolean>())).thenReturn("")
         whenever(concentrationHelper.bolusProgressString(any(), any<Double>(), any())).thenReturn("")
@@ -66,9 +63,10 @@ internal class AutomaticBolusViewModelTest : TestBase() {
     @AfterEach
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun test(block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
+    private fun test(before: suspend () -> Unit = {}, block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
         progress = BolusProgressData(concentrationHelper, backgroundScope)
-        viewModel = AutomaticBolusViewModel(progress, commandQueue, persistenceLayer, dateUtil)
+        before()
+        viewModel = AutomaticBolusViewModel(progress, commandQueue, persistenceLayer)
         runCurrent()
         block()
         viewModel.viewModelScope.cancel()
@@ -76,8 +74,8 @@ internal class AutomaticBolusViewModelTest : TestBase() {
 
     private fun TestScope.bolus(): AutomaticBolus? = runCurrent().let { viewModel.bolus.value }
 
-    private suspend fun newestRecord(units: Double, timestamp: Long = now + 2_000) =
-        whenever(persistenceLayer.getNewestBolusOfType(BS.Type.SMB)).thenReturn(BS(timestamp = timestamp, amount = units, type = BS.Type.SMB, iCfg = ICfg("", 0, 0)))
+    private suspend fun newestRecord(units: Double, id: Long = 8, timestamp: Long = now) =
+        whenever(persistenceLayer.getNewestBolusOfType(BS.Type.SMB)).thenReturn(BS(id = id, timestamp = timestamp, amount = units, type = BS.Type.SMB, iCfg = ICfg("", 0, 0)))
 
     private fun TestScope.runningBolus() {
         progress.start(insulin = 0.4, isSMB = true)
@@ -133,10 +131,33 @@ internal class AutomaticBolusViewModelTest : TestBase() {
 
     @Test
     fun `an older automatic bolus is not taken for the record of one that never started`() = test {
-        newestRecord(0.7, timestamp = now - 60_000)
+        newestRecord(0.7, id = 7)
+        recordChanges.emit(emptyList())
         progress.start(insulin = 0.4, isSMB = true)
         runCurrent()
         viewModel.stop()
+        assertThat(bolus()).isEqualTo(AutomaticBolus.Ended(0.4, recorded = null))
+    }
+
+    @Test
+    fun `a record is found whatever the pump's clock says`() = test {
+        newestRecord(0.7, id = 7, timestamp = now - 1_800_000)
+        recordChanges.emit(emptyList())
+        runningBolus()
+        progress.clear()
+        newestRecord(0.4, id = 8, timestamp = now - 1_500_000)
+        delivering.value = false
+        assertThat(bolus()).isEqualTo(AutomaticBolus.Ended(0.4, recorded = 0.4))
+    }
+
+    @Test
+    fun `an earlier bolus that is left when a newer record is deleted is not taken for this one`() = test {
+        newestRecord(0.7, id = 7)
+        recordChanges.emit(emptyList())
+        runningBolus()
+        progress.clear()
+        newestRecord(0.5, id = 6)
+        delivering.value = false
         assertThat(bolus()).isEqualTo(AutomaticBolus.Ended(0.4, recorded = null))
     }
 
@@ -171,5 +192,19 @@ internal class AutomaticBolusViewModelTest : TestBase() {
         progress.start(insulin = 10.0, isSMB = false, isPriming = true)
         progress.updateProgress(PumpInsulin(3.0))
         assertThat(bolus()).isNull()
+    }
+
+    @Test
+    fun `a bolus whose start was not seen is given no record, because its own may be the newest from before`() = test(
+        before = {
+            newestRecord(0.7, id = 7)
+            progress.start(insulin = 0.4, isSMB = true)
+            delivering.value = true
+        }
+    ) {
+        newestRecord(0.4, id = 8)
+        progress.clear()
+        delivering.value = false
+        assertThat(bolus()).isEqualTo(AutomaticBolus.Ended(0.4, recorded = null))
     }
 }

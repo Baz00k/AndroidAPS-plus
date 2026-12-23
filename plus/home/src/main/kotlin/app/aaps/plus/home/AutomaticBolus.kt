@@ -23,7 +23,7 @@ sealed interface AutomaticBolus {
     /** The pump still works on it, but nothing tells how far it is. */
     data class ProgressUnknown(override val amount: Double?) : AutomaticBolus
 
-    /** [recorded] is null while AAPS has no record of it. */
+    /** [recorded] is null while no record is known to be of this bolus. That does not mean that nothing was given. */
     data class Ended(override val amount: Double?, val recorded: Double?) : AutomaticBolus
 }
 

@@ -1,6 +1,5 @@
 package app.aaps.plus.home
 
-import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TT
@@ -44,13 +43,19 @@ fun therapy(
     suggestionWaits: Boolean,
     activeScene: ActiveSceneState?,
     supplies: StatusUiState
-): Therapy = Therapy(
-    target = target(now, facts.target, activeScene),
-    loop = loop(now, facts, suggestionWaits),
-    basal = basal(facts.basal, pump),
-    profile = profile(now, facts.profile),
-    supplies = supplies(supplies, pump)
-)
+): Therapy {
+    val loop = loop(now, facts, suggestionWaits)
+    return Therapy(
+        target = target(now, facts.target, activeScene),
+        loop = loop,
+        basal = basal(facts.basal, stopped = pump.suspended || loop.mode == loopMode(BASAL_STOPS_IN)),
+        profile = profile(now, facts.profile),
+        supplies = supplies(supplies, pump)
+    )
+}
+
+/** The records of AAPS keep the profile's basal while the pump is suspended. */
+internal val BASAL_STOPS_IN = RM.Mode.SUSPENDED_BY_PUMP
 
 private fun target(now: Long, data: TempTargetDisplayData?, activeScene: ActiveSceneState?): Target {
     val value = data?.targetRangeText?.takeIf { it.isNotEmpty() }?.replace(" - ", "–")
@@ -90,7 +95,7 @@ private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean): Loop
     val lastRun = when {
         mode != LoopMode.CLOSED && mode != LoopMode.LOW_SUSPEND && mode != LoopMode.OPEN -> null
         run == null                                                                     -> LastRun.NotYet
-        now - run.time > T.mins(Constants.OLD_BG_MINUTES).msecs()                       -> LastRun.Late(T.msecs(now - run.time).mins().toInt())
+        isLate(run.time, now)                                                           -> LastRun.Late(T.msecs(now - run.time).mins().toInt())
         else                                                                            -> null
     }
     return LoopState(
@@ -116,9 +121,8 @@ private fun loopMode(mode: RM.Mode): LoopMode = when (mode) {
     RM.Mode.RESUME            -> LoopMode.UNKNOWN
 }
 
-private fun basal(facts: BasalFacts?, pump: PumpFacts): Basal = when {
-    // The records of AAPS keep the profile's basal while the pump is suspended.
-    pump.suspended                                  -> Basal.Zero
+private fun basal(facts: BasalFacts?, stopped: Boolean): Basal = when {
+    stopped                                         -> Basal.Zero
     facts == null                                   -> Basal.Unknown
     facts.temporary && facts.rate < SMALLEST_RATE   -> Basal.Zero
     !facts.temporary || facts.profileRate == null   -> Basal.Rate(facts.rate, change = null)

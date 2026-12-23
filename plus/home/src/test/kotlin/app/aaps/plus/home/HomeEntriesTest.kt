@@ -116,7 +116,7 @@ internal class HomeEntriesTest {
 
         val afterwards = actions(bar = stored)
         assertThat(afterwards.bar.map { it.key }).containsExactly("bolus_wizard", "note", "carbs").inOrder()
-        assertThat(afterwards.with("fill")).containsExactly("bolus_wizard", "note", "carbs", "fill").inOrder()
+        assertThat(actions(bar = afterwards.with("fill")).bar.map { it.key }).containsExactly("bolus_wizard", "note", "carbs", "fill").inOrder()
     }
 
     @Test
@@ -126,6 +126,15 @@ internal class HomeEntriesTest {
         assertThat(full.moved("bolus_wizard", -1)).containsExactly("note", "carbs", "bolus_wizard", "fill").inOrder()
         assertThat(full.moved("note", -1)).containsExactly("note", "carbs", "fill", "bolus_wizard").inOrder()
         assertThat(full.without("carbs")).containsExactly("note", "fill", "bolus_wizard").inOrder()
+    }
+
+    @Test
+    fun `an entry that is hidden for now keeps its place while the bar is changed`() {
+        val now = actions(bar = listOf("note", "scene:sport", "carbs", "fill"))
+        assertThat(now.moved("carbs", -1)).containsExactly("carbs", "note", "scene:sport", "fill").inOrder()
+        assertThat(now.moved("note", 1)).containsExactly("scene:sport", "carbs", "note", "fill").inOrder()
+        assertThat(now.without("carbs")).containsExactly("note", "scene:sport", "fill").inOrder()
+        assertThat(now.with("bolus_wizard")).containsExactly("note", "scene:sport", "carbs", "fill", "bolus_wizard").inOrder()
     }
 
     @Test

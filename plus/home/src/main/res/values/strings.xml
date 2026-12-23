@@ -33,7 +33,7 @@
     <string name="home_bolus_progress_unknown">The pump may still be giving insulin.</string>
     <string name="home_bolus_recorded">AAPS recorded %1$s U.</string>
     <string name="home_bolus_recorded_of">AAPS recorded %1$s of %2$s U.</string>
-    <string name="home_bolus_not_recorded">AAPS has no record of insulin from it.</string>
+    <string name="home_bolus_record_unknown">AAPS cannot tell yet how much it gave. Check the pump before you give more insulin.</string>
     <string name="home_stop">Stop</string>
     <string name="home_stop_again">Stop again</string>
     <string name="home_stop_sent">Stop sent</string>

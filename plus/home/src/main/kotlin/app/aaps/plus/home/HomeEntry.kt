@@ -71,7 +71,9 @@ sealed interface EntryTarget {
 @Immutable
 data class HomeActions(val entries: List<HomeEntry>, private val stored: List<String>) {
 
-    val bar: List<HomeEntry> = stored.distinct().mapNotNull { key -> entries.find { it.key == key && it.canBeInBar } }.take(MAX_BAR_ACTIONS)
+    private val keys = stored.distinct()
+
+    val bar: List<HomeEntry> = keys.mapNotNull { key -> entries.find { it.key == key && it.canBeInBar } }.take(MAX_BAR_ACTIONS)
 
     private val barKeys = bar.map { it.key }
 
@@ -84,15 +86,19 @@ data class HomeActions(val entries: List<HomeEntry>, private val stored: List<St
 
     val barIsFull: Boolean get() = bar.size >= MAX_BAR_ACTIONS
 
-    fun with(key: String): List<String> = if (barIsFull || key in barKeys) barKeys else barKeys + key
+    // These change what is stored, not what the bar shows: a key without an entry may get it back, as after simple mode.
+    fun with(key: String): List<String> = if (barIsFull || key in barKeys) keys else keys - key + key
 
-    fun without(key: String): List<String> = barKeys - key
+    fun without(key: String): List<String> = keys - key
 
     fun moved(key: String, by: Int): List<String> {
-        val from = barKeys.indexOf(key)
-        val to = from + by
-        if (from < 0 || to !in barKeys.indices) return barKeys
-        return barKeys.toMutableList().apply { add(to, removeAt(from)) }
+        val neighbour = barKeys.getOrNull(barKeys.indexOf(key) + by)
+        if (key !in barKeys || neighbour == null) return keys
+        val to = keys.indexOf(neighbour)
+        return keys.toMutableList().apply {
+            remove(key)
+            add(to, key)
+        }
     }
 }
 

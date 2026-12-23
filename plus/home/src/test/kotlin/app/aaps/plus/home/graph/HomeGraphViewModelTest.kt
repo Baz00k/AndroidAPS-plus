@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
 import app.aaps.core.interfaces.overview.graph.RatioGraphData
+import app.aaps.core.interfaces.overview.graph.RunningModeGraphData
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.DevSlopeGraphData
 import app.aaps.core.interfaces.overview.graph.BgiGraphData
@@ -74,6 +75,7 @@ internal class HomeGraphViewModelTest : TestBase() {
         whenever(cache.bucketedDataFlow).thenReturn(MutableStateFlow(emptyList()))
         whenever(cache.predictionsFlow).thenReturn(MutableStateFlow(emptyList()))
         whenever(cache.basalGraphFlow).thenReturn(MutableStateFlow(BasalGraphData(emptyList(), emptyList(), 0.0)))
+        whenever(cache.runningModeGraphFlow).thenReturn(MutableStateFlow(RunningModeGraphData(emptyList())))
         whenever(cache.treatmentGraphFlow).thenReturn(MutableStateFlow(TreatmentGraphData(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())))
         whenever(cache.iobGraphFlow).thenReturn(MutableStateFlow(IobGraphData(emptyList(), emptyList())))
         whenever(cache.cobGraphFlow).thenReturn(MutableStateFlow(CobGraphData(emptyList(), emptyList())))

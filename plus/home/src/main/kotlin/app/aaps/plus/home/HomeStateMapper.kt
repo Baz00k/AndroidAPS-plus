@@ -9,7 +9,6 @@ import app.aaps.core.interfaces.notifications.AapsNotification
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.ui.compose.main.MainUiState
-import app.aaps.ui.compose.overview.chips.IobUiState
 import kotlin.math.roundToInt
 
 /** The only code that reads what upstream's view models publish. */
@@ -18,7 +17,7 @@ fun homeState(
     now: Long,
     units: GlucoseUnit,
     bgInfo: BgInfoData?,
-    iob: IobUiState,
+    insulin: InsulinParts?,
     carbs: Carbs,
     therapy: Therapy,
     pump: PumpFacts,
@@ -34,7 +33,7 @@ fun homeState(
 ): HomeState = HomeState(
     glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo, hasCgmApp, hasSourceScreen),
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
-    insulinOnBoard = iob.iobTotal.takeIf { iob.text.isNotEmpty() && main.isProfileLoaded }?.withoutNegativeZero(),
+    insulinOnBoard = insulin?.total?.takeIf { main.isProfileLoaded }?.withoutNegativeZero(),
     carbs = carbs,
     scene = activeScene?.takeUnless { sceneExpired }?.let { scene ->
         // The clock ticks every 30 s, so a scene can have started after now.
