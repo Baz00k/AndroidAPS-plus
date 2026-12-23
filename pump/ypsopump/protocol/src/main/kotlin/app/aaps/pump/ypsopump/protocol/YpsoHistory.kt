@@ -56,7 +56,7 @@ object YpsoHistory {
         YpsoDecoding.Ok(HistoryRow(b.u32le(0), b.u8(4), b.u16le(5), b.u16le(7), b.u16le(9), b.u32le(11), b.u16le(15)))
     }
 
-    /** Only types and values observed on a pump are classified; every other type is [YpsoDecoding.NotUnderstood]. */
+    /** Only types and values observed on a pump are classified. */
     fun classify(row: HistoryRow): YpsoDecoding<HistoryEvent> = with(row) {
         when (type) {
             2    -> bounded(amount = value1) { HistoryEvent.StandardBolusDone(value1) }

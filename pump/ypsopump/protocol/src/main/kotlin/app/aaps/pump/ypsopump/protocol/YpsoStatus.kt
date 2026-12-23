@@ -10,7 +10,7 @@ sealed interface Reservoir {
 
     data class Level(val centiUnits: Long) : Reservoir
 
-    /** The pump does not know its level, and delivers no insulin until it does. */
+    /** The pump delivers no insulin until it knows its level. */
     data object Unknown : Reservoir
 }
 
@@ -66,7 +66,6 @@ object YpsoStatus {
     const val NOTIFICATION_SIZE = 13
     private const val LEVEL_UNKNOWN = 0xFFFFFFFFL
 
-    /** Takes the opened body: 18 bytes and the checksum. */
     fun decodeSystemStatus(body: ByteArray): YpsoDecoding<SystemStatus> = YpsoChecksum.strip(body, SYSTEM_STATUS_SIZE).then { b ->
         val mode = PumpMode.entries.firstOrNull { it.wire == b.u8(0) }
         val reservoir = b.u32le(1)
@@ -95,7 +94,6 @@ object YpsoStatus {
         }
     }
 
-    /** Takes the opened body: 42 bytes and the checksum. */
     fun decodeBolusStatus(body: ByteArray): YpsoDecoding<BolusStatus> = YpsoChecksum.strip(body, BOLUS_STATUS_SIZE).then { b ->
         val fast = BolusState.entries.firstOrNull { it.wire == b.u8(0) && it != BolusState.DELIVERING_COMBINATION }
         val slow = BolusState.entries.firstOrNull { it.wire == b.u8(13) }

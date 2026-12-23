@@ -4,7 +4,7 @@ import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.LocalTime
 
-/** Takes opened bodies: unlike most messages, date and time carry no checksum. */
+/** Unlike most messages, date and time carry no checksum. */
 object YpsoClock {
 
     fun decodeDate(body: ByteArray): YpsoDecoding<LocalDate> {

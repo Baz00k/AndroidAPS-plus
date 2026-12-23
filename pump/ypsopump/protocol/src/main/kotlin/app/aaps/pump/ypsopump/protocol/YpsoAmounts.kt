@@ -7,8 +7,8 @@ object YpsoAmounts {
     private const val TIE_TOLERANCE_STEPS = 1e-9
 
     /**
-     * Rounds once to the nearest bolus step. A float error away from a step lands on that step; a value within
-     * [TIE_TOLERANCE_STEPS] of a step from an exact tie counts as the tie, and a tie goes to the lower step.
+     * Rounds once, to the nearest bolus step. A float error away from a step lands on that step, and a tie goes to the
+     * lower one.
      */
     fun bolusCentiUnits(units: Double): YpsoEncoding<Int> {
         if (!units.isFinite() || units < 0.0) return YpsoEncoding.Refused("$units U is not a deliverable amount")
