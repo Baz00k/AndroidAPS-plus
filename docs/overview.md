@@ -70,6 +70,9 @@
 - **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
   `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.
+- **The target is one line,** a range at its middle, which is what the loop aims at; the tile gives the range. It
+  steps to a temporary target and back, and breaks only where no target is known. It is solid, the limits are dotted
+  and the forecast is dashed, so that none is taken for another.
 - **A gap in the readings is a gap in the line.** Upstream's buckets fill gaps with made-up values, so the raw readings
   decide where the line breaks. Its forecast flow leaves out values below 40 mg/dL, so the forecast comes from the loop.
 - **A lane is one `LaneKind`.** The entry holds its name, meaning and scale; `HomeGraphViewModel.readLane` gives its

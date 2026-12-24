@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,15 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.LastPage
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -62,15 +59,18 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.lifecycle.Lifecycle
@@ -130,7 +130,7 @@ internal fun HomeGraph(
 ) {
     val current = data ?: firstScene?.spec?.data
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        GraphHeader(window) {
+        RangeChoice(window.range, Modifier.fillMaxWidth()) {
             window.show(it, current?.now ?: 0)
             onRange(it)
             onInteraction()
@@ -138,7 +138,7 @@ internal fun HomeGraph(
         LeftToRight {
             BoxWithConstraints {
                 val laneHeight = LanePicture.HEIGHT + with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() }
-                val around = AROUND_PLOT + with(LocalDensity.current) { 36.sp.toDp() }
+                val around = AROUND_PLOT + with(LocalDensity.current) { AROUND_PLOT_TEXT.toDp() }
                 val plotHeight = when {
                     isBigText    -> BIG_TEXT_PLOT
                     room == 0.dp -> COMFORTABLE_PLOT
@@ -200,6 +200,9 @@ private fun GraphPlot(
     }
     val shown = scene
     val resources = LocalResources.current
+    val back = stringResource(R.string.home_graph_back_to_now)
+    val measurer = rememberTextMeasurer()
+    val backSize = remember(measurer, density, back) { with(density) { measurer.measure(back, backStyle).size.toSize().toDpSize() } + DpSize(BACK_PADDING * 2, BACK_PADDING_VERTICAL * 2) }
     // The gestures belong to the box, so that they also start on the link that lies on the picture.
     Box(
         Modifier
@@ -225,18 +228,19 @@ private fun GraphPlot(
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(shown?.let { with(density) { it.height.toDp() } } ?: (plotHeight + AROUND_PLOT + with(density) { 36.sp.toDp() }))
+                .height(shown?.let { with(density) { it.height.toDp() } } ?: (plotHeight + AROUND_PLOT + with(density) { AROUND_PLOT_TEXT.toDp() }))
                 .semantics { contentDescription = resources.summary(scene?.spec?.data, window, words) }
         ) {
             val picture = scene ?: return@Canvas
             // The picture's own range: for a frame after a change it is not yet the chosen one.
             val now = picture.spec.data.now
-            picture.draw(this, colors, start = if (window.live) now - picture.spec.range.past else window.start(now), window.inspected, window.live)
+            picture.draw(this, colors, start = if (window.live) now - picture.spec.range.past else window.start(now), window.inspected, window.live, taken = if (window.live) 0f else (backSize.width + 6.dp).toPx())
         }
         shown?.lanes?.firstNotNullOfOrNull { it.link }?.let { link ->
             // Letting go after holding the graph is no tap.
             InsulinLink(link, density) { if (window.inspected == null) onInsulinOnBoard() }
         }
+        if (!window.live && shown != null) BackToNow(back, window::toPresent, Modifier.align(Alignment.TopEnd).offset(y = with(density) { shown.layout.axis.toDp() } + 2.dp + backSize.height - LINK_HEIGHT))
         val moment = window.inspected
         if (moment != null && shown != null) Popup(popupPositionProvider = AbovePlot) { ReadOutPanel(readOut(shown.spec.data, moment), words) }
     }
@@ -253,6 +257,28 @@ private fun InsulinLink(title: Rect, density: Density, onClick: () -> Unit) {
                 .size(maxOf(LINK_HEIGHT, title.right.toDp() + 16.dp), LINK_HEIGHT)
                 .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = spoken }
+        )
+    }
+}
+
+/**
+ * In the row of the times, where it covers no data and moves nothing. What of its touch target does not show reaches up: the
+ * title of the first lane, which opens something else, is right below.
+ */
+@Composable
+private fun BackToNow(text: String, onClick: () -> Unit, modifier: Modifier) {
+    val presses = remember { MutableInteractionSource() }
+    Box(modifier.height(LINK_HEIGHT).clickable(presses, indication = null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.BottomEnd) {
+        Text(
+            text = text,
+            style = backStyle,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .indication(presses, ripple())
+                .padding(horizontal = BACK_PADDING, vertical = BACK_PADDING_VERTICAL)
         )
     }
 }
@@ -295,20 +321,9 @@ private fun graphWords(): GraphWords {
     }
 }
 
-/** The way back to now stands beside the ranges, so that it moves nothing and covers nothing of the graph. */
-@Composable
-private fun GraphHeader(window: GraphWindow, onRange: (GraphRange) -> Unit) = Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
-    if (!window.live) {
-        val back = stringResource(R.string.home_graph_back_to_now)
-        if (isBigText) IconButton(window::toPresent) { Icon(Icons.AutoMirrored.Filled.LastPage, contentDescription = back, tint = MaterialTheme.colorScheme.primary) }
-        else TextButton(window::toPresent) { Text(back, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1) }
-    }
-    RangeChoice(window.range, onRange, Modifier.weight(1f))
-}
-
 /** Only the chosen range has a fill. */
 @Composable
-private fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit, modifier: Modifier) = Row(modifier.selectableGroup()) {
+private fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphRange) -> Unit) = Row(modifier.selectableGroup()) {
     for (range in GraphRange.entries) {
         val selected = range == chosen
         val spoken = stringResource(R.string.home_a11y_graph_range, range.hours)
@@ -357,10 +372,12 @@ private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
         }
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = PANEL_SHADOW,
+        // The window of a popup cuts what lies outside, also a shadow.
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = PANEL_SHADOW, bottom = PANEL_SHADOW * 2)
     ) {
         FlowRow(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -443,7 +460,11 @@ private fun Resources.summary(lane: Lane, start: Long, end: Long, words: LaneWor
 }
 
 private val HEADER_HEIGHT = 48.dp
+private val PANEL_SHADOW = 3.dp
 private val LINK_HEIGHT = 48.dp
+private val backStyle = homeText(12.sp, FontWeight.Medium)
+private val BACK_PADDING = 12.dp
+private val BACK_PADDING_VERTICAL = 5.dp
 private val MIN_PLOT = 100.dp
 private val COMFORTABLE_PLOT = 170.dp
 private val MAX_PLOT = 300.dp
@@ -452,5 +473,6 @@ private val MAX_PLOT = 300.dp
 private val HIDDEN_LANE = 44.dp
 private val BIG_TEXT_PLOT = 200.dp
 
-/** The parts of the graph over and under the plot, without their three lines of text. */
-private val AROUND_PLOT = 48.dp
+/** The parts of the graph over and under the plot, and their three and a half lines of text. */
+private val AROUND_PLOT = 46.dp
+private val AROUND_PLOT_TEXT = 42.sp

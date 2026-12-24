@@ -48,8 +48,6 @@ data class PlotPoint(val x: Float, val y: Float)
 /** A part of the glucose line in one zone. A single point is a reading with a gap on both sides. */
 data class ZoneLine(val zone: GlucoseZone, val points: List<PlotPoint>)
 
-data class Band(val left: Float, val right: Float, val top: Float, val bottom: Float)
-
 data class HourMark(val x: Float, val time: Long)
 
 /** [labelLeft] is null where the label would lie on another one: holding the graph reads the amount out. */
@@ -111,11 +109,24 @@ fun GraphData.visibleForecast(until: Long): List<GraphPoint> = visible(forecast,
 
 fun GraphData.visible(forecast: List<GraphPoint>, until: Long): List<GraphPoint> = forecast.filter { it.time >= now + FORECAST_GAP_MS && it.time <= until }
 
-fun targetBands(data: GraphData, time: TimeScale, scale: GlucoseScale, minHeight: Float): List<Band> = data.target.map {
-    val top = scale.y(it.high)
-    val bottom = scale.y(it.low)
-    val grow = maxOf(0f, minHeight - (bottom - top)) / 2
-    Band(time.x(it.from), time.x(it.to), top - grow, bottom + grow)
+/**
+ * Corners of the target, a range at its middle. Stretches that follow each other are one line with a step between them; a new
+ * line begins after a time without a known target. Between two temporary targets the target of the profile can apply for some
+ * milliseconds, which would be drawn as a spike.
+ */
+fun targetLines(data: GraphData, time: TimeScale, scale: GlucoseScale): List<List<PlotPoint>> {
+    val lines = mutableListOf<MutableList<PlotPoint>>()
+    var end: Long? = null
+    for (span in data.target.filter { it.to - it.from >= SHORTEST_TARGET_MS }) {
+        val y = scale.y((span.low + span.high) / 2)
+        val line = if (end != null && span.from - end < SHORTEST_TARGET_MS) lines.last() else mutableListOf<PlotPoint>().also(lines::add)
+        // The step stands where the new target begins.
+        if (line.isNotEmpty()) line[line.lastIndex] = line.last().copy(x = time.x(span.from))
+        line += PlotPoint(time.x(span.from), y)
+        line += PlotPoint(time.x(span.to), y)
+        end = span.to
+    }
+    return lines
 }
 
 /** Whole hours of the wall clock that [every] divides. Real time runs on evenly over a clock change; only the names jump. */
@@ -168,4 +179,5 @@ fun placeMarkers(entries: List<Triple<Long, Double, String>>, time: TimeScale, l
 }
 
 private const val HEADROOM = 6.0
+private const val SHORTEST_TARGET_MS = 60_000L
 private const val FORECAST_GAP_MS = 5 * 60_000L
