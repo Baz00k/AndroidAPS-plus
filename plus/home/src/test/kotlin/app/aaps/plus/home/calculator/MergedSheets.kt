@@ -10,10 +10,10 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,20 +38,16 @@ import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.nameStyle
 import kotlin.math.roundToInt
 
-/** The four tiles open sheets. What stands in a capsule is typed where it is. */
+/** The four tiles open sheets. What stands in a field is typed where it is. */
 @Composable
 internal fun MergedEditor(state: CalculatorState, callbacks: CalculatorCallbacks) {
     val close = { callbacks.onOpen(null) }
     when (state.editor) {
         CalculatorEditor.PERCENTAGE -> SheetFrame("Percentage", close) {
-            SheetGroup {
-                SheetItem {
-                    Column(Modifier.padding(HomeGrid.tilePadding), Arrangement.spacedBy(HomeGrid.gap)) {
-                        Capsule(Value("${state.percentage}", "%"), Standing.SET, "Percentage, ${state.percentage} %", Modifier.fillMaxWidth(), style = figureStyle, canLess = state.percentage > 10, canMore = state.percentage < 200) { callbacks.onPercentage(state.percentage + 5 * it) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-                            for (percent in listOf(50, 80, 100, 120, 150)) HelpButton("$percent", Modifier.weight(1f), spoken = "$percent %") { callbacks.onPercentage(percent) }
-                        }
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+                Stepper(Value("${state.percentage}", "%"), Standing.SET, "Percentage, ${state.percentage} %", Modifier.fillMaxWidth(), style = figureStyle, canLess = state.percentage > 10, canMore = state.percentage < 200) { callbacks.onPercentage(state.percentage + 5 * it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+                    for (percent in listOf(50, 80, 100, 120, 150)) HelpButton("$percent", Modifier.weight(1f), spoken = "$percent %") { callbacks.onPercentage(percent) }
                 }
             }
         }
@@ -62,10 +58,9 @@ internal fun MergedEditor(state: CalculatorState, callbacks: CalculatorCallbacks
             SheetGroup { for (profile in state.profiles) Choice(Icons.Outlined.Person, profile, "Active".takeIf { profile == state.activeProfile }, profile == state.profile) { callbacks.onProfile(profile) } }
         }
         CalculatorEditor.NOTES      -> SheetFrame("Note", close) {
-            val none = Color.Transparent
-            TextField(
+            OutlinedTextField(
                 rememberTextFieldState(state.notes), Modifier.fillMaxWidth(), textStyle = nameStyle, shape = MaterialTheme.shapes.large,
-                colors = TextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedIndicatorColor = none, focusedIndicatorColor = none)
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
             )
         }
         else                        -> Unit

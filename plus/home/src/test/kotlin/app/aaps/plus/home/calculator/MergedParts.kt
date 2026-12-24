@@ -1,13 +1,14 @@
 package app.aaps.plus.home.calculator
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,18 +19,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,8 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.plus.home.HomeGrid
-import app.aaps.plus.home.figureStyle
 import app.aaps.plus.home.fitting
+import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.lineDp
@@ -86,7 +94,7 @@ internal fun RowScope.ValueText(value: Value, standing: Standing, style: TextSty
     if (value.unit.isNotEmpty()) Text((if (value.number.isEmpty()) "" else " ") + value.unit, style = unitStyle.copy(textDecoration = line), color = if (struck) ink else unit, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
 }
 
-/** What a [Capsule] says about itself beside its value. */
+/** What a [Field] says about itself beside its value. */
 internal enum class Input { RESTING, TYPED, WRONG }
 
 private val Input.color: Color?
@@ -96,12 +104,41 @@ private val Input.color: Color?
         Input.WRONG   -> MaterialTheme.colorScheme.error
     }
 
+/** Material's outlined field in its round form. Only what can be typed has an edge. */
+@Composable
+internal fun Field(name: String, changed: Boolean, input: Input, onType: () -> Unit, modifier: Modifier = Modifier, minHeight: Dp = 40.dp, content: @Composable RowScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val fill = if (changed) scheme.primaryContainer else scheme.surfaceContainerLowest
+    Box(
+        modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(onClickLabel = "Type", onClick = onType).semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+        propagateMinConstraints = true
+    ) {
+        Edge(fill, input, Modifier.matchParentSize())
+        Box(Modifier.heightIn(min = minHeight).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { Row(verticalAlignment = Alignment.CenterVertically, content = content) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Edge(fill: Color, input: Input, modifier: Modifier) {
+    val ring = input.color
+    OutlinedTextFieldDefaults.Container(
+        enabled = true,
+        isError = input == Input.WRONG,
+        interactionSource = remember { MutableInteractionSource() },
+        modifier = modifier,
+        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: MaterialTheme.colorScheme.outline),
+        shape = CircleShape,
+        unfocusedBorderThickness = if (ring == null) 1.dp else 2.dp
+    )
+}
+
 /**
- * − value +, one surface. Tapping the value types it. A [bare] one has no surface until it is typed or changed, so that carbs are the only open field
- * at rest. A null [onStep] leaves out − and +, because there is nothing to step from, and [value] says what to do.
+ * − field +. Tapping the value types it. A null [onStep] leaves out − and +, because there is nothing to step from, and [value] says what to do.
  */
 @Composable
-internal fun Capsule(
+internal fun Stepper(
     value: Value,
     standing: Standing,
     name: String,
@@ -110,59 +147,49 @@ internal fun Capsule(
     style: TextStyle = nameStyle,
     canLess: Boolean = true,
     canMore: Boolean = true,
-    bare: Boolean = false,
+    minHeight: Dp = 40.dp,
     onType: () -> Unit = {},
     onStep: ((Int) -> Unit)? = {}
 ) {
-    val scheme = MaterialTheme.colorScheme
     val changed = standing == Standing.CHANGED && input == Input.RESTING
-    val ring = input.color
-    val open = !bare || ring != null
-    Row(
-        modifier
-            .heightIn(min = 48.dp)
-            .background(if (changed) scheme.primaryContainer else if (open) scheme.surfaceBright else Color.Transparent, CircleShape)
-            .then(if (ring == null) Modifier else Modifier.border(2.dp, ring, CircleShape))
-            .clip(CircleShape)
-            .clickable(onClickLabel = "Type", onClick = onType)
-            .semantics { contentDescription = name },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (onStep != null) StepCircle(Icons.Filled.Remove, "Less, $name", canLess, onFill = changed, bare = !open && !changed) { onStep(-1) }
-        Row(Modifier.weight(1f), Arrangement.Center) {
-            if (onStep == null && ring == null) Text(value.number, style = nameStyle.copy(fontWeight = FontWeight.Medium), color = scheme.primary, maxLines = 1)
-            else ValueText(value, if (ring == null) standing else Standing.SET, style, number = if (input == Input.WRONG) scheme.error else null, caret = ring != null, filled = changed)
+    val typed = input != Input.RESTING
+    Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (onStep != null) StepButton(Icons.Filled.Remove, "Less, $name", canLess) { onStep(-1) }
+        Field(name, changed, input, onType, Modifier.weight(1f), minHeight) {
+            ValueText(value, if (typed) Standing.SET else standing, style, number = if (input == Input.WRONG) MaterialTheme.colorScheme.error else null, caret = typed, filled = changed)
         }
-        if (onStep != null) StepCircle(Icons.Filled.Add, "More, $name", canMore, onFill = changed, bare = !open && !changed) { onStep(1) }
+        if (onStep != null) StepButton(Icons.Filled.Add, "More, $name", canMore) { onStep(1) }
     }
 }
 
+/** What does something is a tone without an edge, in the ink of an action. */
 @Composable
-private fun StepCircle(icon: ImageVector, spoken: String, enabled: Boolean, onFill: Boolean, bare: Boolean, onClick: () -> Unit) {
+private fun StepButton(icon: ImageVector, spoken: String, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        colors = IconButtonDefaults.iconButtonColors(
-            containerColor = if (bare) scheme.surfaceBright else if (onFill && scheme.surface.luminance() > 0.5f) scheme.surface else scheme.surfaceContainerHigh,
-            contentColor = scheme.primary, disabledContainerColor = if (bare) scheme.surfaceContainerHigh else scheme.surfaceContainer
-        )
-    ) { Icon(icon, contentDescription = spoken, modifier = Modifier.size(24.dp)) }
+    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            enabled = enabled,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = scheme.primary, disabledContainerColor = scheme.surfaceContainerHigh)
+        ) { Icon(icon, contentDescription = spoken, modifier = Modifier.size(24.dp)) }
+    }
 }
 
-/** What helps with the value of the capsule above it, and is as wide as that. */
+/** What helps with the value of the field above it. */
 @Composable
-internal fun HelpButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, spoken: String = text, enabled: Boolean = true, onClick: () -> Unit) = Surface(
-    onClick = onClick,
-    enabled = enabled,
-    shape = CircleShape,
-    color = MaterialTheme.colorScheme.surfaceBright,
-    contentColor = MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.38f),
-    modifier = modifier.heightIn(min = 40.dp)
-) {
-    Row(Modifier.clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = 4.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-        Text(text, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
+internal fun HelpButton(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, spoken: String = text, enabled: Boolean = true, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = scheme.primary, disabledContainerColor = scheme.surfaceContainerHigh),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        modifier = modifier
+    ) {
+        Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(text, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -182,28 +209,36 @@ internal fun CountSwitch(on: Boolean, enabled: Boolean, name: String, onChange: 
 
 internal enum class TileLook { USUAL, CHANGED, URGENT }
 
-/** An option: its value alone, with an icon that says of what. */
+/** An option: its value alone, with an icon that says of what. The arrow of a drop-down says that it is a [choice]. */
 @Composable
-internal fun OptionSquare(icon: ImageVector, text: String, look: TileLook, spoken: String, urgent: Color, onUrgent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun OptionButton(icon: ImageVector, text: String, look: TileLook, spoken: String, modifier: Modifier = Modifier, choice: Boolean = true, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val (color, ink) = when (look) {
-        TileLook.USUAL   -> scheme.surfaceContainer to quietInk
+        TileLook.USUAL   -> scheme.surfaceContainerHigh to scheme.onSurface
         TileLook.CHANGED -> scheme.primaryContainer to scheme.onPrimaryContainer
-        TileLook.URGENT  -> urgent to onUrgent
+        TileLook.URGENT  -> homeColors.act to homeColors.onAct
     }
-    Surface(onClick = onClick, shape = MaterialTheme.shapes.large, color = color, contentColor = ink, modifier = modifier) {
-        Row(Modifier.clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = HomeGrid.tilePadding, vertical = 8.dp), Arrangement.spacedBy(HomeGrid.tilePadding), Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp * HomeGrid.iconScale))
+    val quiet = if (look == TileLook.USUAL) scheme.onSurfaceVariant else ink
+    FilledTonalButton(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color, contentColor = ink),
+        contentPadding = PaddingValues(start = HomeGrid.tilePadding, end = if (choice) 4.dp else HomeGrid.tilePadding, top = 4.dp, bottom = 4.dp),
+        modifier = modifier
+    ) {
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = quiet, modifier = Modifier.padding(end = 8.dp).size(24.dp * HomeGrid.iconScale))
             val style = if (look == TileLook.USUAL) nameStyle else nameStyle.copy(fontWeight = FontWeight.Medium)
-            BoxWithConstraints { Text(text, style = fitting(listOf(1f, 0.94f, 0.88f).map(style::smaller), maxWidth) { listOf(text to it) }, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            BoxWithConstraints(Modifier.weight(1f)) { Text(text, style = fitting(listOf(1f, 0.94f, 0.88f).map(style::smaller), maxWidth) { listOf(text to it) }, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            if (choice) Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = quiet, modifier = Modifier.size(24.dp))
         }
     }
 }
 
-/** Name left and [capsule] right, both on one baseline. With large text the capsule has a line of its own. */
+/** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
-internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composable () -> Unit = {}, helps: (@Composable RowScope.() -> Unit)? = null, capsule: @Composable (Modifier) -> Unit) = BoxWithConstraints {
-    val wide = capsuleWidth(maxWidth)
+internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composable () -> Unit = {}, helps: (@Composable RowScope.() -> Unit)? = null, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
+    val wide = stepperWidth(maxWidth)
     val big = isBigText
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         val label: @Composable (Modifier) -> Unit = {
@@ -214,12 +249,12 @@ internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composa
                 label(Modifier.weight(1f))
                 mark()
             }
-            capsule(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            stepper(Modifier.fillMaxWidth().padding(bottom = 8.dp))
         } else Box(Modifier.heightIn(min = minHeight), contentAlignment = Alignment.Center) {
             Row {
                 label(Modifier.weight(1f).alignByBaseline())
                 Box(Modifier.align(Alignment.CenterVertically).padding(end = 4.dp)) { mark() }
-                capsule(Modifier.width(wide).alignByBaseline())
+                stepper(Modifier.width(wide).alignByBaseline())
             }
         }
         if (helps != null) Row(
@@ -231,4 +266,4 @@ internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composa
 }
 
 /** Of [room] inside a card. The names need 92 dp, and more than 240 dp would tear − and + apart. */
-internal fun capsuleWidth(room: Dp): Dp = minOf(240.dp, room - 92.dp)
+internal fun stepperWidth(room: Dp): Dp = minOf(240.dp, room - 92.dp)

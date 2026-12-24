@@ -1,9 +1,7 @@
 package app.aaps.plus.home.calculator
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -45,13 +44,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -59,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -91,7 +89,7 @@ internal val LocalStepsWithoutGlucose = staticCompositionLocalOf { false }
 /** A short screen gives up space around the lines, so that glucose stays in sight above the keyboard. */
 private val isShortScreen: Boolean @Composable get() = LocalConfiguration.current.screenHeightDp < 840
 
-/** The calculator of round 3: capsules to enter, switches for what counts, four tiles for the options. */
+/** One look per kind: an edge is typed in, a tone without an edge does something, an arrow opens a choice, a switch counts or not. */
 @Composable
 internal fun Merged(state: CalculatorState, callbacks: CalculatorCallbacks, receipt: Boolean = false) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
     Column {
@@ -148,9 +146,9 @@ private fun Enter(state: CalculatorState, callbacks: CalculatorCallbacks) = Card
     EnterLine("Carbs", carbs, height, helps = {
         for (grams in state.addButtons) HelpButton(if (grams < 0) "−${-grams}" else "+$grams", Modifier.weight(1f), spoken = if (grams < 0) "Take off ${-grams} grams" else "Add $grams grams", enabled = if (grams < 0) state.carbs > 0 else state.carbs < state.maxCarbs) { callbacks.onAddCarbs(grams) }
     }) {
-        Capsule(
+        Stepper(
             Value(state.typed(TypedField.CARBS) ?: "${state.carbs}", "g"), if (state.carbs == 0) Standing.USUAL else Standing.SET, "Carbs, ${state.carbs} grams", it, carbs, figureStyle,
-            canLess = state.carbs > 0, canMore = state.carbs < state.maxCarbs
+            canLess = state.carbs > 0, canMore = state.carbs < state.maxCarbs, minHeight = 48.dp
         )
     }
     CorrectionLine(state, callbacks, height)
@@ -164,14 +162,14 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     val correction = state.input(TypedField.CORRECTION)
     if (dose != Input.RESTING) EnterLine("Total dose", dose, height, helps = {
         HelpButton(units(state.suggested), Modifier.weight(1f), Icons.AutoMirrored.Filled.Undo, "Back to the suggested ${units(state.suggested)}") { callbacks.onCorrection("0") }
-    }) { Capsule(Value(state.typed(TypedField.DOSE).orEmpty(), "U"), Standing.SET, "Total dose", it, dose) }
+    }) { Stepper(Value(state.typed(TypedField.DOSE).orEmpty(), "U"), Standing.SET, "Total dose", it, dose) }
     else EnterLine("Correction", correction, height, helps = if (correction == Input.RESTING) null else ({
         HelpButton("Total dose", Modifier.weight(1f)) {}
     })) {
         val none = state.correction == 0.0
-        Capsule(
+        Stepper(
             Value(state.typed(TypedField.CORRECTION) ?: if (none) "0" else signedUnits(state.correction).removeSuffix(" U"), "U"), if (none) Standing.USUAL else Standing.CHANGED, "Correction, ${signedUnits(state.correction)}", it, correction,
-            canLess = state.correction > -state.maxBolus, canMore = state.correction < state.maxBolus && correction != Input.WRONG, bare = true
+            canLess = state.correction > -state.maxBolus, canMore = state.correction < state.maxBolus && correction != Input.WRONG
         ) { callbacks.onOpen(CalculatorEditor.CORRECTION) }
     }
 }
@@ -191,7 +189,7 @@ private fun EatLine(state: CalculatorState, callbacks: CalculatorCallbacks, heig
             time > 0               -> Value("$time", "min", before = "in", words = true)
             else                   -> Value("${-time}", "min ago", words = true)
         }
-        Capsule(value, if (time == 0) Standing.USUAL else Standing.CHANGED, "Eat, ${value.before} ${value.number} ${value.unit}", it, input, canLess = time > -60, canMore = time < 60, bare = true, onType = { callbacks.onOpen(CalculatorEditor.CARB_TIME) }) { step -> callbacks.onCarbTime(time + 5 * step) }
+        Stepper(value, if (time == 0) Standing.USUAL else Standing.CHANGED, "Eat, ${value.before} ${value.number} ${value.unit}", it, input, canLess = time > -60, canMore = time < 60, onType = { callbacks.onOpen(CalculatorEditor.CARB_TIME) }) { step -> callbacks.onCarbTime(time + 5 * step) }
     }
 }
 
@@ -201,7 +199,7 @@ private fun Bell(on: Boolean, onChange: (Boolean) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     IconToggleButton(
         on, onChange,
-        colors = IconButtonDefaults.iconToggleButtonColors(containerColor = scheme.surfaceBright, contentColor = quietInk, checkedContainerColor = scheme.primaryContainer, checkedContentColor = scheme.onPrimaryContainer)
+        colors = IconButtonDefaults.iconToggleButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = quietInk, checkedContainerColor = scheme.primaryContainer, checkedContentColor = scheme.onPrimaryContainer)
     ) { Icon(if (on) Icons.Filled.Notifications else Icons.Outlined.NotificationsOff, contentDescription = "Remind me to eat") }
 }
 
@@ -261,7 +259,7 @@ private fun SwitchOf(name: String, state: CalculatorState, which: CalculatorSwit
     CountSwitch(switch.isOn, reason == null, "$name, ${if (switch.isOn) signedUnits(state.counted(which).units) else reason?.text ?: "not counted"}") { callbacks.onSwitch(which, it) }
 }
 
-/** The value stands under the capsules. It gives way to long units, then drops its own unit, and with large text it has a line of its own. */
+/** The value begins where the steppers begin. It gives way to long units, then drops its own unit, and with large text it has a line of its own. */
 @Composable
 private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks) {
     val big = isBigText
@@ -277,14 +275,17 @@ private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks
         SwitchOf("Glucose", state, CalculatorSwitch.GLUCOSE, callbacks)
     }) { children, constraints ->
         val loose = Constraints(maxWidth = constraints.maxWidth)
-        val (name, long, short, units, switch) = children.map { it.measure(loose) }
+        val (name, units, switch) = listOf(children[0], children[3], children[4]).map { it.measure(loose) }
         val gap = 8.dp.roundToPx()
         val unitsStart = constraints.maxWidth - switch.width - 12.dp.roundToPx() - units.width
-        val wanted = constraints.maxWidth - capsuleWidth(constraints.maxWidth.toDp()).roundToPx()
+        val wanted = constraints.maxWidth - stepperWidth(constraints.maxWidth.toDp()).roundToPx()
         val end = unitsStart - (if (units.width == 0) 0 else gap)
-        val field = if (big || end - long.width >= name.width + gap) long else short
+        fun fits(field: Measurable) = end - field.maxIntrinsicWidth(Constraints.Infinity) >= name.width + gap
+        val own = big || !fits(children[2])
+        val chosen = if (own || fits(children[1])) children[1] else children[2]
+        // As wide as there is room: a field is wider than what stands in it.
+        val field = chosen.measure(if (big) loose else loose.copy(minWidth = if (own) constraints.maxWidth - wanted else (end - wanted).coerceAtLeast(0)))
         val fieldStart = minOf(wanted, end - field.width)
-        val own = big || fieldStart < name.width + gap
         val line = maxOf(52.dp.roundToPx(), name.height)
         val base = (line - name.height) / 2 + name[FirstBaseline]
         val height = if (own) line + maxOf(field.height, units.height) + 12.dp.roundToPx() else line
@@ -307,7 +308,6 @@ private fun androidx.compose.ui.layout.Placeable.baseline(): Int = this[FirstBas
 
 @Composable
 private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks, withUnit: Boolean = true) {
-    val scheme = MaterialTheme.colorScheme
     val (value, range, byHand) = when (val glucose = state.glucose) {
         is CalculatorGlucose.Sensor -> Triple(glucose.value, glucose.range, false)
         is CalculatorGlucose.Typed  -> Triple(glucose.value, glucose.range, true)
@@ -315,14 +315,9 @@ private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks,
     }
     val typed = state.typed(TypedField.GLUCOSE)
     val ink = range.color
-    Row(
-        Modifier.minimumInteractiveComponentSize().heightIn(min = 40.dp).background(if (byHand && typed == null) scheme.primaryContainer else scheme.surfaceBright, CircleShape)
-            .then(if (typed == null) Modifier else Modifier.border(2.dp, scheme.primary, CircleShape))
-            .clip(CircleShape).clickable(onClickLabel = "Type") { callbacks.onOpen(CalculatorEditor.GLUCOSE) }.padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Field("Glucose, $value ${stringResource(state.unit.label)}", byHand && typed == null, state.input(TypedField.GLUCOSE), { callbacks.onOpen(CalculatorEditor.GLUCOSE) }) {
         range.mark?.let { Icon(it, contentDescription = if (range == GlucoseRange.LOW) "Low" else "High", tint = ink ?: LocalContentColor.current, modifier = Modifier.padding(end = 4.dp).size(10.dp * HomeGrid.iconScale)) }
-        Row { ValueText(Value(typed ?: value, if (withUnit) stringResource(state.unit.label) else ""), if (byHand) Standing.CHANGED else Standing.READ, number = ink, caret = typed != null) }
+        ValueText(Value(typed ?: value, if (withUnit) stringResource(state.unit.label) else ""), if (byHand) Standing.CHANGED else Standing.READ, number = ink, caret = typed != null)
     }
 }
 
@@ -367,12 +362,12 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         Box(Modifier.padding(start = 12.dp)) { SwitchOf("Glucose", state, CalculatorSwitch.GLUCOSE, callbacks) }
     }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        val wide = if (isBigText) Modifier.fillMaxWidth() else Modifier.size(capsuleWidth(maxWidth), 48.dp)
+        val wide = if (isBigText) Modifier.fillMaxWidth() else Modifier.width(stepperWidth(maxWidth))
         val value = state.typed(TypedField.GLUCOSE) ?: byHand?.value.orEmpty()
         val ask = value.isEmpty() && input == Input.RESTING
         val steps = value.isNotEmpty() || LocalStepsWithoutGlucose.current
         Box(Modifier.padding(bottom = 4.dp)) {
-            Capsule(
+            Stepper(
                 if (ask) Value("Enter $unit") else Value(value, unit), if (byHand != null) Standing.CHANGED else Standing.USUAL, if (ask) "Enter glucose, $unit" else "Glucose, $value $unit", wide, input,
                 canLess = value.isNotEmpty(), canMore = value.isNotEmpty(), onType = { callbacks.onOpen(CalculatorEditor.GLUCOSE) }, onStep = if (steps) ({}) else null
             )
@@ -405,18 +400,17 @@ internal val CarbsType.icon: ImageVector
 
 @Composable
 private fun Options(state: CalculatorState, callbacks: CalculatorCallbacks) {
-    val colors = homeColors
     val short = isShortScreen
     fun look(changed: Boolean) = if (changed) TileLook.CHANGED else TileLook.USUAL
     val tiles = listOf<@Composable (Modifier) -> Unit>(
-        { OptionSquare(Icons.Outlined.Tune, "Dose ${state.percentage} %", look(state.percentage != state.usualPercentage), "Percentage, ${state.percentage} %", colors.act, colors.onAct, it) { callbacks.onOpen(CalculatorEditor.PERCENTAGE) } },
-        { OptionSquare(state.meal.icon, state.meal.word, look(state.meal != CarbsType.BREAD), "Meal type, ${state.meal.word}", colors.act, colors.onAct, it) { callbacks.onOpen(CalculatorEditor.MEAL) } },
+        { OptionButton(Icons.Outlined.Tune, "Dose ${state.percentage} %", look(state.percentage != state.usualPercentage), "Percentage, ${state.percentage} %", it) { callbacks.onOpen(CalculatorEditor.PERCENTAGE) } },
+        { OptionButton(state.meal.icon, state.meal.word, look(state.meal != CarbsType.BREAD), "Meal type, ${state.meal.word}", it) { callbacks.onOpen(CalculatorEditor.MEAL) } },
         {
-            OptionSquare(Icons.Outlined.Person, state.profile ?: "No profile", if (state.profile == null) TileLook.URGENT else look(state.profile != state.activeProfile), "Profile, ${state.profile ?: "none active"}", colors.act, colors.onAct, it) {
+            OptionButton(Icons.Outlined.Person, state.profile ?: "No profile", if (state.profile == null) TileLook.URGENT else look(state.profile != state.activeProfile), "Profile, ${state.profile ?: "none active"}", it) {
                 callbacks.onOpen(CalculatorEditor.PROFILE)
             }
         },
-        { OptionSquare(Icons.Outlined.Edit, state.notes.ifEmpty { "Note" }, look(state.notes.isNotEmpty()), if (state.notes.isEmpty()) "Add a note" else "Note, ${state.notes}", colors.act, colors.onAct, it) { callbacks.onOpen(CalculatorEditor.NOTES) } }
+        { OptionButton(Icons.Outlined.Edit, state.notes.ifEmpty { "Note" }, look(state.notes.isNotEmpty()), if (state.notes.isEmpty()) "Add a note" else "Note, ${state.notes}", it, choice = false) { callbacks.onOpen(CalculatorEditor.NOTES) } }
     )
     Column(verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
         for (row in tiles.chunked(if (isBigText) 1 else 2)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) { for (tile in row) tile(Modifier.weight(1f).heightIn(min = if (short) 48.dp else 56.dp)) }
