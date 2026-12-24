@@ -1,11 +1,14 @@
 package app.aaps.plus.home.calculator
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.ComposeTestRule
 
 /** The names are those of `--variants`. */
 internal val calculatorVariants: Map<String, CalculatorVariant> = mapOf(
-    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) }
+    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) },
+    "stepper" to CalculatorVariant { state, callbacks -> StepperCalculator(state, callbacks) },
+    "stepper-plain" to CalculatorVariant { state, callbacks -> CompositionLocalProvider(LocalFilledFields provides false) { StepperCalculator(state, callbacks) } }
 )
 
 /**
