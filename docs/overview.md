@@ -59,6 +59,11 @@
 - **Six equal tiles.** All have the height and the parts of `Tile`: name and time over value and unit. A long text gets
   smaller, then takes the next of its shorter texts; only the name of a profile, a scene or an alert may be cut. Only
   what waits for the user is filled.
+- **An icon before a name means that something is not as usual.** A closed loop that runs on time with the pump ready has
+  none. Every other mode has one, an unknown one too. A temporary target has the user's own cause, so only its name
+  gets stronger.
+- **The value goes by the name over it.** With carbs required the tile is called so, because the grams under "Carbs on
+  board" would read as eaten already. What is on board stands beside the value while it fits, and is always read out.
 - **Page, tiles, text and buttons take the roles of the theme,** so that another color scheme needs no change here.
   `HomeColors` holds what must not follow it: low, high, warnings, and the solid red of what must be done now.
 - **All sheets are built from `SheetParts.kt`:** a title, groups, and items in them without outlines. They are one tone
@@ -68,6 +73,8 @@
   notification's id and the tile's state, and an id it does not list is written out. List one only when a tile names
   that very fact. `CardsInSight` knows which tiles are wholly on the screen, so the text comes back when its tile
   scrolls away.
+- **No profile is written out the same way in one column,** at large text, where its tile lies far down. It is a state
+  and not an alert, so the bell stays beside it uncounted, and an urgent alert goes first.
 - **An alert that has actions has no Dismiss,** as in upstream's sheet: some confirm the alarm to the pump.
 - **Alerts never replace an open sheet.** Coming back to the app opens them only over the bare home; the bell and the
   urgent text show them otherwise. The sheet closes by itself once neither an alert nor something to fix is left.
@@ -81,9 +88,9 @@
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.
 - **Dots are drawn as points,** not as a dashed line with round caps. That one is worked out anew in each frame outside
   the UI thread, where only the whole frame time shows it.
-- **The target is one line,** a range at its middle, which is what the loop aims at; the tile gives the range. It
-  steps to a temporary target and back, and breaks only where no target is known. It is solid, the limits are dotted
-  and the forecast is dashed, so that none is taken for another.
+- **The target is one line,** a range at its middle, which is what the loop aims at; the tile gives the range, and so
+  does the panel for a held moment, from the same spans. It steps to a temporary target and back, and breaks only where
+  no target is known. It is solid, the limits are dotted and the forecast is dashed, so that none is taken for another.
 - **A gap in the readings is a gap in the line.** Upstream's buckets fill gaps with made-up values, so the raw readings
   decide where the line breaks. Its forecast flow leaves out values below 40 mg/dL, so the forecast comes from the loop.
 - **A lane is one `LaneKind`.** The entry holds its name, meaning and scale; `HomeGraphViewModel.readLane` gives its

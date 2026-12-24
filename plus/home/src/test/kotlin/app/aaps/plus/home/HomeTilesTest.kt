@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -23,10 +24,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.aaps.core.data.model.RM
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +61,7 @@ class HomeTilesTest {
             running.map { LoopState(it, null, LastRun.NotYet, null, pumpReady = false) to Basal.Unknown } +
             listOf(Suggestion.Rate(10.45, 90), Suggestion.EndTemporaryBasal, Suggestion.Other).map { LoopState(LoopMode.OPEN, null, null, it) to Basal.Rate(1.0, change = null) }
         val normal = exampleHome.copy(insulinOnBoard = 12.42)
-        val temporary = Target("5.5–6.1", TargetSource.Temporary(CoreUiR.string.eatingsoon, scene = null, TimeLeft(105, 1f)))
+        val temporary = Target("5.5–6.1", TargetSource.Temporary(CoreUiR.string.eatingsoon, scene = null, minutesLeft = 105))
         val states = loops.map { (loop, basal) -> normal.copy(therapy = normalTherapy.copy(loop = loop, basal = basal)) } + listOf(
             normal.copy(conditions = normal.conditions.copy(runningMode = RM.Mode.DISCONNECTED_PUMP)),
             normal.copy(automaticBolus = AutomaticBolus.Running(10.4, given = 0.15, complete = false)),
@@ -66,7 +69,8 @@ class HomeTilesTest {
             normal.copy(automaticBolus = AutomaticBolus.ProgressUnknown(null)),
             normal.copy(carbs = Carbs(onBoard = 108.0, required = 112)),
             normal.copy(therapy = normalTherapy.copy(target = temporary, profile = ProfileState.None)),
-            normal.copy(therapy = normalTherapy.copy(target = Target("99–110", TargetSource.Loop), supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "64%, 13d4h", SupplyLevel.CRITICAL), Supply(SupplyKind.SENSOR_BATTERY, "4%", SupplyLevel.WARNING))))
+            normal.copy(therapy = normalTherapy.copy(target = Target("99–110", TargetSource.Loop), supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "64%", SupplyLevel.CRITICAL, age = "13d4h"), Supply(SupplyKind.SENSOR_BATTERY, "4%", SupplyLevel.WARNING)))),
+            normal.copy(therapy = normalTherapy.copy(supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, level = SupplyLevel.CRITICAL, age = "13d4h"), Supply(SupplyKind.CANNULA, level = SupplyLevel.WARNING, age = "3d4h"))))
         )
         var width by mutableStateOf(328.dp)
         var fontScale by mutableStateOf(1f)
@@ -137,7 +141,7 @@ class HomeTilesTest {
 
     @Test
     fun `a target set by a scene says which, why and how long`() {
-        show(normalTherapy.copy(target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, "Sport", TimeLeft(45, 0.5f)))))
+        show(normalTherapy.copy(target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, "Sport", minutesLeft = 45))))
         card("Temporary target 140, Activity, set by scene Sport, 45 min left").assertIsDisplayed()
     }
 
@@ -146,12 +150,93 @@ class HomeTilesTest {
         show(
             normalTherapy.copy(
                 supplies = listOf(
-                    Supply(SupplyKind.CANNULA, "3d4h", SupplyLevel.CRITICAL, R.string.home_overdue),
+                    Supply(SupplyKind.CANNULA, level = SupplyLevel.CRITICAL, note = R.string.home_overdue, age = "3d4h"),
                     Supply(SupplyKind.RESERVOIR, "32 U", SupplyLevel.WARNING, R.string.home_running_low)
                 )
             )
         )
         card("Supplies, Cannula 3d4h, Overdue, Reservoir 32 U, Low").assertIsDisplayed()
+    }
+
+    private fun shows(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+
+    private fun hides(text: String) = compose.onNodeWithText(text, useUnmergedTree = true, substring = true).assertDoesNotExist()
+
+    @Test
+    fun `on the supplies tile an age says old, and a battery shows its charge alone`() {
+        var supplies by mutableStateOf(emptyList<Supply>())
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(supplies = supplies)), {}, {}, {}) } }
+        for (kind in listOf(SupplyKind.CANNULA, SupplyKind.SENSOR, SupplyKind.INSULIN)) {
+            supplies = listOf(Supply(kind, level = SupplyLevel.WARNING, age = "2d2h"))
+            shows("2d2h")
+            shows(" old")
+        }
+        supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "50%", SupplyLevel.WARNING, age = "9d"))
+        shows("50%")
+        hides("9d")
+        hides(" old")
+        card("Pump battery 50%, 9d").assertIsDisplayed()
+        supplies = listOf(Supply(SupplyKind.RESERVOIR, "50 U", SupplyLevel.WARNING))
+        shows("50")
+        hides(" old")
+    }
+
+    @Test
+    fun `carbs that are required have the name and the value, with what is on board beside or only heard`() {
+        var width by mutableStateOf(379.dp)
+        var carbs by mutableStateOf(Carbs(onBoard = 11.0, required = 12))
+        compose.setContent { MaterialTheme { Box(Modifier.width(width)) { HomeTiles(exampleHome.copy(carbs = carbs), {}, {}, {}) } } }
+        shows("Carbs required")
+        shows("12")
+        shows(" g · 11 on board")
+        hides("Carbs on board")
+        card("12 grams of carbs required, 11 grams of carbs on board").assertIsDisplayed()
+
+        width = 230.dp
+        shows("12")
+        hides("11 on board")
+        card("12 grams of carbs required, 11 grams of carbs on board").assertIsDisplayed()
+
+        width = 379.dp
+        carbs = Carbs(onBoard = null, required = 12)
+        shows(" g · -- on board")
+        carbs = Carbs(onBoard = 11.0, required = null)
+        shows("Carbs on board")
+        hides("required")
+    }
+
+    @Test
+    fun `an icon stands before the loop's name only when something is not as usual`() {
+        var loop by mutableStateOf(LoopState(LoopMode.CLOSED, null, null, null))
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(loop = loop)), {}, {}, {}) } }
+        fun hasIcon(state: LoopState): Boolean {
+            loop = state
+            compose.waitForIdle()
+            val tile = compose.onNode(SemanticsMatcher("changes the loop mode") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "change the loop mode" }).fetchSemanticsNode().boundsInRoot
+            val name = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+                .map { it.boundsInRoot }.filter { tile.contains(it.center) }.minBy { it.top }
+            return name.left - tile.left > with(compose.density) { 20.dp.toPx() }
+        }
+        for (mode in LoopMode.entries) assertWithMessage("$mode").that(hasIcon(LoopState(mode, null, null, null))).isEqualTo(mode != LoopMode.CLOSED)
+        assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, LastRun.Late(20), null))).isTrue()
+        assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, LastRun.NotYet, null))).isTrue()
+        assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, null, null, pumpReady = false))).isTrue()
+    }
+
+    @Test
+    fun `only the name of a temporary target has the strong ink`() {
+        var target by mutableStateOf(Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, minutesLeft = 45)))
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(target = target)), {}, {}, {}) } }
+        fun weight(name: String): FontWeight? {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true, substring = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            return layouts.single().layoutInput.style.fontWeight
+        }
+        assertThat(weight("Activity target")).isEqualTo(FontWeight.Medium)
+        target = Target("105", TargetSource.Loop)
+        assertThat(weight("Target, by loop")).isNotEqualTo(FontWeight.Medium)
+        target = Target("105", TargetSource.Profile)
+        assertThat(weight("Target")).isNotEqualTo(FontWeight.Medium)
     }
 
     @Test
@@ -180,7 +265,7 @@ class HomeTilesTest {
 
     @Test
     fun `the supplies sheet says how much insulin a cannula has delivered`() {
-        val supplies = listOf(Supply(SupplyKind.CANNULA, "2d2h", delivered = "60 U"))
+        val supplies = listOf(Supply(SupplyKind.CANNULA, age = "2d2h", delivered = "60 U"))
         compose.setContent { MaterialTheme { SuppliesList(supplies, { Availability.On }, {}) } }
         compose.onNodeWithText("60 U delivered since the change").assertIsDisplayed()
     }

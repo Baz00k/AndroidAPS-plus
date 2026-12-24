@@ -26,13 +26,9 @@ sealed interface TargetSource {
     /** The loop aims at another value than the profile. */
     data object Loop : TargetSource
 
-    /** [scene] is the name of the scene that set it, [timeLeft] is null when it has no end. */
-    data class Temporary(@param:StringRes val reason: Int, val scene: String?, val timeLeft: TimeLeft?) : TargetSource
+    /** [scene] is the name of the scene that set it, [minutesLeft] is null when it has no end. */
+    data class Temporary(@param:StringRes val reason: Int, val scene: String?, val minutesLeft: Int?) : TargetSource
 }
-
-/** [share] of the whole duration that is left, 0 to 1. */
-@Immutable
-data class TimeLeft(val minutes: Int, val share: Float)
 
 /**
  * [minutesLeft] is null for a mode without an end, [lastRun] when there is nothing to say about it. Without [pumpReady]
@@ -42,6 +38,9 @@ data class TimeLeft(val minutes: Int, val share: Float)
 data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: LastRun?, val suggestion: Suggestion?, val pumpReady: Boolean = true) {
 
     val needsAttention: Boolean get() = mode.stopped || !pumpReady || lastRun is LastRun.Late
+
+    /** Closed, on time and with a pump that is ready. Everything else has a mark, also a mode nobody knows. */
+    val isUsual: Boolean get() = mode == LoopMode.CLOSED && lastRun == null && pumpReady
 }
 
 /** [short] is for the least room, [spoken] is the whole name. [stopped] is a loop that does not work, or may not. */
@@ -109,18 +108,19 @@ sealed interface ProfileState {
 }
 
 /**
- * [value] is null when not known or [empty], [note] says what is wrong when [level] is not [SupplyLevel.OK],
+ * [value] is how much is left, null when not known or [empty], and [age] the time since the last change. [note] says what is wrong when [level] is not [SupplyLevel.OK],
  * [delivered] is the insulin given since the last change.
  */
 @Immutable
 data class Supply(
     val kind: SupplyKind,
-    val value: String?,
+    val value: String? = null,
     val level: SupplyLevel = SupplyLevel.OK,
     @param:StringRes val note: Int? = null,
     val change: SupplyChange? = null,
     val empty: Boolean = false,
-    val delivered: String? = null
+    val delivered: String? = null,
+    val age: String? = null
 )
 
 enum class SupplyKind(@param:StringRes val label: Int) {

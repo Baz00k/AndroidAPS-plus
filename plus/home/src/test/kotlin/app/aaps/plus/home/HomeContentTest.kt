@@ -4,17 +4,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,11 +28,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
-import com.google.common.truth.Truth.assertWithMessage
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
@@ -113,7 +117,7 @@ class HomeContentTest {
                 MaterialTheme { GlucoseHeader(current, forecast, {}, Modifier.padding(horizontal = HomeGrid.margin)) }
             }
         }
-        for (scale in listOf(1f, 1.3f, 1.6f, 2f)) for (number in listOf("5.8", "104", "13.8")) for ((value, minutes, time) in listOf(Triple("13.3", 180, "3 h"), Triple("<2.2", 105, "1 h 45 min"))) {
+        for (scale in listOf(1f, 1.3f, 1.6f, 2f)) for (number in listOf("5.8", "104", "13.8")) for ((value, minutes, time) in listOf(Triple("13.3", 180, "3 h"), Triple("<2.2", 110, "1 h 50 min"))) {
             fontScale = scale
             glucose = number
             forecast = Forecast(value, minutes, lowAt = "10:50 PM")
@@ -141,6 +145,52 @@ class HomeContentTest {
         assertThat(opened).containsExactly(HomeDestination.PROFILES)
     }
 
+    private val noProfile = home.copy(therapy = normalTherapy.copy(profile = ProfileState.None))
+
+    /** The tile says the same, but never beside the menu. */
+    private fun chips(): Int {
+        val row = compose.onNodeWithContentDescription("No alerts").fetchSemanticsNode().boundsInRoot
+        return compose.onAllNodes(hasContentDescription("No profile, choose one")).fetchSemanticsNodes().count { it.boundsInRoot.center.y in row.top..row.bottom }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun `in one column no profile is said at the top until its tile is in sight, and again when it is not, and no tile moves`() {
+        var state by mutableStateOf(home)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme { HomeContent(state, HomeCallbacks({}, {}, { alertsOpened++ }, {}, opened::add, used::add)) { Box(Modifier.fillMaxWidth().height(900.dp)) } }
+            }
+        }
+        fun top() = compose.onNodeWithContentDescription("Target", substring = true).getUnclippedBoundsInRoot().top
+        val before = top()
+        state = noProfile
+        compose.waitForIdle()
+        assertThat(chips()).isEqualTo(1)
+        assertThat(top()).isEqualTo(before)
+        compose.onNodeWithContentDescription("No alerts").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Supplies", substring = true).performScrollTo()
+        compose.waitForIdle()
+        assertThat(chips()).isEqualTo(0)
+
+        compose.onNodeWithContentDescription("units of insulin on board", substring = true).performScrollTo()
+        compose.waitForIdle()
+        assertThat(chips()).isEqualTo(1)
+        compose.onAllNodes(hasContentDescription("No profile, choose one"))[0].performClick()
+        assertThat(opened).containsExactly(HomeDestination.PROFILES)
+    }
+
+    @Test
+    fun `in two columns no profile is said by its tile alone`() {
+        compose.setContent {
+            MaterialTheme { HomeContent(noProfile, HomeCallbacks({}, {}, {}, {}, {}, {})) { Box(Modifier.fillMaxWidth().height(1500.dp)) { Box(Modifier.align(Alignment.BottomStart).size(20.dp).testTag("end")) } } }
+        }
+        compose.onNodeWithTag("end").performScrollTo()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("No profile, choose one").assertIsNotDisplayed()
+    }
+
     @Test
     fun `the bell opens the alerts`() {
         show(home.copy(alerts = Alerts(List(2) { Alert(NotificationId.CARBS_REQUIRED, "", AlertUrgency.WARNING) }, toFix = 0)))
@@ -164,7 +214,7 @@ class HomeContentTest {
                 carbs = Carbs(onBoard = 8.0, required = 12),
                 alerts = Alerts(listOf(Alert(NotificationId.BOLUS_DELIVERY_FAILED, "Bolus failed", AlertUrgency.URGENT)), toFix = 0),
                 therapy = normalTherapy.copy(
-                    target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, TimeLeft(45, 0.5f))),
+                    target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, minutesLeft = 45)),
                     loop = LoopState(LoopMode.DISCONNECTED, minutesLeft = 150, lastRun = null, suggestion = null),
                     basal = Basal.Zero
                 )

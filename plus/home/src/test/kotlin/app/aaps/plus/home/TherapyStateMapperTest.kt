@@ -170,7 +170,7 @@ internal class TherapyStateMapperTest {
     @Test
     fun `a temporary target has its reason and the time left`() {
         assertThat(tempTarget(startedAgo = 15 * minute, duration = 60 * minute))
-            .isEqualTo(Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, TimeLeft(45, 0.75f))))
+            .isEqualTo(Target("140", TargetSource.Temporary(CoreUiR.string.activity, scene = null, minutesLeft = 45)))
     }
 
     @Test
@@ -183,7 +183,7 @@ internal class TherapyStateMapperTest {
 
     @Test
     fun `a temporary target without an end has no time left, and one that is over has no value`() {
-        assertThat((tempTarget(minute, Long.MAX_VALUE).source as TargetSource.Temporary).timeLeft).isNull()
+        assertThat((tempTarget(minute, Long.MAX_VALUE).source as TargetSource.Temporary).minutesLeft).isNull()
         assertThat(tempTarget(60 * minute, 60 * minute)).isEqualTo(Target(null, TargetSource.Profile))
     }
 
@@ -224,11 +224,11 @@ internal class TherapyStateMapperTest {
             )
         ).supplies
         assertThat(supplies).containsExactly(
-            Supply(SupplyKind.CANNULA, "1d2h", SupplyLevel.CRITICAL, R.string.home_overdue, SupplyChange.CANNULA, delivered = "60 U"),
-            Supply(SupplyKind.PUMP_BATTERY, "8%, 1d2h", SupplyLevel.CRITICAL, R.string.home_almost_empty, SupplyChange.PUMP_BATTERY),
+            Supply(SupplyKind.CANNULA, null, SupplyLevel.CRITICAL, R.string.home_overdue, SupplyChange.CANNULA, delivered = "60 U", age = "1d2h"),
+            Supply(SupplyKind.PUMP_BATTERY, "8%", SupplyLevel.CRITICAL, R.string.home_almost_empty, SupplyChange.PUMP_BATTERY, age = "1d2h"),
             Supply(SupplyKind.RESERVOIR, "32 U", SupplyLevel.WARNING, R.string.home_running_low, SupplyChange.FILL),
             Supply(SupplyKind.SENSOR, null, change = SupplyChange.SENSOR),
-            Supply(SupplyKind.INSULIN, "1d2h", change = SupplyChange.INSULIN)
+            Supply(SupplyKind.INSULIN, age = "1d2h", change = SupplyChange.INSULIN)
         ).inOrder()
     }
 
@@ -249,7 +249,7 @@ internal class TherapyStateMapperTest {
         ).supplies
         assertThat(supplies).containsExactly(
             Supply(SupplyKind.RESERVOIR, "50+ U", change = SupplyChange.PATCH_PUMP),
-            Supply(SupplyKind.PATCH_PUMP, "1d2h", change = SupplyChange.PATCH_PUMP)
+            Supply(SupplyKind.PATCH_PUMP, age = "1d2h", change = SupplyChange.PATCH_PUMP)
         ).inOrder()
     }
 }

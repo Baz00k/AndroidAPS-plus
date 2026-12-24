@@ -1,5 +1,7 @@
 package app.aaps.plus.home.graph
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.test.core.app.ApplicationProvider
 import app.aaps.plus.home.HomeCallbacks
 import app.aaps.plus.home.HomeContent
 import app.aaps.plus.home.exampleHome
@@ -31,6 +34,8 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import com.google.common.truth.Truth.assertThat
+import java.time.ZoneOffset
+import java.util.Locale
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +44,7 @@ import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -171,6 +177,66 @@ class HomeGraphTest {
         graph.performTouchInput { up() }
         compose.waitForIdle()
         compose.onNodeWithText("Glucose 120").assertDoesNotExist()
+    }
+
+    private fun holdAt(minutes: Int) {
+        val layout = scene!!.layout
+        graph.performTouchInput { down(Offset(layout.plotWidth * (360 + minutes) / 540, layout.plotTop + 50f)); advanceEventTime(1_000); move() }
+        compose.waitForIdle()
+    }
+
+    private fun release() {
+        graph.performTouchInput { up() }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `the panel shows the target of that moment as a range or one value, and nothing where none is known`() {
+        data = data!!.copy(target = listOf(TargetSpan(min(-200), min(-100), 100.0, 110.0), TargetSpan(min(-100), min(60), 140.0, 140.0)))
+        show()
+        for ((minutes, target) in listOf(-150 to "Target 100–110", -50 to "Target 140", 40 to "Target 140")) {
+            holdAt(minutes)
+            compose.onNodeWithText(target).assertIsDisplayed()
+            release()
+        }
+        for (minutes in listOf(-250, 90)) {
+            holdAt(minutes)
+            compose.onNodeWithText(if (minutes < 0) "Glucose" else "Forecast", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Target", substring = true).assertDoesNotExist()
+            release()
+        }
+    }
+
+    @Test
+    fun `the target in the panel is in the user's unit, and one value where both ends read the same`() {
+        whenever(profileUtil.units).thenReturn(GlucoseUnit.MMOL)
+        whenever(profileUtil.fromMgdlToStringInUnits(anyOrNull(), any())).doAnswer { "%.1f".format(it.arguments[0] as Double / 18) }
+        data = data!!.copy(target = listOf(TargetSpan(min(-200), min(-100), 99.0, 110.0), TargetSpan(min(-100), min(60), 99.0, 99.5)))
+        show()
+        holdAt(-150)
+        compose.onNodeWithText("Target 5.5–6.1").assertIsDisplayed()
+        release()
+        holdAt(-50)
+        compose.onNodeWithText("Target 5.5").assertIsDisplayed()
+    }
+
+    private fun setClock(hours: Int) = Settings.System.putString(ApplicationProvider.getApplicationContext<Context>().contentResolver, Settings.System.TIME_12_24, "$hours")
+
+    @Test
+    fun `with a clock of 12 hours the time axis names whole hours without minutes`() {
+        setClock(12)
+        show()
+        assertThat(scene!!.hourTexts).isNotEmpty()
+        for (text in scene!!.hourTexts) assertThat(text).matches("([1-9]|1[0-2]) [AP]M")
+        assertThat(listOf(0L, 9, 12, 22).map { hourWithoutMinutes(T.hours(it).msecs(), ZoneOffset.UTC, Locale.US) }).containsExactly("12 AM", "9 AM", "12 PM", "10 PM").inOrder()
+    }
+
+    @Test
+    fun `with a clock of 24 hours the time axis stays as every other time is written`() {
+        setClock(24)
+        show()
+        assertThat(scene!!.hourTexts).isNotEmpty()
+        for (text in scene!!.hourTexts) assertThat(text).matches("t-?\\d+")
     }
 
     @Test

@@ -70,7 +70,7 @@ private fun target(now: Long, data: TempTargetDisplayData?, activeScene: ActiveS
                 TargetSource.Temporary(
                     reason = reasonText(data.reason),
                     scene = activeScene?.takeIf { data.recordId > 0 && it.scopedRecords.ttId == data.recordId }?.scene?.name,
-                    timeLeft = (end as? End.In)?.let { TimeLeft(it.minutes, (it.ms.toFloat() / data.duration).coerceIn(0f, 1f)) }
+                    minutesLeft = (end as? End.In)?.minutes
                 )
             )
         }
@@ -157,17 +157,18 @@ private fun supplies(status: StatusUiState, pump: PumpFacts): List<Supply> {
         (if (pump.reservoirEmpty) Supply(SupplyKind.RESERVOIR, value = null, SupplyLevel.CRITICAL, empty = true)
         else Supply(SupplyKind.RESERVOIR, status.insulinStatus?.level).rated(level = status.insulinStatus?.levelStatus)).copy(change = refill(SupplyChange.FILL)),
         status.cannulaStatus?.let {
-            Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA), delivered = it.level)
+            Supply(if (patch) SupplyKind.PATCH_PUMP else SupplyKind.CANNULA, age = it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.CANNULA), delivered = it.level)
         },
-        status.sensorStatus?.let { Supply(SupplyKind.SENSOR, it.knownAge, change = SupplyChange.SENSOR).rated(age = it.ageStatus) },
+        status.sensorStatus?.let { Supply(SupplyKind.SENSOR, age = it.knownAge, change = SupplyChange.SENSOR).rated(age = it.ageStatus) },
         status.sensorStatus?.takeIf { it.level != null }?.let { Supply(SupplyKind.SENSOR_BATTERY, it.level).rated(level = it.levelStatus) },
         status.insulinStatus?.takeIf { it.compactAge }?.let {
-            Supply(SupplyKind.INSULIN, it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.INSULIN))
+            Supply(SupplyKind.INSULIN, age = it.knownAge).rated(age = it.ageStatus).copy(change = refill(SupplyChange.INSULIN))
         },
         status.batteryStatus?.let {
             Supply(
                 kind = SupplyKind.PUMP_BATTERY,
-                value = listOfNotNull(it.level, it.knownAge).joinToString(", ").ifEmpty { null },
+                value = it.level,
+                age = it.knownAge,
                 change = SupplyChange.PUMP_BATTERY.takeIf { status.showPumpBatteryChange }
             ).rated(level = it.levelStatus, age = it.ageStatus)
         }
