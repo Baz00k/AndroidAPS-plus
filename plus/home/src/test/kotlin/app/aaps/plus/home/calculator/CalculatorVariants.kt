@@ -5,8 +5,16 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 
 /** The names are those of `--variants`. */
 internal val calculatorVariants: Map<String, CalculatorVariant> = mapOf(
-    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) }
+    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) },
+    "summary" to CalculatorVariant { state, callbacks -> Summary(state, callbacks) },
+    "summary-time" to opened(CalculatorEditor.CARB_TIME),
+    "summary-counts" to opened(CalculatorEditor.GLUCOSE),
+    "summary-correction" to opened(CalculatorEditor.CORRECTION),
+    "summary-percentage" to opened(CalculatorEditor.PERCENTAGE),
+    "summary-profile" to opened(CalculatorEditor.PROFILE)
 )
+
+private fun opened(editor: CalculatorEditor) = CalculatorVariant { state, callbacks -> Summary(state.copy(editor = editor), callbacks) }
 
 /**
  * [draw] draws the whole screen under the system bars, with its own page color and insets. `WindowInsets.ime` has the height of the keyboard

@@ -28,6 +28,10 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
     "correction-typing" to { mmol ->
         calculator(mmol, Entry(carbs = 45, correction = -1.5, typing = Typing(TypedField.CORRECTION, "-1.5"), editor = CalculatorEditor.CORRECTION))
     },
+    "dose-typing" to { mmol -> calculator(mmol, Entry(carbs = 41, correction = -0.6, typing = Typing(TypedField.DOSE, "4"), editor = CalculatorEditor.CORRECTION)) },
+    "glucose-typing" to { mmol ->
+        calculator(mmol, Entry(glucose = 155.0, typed = true, change = null, carbs = 30, carbsOnBoard = null, typing = Typing(TypedField.GLUCOSE, if (mmol) "8.6" else "155"), editor = CalculatorEditor.GLUCOSE))
+    },
     "prebolus" to { mmol -> calculator(mmol, Entry(glucose = 168.0, change = 3.0, carbs = 50, carbTime = 20, reminder = true, bolusIob = 0.6, basalIob = -0.2, carbsOnBoard = 0.0)) },
     "low" to { mmol -> calculator(mmol, Entry(glucose = 62.0, change = -6.0, carbs = 15, bolusIob = 2.3, basalIob = -0.5, carbsOnBoard = 5.0)) },
     "missing-carbs" to { mmol -> calculator(mmol, Entry(bolusIob = 5.6, basalIob = -0.3, carbsOnBoard = 10.0)) },
