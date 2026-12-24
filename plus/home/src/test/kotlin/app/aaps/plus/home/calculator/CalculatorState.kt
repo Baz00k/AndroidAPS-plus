@@ -46,6 +46,8 @@ data class CalculatorState(
 
     val glucose: CalculatorGlucose,
     val target: Target,
+    /** The profile's, also while a temporary target runs. */
+    val usualTarget: String?,
     val isf: String?,
     /** In grams for a unit. */
     val ic: String?,

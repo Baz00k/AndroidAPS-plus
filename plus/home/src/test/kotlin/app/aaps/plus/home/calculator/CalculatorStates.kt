@@ -37,8 +37,10 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
     "temp-target" to { mmol -> calculator(mmol, Entry(glucose = 152.0, change = 2.0, carbs = 40, temporaryTarget = 140.0)) },
     "switched-off" to { mmol -> calculator(mmol, Entry(carbs = 45, off = setOf(TREND, INSULIN_ON_BOARD, CARBS_ON_BOARD))) },
     "changed" to { mmol ->
-        calculator(mmol, Entry(carbs = 60, percentage = 80, meal = CarbsType.PIZZA, profile = weekend, notes = "Pizza at Luigi's", correction = 0.5, carbTime = 10, reminder = true))
+        calculator(mmol, changed)
     },
+    "changed-typing" to { mmol -> calculator(mmol, changed.copy(typing = Typing(TypedField.CARBS, "60"))) },
+    "percentage-typing" to { mmol -> calculator(mmol, meal.copy(percentage = 80, typing = Typing(TypedField.PERCENTAGE, "80"), editor = CalculatorEditor.PERCENTAGE)) },
     "limited" to { mmol -> calculator(mmol, Entry(glucose = 236.0, change = 4.0, carbs = 95, bolusIob = 0.6, basalIob = -0.2, carbsOnBoard = 0.0)) },
     "carbs-over-limit" to { mmol ->
         calculator(mmol, Entry(carbs = 120, typing = Typing(TypedField.CARBS, "120", error = "At most $MAX_CARBS g"))).withoutResult(NoResult.CARBS_OVER_LIMIT)
@@ -52,6 +54,7 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
             profile = null,
             activeProfile = null,
             target = Target(null, TargetSource.Profile),
+            usualTarget = null,
             isf = null,
             ic = null,
             insulinOnBoard = null,
@@ -67,6 +70,7 @@ internal class ShotProfile(val name: String, val isf: Double, val ic: Double)
 private val everyday = ShotProfile("Everyday", isf = 50.0, ic = 10.0)
 private val weekend = ShotProfile("Weekend sport", isf = 60.0, ic = 12.0)
 private val meal = Entry(carbs = 60)
+private val changed = Entry(carbs = 60, percentage = 80, meal = CarbsType.PIZZA, profile = weekend, notes = "Pizza at Luigi's", correction = 0.5, carbTime = 10, reminder = true)
 
 /** Glucose, [change] and [temporaryTarget] are in mg/dL. */
 internal data class Entry(
@@ -161,6 +165,7 @@ internal fun calculator(mmol: Boolean, entry: Entry): CalculatorState {
         },
         target = if (entry.temporaryTarget == null) Target("${inUnit(TARGET_LOW, mmol)}–${inUnit(TARGET_HIGH, mmol)}", TargetSource.Profile)
         else Target(inUnit(entry.temporaryTarget, mmol), TargetSource.Temporary(CoreUiR.string.activity, scene = null, minutesLeft = 39)),
+        usualTarget = "${inUnit(TARGET_LOW, mmol)}–${inUnit(TARGET_HIGH, mmol)}",
         isf = inUnit(entry.profile.isf, mmol),
         ic = String.format(Locale.US, "%.0f", entry.profile.ic),
         insulinOnBoard = entry.bolusIob + entry.basalIob,
