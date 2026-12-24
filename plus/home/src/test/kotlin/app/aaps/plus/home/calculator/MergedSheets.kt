@@ -121,13 +121,13 @@ private fun receiptLines(state: CalculatorState, unit: String): List<ReceiptLine
         if (switch.isOn) part(name, detail, (switch.units ?: 0.0) - less) else add(ReceiptLine(name, detail, if (switch.position == SwitchPosition.Off || struck.isNotEmpty()) "Off" else "--", struck = struck))
     }
     part("Carbs", "${state.carbsNow} g", state.carbsPart ?: 0.0)
-    val target = state.switch(CalculatorSwitch.TEMPORARY_TARGET).takeIf { it.isOn && state.switch(CalculatorSwitch.GLUCOSE).isOn }?.units ?: 0.0
+    val target = state.switch(CalculatorSwitch.TEMPORARY_TARGET).takeIf { it.isOn }?.units ?: 0.0
     when (val glucose = state.glucose) {
         is CalculatorGlucose.Sensor -> counted(CalculatorSwitch.GLUCOSE, "Glucose", (if (glucose.old) "" else "${glucose.value}\u00a0$unit · ") + "${glucose.ageMinutes}\u00a0min\u00a0ago", if (glucose.old) glucose.value else "", target)
         is CalculatorGlucose.Typed  -> counted(CalculatorSwitch.GLUCOSE, "Glucose", "${glucose.value} $unit", less = target)
         CalculatorGlucose.None      -> add(ReceiptLine("Glucose", units = "--"))
     }
-    if (target != 0.0) part("Target ${state.target.value}", "", target)
+    if (state.target.source is TargetSource.Temporary) counted(CalculatorSwitch.TEMPORARY_TARGET, "Target ${state.target.value}", "")
     counted(CalculatorSwitch.TREND, "Trend", (state.glucose as? CalculatorGlucose.Sensor)?.change?.let { "$it in 5 min" }.orEmpty())
     counted(CalculatorSwitch.CARBS_ON_BOARD, "Carbs on board", state.carbsOnBoard?.let { "${it.roundToInt()} g" }.orEmpty())
     if (state.percentage != 100) {

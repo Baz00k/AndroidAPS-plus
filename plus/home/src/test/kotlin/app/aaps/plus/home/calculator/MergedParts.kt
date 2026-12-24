@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.outlined.Dialpad
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -42,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,16 +73,17 @@ internal fun Card(content: @Composable ColumnScope.() -> Unit) = Surface(
 ) { Column(Modifier.padding(horizontal = HomeGrid.tilePadding, vertical = 8.dp), content = content) }
 
 @Composable
-internal fun RowScope.ValueText(value: Value, standing: Standing, style: TextStyle = nameStyle, number: Color? = null, caret: Boolean = false, filled: Boolean = standing == Standing.CHANGED) {
+internal fun RowScope.ValueText(value: Value, standing: Standing, style: TextStyle = nameStyle, number: Color? = null, caret: Boolean = false, filled: Boolean = standing == Standing.CHANGED, struck: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val weight = if (standing == Standing.SET || standing == Standing.CHANGED) FontWeight.Medium else FontWeight.Normal
-    val ink = number ?: if (standing == Standing.USUAL) quietInk else if (filled) scheme.onSecondaryContainer else scheme.onSurface
+    val line = if (struck) TextDecoration.LineThrough else null
+    val ink = number ?: if (standing == Standing.USUAL) quietInk else if (filled) scheme.onPrimaryContainer else scheme.onSurface
     val unit = if (caret || filled) ink else quietInk
     val unitStyle = (if (value.words) style else labelStyle).copy(fontWeight = weight)
     if (value.before.isNotEmpty()) Text("${value.before} ", style = unitStyle, color = unit, modifier = Modifier.alignByBaseline())
-    if (value.number.isNotEmpty()) Text(value.number, style = style.copy(fontWeight = weight), color = ink, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+    if (value.number.isNotEmpty()) Text(value.number, style = style.copy(fontWeight = weight, textDecoration = line), color = ink, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
     if (caret) Box(Modifier.align(Alignment.CenterVertically).padding(horizontal = 1.dp).size(2.dp, style.lineDp * 0.85f).background(number ?: scheme.primary))
-    if (value.unit.isNotEmpty()) Text((if (value.number.isEmpty()) "" else " ") + value.unit, style = unitStyle, color = unit, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+    if (value.unit.isNotEmpty()) Text((if (value.number.isEmpty()) "" else " ") + value.unit, style = unitStyle.copy(textDecoration = line), color = if (struck) ink else unit, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
 }
 
 /** What a [Capsule] says about itself beside its value. */
@@ -95,7 +96,10 @@ private val Input.color: Color?
         Input.WRONG   -> MaterialTheme.colorScheme.error
     }
 
-/** − value +, one surface. Tapping the value types it. A null [onStep] leaves out − and +, because there is nothing to step from. */
+/**
+ * − value +, one surface. Tapping the value types it. A [bare] one has no surface until it is typed or changed, so that carbs are the only open field
+ * at rest. A null [onStep] leaves out − and +, because there is nothing to step from, and [value] says what to do.
+ */
 @Composable
 internal fun Capsule(
     value: Value,
@@ -106,39 +110,42 @@ internal fun Capsule(
     style: TextStyle = nameStyle,
     canLess: Boolean = true,
     canMore: Boolean = true,
+    bare: Boolean = false,
     onType: () -> Unit = {},
     onStep: ((Int) -> Unit)? = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     val changed = standing == Standing.CHANGED && input == Input.RESTING
     val ring = input.color
+    val open = !bare || ring != null
     Row(
         modifier
             .heightIn(min = 48.dp)
-            .background(if (changed) scheme.secondaryContainer else scheme.surfaceBright, CircleShape)
+            .background(if (changed) scheme.primaryContainer else if (open) scheme.surfaceBright else Color.Transparent, CircleShape)
             .then(if (ring == null) Modifier else Modifier.border(2.dp, ring, CircleShape))
             .clip(CircleShape)
             .clickable(onClickLabel = "Type", onClick = onType)
             .semantics { contentDescription = name },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (onStep != null) StepCircle(Icons.Filled.Remove, "Less, $name", canLess, changed) { onStep(-1) }
+        if (onStep != null) StepCircle(Icons.Filled.Remove, "Less, $name", canLess, onFill = changed, bare = !open && !changed) { onStep(-1) }
         Row(Modifier.weight(1f), Arrangement.Center) {
-            if (onStep == null && ring == null) Icon(Icons.Outlined.Dialpad, contentDescription = null, tint = scheme.primary, modifier = Modifier.padding(end = 8.dp).size(20.dp).align(Alignment.CenterVertically))
-            ValueText(value, if (ring == null) standing else Standing.SET, style, number = if (input == Input.WRONG) scheme.error else null, caret = ring != null, filled = changed)
+            if (onStep == null && ring == null) Text(value.number, style = nameStyle.copy(fontWeight = FontWeight.Medium), color = scheme.primary, maxLines = 1)
+            else ValueText(value, if (ring == null) standing else Standing.SET, style, number = if (input == Input.WRONG) scheme.error else null, caret = ring != null, filled = changed)
         }
-        if (onStep != null) StepCircle(Icons.Filled.Add, "More, $name", canMore, changed) { onStep(1) }
+        if (onStep != null) StepCircle(Icons.Filled.Add, "More, $name", canMore, onFill = changed, bare = !open && !changed) { onStep(1) }
     }
 }
 
 @Composable
-private fun StepCircle(icon: ImageVector, spoken: String, enabled: Boolean, onFill: Boolean, onClick: () -> Unit) {
+private fun StepCircle(icon: ImageVector, spoken: String, enabled: Boolean, onFill: Boolean, bare: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     IconButton(
         onClick = onClick,
         enabled = enabled,
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = if (onFill && scheme.surface.luminance() > 0.5f) scheme.surface else scheme.surfaceContainerHigh, contentColor = scheme.primary, disabledContainerColor = scheme.surfaceContainer
+            containerColor = if (bare) scheme.surfaceBright else if (onFill && scheme.surface.luminance() > 0.5f) scheme.surface else scheme.surfaceContainerHigh,
+            contentColor = scheme.primary, disabledContainerColor = if (bare) scheme.surfaceContainerHigh else scheme.surfaceContainer
         )
     ) { Icon(icon, contentDescription = spoken, modifier = Modifier.size(24.dp)) }
 }
@@ -181,10 +188,10 @@ internal fun OptionSquare(icon: ImageVector, text: String, look: TileLook, spoke
     val scheme = MaterialTheme.colorScheme
     val (color, ink) = when (look) {
         TileLook.USUAL   -> scheme.surfaceContainer to quietInk
-        TileLook.CHANGED -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        TileLook.CHANGED -> scheme.primaryContainer to scheme.onPrimaryContainer
         TileLook.URGENT  -> urgent to onUrgent
     }
-    Surface(onClick = onClick, shape = MaterialTheme.shapes.large, color = color, contentColor = ink, modifier = modifier.heightIn(min = 56.dp)) {
+    Surface(onClick = onClick, shape = MaterialTheme.shapes.large, color = color, contentColor = ink, modifier = modifier) {
         Row(Modifier.clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = HomeGrid.tilePadding, vertical = 8.dp), Arrangement.spacedBy(HomeGrid.tilePadding), Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp * HomeGrid.iconScale))
             val style = if (look == TileLook.USUAL) nameStyle else nameStyle.copy(fontWeight = FontWeight.Medium)

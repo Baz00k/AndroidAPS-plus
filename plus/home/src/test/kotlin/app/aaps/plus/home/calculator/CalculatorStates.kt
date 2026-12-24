@@ -75,6 +75,13 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
         calculator(mmol, Entry(glucose = 148.0, ageMinutes = 12, carbs = 95, correction = 2.0, change = null, carbsOnBoard = null, temporaryTarget = 140.0)).copy(recordOnly = RecordOnly.PUMP_DISCONNECTED)
     },
     "temp-target-low" to { mmol -> calculator(mmol, Entry(glucose = 62.0, change = -6.0, carbs = 15, bolusIob = 2.3, basalIob = -0.5, carbsOnBoard = 5.0, temporaryTarget = 140.0)) },
+    "low-no-insulin" to { mmol ->
+        calculator(mmol, Entry(glucose = 62.0, change = -6.0, carbs = 15, bolusIob = 2.3, basalIob = -0.5, carbsOnBoard = 5.0, off = setOf(INSULIN_ON_BOARD, CARBS_ON_BOARD)))
+    },
+    "bell-off" to { mmol -> calculator(mmol, Entry(glucose = 168.0, change = 3.0, carbs = 50, carbTime = 20, bolusIob = 0.6, basalIob = -0.2, carbsOnBoard = 0.0)) },
+    "carbs-later" to { mmol -> calculator(mmol, meal.copy(meal = CarbsType.PIZZA)) },
+    "correction-set" to { mmol -> calculator(mmol, meal.copy(correction = 1.0)) },
+    "target-off" to { mmol -> calculator(mmol, Entry(glucose = 152.0, change = 2.0, carbs = 40, temporaryTarget = 140.0, off = setOf(TEMPORARY_TARGET))) },
     "widest" to { mmol -> calculator(mmol, meal.copy(glucose = 250.0, profile = ShotProfile("Everyday", isf = 11.2, ic = 10.0))) },
     "widest-aging" to { mmol -> calculator(mmol, meal.copy(glucose = 250.0, ageMinutes = 7, profile = ShotProfile("Everyday", isf = 11.2, ic = 10.0))) }
 )
@@ -189,7 +196,7 @@ internal fun calculator(mmol: Boolean, entry: Entry): CalculatorState {
                 CARBS_ON_BOARD   -> withAll.insulinFromCOB
                 TEMPORARY_TARGET -> withAll.insulinFromBG - withUsualTarget.insulinFromBG
                 INSULIN_ON_BOARD -> -(withAll.insulinFromBolusIOB + withAll.insulinFromBasalIOB)
-                GLUCOSE          -> withAll.insulinFromBG
+                GLUCOSE          -> (if (TEMPORARY_TARGET in entry.off) withUsualTarget else withAll).insulinFromBG
             }
             val reason = unavailable[switch]
             if (reason != null) SwitchState(SwitchPosition.Unavailable(reason), null) else SwitchState(if (switch in entry.off) SwitchPosition.Off else SwitchPosition.On, units)

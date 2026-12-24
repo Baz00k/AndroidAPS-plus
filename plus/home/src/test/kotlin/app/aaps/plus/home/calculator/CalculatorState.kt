@@ -117,7 +117,7 @@ enum class CalculatorSwitch(val label: String) {
 
 /**
  * [units] is what it adds to the dose, signed and before the percentage. When it is off, that is what it would add. The units of the
- * temporary target are the difference it makes to those of glucose, which contain them already: do not add them up.
+ * temporary target are the difference it makes to those of glucose, which contain them while it is on: do not add them up.
  */
 @Immutable
 data class SwitchState(val position: SwitchPosition, val units: Double?) {
