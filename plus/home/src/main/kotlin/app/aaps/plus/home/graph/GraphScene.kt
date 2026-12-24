@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -94,6 +95,14 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
 
     private val scale = GlucoseScale(spec.scaleTop, layout)
     private val nowX = time.x(data.now)
+
+    /** Points: a dashed line with round caps looks the same, but made each frame 30 ms longer on the emulator. */
+    private val limits = with(density) {
+        scaleValues.take(2).map { value ->
+            generateSequence(LIMIT_DOT.toPx() / 2) { it + LIMIT_STEP.toPx() }.takeWhile { it <= layout.plotWidth }.map { Offset(it, scale.y(value)) }.toList()
+        }
+    }
+
     private val carbsMiddle = layout.plotBottom + with(density) { 2.dp.toPx() } + lineHeight / 2
     private val end = data.now + spec.range.future
 
@@ -156,10 +165,9 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
     fun draw(scope: DrawScope, colors: GraphColors, start: Long, inspected: Long?, live: Boolean, taken: Float) = with(scope) {
         val shift = -time.x(start)
         val hair = 1.dp.toPx()
-        val dot = 1.5.dp.toPx()
         scaleValues.forEachIndexed { i, value ->
             val y = scale.y(value)
-            if (i < 2) drawLine(colors.limit, Offset(dot / 2, y), Offset(layout.plotWidth, y), dot, StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(0.1f, 5.dp.toPx())))
+            if (i < 2) drawPoints(limits[i], PointMode.Points, colors.limit, LIMIT_DOT.toPx(), StrokeCap.Round)
             else drawLine(colors.grid, Offset(0f, y), Offset(layout.plotWidth, y), hair)
             val label = scaleLabels[i]
             drawText(label, colors.quietInk, Offset(size.width - label.size.width, y - label.size.height / 2f))
@@ -295,6 +303,8 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         /** Reserves the same room beside the plot for every scale, so that the time axis keeps its scale. */
         const val WIDEST_MGDL = 400.0
         const val PLENTY = 1e5f
+        val LIMIT_DOT = 1.5.dp
+        val LIMIT_STEP = 5.dp
     }
 }
 

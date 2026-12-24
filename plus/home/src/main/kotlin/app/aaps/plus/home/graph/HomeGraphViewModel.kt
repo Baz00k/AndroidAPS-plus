@@ -20,6 +20,7 @@ import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plus.home.HomeBooleanKey
 import app.aaps.plus.home.HomeIntKey
 import app.aaps.plus.home.HomeStringKey
+import app.aaps.plus.home.changesOf
 import app.aaps.plus.home.currentRun
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
@@ -33,7 +34,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -84,8 +84,7 @@ class HomeGraphViewModel(
     }
 
     // Upstream publishes the middle of the target only, so its flows just say when to read again.
-    private val target: StateFlow<List<TargetSpan>> = merge(every(TARGET_REFRESH_MS), cache.targetLineFlow, cache.tempTargetFlow, cache.profileFlow)
-        .conflate()
+    private val target: StateFlow<List<TargetSpan>> = changesOf(every(TARGET_REFRESH_MS), cache.targetLineFlow, cache.tempTargetFlow, cache.profileFlow)
         .map { readTarget() }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
@@ -94,7 +93,7 @@ class HomeGraphViewModel(
      * Null until it is known for the first time. The glucose in upstream's flows is in the unit the user had when they were
      * filled, which a value does not tell: 30 mg/dL or 30 mmol/L. So they only say when to read it again, in mg/dL.
      */
-    val data: StateFlow<GraphData?> = merge(
+    val data: StateFlow<GraphData?> = changesOf(
         every(REFRESH_MS),
         cache.bgReadingsFlow,
         cache.bucketedDataFlow,
@@ -107,14 +106,13 @@ class HomeGraphViewModel(
         preferences.observe(UnitDoubleKey.OverviewLowMark),
         preferences.observe(UnitDoubleKey.OverviewHighMark),
         target,
-        choices.flatMapLatest { chosen -> (chosen.lanes.map(::changesOf) + flowOf(chosen)).merge() }
+        choices.flatMapLatest { chosen -> (chosen.lanes.map(::sourceOf) + flowOf(chosen)).merge() }
     )
-        .conflate()
         .map { readData() }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)
 
-    private fun changesOf(lane: LaneKind): Flow<Any> = when (lane) {
+    private fun sourceOf(lane: LaneKind): Flow<Any> = when (lane) {
         LaneKind.IOB             -> cache.iobGraphFlow
         LaneKind.COB             -> cache.cobGraphFlow
         LaneKind.SENSITIVITY     -> cache.ratioGraphFlow

@@ -29,7 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -65,14 +64,13 @@ class HomeViewModel(
     }
 
     /** Null until it is calculated. */
-    val insulin: StateFlow<InsulinParts?> = merge(
+    val insulin: StateFlow<InsulinParts?> = changesOf(
         every(INSULIN_REFRESH_MS),
         cache.iobGraphFlow,
         persistenceLayer.observeChanges(BS::class),
         persistenceLayer.observeChanges(TB::class),
         persistenceLayer.observeChanges(EB::class)
     )
-        .conflate()
         .map { readInsulin() }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), null)

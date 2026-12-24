@@ -74,10 +74,13 @@
 - **What waits to be fixed is not an alert.** The pump, permissions and glucose quality stand in the alerts sheet until
   solved and put a dot on the bell, uncounted. Unfinished objectives stop nothing and stay in More, without a mark.
 - **Glucose is read where upstream keeps it in mg/dL,** not from its overview cache. The cache is in the unit the user
-  had when it was filled, and `convertToMgdlDetect` takes a low of 35 mg/dL for mmol/L. Its flows only say when to read.
+  had when it was filled, and `convertToMgdlDetect` takes a low of 35 mg/dL for mmol/L. Its flows only say when to read,
+  joined by `changesOf()`: `merge(…).conflate()` does not conflate, and home read everything once per flow.
 - **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
   `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.
+- **Dots are drawn as points,** not as a dashed line with round caps. That one is worked out anew in each frame outside
+  the UI thread, where only the whole frame time shows it.
 - **The target is one line,** a range at its middle, which is what the loop aims at; the tile gives the range. It
   steps to a temporary target and back, and breaks only where no target is known. It is solid, the limits are dotted
   and the forecast is dashed, so that none is taken for another.

@@ -40,13 +40,16 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -56,6 +59,7 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -167,6 +171,27 @@ internal class HomeGraphViewModelTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getValidCalibrationEntriesSince(any())).thenReturn(listOf(CAL(timestamp = now, fingerstickMgdl = 33.0, sensorMgdlAtPairing = 40.0)))
         val drawn = data().bloodGlucose
         assertThat(drawn.map { it.mgdl.roundToInt() to it.calibration }).containsExactly(28 to false, 180 to false, 33 to true).inOrder()
+    }
+
+    @Test
+    fun `changes that come while it reads are read once after it, with the newest`() = runBlocking<Unit> {
+        val insulin = MutableStateFlow(IobGraphData(emptyList(), emptyList()))
+        whenever(cache.iobGraphFlow).thenReturn(insulin)
+        val reads = AtomicInteger()
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).doAnswer {
+            // All sources say something when home comes back. The newest value comes during the first read.
+            if (reads.incrementAndGet() == 1) insulin.value = IobGraphData(listOf(GraphDataPoint(now, 2.0)), emptyList())
+            Thread.sleep(50)
+            emptyList<GV>()
+        }
+        val viewModel = viewModel()
+        withTimeout(5_000) { viewModel.data.first { it?.insulinOnBoard?.lastOrNull()?.value == 2.0 } }
+        val watching = launch { viewModel.data.collect {} }
+        delay(500)
+        watching.cancelAndJoin()
+        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+
+        assertThat(reads.get()).isAtMost(4)
     }
 
     @AfterEach
