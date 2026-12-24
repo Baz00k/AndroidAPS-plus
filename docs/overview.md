@@ -12,6 +12,9 @@
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
 - **A reading is old from 9 minutes,** or when upstream calls it outdated. `Glucose.Old` cannot carry a range, a trend
   or a change, so an old reading cannot look current.
+- **The forecast over the tiles is one fixed figure:** the last value of the loop's forecast at most 3 h ahead,
+  whatever the graph shows. It says for when, from its own time, and goes by the same points as the graph. Without a
+  loop run that is current, or beside an old reading, it is "--". Below 40 mg/dL it only says "<40".
 - **A late loop run asks for nothing.** Upstream keeps the last run until the next one. Read it through
   `Loop.currentRun()`, or compare with `isLate()`, so that carbs required, the suggestion and the "late" mark go by one
   boundary.
@@ -26,17 +29,17 @@
   is tapped, whether or not the pump stops. `AutomaticBolus` therefore follows `smbBeingDelivered` too, and what was
   given comes from AAPS's record: one with a higher id than the newest from before the bolus, because a pump may date
   it by its own clock. Without one, or when the start was not seen, home says that AAPS cannot tell, never that
-  nothing was given: someone could give the dose again. Only while it runs is the insulin card two buttons, the amount
-  for the details and Stop, and the foot for Insulin; otherwise the whole card opens Insulin. A bolus the user started
-  and a priming keep upstream's dialog.
+  nothing was given: someone could give the dose again. Only while it runs is the insulin tile two buttons: the ring at
+  its end opens the details and Stop, the rest opens Insulin as always. The ring is no Stop button itself, and is not
+  drawn while the progress is not known. A bolus the user started and a priming keep upstream's dialog.
 - **Other pump activity is not on home.** Connecting and history reads need nothing from the user; a failure raises an
   alert.
 - **An unknown loop mode is never drawn as a running one.** It has its own name and is marked like a stopped loop.
-- **A pump that is not ready stops the loop on its card.** The mode keeps its name, is marked like a stopped loop, and
+- **A pump that is not ready stops the loop on its tile.** The mode keeps its name, is marked like a stopped loop, and
   "Pump not ready" stands and is read in place of the basal, which nobody knows then. A suggestion is not offered. Many
   drivers are not ready after an app start until they have read the pump, so this is a mark, not an alert. A suspended
   pump keeps its own state.
-- **Basal is what the pump gives.** It is 0 while the pump is suspended, on the card and in the graph, although AAPS's
+- **Basal is what the pump gives.** It is 0 while the pump is suspended, on the tile and in the graph, although AAPS's
   records keep the profile's rate then. The graph goes by the recorded running mode `BASAL_STOPS_IN`.
 - **An empty reservoir is not an unknown one,** but upstream's status shows both alike. `PumpFacts.reservoirEmpty` asks
   the pump, and trusts its 0 only once the pump is ready and was read since the app started: many drivers start at 0.
@@ -50,9 +53,15 @@
   Upstream's own toolbar preference cannot serve: its default does not read back as the Calculator.
 - **`HomePlugin` registers the home's settings.** An export skips keys nobody registered, and it can run in the
   background before home was opened. List a new key enum there.
+- **Six equal tiles.** All have the height and the parts of `Tile`: name and time over value and unit. A long text gets
+  smaller, then takes the next of its shorter texts; only the name of a profile, a scene or an alert may be cut. Only
+  what waits for the user is filled.
+- **Page, tiles, text and buttons take the roles of the theme,** so that another color scheme needs no change here.
+  `HomeColors` holds what must not follow it: low, high, warnings, and the solid red of what must be done now.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
-- **An urgent alert is written out unless a card says the same now.** `cardShowing()` decides by the notification's id and
-  the card's state, and an id it does not list is written out. List one only when a card names that very fact.
+- **An urgent alert is written out unless a tile in sight says the same now.** `cardShowing()` decides by the
+  notification's id and the tile's state, and an id it does not list is written out. List one only when a tile names
+  that very fact.
 - **An alert that has actions has no Dismiss,** as in upstream's sheet: some confirm the alarm to the pump.
 - **Alerts never replace an open sheet.** Coming back to the app opens them only over the bare home; the bell and the
   urgent text show them otherwise. The sheet closes by itself once neither an alert nor something to fix is left.

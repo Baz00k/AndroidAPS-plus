@@ -115,12 +115,9 @@ class HomeGraphTest {
     }
 
     @Test
-    fun `a screen reader hears each range once and not the key of the forecast`() {
+    fun `a screen reader hears each range once`() {
         show()
         compose.onAllNodesWithText("12 h", substring = true).assertCountEquals(0)
-        compose.onAllNodesWithText("Forecast").assertCountEquals(0)
-        compose.runOnIdle { data = data!!.copy(forecast = emptyList()) }
-        compose.onNodeWithText("No forecast").assertIsDisplayed()
     }
 
     @Test
@@ -153,6 +150,27 @@ class HomeGraphTest {
         graph.performTouchInput { up() }
         compose.waitForIdle()
         compose.onNodeWithText("Glucose 120").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the forecast over the tiles stays the same when the graph shows another time`() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
+                MaterialTheme {
+                    HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, {}, {})) { room ->
+                        HomeGraph(data, window, mmol = false, room = room, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
+                    }
+                }
+            }
+        }
+        compose.waitUntil { scene != null }
+        val figure = compose.onNodeWithContentDescription("Forecast <40 mg/dL in 3 h").assertIsDisplayed()
+        // It reaches 90 min ahead, less than the forecast.
+        compose.onNodeWithContentDescription("Show 3 hours").performClick()
+        figure.assertIsDisplayed()
+        graph.performTouchInput { swipeRight(startX = left + 10f, endX = right - 100f, durationMillis = 600) }
+        compose.onNodeWithText("Back to now").assertIsDisplayed()
+        figure.assertIsDisplayed()
     }
 
     private val insulin = Lane(LaneKind.IOB, listOf(readings.map { GraphPoint(it.time, if (it.time == min(-100)) 3.0 else -0.004) }))

@@ -7,7 +7,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 
 data class GraphColors(
-    val page: Color,
+    /** What the graph lies on: the page of home. */
+    val page: Color = Color.Unspecified,
     val ink: Color,
     val quietInk: Color,
     val axis: Color,
@@ -28,7 +29,6 @@ data class GraphColors(
 )
 
 private val LightGraphColors = GraphColors(
-    page = Color(0xFFF3EDF7),
     ink = Color(0xFF1D1B20),
     quietInk = Color(0xFF49454F),
     axis = Color(0xFF79747E),
@@ -48,7 +48,6 @@ private val LightGraphColors = GraphColors(
 )
 
 private val DarkGraphColors = GraphColors(
-    page = Color(0xFF141218),
     ink = Color(0xFFE6E0E9),
     quietInk = Color(0xFFCAC4D0),
     axis = Color(0xFF938F99),
@@ -70,4 +69,4 @@ private val DarkGraphColors = GraphColors(
 /** AAPS has its own dark mode setting, so the theme is asked, not the system. */
 val graphColors: GraphColors
     @Composable @ReadOnlyComposable
-    get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) DarkGraphColors else LightGraphColors
+    get() = MaterialTheme.colorScheme.surface.let { page -> (if (page.luminance() < 0.5f) DarkGraphColors else LightGraphColors).copy(page = page) }

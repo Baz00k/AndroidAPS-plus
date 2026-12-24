@@ -168,6 +168,7 @@ fun HomeScreen(
     val bar by homeActionsViewModel.bar.collectAsStateWithLifecycle()
     val scenes by scenesViewModel.uiState.collectAsStateWithLifecycle()
     val loopAction by loopActionViewModel.uiState.collectAsStateWithLifecycle()
+    val graph by homeGraphViewModel.data.collectAsStateWithLifecycle()
     val bgQuality by bgQualityCheck.stateFlow.collectAsStateWithLifecycle()
 
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -215,7 +216,8 @@ fun HomeScreen(
     }
 
     val dateUtil = LocalDateUtil.current
-    val now = remember(tick, bgInfo, therapyFacts) { dateUtil.now() }
+    val profileUtil = LocalProfileUtil.current
+    val now = remember(tick, bgInfo, therapyFacts, graph) { dateUtil.now() }
     val entries = remember(catalog, treatments, scenes, manage, main.isSimpleMode, bgInfo, now) {
         homeEntries(
             catalog,
@@ -232,8 +234,10 @@ fun HomeScreen(
     }
     val state = homeState(
         now = now,
-        units = LocalProfileUtil.current.units,
+        units = profileUtil.units,
         bgInfo = bgInfo.bgInfo,
+        forecast = graph?.forecast.orEmpty(),
+        fromMgdl = { profileUtil.fromMgdlToStringInUnits(it) },
         insulin = insulin,
         carbs = carbs,
         therapy = therapy(
@@ -337,8 +341,8 @@ fun HomeScreen(
                 when (sheet) {
                     HomeSheet.MORE             -> MoreSheet(state, unfinishedObjectives, use, onCustomize = { sheet = HomeSheet.CUSTOMIZE }, onDismiss = { sheet = null })
                     HomeSheet.CUSTOMIZE        -> {
-                        val graph by homeGraphViewModel.choices.collectAsStateWithLifecycle()
-                        CustomizeSheet(state, homeActionsViewModel::setBar, graph, homeGraphViewModel::choose, onDismiss = { sheet = null })
+                        val choices by homeGraphViewModel.choices.collectAsStateWithLifecycle()
+                        CustomizeSheet(state, homeActionsViewModel::setBar, choices, homeGraphViewModel::choose, onDismiss = { sheet = null })
                     }
 
                     HomeSheet.INSULIN_ON_BOARD ->

@@ -68,8 +68,6 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
 
     private val scaleValues = listOf(data.lowMark, data.highMark, spec.scaleTop)
     private val scaleLabels = scaleValues.map { text(words.glucose(it)) }
-    private val forecastEnd = data.visibleForecast(data.now + spec.range.future).lastOrNull()
-    private val forecastLabel = forecastEnd?.let { text(words.forecast(it.value), large) }
 
     val layout: GraphLayout = with(density) {
         val gutter = maxOf(scaleLabels.maxOf { it.size.width }, text(words.glucose(WIDEST_MGDL), large).size.width) + 8.dp.toPx()
@@ -105,7 +103,6 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
     private val forecast = data.visibleForecast(end).map { PlotPoint(time.x(it.time), scale.y(it.value)) }.toPath()
     private val otherForecasts = data.otherForecasts.map { other -> data.visible(other.points, end).map { PlotPoint(time.x(it.time), scale.y(it.value)) }.toPath() }
     private val bloodGlucose = data.bloodGlucose.map { Offset(time.x(it.time), scale.y(it.mgdl)) to it.calibration }
-    private val forecastLabelY = forecastEnd?.let { clearOf(scale.y(it.value), scaleValues.map(scale::y), distance = lineHeight * 1.1f) }
 
     private val basal = basalShape(data, time, layout)
     private val basalLine = basal.rate.toPath()
@@ -187,8 +184,6 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         drawLine(colors.axis, Offset(0f, layout.axis), Offset(layout.plotWidth, layout.axis), hair)
         drawLabels(colors, shift)
         for (lane in lanes) lane.draw(this, colors, shift, nowX, inspected?.let(time::x), live)
-        if (live && forecastLabel != null && forecastLabelY != null)
-            drawText(forecastLabel, colors.forecast, Offset(size.width - forecastLabel.size.width, forecastLabelY - forecastLabel.size.height / 2f))
     }
 
     private fun DrawScope.drawGlucose(colors: GraphColors) {
@@ -304,7 +299,7 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
 
     private companion object {
 
-        /** Reserves the same room beside the plot for every forecast, so that the time axis keeps its scale. */
+        /** Reserves the same room beside the plot for every scale, so that the time axis keeps its scale. */
         const val WIDEST_MGDL = 400.0
         const val PLENTY = 1e5f
     }

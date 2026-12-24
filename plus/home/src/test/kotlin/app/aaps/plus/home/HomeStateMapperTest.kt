@@ -7,9 +7,11 @@ import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.plus.home.graph.GraphPoint
 import app.aaps.ui.compose.main.MainUiState
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.util.Locale
 
 internal class HomeStateMapperTest {
 
@@ -24,11 +26,12 @@ internal class HomeStateMapperTest {
     private fun state(
         bgInfo: BgInfoData? = reading(ageMs = 0),
         units: GlucoseUnit = GlucoseUnit.MGDL,
+        forecast: List<GraphPoint> = emptyList(),
         insulin: InsulinParts? = InsulinParts(1.62, -0.2),
         scene: ActiveSceneState? = null,
         main: MainUiState = MainUiState(isProfileLoaded = true)
     ) = homeState(
-        now = now, units = units, bgInfo = bgInfo, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
+        now = now, units = units, bgInfo = bgInfo, forecast = forecast, fromMgdl = { if (units == GlucoseUnit.MMOL) "%.1f".format(Locale.US, it / 18) else "%.0f".format(it) }, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
         activeScene = scene, sceneExpired = false, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
     )
 
@@ -81,6 +84,49 @@ internal class HomeStateMapperTest {
         assertThat(state().insulinOnBoard).isWithin(1e-9).of(1.42)
         assertThat(state(insulin = null).insulinOnBoard).isNull()
         assertThat(state(main = MainUiState(isProfileLoaded = false)).insulinOnBoard).isNull()
+    }
+
+    /** One point every 5 min from the loop's run on. Each value is the minute of its point after the run, plus 100. */
+    private fun run(minutesAgo: Int, lasts: Int) = (0..lasts step 5).map { GraphPoint(now + T.mins((it - minutesAgo).toLong()).msecs(), 100.0 + it) }
+
+    @Test
+    fun `the forecast figure is the last value at most 3 h ahead`() {
+        assertThat(state(forecast = run(minutesAgo = 0, lasts = 235)).forecast).isEqualTo(Forecast("280", minutesAhead = 180))
+        assertThat(state(forecast = run(minutesAgo = 3, lasts = 235)).forecast).isEqualTo(Forecast("280", minutesAhead = 180))
+        // 3 h after now is 3 h 5 min after this run.
+        assertThat(state(forecast = run(minutesAgo = 5, lasts = 235)).forecast).isEqualTo(Forecast("285", minutesAhead = 180))
+    }
+
+    @Test
+    fun `a shorter forecast says for when its last value is`() {
+        assertThat(state(forecast = run(minutesAgo = 0, lasts = 90)).forecast).isEqualTo(Forecast("190", minutesAhead = 90))
+        assertThat(state(forecast = run(minutesAgo = 7, lasts = 90)).forecast).isEqualTo(Forecast("190", minutesAhead = 85))
+    }
+
+    @Test
+    fun `there is no forecast without a loop run, from a late one, or after its end`() {
+        assertThat(state(forecast = emptyList()).forecast).isNull()
+        assertThat(state(forecast = run(minutesAgo = 9, lasts = 235)).forecast).isNotNull()
+        assertThat(state(forecast = run(minutesAgo = 10, lasts = 235)).forecast).isNull()
+        assertThat(state(forecast = run(minutesAgo = 5, lasts = 5)).forecast).isNull()
+    }
+
+    @Test
+    fun `there is no forecast beside an old or missing reading`() {
+        val current = run(minutesAgo = 2, lasts = 235)
+        assertThat(state(bgInfo = reading(ageMs = T.mins(9).msecs()), forecast = current).forecast).isNull()
+        assertThat(state(bgInfo = reading(ageMs = 0, outdated = true), forecast = current).forecast).isNull()
+        assertThat(state(bgInfo = null, forecast = current).forecast).isNull()
+    }
+
+    @Test
+    fun `a forecast beyond what a sensor can show only says or lower, or higher`() {
+        fun figure(mgdl: Double, units: GlucoseUnit = GlucoseUnit.MGDL) = state(units = units, forecast = listOf(GraphPoint(now, 100.0), GraphPoint(now + T.hours(1).msecs(), mgdl))).forecast?.value
+        assertThat(figure(39.0)).isEqualTo("<40")
+        assertThat(figure(40.0)).isEqualTo("40")
+        assertThat(figure(401.0)).isEqualTo(">400")
+        assertThat(figure(39.0, GlucoseUnit.MMOL)).isEqualTo("<2.2")
+        assertThat(figure(126.0, GlucoseUnit.MMOL)).isEqualTo("7.0")
     }
 
     @Test
