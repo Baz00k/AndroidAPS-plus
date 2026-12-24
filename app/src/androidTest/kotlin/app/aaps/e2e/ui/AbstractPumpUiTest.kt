@@ -67,8 +67,10 @@ abstract class AbstractPumpUiTest {
         val activity = ActivityScenario.launch(ComposeMainActivity::class.java)
         try {
             screen.waitForOverview()
-            screen.openVia("Manage", expect = PUMP_MANAGEMENT)
-            screen.openVia(PUMP_MANAGEMENT, expect = screens.unpairedMark, exact = true)
+            screen.openVia("More", expect = "More actions")
+            screen.scrollDownTo(PUMP_MANAGEMENT)
+            screen.clickButton(PUMP_MANAGEMENT)
+            screen.waitForExactOrThrow(screens.unpairedMark)
 
             screens.pair(screen, scenario)
             screen.waitForExactOrThrow(screens.pairedMark, COMMAND_TIMEOUT)
