@@ -132,6 +132,19 @@ internal class GraphDataTest {
         assertThat(readOut(data, min(60)).glucose).isNull()
     }
 
+    @Test
+    fun `holding reads the target that applied then, also a temporary one, and none where none is known`() {
+        val profile = TargetSpan(min(-120), min(-50), 100.0, 110.0)
+        val temporary = TargetSpan(min(-50), min(20), 140.0, 140.0)
+        val after = TargetSpan(min(20), min(90), 90.0, 90.0)
+        val data = data(emptyList()).copy(target = listOf(profile, temporary, after))
+        assertThat(listOf(-121, -120, -80, -50, 0, 19, 20, 89, 90).map { readOut(data, min(it)).target })
+            .containsExactly(null, profile, profile, temporary, temporary, temporary, after, after, null).inOrder()
+        // The panel names the time of the reading beside the finger, and its target is that time's.
+        assertThat(readOut(data.copy(glucose = listOf(listOf(bg(-52, 95.0)))), min(-49)).target).isEqualTo(profile)
+        assertThat(readOut(data.copy(target = emptyList()), min(-60)).target).isNull()
+    }
+
     private val everyFiveMinutes = (-60..0 step 5).map { GraphPoint(min(it), 1.0) }
 
     private fun timesOf(kind: LaneKind, readings: List<GraphPoint>) =

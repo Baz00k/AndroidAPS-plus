@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Report
-import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -96,9 +95,8 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
     val unknown = stringResource(R.string.home_unknown)
     val onBoard = carbs.onBoard?.let { "%.0f".format(Locale.getDefault(), it) }
     val spokenOnBoard = onBoard?.let { stringResource(R.string.home_a11y_carbs_on_board, it) } ?: stringResource(R.string.home_a11y_carbs_unknown)
-    val name = stringResource(R.string.home_lane_cob)
     val tile = Tile(
-        names = listOf(TileName(name)),
+        names = listOf(TileName(stringResource(R.string.home_lane_cob))),
         value = onBoard ?: unknown,
         units = if (onBoard == null) emptyList() else listOf(stringResource(R.string.home_unit_carbs)),
         mark = TileMark.Add,
@@ -108,10 +106,11 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
         onClick = onClick
     )
     val required = carbs.required ?: return tile
+    // The value is what is missing. Under the name of what is on board it would read as eaten already.
     return tile.copy(
-        names = listOf(TileName(name, onBoard?.let { stringResource(R.string.home_graph_grams, it) } ?: unknown)),
+        names = listOf(TileName(stringResource(R.string.home_carbs_required))),
         value = "%d".format(Locale.getDefault(), required),
-        units = listOf(stringResource(R.string.home_unit_carbs_required)),
+        units = listOf(stringResource(R.string.home_unit_carbs_on_board, onBoard ?: unknown), stringResource(R.string.home_unit_carbs)),
         asks = TileAsks.ACTION,
         spoken = stringResource(R.string.home_a11y_carbs_required, required) + ", " + spokenOnBoard
     )
@@ -120,17 +119,16 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
 @Composable
 private fun targetTile(target: Target, onClick: () -> Unit): Tile {
     val source = target.source
-    val left = (source as? TargetSource.Temporary)?.timeLeft
     val names = when (source) {
         TargetSource.Profile      -> listOf(stringResource(R.string.home_target))
         TargetSource.Loop         -> listOf(stringResource(R.string.home_target_by_loop))
         is TargetSource.Temporary -> stringResource(source.reason).let { listOf(stringResource(R.string.home_target_temporary, it), it) }
     }
-    val duration = left?.let { shortDuration(it.minutes) }
+    val duration = (source as? TargetSource.Temporary)?.minutesLeft?.let { shortDuration(it) }
     return Tile(
         names = names.map { TileName(it, duration) },
         value = target.value ?: stringResource(R.string.home_unknown),
-        mark = left?.let { TileMark.Progress(it.share, HomeIcons.Target) },
+        strong = source is TargetSource.Temporary,
         spoken = spokenTarget(target),
         action = R.string.home_a11y_change_target,
         onClick = onClick
@@ -157,7 +155,7 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
         names = names,
         value = stringResource(R.string.home_unknown),
         units = listOf(stringResource(R.string.home_unit_basal)),
-        state = if (loop.pumpReady || loop.mode.stopped) loop.mode.icon else Icons.Filled.Error,
+        state = if (loop.isUsual) null else if (loop.pumpReady || loop.mode.stopped) loop.mode.icon else Icons.Filled.Error,
         alert = SupplyLevel.WARNING.takeIf { loop.needsAttention },
         card = HomeCard.LOOP,
         spoken = spokenLoop(loop, basal),
@@ -168,7 +166,7 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
     return when {
         !loop.pumpReady     -> tile.copy(value = stringResource(R.string.home_off_short_pump_not_ready), units = emptyList(), words = true)
         basal is Basal.Rate -> tile.copy(value = units(basal.unitsPerHour), change = basal.change?.icon)
-        basal == Basal.Zero -> tile.copy(value = "0", change = Icons.Filled.VerticalAlignBottom)
+        basal == Basal.Zero -> tile.copy(value = "0")
         else                -> tile
     }
 }
@@ -199,6 +197,7 @@ private fun profileTile(profile: ProfileState, onClick: () -> Unit): Tile {
         names = listOf(TileName(stringResource(R.string.home_profile), (profile as? ProfileState.Active)?.minutesLeft?.let { shortDuration(it) })),
         value = stringResource(R.string.home_unknown),
         words = true,
+        card = HomeCard.PROFILE,
         spoken = spokenProfile(profile),
         action = R.string.home_a11y_change_profile,
         onClick = onClick
@@ -223,9 +222,11 @@ private fun suppliesTile(supplies: List<Supply>, onClick: () -> Unit): Tile {
     val worst = due.firstOrNull()
     val reservoir = supplies.firstOrNull { it.kind == SupplyKind.RESERVOIR }
     val shown = worst ?: reservoir
-    val text = shown?.valueText() ?: stringResource(R.string.home_unknown)
-    // "148 U", but not "64%, 3d4h".
-    val unit = text.substringAfterLast(' ', "").takeIf { end -> end.none { it.isDigit() } }.orEmpty()
+    // How much is left tells more than the age, which is in the sheet.
+    val age = shown?.age?.takeIf { shown.value == null && !shown.empty }
+    val text = age ?: shown?.value ?: shown?.valueText() ?: stringResource(R.string.home_unknown)
+    // "148 U" has one, "64%" has none.
+    val unit = if (age != null) stringResource(R.string.home_unit_old) else text.substringAfterLast(' ', "")
     val spoken = if (due.isEmpty()) reservoir?.let { spokenSupply(it) } else due.map { spokenSupply(it) }.joinToString(", ")
     return Tile(
         names = listOf(TileName(stringResource((shown?.kind ?: SupplyKind.RESERVOIR).label), if (due.size > 1) stringResource(R.string.home_supplies_more, due.size - 1) else null)),
@@ -311,7 +312,7 @@ private fun spokenTarget(target: Target): String {
         is TargetSource.Temporary -> listOfNotNull(
             stringResource(R.string.home_a11y_temp_target, value, stringResource(source.reason)),
             source.scene?.let { stringResource(R.string.home_a11y_by_scene, it) },
-            source.timeLeft?.let { spokenLeft(it.minutes) }
+            source.minutesLeft?.let { spokenLeft(it) }
         ).joinToString(", ")
     }
 }
@@ -351,11 +352,12 @@ private fun spokenProfile(profile: ProfileState): String = when (profile) {
 }
 
 @Composable
-internal fun Supply.valueText(): String = if (empty) stringResource(R.string.home_empty) else value ?: stringResource(R.string.home_unknown)
+internal fun Supply.valueText(): String =
+    if (empty) stringResource(R.string.home_empty) else listOfNotNull(value, age).joinToString(", ").ifEmpty { stringResource(R.string.home_unknown) }
 
 @Composable
 internal fun spokenSupply(supply: Supply): String {
     val label = stringResource(supply.kind.label)
-    val value = (if (supply.empty) supply.valueText() else supply.value) ?: return stringResource(R.string.home_a11y_supply_unknown, label)
-    return listOfNotNull(stringResource(R.string.home_a11y_supply, label, value), supply.note?.let { stringResource(it) }).joinToString(", ")
+    if (!supply.empty && supply.value == null && supply.age == null) return stringResource(R.string.home_a11y_supply_unknown, label)
+    return listOfNotNull(stringResource(R.string.home_a11y_supply, label, supply.valueText()), supply.note?.let { stringResource(it) }).joinToString(", ")
 }

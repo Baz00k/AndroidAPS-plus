@@ -51,6 +51,8 @@ class GraphWords(
     val glucose: (mgdl: Double) -> String,
     val forecast: (mgdl: Double) -> String,
     val clock: (time: Long) -> String,
+    /** A whole hour on the time axis. */
+    val hour: (time: Long) -> String,
     val units: (Double) -> String,
     val grams: (Double) -> String,
     val lanes: LaneWords
@@ -84,7 +86,7 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
     }
     val time = TimeScale(data.earliest, spec.range, layout.plotWidth)
     val lanes: List<LanePicture> = buildList {
-        var top = with(density) { layout.axis + 6.dp.toPx() + lineHeight }
+        var top = with(density) { layout.axis + 6.dp.toPx() + lineHeight + 4.dp.toPx() }
         data.lanes.forEachIndexed { i, lane ->
             val picture = LanePicture(lane, spec.laneScales[i], time, top, layout.plotWidth, data.now, spec.mmol, words.lanes, density) { it, weight -> text(it, homeText(LanePicture.TITLE_SIZE, weight)) }
             add(picture)
@@ -138,6 +140,9 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
     private val basalLabel = text(words.basal)
     private val hours = hourLabels(words)
 
+    /** From left to right. One that would lie on another is left out. */
+    internal val hourTexts: List<String> get() = hours.mapNotNull { it.text?.layoutInput?.text?.text }
+
     private class GlucosePart(val zone: GlucoseZone, val path: Path, val alone: PlotPoint?)
     private class Label(val x: Float, val text: TextLayoutResult?, val left: Float)
 
@@ -152,7 +157,7 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         val marks = hourMarks(data.earliest, end, spec.range.hourMarks, spec.zone, time)
         var free = 0f
         return marks.map { mark ->
-            val text = text(words.clock(mark.time))
+            val text = text(words.hour(mark.time))
             val left = mark.x - text.size.width / 2f
             val right = left + text.size.width
             val clear = left >= free && (right + gap < nowX - nowLabel.size.width / 2f || left - gap > nowX + nowLabel.size.width / 2f)

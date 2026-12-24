@@ -1,6 +1,7 @@
 package app.aaps.plus.home.graph
 
 import android.content.res.Resources
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -84,11 +86,14 @@ import app.aaps.plus.home.R
 import app.aaps.plus.home.homeText
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
 
 /**
  * [room] is the height left for the graph on the screen, without that of one lane. The plot grows into it. Further lanes
@@ -303,23 +308,28 @@ private object AbovePlot : PopupPositionProvider {
 
 @Composable
 private fun graphWords(): GraphWords {
+    val context = LocalContext.current
     val resources = LocalResources.current
     val profileUtil = LocalProfileUtil.current
     val dateUtil = LocalDateUtil.current
     val mmol = profileUtil.units
-    return remember(resources, profileUtil, dateUtil, mmol) {
+    return remember(context, resources, profileUtil, dateUtil, mmol) {
         GraphWords(
             now = resources.getString(R.string.home_graph_now),
             basal = resources.getString(R.string.home_graph_basal),
             glucose = { profileUtil.fromMgdlToStringInUnits(it) },
             forecast = { mgdl -> forecastText(mgdl) { profileUtil.fromMgdlToStringInUnits(it) } },
             clock = dateUtil::timeString,
+            hour = { if (DateFormat.is24HourFormat(context)) dateUtil.timeString(it) else hourWithoutMinutes(it, ZoneId.systemDefault(), Locale.getDefault()) },
             units = { resources.getString(R.string.home_graph_units, formatUnits(it)) },
             grams = { resources.getString(R.string.home_graph_grams, formatGrams(it)) },
             lanes = laneWords(resources, profileUtil)
         )
     }
 }
+
+/** With the clock of 12 hours, where ":00" and a leading zero only take the room of the next label. */
+internal fun hourWithoutMinutes(time: Long, zone: ZoneId, locale: Locale): String = DateTimeFormatter.ofPattern("h a", locale).format(Instant.ofEpochMilli(time).atZone(zone))
 
 /** Only the chosen range has a fill. */
 @Composable
@@ -359,6 +369,10 @@ private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
     val unknown = stringResource(R.string.home_unknown)
     val parts = buildList {
         add(stringResource(if (moment.ahead) R.string.home_graph_forecast else R.string.home_graph_glucose) to (moment.glucose?.let(if (moment.ahead) words.forecast else words.glucose) ?: unknown))
+        moment.target?.let { span ->
+            val (low, high) = words.glucose(span.low) to words.glucose(span.high)
+            add(stringResource(R.string.home_target) to if (low == high) low else stringResource(R.string.home_graph_target_range, low, high))
+        }
         for ((kind, mgdl) in moment.otherForecasts) add(stringResource(kind.label) to words.forecast(mgdl))
         if (!moment.ahead) {
             for (measured in moment.bloodGlucose) add(stringResource(if (measured.calibration) R.string.home_entry_calibration else R.string.home_graph_finger_stick) to words.glucose(measured.mgdl))
@@ -474,5 +488,5 @@ private val HIDDEN_LANE = 44.dp
 private val BIG_TEXT_PLOT = 200.dp
 
 /** The parts of the graph over and under the plot, and their three and a half lines of text. */
-private val AROUND_PLOT = 46.dp
+private val AROUND_PLOT = 50.dp
 private val AROUND_PLOT_TEXT = 42.sp

@@ -10,10 +10,12 @@
     <string name="home_low">Low</string>
     <string name="home_low_at">Low %1$s</string>
     <string name="home_high">High</string>
-    <string name="home_forecast_in">Forecast, %1$s</string>
+    <string name="home_forecast_in">Forecast in %1$s</string>
     <string name="home_unit_insulin">U</string>
     <string name="home_unit_carbs">g</string>
-    <string name="home_unit_carbs_required">g required</string>
+    <string name="home_carbs_required">Carbs required</string>
+    <string name="home_unit_carbs_on_board">g · %1$s on board</string>
+    <string name="home_unit_old">old</string>
     <string name="home_unit_basal">U/h basal</string>
     <string name="home_unit_basal_for">U/h basal, %1$s</string>
     <string name="home_unit_rate_for">U/h, %1$s</string>
@@ -188,6 +190,7 @@
     <string name="home_graph_now">Now</string>
     <string name="home_graph_back_to_now">Back to now</string>
     <string name="home_graph_forecast">Forecast</string>
+    <string name="home_graph_target_range">%1$s–%2$s</string>
     <string name="home_graph_range">%1$d h</string>
     <string name="home_graph_glucose">Glucose</string>
     <string name="home_graph_iob">IOB</string>

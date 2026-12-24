@@ -5,9 +5,10 @@ import kotlin.math.abs
 /** What the graph says about one moment. A null value is not known. */
 data class ReadOut(
     val time: Long,
-    /** The moment lies ahead, so [glucose] is forecast and nothing else is known. */
+    /** The moment lies ahead, so [glucose] is forecast and only the [target] is known besides. */
     val ahead: Boolean,
     val glucose: Double?,
+    val target: TargetSpan? = null,
     val insulinOnBoard: Double? = null,
     val carbsOnBoard: Double? = null,
     val basal: Double? = null,
@@ -24,8 +25,9 @@ data class ReadOut(
 fun readOut(data: GraphData, time: Long): ReadOut {
     if (time > data.now) {
         val point = data.visibleForecast(until = Long.MAX_VALUE).nearest(time)
-        return ReadOut(point?.time ?: time, ahead = true, glucose = point?.value, otherForecasts = data.otherForecasts.mapNotNull { other ->
-            other.points.nearest(point?.time ?: time)?.let { other.kind to it.value }
+        val at = point?.time ?: time
+        return ReadOut(at, ahead = true, glucose = point?.value, target = data.targetAt(at), otherForecasts = data.otherForecasts.mapNotNull { other ->
+            other.points.nearest(at)?.let { other.kind to it.value }
         })
     }
     val reading = data.glucose.flatten().nearest(time)
@@ -34,6 +36,7 @@ fun readOut(data: GraphData, time: Long): ReadOut {
         time = at,
         ahead = false,
         glucose = reading?.value,
+        target = data.targetAt(at),
         insulinOnBoard = data.insulinOnBoard.nearest(at)?.value,
         carbsOnBoard = data.carbsOnBoard.nearest(at)?.value,
         basal = data.basal.at(at),
@@ -44,6 +47,8 @@ fun readOut(data: GraphData, time: Long): ReadOut {
         lanes = data.lanes.filter { it.kind != LaneKind.IOB && it.kind != LaneKind.COB }.map { it.kind to it.at(at) }
     )
 }
+
+private fun GraphData.targetAt(time: Long): TargetSpan? = target.firstOrNull { time >= it.from && time < it.to }
 
 private fun List<GraphPoint>.nearest(time: Long): GraphPoint? = minByOrNull { abs(it.time - time) }?.takeIf { abs(it.time - time) <= STEP_MS }
 

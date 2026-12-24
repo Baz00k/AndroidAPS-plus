@@ -64,6 +64,8 @@ internal data class Tile(
     val change: ImageVector? = null,
     val state: ImageVector? = null,
     val alert: SupplyLevel? = null,
+    /** The name has the ink of the value, as with an [alert]: something is not as usual. */
+    val strong: Boolean = false,
     val mark: TileMark? = null,
     val asks: TileAsks = TileAsks.NOTHING,
     /** Which one it is, where it can say the same as an alert. */
@@ -161,8 +163,9 @@ private fun NameLine(tile: Tile, room: Dp, quiet: Color, ink: Color) {
     val iconSize = 17.dp * HomeGrid.iconScale
     val sizes = labelSizes
     val icon = if (tile.state == null) 0.dp else iconSize + ICON_GAP
-    val base = if (tile.alert == null) labelStyle else labelStyle.copy(fontWeight = FontWeight.Medium)
-    val color = if (tile.alert == null) quiet else ink
+    val strong = tile.strong || tile.alert != null
+    val base = if (!strong) labelStyle else labelStyle.copy(fontWeight = FontWeight.Medium)
+    val color = if (strong) ink else quiet
     val looks = tile.names.flatMap { name -> sizes.map { name to base.smaller(it) } }
     val (name, style) = fitting(looks, room - icon) { (name, its) -> listOf(name.name + name.end to its) }
     Row(Modifier.height(labelStyle.lineDp), verticalAlignment = Alignment.CenterVertically) {

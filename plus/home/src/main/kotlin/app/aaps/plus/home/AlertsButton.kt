@@ -93,7 +93,12 @@ private fun Bell(alerts: Alerts, spoken: String, onClick: () -> Unit, modifier: 
 }
 
 @Composable
-private fun SpelledOut(alerts: Alerts, alert: Alert, spoken: String, onClick: () -> Unit, modifier: Modifier) {
+private fun SpelledOut(alerts: Alerts, alert: Alert, spoken: String, onClick: () -> Unit, modifier: Modifier) =
+    UrgentChip(alert.text.replace('\n', ' '), spoken, onClick, modifier, toFix = alerts.toFix > 0, more = alerts.count - 1)
+
+@Composable
+@Suppress("LongParameterList")
+internal fun UrgentChip(text: String, spoken: String, onClick: () -> Unit, modifier: Modifier, toFix: Boolean = false, more: Int = 0) {
     val style = chipStyle.copy(fontWeight = FontWeight.Medium)
     Surface(
         onClick = onClick,
@@ -110,11 +115,11 @@ private fun SpelledOut(alerts: Alerts, alert: Alert, spoken: String, onClick: ()
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            WithDot(shown = alerts.toFix > 0, color = homeColors.onAct, edge = homeColors.act) {
+            WithDot(shown = toFix, color = homeColors.onAct, edge = homeColors.act) {
                 Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(20.dp))
             }
-            Text(alert.text.replace('\n', ' '), style = style, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (alerts.count > 1) Text("+${alerts.count - 1}", style = style, maxLines = 1, softWrap = false)
+            Text(text, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (more > 0) Text("+$more", style = style, maxLines = 1, softWrap = false)
         }
     }
 }

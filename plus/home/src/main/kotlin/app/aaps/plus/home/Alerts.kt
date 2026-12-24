@@ -19,12 +19,16 @@ data class Alert(val id: NotificationId, val text: String, val urgency: AlertUrg
 /** From the worst to the best. */
 enum class AlertUrgency { URGENT, WARNING, INFO }
 
-enum class HomeCard { GLUCOSE, LOOP, SUPPLIES }
+enum class HomeCard { GLUCOSE, LOOP, PROFILE, SUPPLIES }
 
 internal fun alerts(notifications: List<AapsNotification>, toFix: Int) = Alerts(notifications.mostUrgentFirst().map { Alert(it.id, it.text, it.level.urgency) }, toFix)
 
 /** The alert to write out in the top row, because no card in [visible] says the same. */
 internal fun HomeState.alertToSpellOut(visible: Set<HomeCard>): Alert? = alerts.all.firstOrNull { it.urgency == AlertUrgency.URGENT && cardShowing(it.id) !in visible }
+
+/** Whether the top row says that no profile is active, because its card is not among the [visible] ones. An alert goes first. */
+internal fun HomeState.noProfileToSpellOut(visible: Set<HomeCard>): Boolean =
+    therapy.profile == ProfileState.None && HomeCard.PROFILE !in visible && alertToSpellOut(visible) == null
 
 /** Of equal ones the newest is first: it is the one that sounds. */
 internal fun List<AapsNotification>.mostUrgentFirst(): List<AapsNotification> =

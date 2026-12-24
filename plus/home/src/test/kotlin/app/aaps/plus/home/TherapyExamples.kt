@@ -5,7 +5,7 @@ internal val normalTherapy = Therapy(
     loop = LoopState(LoopMode.CLOSED, minutesLeft = null, lastRun = null, suggestion = null),
     basal = Basal.Rate(1.0, change = null),
     profile = ProfileState.Active("Everyday", percent = 100, shiftHours = 0, minutesLeft = null),
-    supplies = listOf(Supply(SupplyKind.RESERVOIR, "148 U", change = SupplyChange.FILL), Supply(SupplyKind.CANNULA, "1d2h", change = SupplyChange.CANNULA))
+    supplies = listOf(Supply(SupplyKind.RESERVOIR, "148 U", change = SupplyChange.FILL), Supply(SupplyKind.CANNULA, age = "1d2h", change = SupplyChange.CANNULA))
 )
 
 internal val unknownTherapy = Therapy(

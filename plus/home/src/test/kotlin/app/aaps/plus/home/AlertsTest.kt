@@ -45,7 +45,7 @@ internal class AlertsTest {
     @Test
     fun `an urgent alert is spelled out unless a card says the same at this moment`() {
         val lowReservoir = normalTherapy.copy(supplies = listOf(empty))
-        val cannulaFirst = normalTherapy.copy(supplies = listOf(Supply(SupplyKind.CANNULA, "5d", SupplyLevel.CRITICAL), empty))
+        val cannulaFirst = normalTherapy.copy(supplies = listOf(Supply(SupplyKind.CANNULA, level = SupplyLevel.CRITICAL, age = "5d"), empty))
         assertThat(exampleHome.copy(glucose = old).spelledOut(NotificationId.BG_READINGS_MISSED)).isFalse()
         assertThat(exampleHome.spelledOut(NotificationId.BG_READINGS_MISSED)).isTrue()
         assertThat(exampleHome.copy(therapy = pumpSuspended).spelledOut(NotificationId.PUMP_SUSPENDED)).isFalse()
@@ -66,6 +66,18 @@ internal class AlertsTest {
         val home = exampleHome.copy(glucose = old, therapy = pumpSuspended.copy(supplies = listOf(empty)))
         val onCards = setOf(NotificationId.BG_READINGS_MISSED, NotificationId.PUMP_SUSPENDED, NotificationId.EQUIL_ALARM_INSULIN)
         for (id in NotificationId.entries - onCards) assertWithMessage("$id").that(home.spelledOut(id)).isTrue()
+    }
+
+    @Test
+    fun `no profile is spelled out only while its card is out of sight, and gives way to an alert`() {
+        val none = exampleHome.copy(therapy = normalTherapy.copy(profile = ProfileState.None))
+        val outOfSight = everyCard - HomeCard.PROFILE
+        assertThat(none.noProfileToSpellOut(outOfSight)).isTrue()
+        assertThat(none.noProfileToSpellOut(everyCard)).isFalse()
+        assertThat(exampleHome.noProfileToSpellOut(outOfSight)).isFalse()
+        assertThat(none.copy(therapy = none.therapy.copy(profile = ProfileState.Unknown)).noProfileToSpellOut(outOfSight)).isFalse()
+        assertThat(none.copy(alerts = alerts(listOf(notification(NotificationId.PUMP_ERROR)), toFix = 0)).noProfileToSpellOut(outOfSight)).isFalse()
+        assertThat(none.copy(alerts = alerts(listOf(notification(NotificationId.PUMP_ERROR, NotificationLevel.INFO)), toFix = 0)).noProfileToSpellOut(outOfSight)).isTrue()
     }
 
     @Test

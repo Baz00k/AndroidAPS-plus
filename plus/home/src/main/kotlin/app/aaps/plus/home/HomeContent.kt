@@ -172,6 +172,8 @@ private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Compos
 @Composable
 private fun TopRow(state: HomeState, callbacks: HomeCallbacks, inSight: CardsInSight, onAlerts: () -> Unit) {
     val spelledOut = state.alertToSpellOut(inSight.cards)
+    // In two columns the tile stands high enough to be seen.
+    val noProfile = isBigText && state.noProfileToSpellOut(inSight.cards)
     Row(
         modifier = Modifier.fillMaxWidth().height(if (isBigText) 56.dp else 48.dp).padding(start = 4.dp, end = if (spelledOut == null) 4.dp else HomeGrid.margin),
         verticalAlignment = Alignment.CenterVertically,
@@ -179,7 +181,13 @@ private fun TopRow(state: HomeState, callbacks: HomeCallbacks, inSight: CardsInS
     ) {
         IconButton(onClick = callbacks.onMenu) { Icon(Icons.Filled.Menu, contentDescription = upstreamString(CoreUiStrings.open_navigation)) }
         state.scene?.let { SceneChip(it, callbacks.onScene) }
-        if (spelledOut == null) Spacer(Modifier.weight(1f))
+        if (noProfile) UrgentChip(
+            text = stringResource(R.string.home_no_profile),
+            spoken = stringResource(R.string.home_a11y_no_profile),
+            onClick = { callbacks.onOpen(HomeDestination.PROFILES) },
+            modifier = Modifier.weight(1f)
+        )
+        else if (spelledOut == null) Spacer(Modifier.weight(1f))
         AlertsButton(state.alerts, spelledOut, onAlerts, if (spelledOut == null) Modifier else Modifier.weight(1f))
     }
 }
