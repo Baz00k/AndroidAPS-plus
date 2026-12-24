@@ -34,6 +34,7 @@ import app.aaps.plus.home.SheetGroup
 import app.aaps.plus.home.SheetItem
 import app.aaps.plus.home.TargetSource
 import app.aaps.plus.home.figureStyle
+import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.nameStyle
 import kotlin.math.roundToInt
@@ -92,15 +93,26 @@ private class ReceiptLine(val name: String, val detail: String = "", val units: 
 internal fun Receipt(state: CalculatorState) = SheetFrame("Sum", {}) {
     val unit = stringResource(state.unit.label)
     SheetGroup {
-        SheetItem { Column(Modifier.padding(vertical = 8.dp)) { for (line in receiptLines(state, unit)) Line(line) } }
+        SheetItem { Lines(receiptLines(state, unit)) }
         SheetItem {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                Line(ReceiptLine(if (state.target.source is TargetSource.Temporary) "Temporary target" else "Target", units = "${state.target.value ?: "--"} $unit"))
-                Line(ReceiptLine("1 U covers", units = "${state.ic ?: "--"} g"))
-                Line(ReceiptLine("1 U lowers", units = "${state.isf ?: "--"} $unit"))
-                state.laterCarbs?.let { Line(ReceiptLine("Carbs later", units = "${it.grams} g in ${it.delayMinutes / 60} to ${it.delayMinutes / 60 + it.hours} h")) }
-            }
+            Lines(buildList {
+                add(ReceiptLine(if (state.target.source is TargetSource.Temporary) "Temporary target" else "Target", units = "${state.target.value ?: "--"} $unit"))
+                add(ReceiptLine("1 U covers", units = "${state.ic ?: "--"} g"))
+                add(ReceiptLine("1 U lowers", units = "${state.isf ?: "--"} $unit"))
+                state.laterCarbs?.let { add(ReceiptLine("Carbs later", units = "${it.grams} g in ${it.delayMinutes / 60} to ${it.delayMinutes / 60 + it.hours} h")) }
+            })
         }
+    }
+}
+
+/** Sideways in two columns, read down and then on to the right, so that the dose is in sight. They part after a subtotal. */
+@Composable
+private fun Lines(lines: List<ReceiptLine>) {
+    val parted = isSideways && !isBigText
+    val first = if (!parted) lines.size else lines.indexOfFirst { it.total }.takeIf { it in 1 until lines.lastIndex }?.plus(1) ?: ((lines.size + 1) / 2)
+    Row(Modifier.padding(vertical = if (parted) 4.dp else 8.dp)) {
+        Column(Modifier.weight(1f)) { lines.take(first).forEach { Line(it) } }
+        if (parted) Column(Modifier.weight(1f)) { lines.drop(first).forEach { Line(it) } }
     }
 }
 

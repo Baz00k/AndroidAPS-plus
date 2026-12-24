@@ -39,6 +39,15 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
     "changed" to { mmol ->
         calculator(mmol, Entry(carbs = 60, percentage = 80, meal = CarbsType.PIZZA, profile = weekend, notes = "Pizza at Luigi's", correction = 0.5, carbTime = 10, reminder = true))
     },
+    "changed-typing" to { mmol ->
+        calculator(mmol, Entry(carbs = 60, percentage = 80, meal = CarbsType.PIZZA, profile = weekend, correction = 0.5, off = setOf(TREND), typing = Typing(TypedField.CARBS, "60")))
+    },
+    "low-typing" to { mmol ->
+        calculator(mmol, Entry(glucose = 62.0, change = -6.0, carbs = 15, bolusIob = 2.3, basalIob = -0.5, carbsOnBoard = 5.0, off = setOf(INSULIN_ON_BOARD, CARBS_ON_BOARD), typing = Typing(TypedField.CARBS, "15")))
+    },
+    "old-typing" to { mmol ->
+        calculator(mmol, Entry(glucose = 148.0, ageMinutes = 12, carbs = 95, correction = 2.0, change = null, carbsOnBoard = null, percentage = 120, typing = Typing(TypedField.CORRECTION, "2"))).copy(recordOnly = RecordOnly.PUMP_DISCONNECTED)
+    },
     "limited" to { mmol -> calculator(mmol, Entry(glucose = 236.0, change = 4.0, carbs = 95, bolusIob = 0.6, basalIob = -0.2, carbsOnBoard = 0.0)) },
     "carbs-over-limit" to { mmol ->
         calculator(mmol, Entry(carbs = 120, typing = Typing(TypedField.CARBS, "120", error = "At most $MAX_CARBS g"))).withoutResult(NoResult.CARBS_OVER_LIMIT)

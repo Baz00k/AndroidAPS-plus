@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -73,12 +74,12 @@ internal val quietInk: Color
     get() = MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
-internal fun Card(content: @Composable ColumnScope.() -> Unit) = Surface(
+internal fun Card(vertical: Dp = 8.dp, content: @Composable ColumnScope.() -> Unit) = Surface(
     shape = MaterialTheme.shapes.large,
     color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor = MaterialTheme.colorScheme.onSurface,
     modifier = Modifier.fillMaxWidth()
-) { Column(Modifier.padding(horizontal = HomeGrid.tilePadding, vertical = 8.dp), content = content) }
+) { Column(Modifier.padding(horizontal = HomeGrid.tilePadding, vertical = vertical), content = content) }
 
 @Composable
 internal fun RowScope.ValueText(value: Value, standing: Standing, style: TextStyle = nameStyle, number: Color? = null, caret: Boolean = false, filled: Boolean = standing == Standing.CHANGED, struck: Boolean = false) {
@@ -238,7 +239,7 @@ internal fun OptionButton(icon: ImageVector, text: String, look: TileLook, spoke
 /** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
 internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composable () -> Unit = {}, helps: (@Composable RowScope.() -> Unit)? = null, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
-    val wide = stepperWidth(maxWidth)
+    val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
     val big = isBigText
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         val label: @Composable (Modifier) -> Unit = {
@@ -258,12 +259,12 @@ internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: @Composa
             }
         }
         if (helps != null) Row(
-            (if (big) Modifier.fillMaxWidth() else Modifier.width(wide)).padding(bottom = if (big) 8.dp else 4.dp),
+            (if (big) Modifier.fillMaxWidth() else Modifier.width(wide)).padding(bottom = if (big) 8.dp else if (minHeight < 50.dp) 0.dp else 4.dp),
             Arrangement.spacedBy(HomeGrid.gap),
             content = helps
         )
     }
 }
 
-/** Of [room] inside a card. The names need 92 dp, and more than 240 dp would tear − and + apart. */
-internal fun stepperWidth(room: Dp): Dp = minOf(240.dp, room - 92.dp)
+/** Of [room] inside a card. The names need 92 dp and more with larger text, and more than 240 dp would tear − and + apart. */
+internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room - maxOf(92.dp, 88.dp * fontScale))
