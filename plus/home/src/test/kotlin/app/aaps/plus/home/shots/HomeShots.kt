@@ -115,7 +115,7 @@ class HomeShots {
         // Set on the device and not on LocalDensity: from Android 14 on large text grows less than small text.
         RuntimeEnvironment.setFontScale(look.scale)
         val shot = shotStates.getValue(look.state)(look.mmol)
-        val graph = ShotGraph(shot.graph, GraphWindow(range), look.mmol)
+        val graph = ShotGraph(shot.graph, GraphWindow(range).apply(shot.view), look.mmol)
         return ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent { Phone(look) { homeVariants.getValue(look.variant)(shot.home, HomeCallbacks({}, {}, {}, {}, {}, {}), graph) } }

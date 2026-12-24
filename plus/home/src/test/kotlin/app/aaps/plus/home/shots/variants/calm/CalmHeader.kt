@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import app.aaps.core.data.time.T
+import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.plus.home.Glucose
 import app.aaps.plus.home.GlucoseRange
@@ -42,11 +44,11 @@ import app.aaps.plus.home.HomeIcons
 import app.aaps.plus.home.R
 import app.aaps.plus.home.ageText
 import app.aaps.plus.home.graph.GraphData
-import app.aaps.plus.home.graph.GraphRange
 import app.aaps.plus.home.graph.visibleForecast
 import app.aaps.plus.home.largeText
 import app.aaps.plus.home.shots.variants.grid.GridSize
 import app.aaps.plus.home.shots.variants.grid.clinicalColors
+import app.aaps.plus.home.shots.variants.grid.duration
 import app.aaps.plus.home.shots.variants.grid.isLargeText
 import app.aaps.plus.home.shots.variants.grid.labelStyle
 import app.aaps.plus.home.shots.variants.grid.lineDp
@@ -57,7 +59,7 @@ import app.aaps.plus.home.shots.variants.grid.steady
  * figures share one baseline, and all text starts where the text of the tiles does.
  */
 @Composable
-internal fun CalmHeader(glucose: Glucose, forecast: String?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
+internal fun CalmHeader(glucose: Glucose, forecast: ForecastEnd?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
     // A long number moves the forecast aside rather than losing its change.
     val column = if (isLargeText) 0.dp else (maxWidth - GridSize.gap) / 2
     val narrow = maxWidth < NARROW
@@ -68,20 +70,40 @@ internal fun CalmHeader(glucose: Glucose, forecast: String?, onOpen: (HomeDestin
                 if (glucose is Glucose.Current) Movement(glucose, Modifier.alignBy(LastBaseline))
             }
             Column(Modifier.alignBy(LastBaseline).padding(start = GridSize.tilePadding)) {
-                Text(stringResource(R.string.home_graph_forecast), style = labelStyle.copy(fontSize = largeText(14, 0.6f)), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Text(forecast ?: stringResource(R.string.home_unknown), style = figureStyles.first().copy(fontSize = largeText(22, 0.6f)), maxLines = 1)
+                val name = stringResource(R.string.home_graph_forecast)
+                Text(if (forecast == null) name else "$name, ${duration(forecast.minutes)}", style = labelStyle.copy(fontSize = largeText(14, 0.6f)), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Row {
+                    Text(forecast?.let { forecastFigure(it.mgdl) } ?: stringResource(R.string.home_unknown), style = figureStyles.first().copy(fontSize = largeText(22, 0.6f)), maxLines = 1, modifier = Modifier.alignByBaseline())
+                    forecast?.lowAt?.let { LowOnTheWay(it, Modifier.alignByBaseline()) }
+                }
             }
         }
         Details(glucose, onOpen, Modifier.offset(y = (-6).dp).padding(horizontal = GridSize.tilePadding))
     }
 }
 
-/** Where glucose ends in the part of the graph that lies ahead. */
+/** The last value of the loop's forecast, however far the graph shows. [lowAt] is when it first is low on the way to a value that is not. */
+internal class ForecastEnd(val mgdl: Double, val minutes: Int, val lowAt: Long?)
+
+/** Its hour is rounded: the last value is of 3 h after the last reading, not after now. */
+internal fun forecastEnd(data: GraphData): ForecastEnd? {
+    val points = data.visibleForecast(data.now + T.hours(3).msecs())
+    val end = points.lastOrNull() ?: return null
+    val minutes = T.msecs(end.time - data.now).mins().toInt()
+    return ForecastEnd(end.value, minutes = if (minutes % 60 > 55) minutes - minutes % 60 + 60 else minutes, lowAt = points.firstOrNull { it.value < data.lowMark }?.time?.takeIf { end.value >= data.lowMark })
+}
+
 @Composable
-internal fun forecastText(data: GraphData, range: GraphRange): String? {
-    val end = data.visibleForecast(data.now + range.future).lastOrNull()?.value ?: return null
+internal fun forecastFigure(mgdl: Double): String {
     val profileUtil = LocalProfileUtil.current
-    return if (end < LOWEST_KNOWN) "<" + profileUtil.fromMgdlToStringInUnits(LOWEST_KNOWN) else profileUtil.fromMgdlToStringInUnits(end)
+    return if (mgdl < LOWEST_KNOWN) "<" + profileUtil.fromMgdlToStringInUnits(LOWEST_KNOWN) else profileUtil.fromMgdlToStringInUnits(mgdl)
+}
+
+/** The figure alone would calm falsely. */
+@Composable
+private fun LowOnTheWay(time: Long, modifier: Modifier) = Row(modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(HomeIcons.TriangleDown, contentDescription = null, modifier = Modifier.size(labelStyle.lineDp * 0.5f))
+    Text(" ${stringResource(R.string.home_low)} ${LocalDateUtil.current.timeString(time)}", style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
 }
 
 @Composable

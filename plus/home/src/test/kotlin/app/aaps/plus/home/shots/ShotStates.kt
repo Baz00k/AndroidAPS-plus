@@ -3,6 +3,7 @@ package app.aaps.plus.home.shots
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.core.ui.R as CoreUiR
 import app.aaps.plus.home.ActionConditions
 import app.aaps.plus.home.Alert
 import app.aaps.plus.home.AlertUrgency
@@ -33,17 +34,26 @@ import app.aaps.plus.home.Therapy
 import app.aaps.plus.home.TimeLeft
 import app.aaps.plus.home.Trend
 import app.aaps.plus.home.exampleActions
+import app.aaps.plus.home.graph.BloodGlucose
+import app.aaps.plus.home.graph.ExtendedBolus
+import app.aaps.plus.home.graph.ForecastKind
 import app.aaps.plus.home.graph.GraphData
+import app.aaps.plus.home.graph.GraphPoint
+import app.aaps.plus.home.graph.GraphWindow
 import app.aaps.plus.home.graph.Lane
 import app.aaps.plus.home.graph.LaneKind
+import app.aaps.plus.home.graph.OtherForecast
 import app.aaps.plus.home.graph.Steps
 import app.aaps.plus.home.graph.TargetSpan
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
-import app.aaps.core.ui.R as CoreUiR
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/** One picture's content: [home] for the cards and [graph] for the graph, both of the same day. */
-internal class Shot(val home: HomeState, val graph: GraphData)
+/** One picture's content: [home] for the cards and [graph] for the graph, both of the same day. [view] drags or holds the graph. */
+internal class Shot(val home: HomeState, val graph: GraphData, val view: GraphWindow.() -> Unit = {})
 
 private val quietLunch = Meal(-161, 42.0, 3.8)
 private val calmDay = DayPlan(quietLunch, glucose = 124, change = 0)
@@ -156,8 +166,68 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
                 actions = HomeActions(actions.entries, listOf("bolus_wizard", "treatment", "temp_target_management", "calibration"))
             )
         }
-    }
+    },
+    // What only the graph shows.
+    "hold" to { mmol -> treated(mmol).viewed { inspected = at(-60) } },
+    "hold-ahead" to { mmol -> treated(mmol).withOtherForecasts().viewed { inspected = at(75) } },
+    "drag" to { mmol -> treated(mmol).viewed { moveBy(-7 * 3_600_000L, SHOT_NOW) } },
+    "drag-hold" to { mmol -> treated(mmol).viewed { moveBy(-7 * 3_600_000L, SHOT_NOW); inspected = at(-452) } },
+    "treatments" to { mmol -> treated(mmol) },
+    "forecasts" to { mmol -> shot(mmol, simulate(mealDay)).withOtherForecasts() },
+    "gap" to { mmol ->
+        shot(mmol, simulate(calmDay)).withGraph {
+            val points = glucose.flatten()
+            copy(glucose = listOf(points.filter { it.time < at(-255) }, points.filter { it.time in at(-206)..at(-202) }, points.filter { it.time > at(-165) }))
+        }
+    },
+    "dip" to { mmol -> shot(mmol, simulate(DayPlan(quietLunch, glucose = 104, change = -4))).withGraph { copy(forecast = forecast.map { it.copy(value = dip(it)) }) } },
+    "lanes" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) } },
+    "lanes-hold" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) }.viewed { inspected = at(-60) } }
 )
+
+private fun Shot.withGraph(change: GraphData.() -> GraphData) = Shot(home, graph.change(), view)
+private fun Shot.viewed(view: GraphWindow.() -> Unit) = Shot(home, graph, view)
+
+/** Falls under the low mark within the hour, and comes back. */
+private fun dip(point: GraphPoint): Double {
+    val minutes = (point.time - SHOT_NOW) / 60_000.0
+    return (104 - 6 * (minutes / 180) - 42 * sin(PI * (minutes / 180).coerceIn(0.0, 1.0).pow(0.75)).pow(1.6)).roundToInt().toDouble()
+}
+
+private fun treated(mmol: Boolean) = shot(mmol, simulate(calmDay)).withGraph {
+    copy(
+        extendedBoluses = listOf(ExtendedBolus(at(-61), at(59), 1.5)),
+        bloodGlucose = listOf(BloodGlucose(at(-292), 128.0, calibration = false), BloodGlucose(at(-61), 168.0, calibration = true))
+    )
+}
+
+/** The present home gets these from the loop. Here they only have to look like it. */
+private fun Shot.withOtherForecasts() = withGraph {
+    fun other(kind: ForecastKind, end: Double) = OtherForecast(kind, forecast.map { it.copy(value = it.value + (end - it.value) * ((it.time - forecast.first().time) / 10_800_000.0).coerceIn(0.0, 1.0).pow(0.7)) })
+    copy(otherForecasts = listOf(other(ForecastKind.UNANNOUNCED_MEAL, 158.0), other(ForecastKind.INSULIN_ONLY, 62.0), other(ForecastKind.ZERO_BASAL, 48.0)))
+}
+
+private fun allLanes(graph: GraphData): List<Lane> {
+    val times = graph.insulinOnBoard.map { it.time }
+    fun wave(minutes: Double, phase: Double = 0.0): (Long) -> Double = { sin((it - SHOT_NOW) / 60_000.0 / minutes * 2 * PI + phase) }
+    fun lane(kind: LaneKind, second: List<List<GraphPoint>> = emptyList(), value: (Long) -> Double) = Lane(kind, listOf(times.map { GraphPoint(it, value(it)) }), second)
+    val slow = wave(310.0)
+    val quick = wave(47.0, 1.0)
+    val odd = wave(17.0, 2.0)
+    return listOf(
+        Lane(LaneKind.IOB, listOf(graph.insulinOnBoard)),
+        Lane(LaneKind.COB, listOf(graph.carbsOnBoard)),
+        lane(LaneKind.SENSITIVITY) { 100 + 14 * slow(it) + 2 * quick(it) },
+        lane(LaneKind.DEVIATIONS) { 9 * slow(it) * quick(it) + 5 * odd(it) },
+        lane(LaneKind.INSULIN_EFFECT) { -4.5 - 3 * slow(it) - quick(it) },
+        lane(LaneKind.ACTIVITY) { 1.4 + slow(it) },
+        lane(LaneKind.TOTAL_INSULIN) { 5 + 2 * slow(it) + 0.4 * quick(it) },
+        lane(LaneKind.ISF) { 48 - 8 * slow(it) },
+        lane(LaneKind.DEVIATION_SLOPE, second = listOf(times.map { GraphPoint(it, -0.9 + 0.6 * wave(90.0)(it)) })) { 1.1 + 0.8 * quick(it) },
+        lane(LaneKind.HEART_RATE) { 74 + 12 * slow(it) + 6 * quick(it) + 3 * odd(it) },
+        lane(LaneKind.STEPS) { (420 * slow(it) * quick(it)).coerceAtLeast(0.0) }
+    )
+}
 
 private class TemporaryTarget(val mgdl: Double, val from: Int, val minutes: Int, val scene: String? = null)
 

@@ -61,6 +61,7 @@ import app.aaps.plus.home.R
 import app.aaps.plus.home.RunningScene
 import app.aaps.plus.home.alertToSpellOut
 import app.aaps.plus.home.graph.GraphRange
+import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.label
 import app.aaps.plus.home.largeText
 import app.aaps.plus.home.shots.variants.grid.GridSize
@@ -68,6 +69,7 @@ import app.aaps.plus.home.shots.variants.grid.clinicalColors
 import app.aaps.plus.home.shots.variants.grid.duration
 import app.aaps.plus.home.shots.variants.grid.isLargeText
 import app.aaps.plus.home.shots.variants.grid.labelStyle
+import app.aaps.plus.home.shots.variants.grid.lineDp
 import app.aaps.plus.home.whyOff
 
 /** Scene and urgent alert have two lines each, so that both keep their words beside each other. */
@@ -108,8 +110,8 @@ private fun ScenePill(scene: RunningScene, onClick: () -> Unit) = Pill(onClick, 
 }
 
 @Composable
-private fun AlertPill(alert: Alert, more: Int, toFix: Boolean, onClick: () -> Unit, modifier: Modifier) = Pill(onClick, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError, modifier.fillMaxWidth()) {
-    BadgedBox(badge = { if (toFix) Badge(Modifier.offset(x = 4.dp, y = (-2).dp), containerColor = MaterialTheme.colorScheme.onError) }) { Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(20.dp)) }
+private fun AlertPill(alert: Alert, more: Int, toFix: Boolean, onClick: () -> Unit, modifier: Modifier) = Pill(onClick, homeColors.act, homeColors.onAct, modifier.fillMaxWidth()) {
+    BadgedBox(badge = { if (toFix) Badge(Modifier.offset(x = 4.dp, y = (-2).dp), containerColor = homeColors.onAct) }) { Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(20.dp)) }
     Text(alert.text.replace('\n', ' '), style = pillStyle.copy(fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     if (more > 0) Text("+$more", style = pillStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1)
 }
@@ -124,20 +126,24 @@ private fun Pill(onClick: () -> Unit, color: Color, contentColor: Color, modifie
         Row(Modifier.padding(horizontal = GridSize.tilePadding), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GridSize.gap), content = content)
     }
 
-/** Only the chosen range has a fill. */
 @Composable
-internal fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().selectableGroup()) {
-    for (range in GraphRange.entries) {
-        val isChosen = range == chosen
+internal fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit, modifier: Modifier = Modifier) =
+    Choice(GraphRange.entries.map { stringResource(R.string.home_graph_range, it.hours) }, chosen.ordinal, Role.RadioButton, onChoose = { onRange(GraphRange.entries[it]) }, modifier)
+
+/** Equal parts of the width. Only the chosen one has a fill. */
+@Composable
+internal fun Choice(texts: List<String>, chosen: Int, role: Role, onChoose: (Int) -> Unit, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().selectableGroup()) {
+    texts.forEachIndexed { index, text ->
+        val isChosen = index == chosen
         Surface(
-            onClick = { onRange(range) },
+            onClick = { onChoose(index) },
             shape = CircleShape,
             color = if (isChosen) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
             contentColor = if (isChosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f).semantics { role = Role.RadioButton; selected = isChosen }
+            modifier = Modifier.weight(1f).semantics { this.role = role; selected = isChosen }
         ) {
-            Row(Modifier.height(32.dp), Arrangement.Center, Alignment.CenterVertically) {
-                Text(stringResource(R.string.home_graph_range, range.hours), style = if (isChosen) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle, maxLines = 1)
+            Row(Modifier.height(maxOf(32.dp, labelStyle.lineDp + 8.dp)), Arrangement.Center, Alignment.CenterVertically) {
+                Text(text, style = if (isChosen) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle, maxLines = 1)
             }
         }
     }

@@ -34,12 +34,17 @@ internal fun Grid2(state: HomeState, callbacks: HomeCallbacks, graph: ShotGraph)
 internal fun Grid3(state: HomeState, callbacks: HomeCallbacks, graph: ShotGraph) =
     CalmScreen(state, callbacks, graph, setup = TileRank.QUIET, rangeUnderGraph = !isLargeText)
 
+/** As [Grid2], with a graph that takes the whole width. */
 @Composable
-private fun CalmScreen(state: HomeState, callbacks: HomeCallbacks, graph: ShotGraph, setup: TileRank, rangeUnderGraph: Boolean) =
+internal fun Grid4(state: HomeState, callbacks: HomeCallbacks, graph: ShotGraph) =
+    CalmScreen(state, callbacks, graph, setup = TileRank.MAIN, rangeUnderGraph = false, wide = true)
+
+@Composable
+private fun CalmScreen(state: HomeState, callbacks: HomeCallbacks, graph: ShotGraph, setup: TileRank, rangeUnderGraph: Boolean, wide: Boolean = false) =
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
             CalmTopBar(state, callbacks)
-            CalmHeader(state.glucose, forecastText(graph.data, graph.window.range), callbacks.onOpen, Modifier.padding(horizontal = GridSize.margin))
+            CalmHeader(state.glucose, forecastEnd(graph.data), callbacks.onOpen, Modifier.padding(horizontal = GridSize.margin))
             val range = @Composable { RangeChoice(graph.window.range, onRange = { graph.window.show(it, graph.data.now) }, modifier = Modifier.padding(horizontal = GridSize.margin)) }
             BoxWithConstraints(Modifier.weight(1f)) {
                 val columns = if (isLargeText) 1 else 2
@@ -53,7 +58,8 @@ private fun CalmScreen(state: HomeState, callbacks: HomeCallbacks, graph: ShotGr
                         }
                     }
                     if (rangeUnderGraph) Spacer(Modifier.height(GridSize.gap)) else range()
-                    Column(Modifier.padding(horizontal = GridSize.margin)) { GridGraph(graph.data, graph.window.range, graph.mmol, room, calm = true) }
+                    if (wide) WideGraph(graph.data, graph.window, graph.mmol, room)
+                    else Column(Modifier.padding(horizontal = GridSize.margin)) { GridGraph(graph.data, graph.window.range, graph.mmol, room, calm = true) }
                 }
             }
             if (rangeUnderGraph) range()

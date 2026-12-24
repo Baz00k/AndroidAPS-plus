@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.shots.variants.grid.GridSize
 import app.aaps.plus.home.shots.variants.grid.TileAlert
 import app.aaps.plus.home.shots.variants.grid.TileAsks
@@ -105,7 +106,7 @@ internal fun Tile(tile: CalmTile, rank: TileRank, modifier: Modifier = Modifier)
     val (color, ink, quiet) = when (tile.asks) {
         TileAsks.NOTHING -> Triple(if (rank == TileRank.MAIN) scheme.surfaceContainer else Color.Transparent, scheme.onSurface, scheme.onSurfaceVariant)
         TileAsks.REVIEW  -> Triple(scheme.secondaryContainer, scheme.onSecondaryContainer, scheme.onSecondaryContainer)
-        TileAsks.ACTION  -> Triple(scheme.error, scheme.onError, scheme.onError)
+        TileAsks.ACTION  -> Triple(homeColors.act, homeColors.onAct, homeColors.onAct)
     }
     Surface(
         onClick = tile.onClick,
@@ -195,8 +196,8 @@ private fun ValueLine(tile: CalmTile, rank: TileRank, room: Dp, quiet: Color) {
 @Composable
 private fun AddMark(urgent: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    Box(Modifier.size(GridSize.mark).background(if (urgent) scheme.onError else scheme.surfaceBright, CircleShape), contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.Add, contentDescription = null, tint = if (urgent) scheme.error else scheme.primary, modifier = Modifier.size(20.dp * GridSize.iconScale))
+    Box(Modifier.size(GridSize.mark).background(if (urgent) homeColors.onAct else scheme.surfaceBright, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Add, contentDescription = null, tint = if (urgent) homeColors.act else scheme.primary, modifier = Modifier.size(20.dp * GridSize.iconScale))
     }
 }
 
