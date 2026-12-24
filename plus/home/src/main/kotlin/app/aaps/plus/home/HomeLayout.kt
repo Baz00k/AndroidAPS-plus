@@ -89,7 +89,7 @@ internal fun <T> fitting(looks: List<T>, room: Dp, aside: (T) -> Dp = { 0.dp }, 
     return looks.firstOrNull { width(it) <= with(density) { (room - aside(it)).roundToPx() } } ?: otherwise
 }
 
-/** For the sheets and the graph. Digits of equal width, so that a value does not move when it changes. */
+/** For the graph. Digits of equal width, so that a value does not move when it changes. */
 internal fun homeText(size: TextUnit, weight: FontWeight = FontWeight.Normal) = TextStyle(
     fontSize = size,
     fontWeight = weight,

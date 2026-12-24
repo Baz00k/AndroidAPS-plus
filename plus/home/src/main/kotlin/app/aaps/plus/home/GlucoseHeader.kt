@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -121,18 +123,48 @@ private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, modifier
             maxLines = 1,
             autoSize = TextAutoSize.StepBased(minFontSize = label.fontSize * 0.6f, maxFontSize = label.fontSize, stepSize = 0.5.sp)
         )
-        Text(forecast?.value ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false)
+        Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) { ForecastValue(forecast) }
     }
 }
 
-/** For a small phone at big text, where the forecast has no room beside the glucose. */
+/** For a small phone at big text, where the forecast has no room beside the glucose. The label gives way to a low. */
 @Composable
-private fun ForecastLine(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) {
+private fun ForecastLine(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) = BoxWithConstraints(modifier) {
     val spoken = spokenForecast(forecast, unit)
-    Row(modifier.clearAndSetSemantics { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-        Text(forecastLabel(forecast), style = headerLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.alignByBaseline())
-        Text(forecast?.value ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+    val label = forecastLabel(forecast)
+    val low = if (forecast?.lowAt == null) "" else " " + stringResource(R.string.home_low)
+    val style = headerLabel
+    val strong = style.copy(fontWeight = FontWeight.Medium)
+    val figure = headerFigure
+    val aside = HomeGrid.gap * 2 + if (low.isEmpty()) 0.dp else style.lineDp * RANGE_ICON
+    val share = fitting(labelSizes, maxWidth - aside) { listOf(label to style.smaller(it), forecast?.value.orEmpty() to figure, low to strong) }
+    Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+        Text(label, style = style.smaller(share), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.alignByBaseline())
+        ForecastValue(forecast)
     }
+}
+
+/** The figure, and in what room it leaves a low that comes before its time: with the clock time if that fits, else the word. */
+@Composable
+private fun RowScope.ForecastValue(forecast: Forecast?) {
+    Text(forecast?.value ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+    val lowAt = forecast?.lowAt ?: return
+    BoxWithConstraints(Modifier.weight(1f).alignByBaseline()) {
+        val strong = headerLabel.copy(fontWeight = FontWeight.Medium)
+        val word = stringResource(R.string.home_low)
+        val withTime = stringResource(R.string.home_low_at, lowAt)
+        val sizes = labelSizes
+        // The time is spoken too, so large text rather leaves it out than makes it small.
+        val looks = (sizes.filter { it >= 0.75f }.map { withTime to it } + sizes.map { word to it }).map { (text, share) -> text to strong.smaller(share) }
+        val (text, style) = fitting(looks, maxWidth - strong.lineDp * RANGE_ICON) { (text, its) -> listOf(" $text" to its) }
+        RangeWord(HomeIcons.TriangleDown, text, style)
+    }
+}
+
+@Composable
+private fun RangeWord(icon: ImageVector, text: String, style: TextStyle) = Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(style.lineDp * RANGE_ICON))
+    Text(" $text", style = style, maxLines = 1, softWrap = false)
 }
 
 @Composable
@@ -142,7 +174,10 @@ private fun forecastLabel(forecast: Forecast?): String =
 @Composable
 private fun spokenForecast(forecast: Forecast?, unit: GlucoseUnitLabel): String =
     if (forecast == null) stringResource(R.string.home_a11y_forecast_unknown)
-    else stringResource(R.string.home_a11y_forecast, forecast.value, stringResource(unit.label), shortDuration(forecast.minutesAhead))
+    else listOfNotNull(
+        stringResource(R.string.home_a11y_forecast, forecast.value, stringResource(unit.label), shortDuration(forecast.minutesAhead)),
+        forecast.lowAt?.let { stringResource(R.string.home_a11y_low_from, it) }
+    ).joinToString(", ")
 
 /** One line at every text size, so that the tiles stay where they are when glucose leaves its range or gets old. */
 @Composable
@@ -167,7 +202,7 @@ private fun Details(glucose: Glucose, room: Dp, onOpen: (HomeDestination) -> Uni
     val base = labelStyle
     val sizes = labelSizes
     val line = base.lineDp
-    val beside = (if (range == null) 0.dp else line * 0.5f) + if (glucose is Glucose.Old) line * 0.9f + 28.dp else 0.dp
+    val beside = (if (range == null) 0.dp else line * RANGE_ICON) + if (glucose is Glucose.Old) line * 0.9f + 28.dp else 0.dp
     val texts = unit + middle + (range?.let { "$SEPARATOR ${it.second}" }.orEmpty())
     val withHelp = help?.let { texts + it.second }
     // A smaller line first. Where even that is too long, the button goes.
@@ -184,8 +219,7 @@ private fun Details(glucose: Glucose, room: Dp, onOpen: (HomeDestination) -> Uni
             }
             if (range != null) {
                 Text(SEPARATOR, style = style, color = quiet)
-                Icon(range.first, contentDescription = null, modifier = Modifier.size(line * 0.5f))
-                Text(" " + range.second, style = strong, maxLines = 1)
+                RangeWord(range.first, range.second, strong)
             }
         }
         if (help != null && shown == withHelp) Help(help.second, strong) { onOpen(help.first) }
@@ -261,5 +295,6 @@ private fun spokenGlucose(glucose: Glucose): String {
 }
 
 private val NARROW = 350.dp
+private const val RANGE_ICON = 0.5f
 private const val SEPARATOR = " · "
 private const val STRIKE_HEIGHT = 0.52f

@@ -236,8 +236,9 @@ fun HomeScreen(
         now = now,
         units = profileUtil.units,
         bgInfo = bgInfo.bgInfo,
-        forecast = graph?.forecast.orEmpty(),
+        graph = graph,
         fromMgdl = { profileUtil.fromMgdlToStringInUnits(it) },
+        clock = dateUtil::timeString,
         insulin = insulin,
         carbs = carbs,
         therapy = therapy(

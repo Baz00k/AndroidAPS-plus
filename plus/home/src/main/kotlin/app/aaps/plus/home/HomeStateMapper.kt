@@ -9,7 +9,7 @@ import app.aaps.core.interfaces.notifications.AapsNotification
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
 import app.aaps.plus.home.graph.FORECAST_STEP_MS
-import app.aaps.plus.home.graph.GraphPoint
+import app.aaps.plus.home.graph.GraphData
 import app.aaps.plus.home.graph.forecastText
 import app.aaps.ui.compose.main.MainUiState
 import kotlin.math.roundToInt
@@ -20,8 +20,9 @@ fun homeState(
     now: Long,
     units: GlucoseUnit,
     bgInfo: BgInfoData?,
-    forecast: List<GraphPoint>,
+    graph: GraphData?,
     fromMgdl: (Double) -> String,
+    clock: (time: Long) -> String,
     insulin: InsulinParts?,
     carbs: Carbs,
     therapy: Therapy,
@@ -36,7 +37,7 @@ fun homeState(
     toFix: Int,
     automaticBolus: AutomaticBolus? = null
 ): HomeState = HomeState(
-    forecast = forecast(now, bgInfo, forecast, fromMgdl),
+    forecast = graph?.let { forecast(now, bgInfo, it, fromMgdl, clock) },
     glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo, hasCgmApp, hasSourceScreen),
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
     insulinOnBoard = insulin?.total?.takeIf { main.isProfileLoaded }?.withoutNegativeZero(),
@@ -94,15 +95,21 @@ private fun glucose(now: Long, unit: GlucoseUnitLabel, bgInfo: BgInfoData?, hasC
 }
 
 /**
- * The last point at most 3 h ahead, whatever part of the forecast the graph shows. The [points] are those of the graph, read
- * a little earlier, so their age and that of the reading are asked again. The first one has the time of the loop's run.
+ * The last point at most 3 h ahead, whatever part of the forecast the graph shows. The [graph] was read a little earlier, so
+ * the age of its forecast and that of the reading are asked again. The first point has the time of the loop's run.
  */
-private fun forecast(now: Long, bgInfo: BgInfoData?, points: List<GraphPoint>, fromMgdl: (Double) -> String): Forecast? {
-    if (bgInfo == null || bgInfo.isOld(now) || points.isEmpty() || isLate(points.first().time, now)) return null
-    val last = points.lastOrNull { it.time > now && it.time <= now + FORECAST_REACH_MS } ?: return null
+private fun forecast(now: Long, bgInfo: BgInfoData?, graph: GraphData, fromMgdl: (Double) -> String, clock: (Long) -> String): Forecast? {
+    val run = graph.forecast.firstOrNull() ?: return null
+    if (bgInfo == null || bgInfo.isOld(now) || isLate(run.time, now)) return null
+    val ahead = graph.forecast.filter { it.time > now && it.time <= now + FORECAST_REACH_MS }
+    val last = ahead.lastOrNull() ?: return null
     // Counted in whole steps of the forecast, so that the time does not change with every minute since the run.
     val steps = (last.time - now + FORECAST_STEP_MS - 1) / FORECAST_STEP_MS
-    return Forecast(forecastText(last.value, fromMgdl), T.msecs(steps * FORECAST_STEP_MS).mins().toInt())
+    return Forecast(
+        value = forecastText(last.value, fromMgdl),
+        minutesAhead = T.msecs(steps * FORECAST_STEP_MS).mins().toInt(),
+        lowAt = ahead.firstOrNull { it.value < graph.lowMark }?.takeIf { bgInfo.bgRange != BgRange.LOW }?.let { clock(it.time) }
+    )
 }
 
 /** Upstream signs a change that rounds to zero ("+0"). */
