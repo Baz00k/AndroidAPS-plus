@@ -38,7 +38,6 @@ import app.aaps.plus.home.graph.GraphRange
 import app.aaps.plus.home.graph.PlotPoint
 import app.aaps.plus.home.graph.TimeScale
 import app.aaps.plus.home.graph.basalShape
-import app.aaps.plus.home.graph.clearOf
 import app.aaps.plus.home.graph.formatGrams
 import app.aaps.plus.home.graph.formatUnits
 import app.aaps.plus.home.graph.glucoseLines
@@ -49,6 +48,7 @@ import app.aaps.plus.home.graph.targetBands
 import app.aaps.plus.home.graph.visibleForecast
 import app.aaps.plus.home.graph.zone
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -68,7 +68,7 @@ internal fun GridGraph(data: GraphData, range: GraphRange, mmol: Boolean, room: 
     val dateUtil = LocalDateUtil.current
     val words = GraphTexts(
         now = stringResource(R.string.home_graph_now),
-        forecast = stringResource(if (data.forecast.isEmpty()) R.string.home_graph_no_forecast else R.string.home_graph_forecast),
+        forecast = stringResource(if (data.forecast.isEmpty()) R.string.home_unknown else R.string.home_graph_forecast),
         basal = stringResource(R.string.home_graph_basal),
         insulinOnBoard = stringResource(R.string.home_lane_iob),
         glucose = { if (it < LOWEST_KNOWN) "<" + profileUtil.fromMgdlToStringInUnits(LOWEST_KNOWN) else profileUtil.fromMgdlToStringInUnits(it) },
@@ -283,3 +283,9 @@ private val COMFORTABLE_PLOT = 170.dp
 /** Of the lane, what may lie below the edge of a short screen, where the user scrolls to it. */
 private val HIDDEN_LANE = 30.dp
 private val LARGE_TEXT_PLOT = 200.dp
+
+/** The height nearest to [wanted] that is [distance] clear of all [others]. */
+private fun clearOf(wanted: Float, others: List<Float>, distance: Float): Float =
+    (listOf(wanted) + others.flatMap { listOf(it - distance, it + distance) })
+        .filter { y -> others.all { abs(it - y) >= distance - 0.01f } }
+        .minByOrNull { abs(it - wanted) } ?: wanted

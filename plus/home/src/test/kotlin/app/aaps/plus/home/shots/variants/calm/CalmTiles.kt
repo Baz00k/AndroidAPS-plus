@@ -92,7 +92,7 @@ private fun carbsTile(state: HomeState, onClick: () -> Unit): CalmTile {
         name = stringResource(R.string.home_lane_cob),
         detail = if (required == null) null else onBoard?.let { "$it $gram" } ?: unknown,
         value = required?.toString() ?: onBoard ?: unknown,
-        unit = if (required != null) "$gram ${stringResource(R.string.home_required)}" else gram.takeIf { onBoard != null },
+        unit = if (required != null) "$gram required" else gram.takeIf { onBoard != null },
         mark = CalmMark.Add,
         asks = if (required != null) TileAsks.ACTION else TileAsks.NOTHING,
         onClick = onClick
@@ -119,7 +119,7 @@ private fun targetTile(target: Target, onClick: () -> Unit): CalmTile {
 @Composable
 private fun loopTile(loop: LoopState, basal: Basal, onClick: () -> Unit): CalmTile {
     val suggestion = loop.suggestion
-    val rate = stringResource(R.string.home_basal_rate, "").trim()
+    val rate = "U/h"
     val run = when (val last = loop.lastRun) {
         is LastRun.Late -> ageText(last.minutesAgo)
         LastRun.NotYet  -> stringResource(R.string.home_loop_not_run_yet)

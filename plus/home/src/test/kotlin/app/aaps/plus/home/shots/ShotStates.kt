@@ -12,6 +12,7 @@ import app.aaps.plus.home.AutomaticBolus
 import app.aaps.plus.home.Basal
 import app.aaps.plus.home.BasalChange
 import app.aaps.plus.home.Carbs
+import app.aaps.plus.home.Forecast
 import app.aaps.plus.home.Glucose
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
@@ -187,6 +188,15 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
     },
     "steps-hold" to { mmol -> shot(mmol, simulate(calmDay)).withGraph { copy(target = steppedTargets) }.viewed { show(GraphRange.H24, SHOT_NOW); inspected = at(-380) } },
     "target-hold" to { mmol -> shot(mmol, simulate(calmDay), temporary = TemporaryTarget(140.0, from = -21, minutes = 60)).viewed { inspected = at(-11) } },
+    "wide-range" to { mmol ->
+        shot(mmol, simulate(calmDay)) { copy(therapy = therapy.copy(target = Target("${inUnit(80.0, mmol)}–${inUnit(140.0, mmol)}", TargetSource.Profile))) }
+            .withGraph { copy(target = listOf(TargetSpan(at(-1440), at(180), 80.0, 140.0))) }
+    },
+    "target-at-limit" to { mmol ->
+        shot(mmol, simulate(calmDay), temporary = TemporaryTarget(80.0, from = -21, minutes = 45)).withGraph {
+            copy(target = listOf(TargetSpan(at(-1440), at(-200), 100.0, 100.0), TargetSpan(at(-200), at(-140), 72.0, 72.0), TargetSpan(at(-140), at(-21), 100.0, 100.0), TargetSpan(at(-21), at(24), 80.0, 80.0), TargetSpan(at(24), at(180), 100.0, 100.0)))
+        }
+    },
     "lanes" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) } },
     "lanes-hold" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) }.viewed { inspected = at(-60) } }
 )
@@ -275,6 +285,7 @@ private fun shot(mmol: Boolean, day: ShotDay, temporary: TemporaryTarget? = null
             },
             change = signed(delta, mmol)
         ),
+        forecast = if (forecast && !old) Forecast(day.forecast.last().value.let { if (it < 40) "<" + inUnit(40.0, mmol) else inUnit(it, mmol) }, minutesAhead = 180) else null,
         insulinOnBoard = day.insulinOnBoard.last().value,
         carbs = Carbs(day.carbsOnBoard.last().value, day.carbsRequired),
         scene = null,

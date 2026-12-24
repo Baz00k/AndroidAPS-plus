@@ -72,7 +72,7 @@ private fun insulinTile(state: HomeState, onClick: () -> Unit, onBolus: () -> Un
         value = state.insulinOnBoard?.let(::units) ?: stringResource(R.string.home_unknown),
         unit = listOfNotNull(
             stringResource(R.string.home_unit_insulin).takeIf { state.insulinOnBoard != null },
-            stringResource(R.string.home_on_board).takeIf { recordOnly && automatic == null }
+            "on board".takeIf { recordOnly && automatic == null }
         ).joinToString(" ").ifEmpty { null },
         mark = when {
             automatic != null -> TileMark.Running(automatic.share, Icons.Filled.Stop, stringResource(R.string.home_a11y_automatic_bolus_details), onBolus)
@@ -96,7 +96,7 @@ private fun carbsTile(state: HomeState, onClick: () -> Unit): Tile {
         name = stringResource(R.string.home_lane_cob),
         detail = if (required == null) null else onBoard?.let { "$it $gram" } ?: unknown,
         value = required?.toString() ?: onBoard ?: unknown,
-        unit = if (required != null) "$gram ${stringResource(R.string.home_required)}" else gram.takeIf { onBoard != null },
+        unit = if (required != null) "$gram required" else gram.takeIf { onBoard != null },
         mark = TileMark.Add,
         asks = if (required != null) TileAsks.ACTION else TileAsks.NOTHING,
         onClick = onClick
@@ -123,7 +123,7 @@ private fun targetTile(target: Target, onClick: () -> Unit): Tile {
 @Composable
 private fun loopTile(loop: LoopState, basal: Basal, onClick: () -> Unit): Tile {
     val suggestion = loop.suggestion
-    val rate = stringResource(R.string.home_basal_rate, "").trim()
+    val rate = "U/h"
     val unknown = stringResource(R.string.home_unknown)
     val lastRun = loop.lastRun
     val tile = Tile(
@@ -180,7 +180,7 @@ private fun profileTile(profile: ProfileState, onClick: () -> Unit): Tile {
     val name = stringResource(R.string.home_profile)
     return when (profile) {
         ProfileState.Unknown   -> Tile(name, stringResource(R.string.home_unknown), shape, onClick = onClick)
-        ProfileState.None      -> Tile(stringResource(R.string.home_no_profile), stringResource(R.string.home_choose), TileMark.Shape(Icons.Filled.Report), asks = TileAsks.ACTION, onClick = onClick)
+        ProfileState.None      -> Tile(stringResource(R.string.home_no_profile), stringResource(R.string.home_choose_profile), TileMark.Shape(Icons.Filled.Report), asks = TileAsks.ACTION, onClick = onClick)
 
         is ProfileState.Active -> {
             val percent = stringResource(R.string.home_percent, profile.percent).takeIf { profile.percent != 100 || profile.shiftHours == 0 }

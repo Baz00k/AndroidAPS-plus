@@ -11,6 +11,7 @@ import app.aaps.plus.home.graph.HomeGraph
 import app.aaps.plus.home.shots.variants.calm.Grid2
 import app.aaps.plus.home.shots.variants.calm.Grid3
 import app.aaps.plus.home.shots.variants.calm.Grid4
+import app.aaps.plus.home.shots.variants.finalgraph.FinalGraph
 import app.aaps.plus.home.shots.variants.grid.Grid
 import app.aaps.plus.home.shots.variants.sheets.sheetVariants
 
@@ -20,6 +21,7 @@ internal typealias HomeVariant = @Composable (state: HomeState, callbacks: HomeC
 /** The names are those of `--variants`. */
 internal val homeVariants: Map<String, HomeVariant> = mapOf<String, HomeVariant>(
     "current" to { state, callbacks, graph -> HomeContent(state, callbacks) { room -> graph.Present(room) } },
+    "final" to { state, callbacks, graph -> HomeContent(state, callbacks) { room -> FinalGraph(graph.data, graph.window, graph.mmol, room) } },
     "grid" to { state, callbacks, graph -> Grid(state, callbacks, graph) },
     "grid2" to { state, callbacks, graph -> Grid2(state, callbacks, graph) },
     "grid3" to { state, callbacks, graph -> Grid3(state, callbacks, graph) },
