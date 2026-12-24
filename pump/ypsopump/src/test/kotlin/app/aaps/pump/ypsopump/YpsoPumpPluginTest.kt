@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.plugin.EnforcedState
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
@@ -225,6 +226,33 @@ class YpsoPumpPluginTest {
 
         verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(plugin.isConfigured()).isFalse()
+    }
+
+    @Test
+    fun `a key the pump rejected before an app start rings again`() = runBlocking {
+        pair()
+        pump.expireKey()
+        plugin.getPumpStatus("test")
+        clearInvocations(notificationManager)
+
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+
+        verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), eq(AlarmSound.ALARM), any(), anyOrNull())
+        Unit
+    }
+
+    @Test
+    fun `a lost Bluetooth pairing rings`() = runBlocking {
+        pair()
+        plugin.disconnect("test")
+        emulator.adapter.removeBond(pump.address)
+
+        plugin.connect("test")
+        withTimeout(5_000) { while (plugin.isConnecting()) delay(10) }
+
+        verify(notificationManager).post(eq(NotificationId.DEVICE_NOT_PAIRED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), eq(AlarmSound.ALARM), any(), anyOrNull())
+        Unit
     }
 
     @Test
