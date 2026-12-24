@@ -22,3 +22,11 @@ dependencies {
 
     testImplementation(project(":shared:tests"))
 }
+
+// `plus/home/shots` draws pictures of home with a test and passes its choices as shots.* properties.
+val shots = providers.gradlePropertiesPrefixedBy("shots.").get()
+if (shots.isNotEmpty()) tasks.withType<Test>().configureEach {
+    systemProperties(shots)
+    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+    outputs.upToDateWhen { false }
+}
