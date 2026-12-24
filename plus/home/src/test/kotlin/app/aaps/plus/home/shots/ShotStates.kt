@@ -11,6 +11,7 @@ import app.aaps.plus.home.AutomaticBolus
 import app.aaps.plus.home.Basal
 import app.aaps.plus.home.BasalChange
 import app.aaps.plus.home.Carbs
+import app.aaps.plus.home.Forecast
 import app.aaps.plus.home.Glucose
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
@@ -30,7 +31,6 @@ import app.aaps.plus.home.SupplyLevel
 import app.aaps.plus.home.Target
 import app.aaps.plus.home.TargetSource
 import app.aaps.plus.home.Therapy
-import app.aaps.plus.home.TimeLeft
 import app.aaps.plus.home.Trend
 import app.aaps.plus.home.exampleActions
 import app.aaps.plus.home.graph.GraphData
@@ -38,6 +38,8 @@ import app.aaps.plus.home.graph.Lane
 import app.aaps.plus.home.graph.LaneKind
 import app.aaps.plus.home.graph.Steps
 import app.aaps.plus.home.graph.TargetSpan
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import app.aaps.core.ui.R as CoreUiR
@@ -162,25 +164,20 @@ private fun shot(mmol: Boolean, day: ShotDay, temporary: TemporaryTarget? = null
             value = inUnit(last.value, mmol),
             unit = unit,
             ageMinutes = age,
-            range = if (last.value < LOW) GlucoseRange.LOW else if (last.value > HIGH) GlucoseRange.HIGH else GlucoseRange.IN_RANGE,
-            trend = when {
-                delta >= 15  -> Trend.RISING_FAST
-                delta >= 8   -> Trend.RISING
-                delta >= 5   -> Trend.RISING_SLOWLY
-                delta <= -15 -> Trend.FALLING_FAST
-                delta <= -8  -> Trend.FALLING
-                delta <= -5  -> Trend.FALLING_SLOWLY
-                else         -> Trend.STEADY
-            },
+            range = rangeOf(last.value),
+            trend = trendOf(delta),
             change = signed(delta, mmol)
         ),
+        forecast = day.forecast.lastOrNull { it.time <= at(180) }?.takeIf { forecast && !old }?.let { end ->
+            Forecast(inUnit(end.value, mmol), 180, day.forecast.firstOrNull { it.time > SHOT_NOW && it.value < LOW }?.takeIf { last.value >= LOW }?.let { SimpleDateFormat("HH:mm", Locale.US).format(Date(it.time)) })
+        },
         insulinOnBoard = day.insulinOnBoard.last().value,
         carbs = Carbs(day.carbsOnBoard.last().value, day.carbsRequired),
         scene = null,
         therapy = Therapy(
             target = if (temporary == null) Target("${inUnit(100.0, mmol)}–${inUnit(110.0, mmol)}", TargetSource.Profile) else {
                 val left = temporary.from + temporary.minutes
-                Target(inUnit(temporary.mgdl, mmol), TargetSource.Temporary(CoreUiR.string.activity, temporary.scene, TimeLeft(left, left / temporary.minutes.toFloat())))
+                Target(inUnit(temporary.mgdl, mmol), TargetSource.Temporary(CoreUiR.string.activity, temporary.scene, left))
             },
             loop = LoopState(LoopMode.CLOSED, minutesLeft = null, lastRun = null, suggestion = null),
             basal = if (rate == 0.0) Basal.Zero else Basal.Rate(rate, if (rate > normal) BasalChange.INCREASED else if (rate < normal) BasalChange.REDUCED else null),
@@ -223,7 +220,20 @@ private fun targetSpans(temporary: TemporaryTarget?): List<TargetSpan> {
 
 internal fun inUnit(mgdl: Double, mmol: Boolean): String = String.format(Locale.US, if (mmol) "%.1f" else "%.0f", if (mmol) mgdl * Constants.MGDL_TO_MMOLL else mgdl)
 
-private fun signed(mgdl: Double, mmol: Boolean): String {
+internal fun rangeOf(mgdl: Double): GlucoseRange = if (mgdl < LOW) GlucoseRange.LOW else if (mgdl > HIGH) GlucoseRange.HIGH else GlucoseRange.IN_RANGE
+
+/** [delta] is the change in 5 minutes, in mg/dL. */
+internal fun trendOf(delta: Double): Trend = when {
+    delta >= 15  -> Trend.RISING_FAST
+    delta >= 8   -> Trend.RISING
+    delta >= 5   -> Trend.RISING_SLOWLY
+    delta <= -15 -> Trend.FALLING_FAST
+    delta <= -8  -> Trend.FALLING
+    delta <= -5  -> Trend.FALLING_SLOWLY
+    else         -> Trend.STEADY
+}
+
+internal fun signed(mgdl: Double, mmol: Boolean): String {
     val size = inUnit(abs(mgdl), mmol)
     return when {
         size.none { it in '1'..'9' } -> size
