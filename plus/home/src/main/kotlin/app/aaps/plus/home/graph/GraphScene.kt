@@ -2,7 +2,6 @@ package app.aaps.plus.home.graph
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -71,12 +70,12 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
 
     val layout: GraphLayout = with(density) {
         val gutter = maxOf(scaleLabels.maxOf { it.size.width }, text(words.glucose(WIDEST_MGDL), large).size.width) + 8.dp.toPx()
-        val top = lineHeight + 4.dp.toPx()
+        val top = lineHeight / 2 + 1.dp.toPx()
         GraphLayout(
             plotWidth = spec.width - gutter,
             plotTop = top,
             plotHeight = spec.plotHeight,
-            basalTop = top + spec.plotHeight + 5.dp.toPx() + lineHeight,
+            basalTop = top + spec.plotHeight + 7.dp.toPx() + lineHeight * 2,
             basalHeight = 26.dp.toPx(),
             markerHalfWidth = 6.dp.toPx(),
             labelGap = 9.dp.toPx()
@@ -95,9 +94,10 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
 
     private val scale = GlucoseScale(spec.scaleTop, layout)
     private val nowX = time.x(data.now)
+    private val carbsMiddle = layout.plotBottom + with(density) { 2.dp.toPx() } + lineHeight / 2
     private val end = data.now + spec.range.future
 
-    private val bands = targetBands(data, time, scale, minHeight = with(density) { 8.dp.toPx() })
+    private val target = Path().apply { for (line in targetLines(data, time, scale)) addPath(line.toPath()) }
     private val glucose = glucoseLines(data, time, scale).map { (zone, points) -> GlucosePart(zone, points.toPath(), points.singleOrNull()) }
     private val last = data.lastReading?.let { PlotPoint(time.x(it.time), scale.y(it.value)) to data.zone(it.value) }
     private val forecast = data.visibleForecast(end).map { PlotPoint(time.x(it.time), scale.y(it.value)) }.toPath()
@@ -152,25 +152,24 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         }
     }
 
-    fun draw(scope: DrawScope, colors: GraphColors, start: Long, inspected: Long?, live: Boolean) = with(scope) {
+    /** [taken] is how much of the row of the times a button covers at its right end. */
+    fun draw(scope: DrawScope, colors: GraphColors, start: Long, inspected: Long?, live: Boolean, taken: Float) = with(scope) {
         val shift = -time.x(start)
         val hair = 1.dp.toPx()
-        clipRect(right = layout.plotWidth, top = -PLENTY, bottom = PLENTY) {
-            translate(left = shift) {
-                for (band in bands) drawRect(colors.target, Offset(band.left, band.top), Size(band.right - band.left, band.bottom - band.top))
-            }
-        }
+        val dot = 1.5.dp.toPx()
         scaleValues.forEachIndexed { i, value ->
             val y = scale.y(value)
-            drawLine(if (i < 2) colors.limit else colors.grid, Offset(0f, y), Offset(layout.plotWidth, y), hair)
+            if (i < 2) drawLine(colors.limit, Offset(dot / 2, y), Offset(layout.plotWidth, y), dot, StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(0.1f, 5.dp.toPx())))
+            else drawLine(colors.grid, Offset(0f, y), Offset(layout.plotWidth, y), hair)
             val label = scaleLabels[i]
             drawText(label, colors.quietInk, Offset(size.width - label.size.width, y - label.size.height / 2f))
         }
         clipRect(right = layout.plotWidth, top = -PLENTY, bottom = PLENTY) {
             translate(left = shift) {
+                drawPath(target, colors.axis, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
                 drawBasal(colors)
                 for (mark in hours) drawLine(colors.axis, Offset(mark.x, layout.axis), Offset(mark.x, layout.axis + 4.dp.toPx()), hair)
-                drawLine(colors.quietInk, Offset(nowX, lineHeight), Offset(nowX, layout.axis + 4.dp.toPx()), hair)
+                drawLine(colors.quietInk, Offset(nowX, layout.plotTop), Offset(nowX, layout.axis + 4.dp.toPx()), hair)
                 drawCarbs(colors)
                 for (other in otherForecasts) drawPath(other, colors.other, style = otherForecastStroke(this))
                 drawPath(forecast, colors.forecast, style = Stroke(2.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))))
@@ -182,7 +181,7 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
             }
         }
         drawLine(colors.axis, Offset(0f, layout.axis), Offset(layout.plotWidth, layout.axis), hair)
-        drawLabels(colors, shift)
+        drawLabels(colors, shift, taken)
         for (lane in lanes) lane.draw(this, colors, shift, nowX, inspected?.let(time::x), live)
     }
 
@@ -217,7 +216,7 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         val line = 1.5.dp.toPx()
         val tip = layout.basalTop - 1.dp.toPx()
         val base = tip - 10.dp.toPx()
-        val y = layout.plotBottom + 3.dp.toPx()
+        val y = layout.basalTop - lineHeight - 2.dp.toPx()
         for (shape in extended) {
             drawLine(colors.insulin, Offset(shape.left, y), Offset(shape.given, y), 3.dp.toPx())
             drawLine(colors.insulin, Offset(shape.given, y), Offset(shape.right, y), 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
@@ -252,15 +251,9 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
         }
     }
 
+    /** Right over the boluses, so that a meal and its insulin stand together. */
     private fun DrawScope.drawCarbs(colors: GraphColors) {
-        val base = lineHeight / 2 + 4.dp.toPx()
-        for (entry in carbs) {
-            drawLine(
-                colors.carbs.copy(alpha = 0.6f), Offset(entry.x, base + 2.dp.toPx()), Offset(entry.x, layout.plotBottom), 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx()))
-            )
-            drawTriangle(colors.carbs, entry.x, tip = base - 8.dp.toPx(), base = base)
-        }
+        for (entry in carbs) drawTriangle(colors.carbs, entry.x, tip = carbsMiddle - 5.dp.toPx(), base = carbsMiddle + 5.dp.toPx())
     }
 
     private fun DrawScope.drawTriangle(color: Color, x: Float, tip: Float, base: Float, style: DrawStyle = Fill) = drawPath(
@@ -273,15 +266,15 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
     )
 
     /** Only whole labels: a cut "14 g" would read as "4 g". */
-    private fun DrawScope.drawLabels(colors: GraphColors, shift: Float) {
+    private fun DrawScope.drawLabels(colors: GraphColors, shift: Float, taken: Float) {
         fun whole(left: Float, text: TextLayoutResult, y: Float, color: Color, limit: Float = layout.plotWidth) {
             if (left + shift >= 0 && left + shift + text.size.width <= limit) drawText(text, color, Offset(left + shift, y))
         }
 
         val timeY = layout.axis + 6.dp.toPx()
-        for (label in hours) label.text?.let { whole(label.left, it, timeY, colors.quietInk, size.width) }
-        whole(nowX - nowLabel.size.width / 2f, nowLabel, timeY, colors.ink, size.width)
-        for (label in carbs) label.text?.let { whole(label.left, it, 0f, colors.carbs) }
+        for (label in hours) label.text?.let { whole(label.left, it, timeY, colors.quietInk, size.width - taken) }
+        whole(nowX - nowLabel.size.width / 2f, nowLabel, timeY, colors.ink, size.width - taken)
+        for (label in carbs) label.text?.let { whole(label.left, it, carbsMiddle - lineHeight / 2, colors.carbs) }
         val bolusY = layout.basalTop - 6.dp.toPx() - lineHeight / 2
         for (label in boluses) label.text?.let { whole(label.left, it, bolusY, colors.insulin) }
         if (basal.rate.isNotEmpty()) whole(nowX + 6.dp.toPx(), basalLabel, layout.axis - 3.dp.toPx() - lineHeight, colors.quietInk)

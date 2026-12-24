@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -137,6 +139,25 @@ class HomeGraphTest {
 
         compose.onNodeWithText("Back to now").performClick()
         assertThat(window.start(later)).isEqualTo(later - GraphRange.H6.past)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h726dp", fontScale = 2f)
+    fun `at large text on a small phone, back to now and the title below it each get their own taps`() {
+        data = data!!.copy(lanes = listOf(insulin))
+        show()
+        graph.performTouchInput { swipeRight(startX = left + 10f, endX = right - 100f, durationMillis = 600) }
+        val button = compose.onNodeWithText("Back to now").assertHeightIsAtLeast(48.dp)
+        val title = scene!!.lanes.first().link!!
+        val top = graph.fetchSemanticsNode().positionInRoot.y
+        compose.onRoot().performTouchInput { click(Offset(16.dp.toPx() + title.right - 1f, top + title.center.y)) }
+        assertThat(opened).isEqualTo(1)
+        assertThat(window.live).isFalse()
+
+        button.performTouchInput { click(Offset(center.x, 1f)) }
+        assertThat(window.live).isTrue()
+        assertThat(opened).isEqualTo(1)
+        button.assertDoesNotExist()
     }
 
     @Test

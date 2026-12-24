@@ -121,10 +121,51 @@ internal class GraphGeometryTest {
         assertThat(marks("2026-03-29T00:30:00+01:00", hours = 4, every = 1)).containsExactly(1 to 50f, 3 to 150f, 4 to 250f, 5 to 350f).inOrder()
     }
 
+    /** [from] and [to] are minutes from now. */
+    private fun target(from: Int, to: Int, low: Double, high: Double = low) = TargetSpan(min(from), min(to), low, high)
+    private fun targetOf(vararg spans: TargetSpan) = targetLines(data().copy(target = spans.toList()), time, scale)
+
     @Test
-    fun `a target of one value is still a band`() {
-        val data = data().copy(target = listOf(TargetSpan(min(-60), min(0), 100.0, 110.0), TargetSpan(min(0), min(60), 140.0, 140.0)))
-        assertThat(targetBands(data, time, scale, minHeight = 8f)).containsExactly(Band(2300f, 2400f, 150f, 160f), Band(2400f, 2500f, 116f, 124f)).inOrder()
+    fun `the target is one line that steps to a temporary target and back when that ends, also ahead of now`() {
+        assertThat(targetOf(target(-60, -30, 100.0), target(-30, 30, 140.0), target(30, 60, 100.0))).containsExactly(
+            listOf(PlotPoint(2300f, 160f), PlotPoint(2350f, 160f), PlotPoint(2350f, 120f), PlotPoint(2450f, 120f), PlotPoint(2450f, 160f), PlotPoint(2500f, 160f))
+        )
+    }
+
+    @Test
+    fun `a target range is drawn at its middle`() {
+        assertThat(targetOf(target(-60, 60, 80.0, 140.0))).containsExactly(listOf(PlotPoint(2300f, 150f), PlotPoint(2500f, 150f)))
+    }
+
+    @Test
+    fun `the target line stops where no target is known`() {
+        assertThat(targetOf(target(-120, -60, 100.0), target(-30, 0, 100.0))).containsExactly(
+            listOf(PlotPoint(2200f, 160f), PlotPoint(2300f, 160f)), listOf(PlotPoint(2350f, 160f), PlotPoint(2400f, 160f))
+        ).inOrder()
+        assertThat(targetOf()).isEmpty()
+    }
+
+    @Test
+    fun `a temporary target that replaces another is one step from it, whatever applied in the milliseconds between`() {
+        val replaced = targetOf(target(-60, -30, 140.0), TargetSpan(min(-30), min(-30) + 40, 100.0, 100.0), TargetSpan(min(-30) + 40, min(0), 80.0, 80.0))
+        assertThat(replaced.single().map { it.y }).containsExactly(120f, 120f, 180f, 180f).inOrder()
+    }
+
+    @Test
+    fun `stretches of the target a millisecond apart or over each other are joined with an upright step`() {
+        for (offBy in listOf(-1L, 1L)) {
+            val line = targetOf(target(-60, -30, 100.0), TargetSpan(min(-30) + offBy, min(0), 140.0, 140.0)).single()
+            assertThat(line.map { it.y }).containsExactly(160f, 160f, 120f, 120f).inOrder()
+            assertThat(line[1].x).isEqualTo(line[2].x)
+        }
+    }
+
+    @Test
+    fun `in mmol the target lies where its value is on that scale`() {
+        val top = scaleTop(data(), min(-360), min(180), mmol = true)
+        // 5.5 mmol/L is 99.09 mg/dL, of the 252.22 that are 14 mmol/L.
+        val line = targetLines(data().copy(target = listOf(target(-60, 0, 99.0857))), time, GlucoseScale(top, layout)).single()
+        assertThat(line.first().y).isWithin(0.01f).of(10f + (252.2183f - 99.0857f) / 212.2183f * 210f)
     }
 
     @Test
