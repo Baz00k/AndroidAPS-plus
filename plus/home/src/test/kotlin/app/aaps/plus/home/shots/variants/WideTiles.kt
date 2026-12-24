@@ -38,6 +38,11 @@ import app.aaps.plus.home.SupplyKind
 import app.aaps.plus.home.SupplyLevel
 import app.aaps.plus.home.Target
 import app.aaps.plus.home.TargetSource
+import app.aaps.plus.home.Tile
+import app.aaps.plus.home.TileAsks
+import app.aaps.plus.home.TileButton
+import app.aaps.plus.home.TileMark
+import app.aaps.plus.home.TileName
 import app.aaps.plus.home.ageText
 import app.aaps.plus.home.availabilityOf
 import app.aaps.plus.home.icon
@@ -51,10 +56,11 @@ import app.aaps.plus.home.units
 import app.aaps.plus.home.valueText
 import java.util.Locale
 
-/** The tiles of upright home, except that "2 more" supplies are "+2", as at the alerts. Six equal tiles in two columns, or in one at big text. [track] gets the place of those that can say the same as an alert. */
+/** `HomeTiles` as it is, but with the number of [columns] from outside: beside a graph two fit at any text size. [track] gets the place of those that can say the same as an alert. */
 @Composable
-internal fun NarrowTiles(
+internal fun WideTiles(
     state: HomeState,
+    columns: Int,
     onAction: (HomeAction) -> Unit,
     onInsulinOnBoard: () -> Unit,
     onOpen: (HomeDestination) -> Unit,
@@ -70,11 +76,15 @@ internal fun NarrowTiles(
         suppliesTile(state.therapy.supplies) { onOpen(HomeDestination.SUPPLIES) }
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-        for (row in tiles.chunked(if (isBigText) 1 else 2)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+        for (row in tiles.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
             for (tile in row) Tile(tile, Modifier.weight(1f).then(tile.card?.let(track) ?: Modifier))
         }
     }
 }
+
+/** Two columns are narrow for big text: the short words from the start keep the value large. */
+@Composable
+private fun List<String>.shortIfBig() = if (isBigText) takeLast(1) else this
 
 /** Opens Insulin, also while the loop gives a bolus. Then its mark is a second button, for the details and Stop. */
 @Composable
@@ -87,7 +97,7 @@ private fun insulinTile(state: HomeState, onClick: () -> Unit, onDetails: () -> 
     return Tile(
         names = listOf(TileName(stringResource(R.string.home_entry_insulin_on_board))),
         value = amount ?: stringResource(R.string.home_unknown),
-        units = if (automatic == null) listOfNotNull(unit) else automatic.tileTexts().map { listOfNotNull(unit, it).joinToString(" · ") },
+        units = if (automatic == null) listOfNotNull(unit) else automatic.tileTexts().map { listOfNotNull(unit, it).joinToString(" · ") }.shortIfBig(),
         mark = when {
             automatic != null -> TileMark.Progress(automatic.share, HomeIcons.Syringe, TileButton(automatic.spoken(), onDetails))
             recordOnly        -> TileMark.Words(button)
@@ -159,7 +169,7 @@ private fun targetTile(target: Target, onClick: () -> Unit): Tile {
     }
     val duration = (source as? TargetSource.Temporary)?.minutesLeft?.let { shortDuration(it) }
     return Tile(
-        names = names.map { TileName(it, duration) },
+        names = names.shortIfBig().map { TileName(it, duration) },
         value = target.value ?: stringResource(R.string.home_unknown),
         strong = source is TargetSource.Temporary,
         spoken = spokenTarget(target),
@@ -195,9 +205,6 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
         action = R.string.home_a11y_change_loop_mode,
         onClick = { onOpen(HomeDestination.LOOP_MODE) }
     )
-    // A narrow name line has no room for the mark beside a mode and its time, and a mode is never cut. The mark goes to the value.
-    if (loop.needsAttention && (loop.minutesLeft != null || loop.lastRun is LastRun.Late) && loop.pumpReady && loop.suggestion == null)
-        return tile.copy(value = if (basal is Basal.Rate) units(basal.unitsPerHour) else if (basal == Basal.Zero) "0" else tile.value, state = null, change = loop.mode.icon)
     if (loop.suggestion != null) return suggestionTile(tile, loop.suggestion) { onOpen(HomeDestination.LOOP_SUGGESTION) }
     return when {
         !loop.pumpReady     -> tile.copy(value = stringResource(R.string.home_off_short_pump_not_ready), units = emptyList(), words = true)
@@ -265,7 +272,7 @@ private fun suppliesTile(supplies: List<Supply>, onClick: () -> Unit): Tile {
     val unit = if (age != null) stringResource(R.string.home_unit_old) else text.substringAfterLast(' ', "")
     val spoken = if (due.isEmpty()) reservoir?.let { spokenSupply(it) } else due.map { spokenSupply(it) }.joinToString(", ")
     return Tile(
-        names = listOf(TileName(stringResource((shown?.kind ?: SupplyKind.RESERVOIR).label), if (due.size > 1) "+${due.size - 1}" else null)),
+        names = listOf(TileName(stringResource((shown?.kind ?: SupplyKind.RESERVOIR).label), if (due.size > 1) stringResource(R.string.home_supplies_more, due.size - 1) else null)),
         value = text.removeSuffix(unit).trimEnd(),
         units = listOfNotNull(unit.ifEmpty { null }),
         words = unit.isEmpty(),

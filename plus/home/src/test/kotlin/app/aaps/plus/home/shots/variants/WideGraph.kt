@@ -5,7 +5,6 @@ import app.aaps.plus.home.graph.*
 import app.aaps.plus.home.homeText
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
-import app.aaps.plus.home.largeText
 import android.content.res.Resources
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
@@ -99,25 +98,23 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 
 /**
- * The graph of upright home without its row of ranges, which stands in the row above it here. [room] ends where
- * the axis of the first lane should lie.
+ * `HomeGraph` as it is, but it shares a low [room] in another way, and its panel is as wide as the graph. [room] is all the
+ * height there is, with the row of ranges.
  */
 @Composable
-@Suppress("LongParameterList")
-internal fun LowGraph(data: GraphData, window: GraphWindow, mmol: Boolean, room: Dp, onScene: (GraphScene) -> Unit, modifier: Modifier = Modifier) = LeftToRight {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val laneHeight = LanePicture.HEIGHT + with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() }
-        val around = AROUND_PLOT + with(LocalDensity.current) { AROUND_PLOT_TEXT.toDp() }
-        GraphPlot(data, window, mmol, constraints.maxWidth, lowPlotHeight(room + UNDER_LANE - around, data.lanes.size, laneHeight), null, onScene, {}, {})
+internal fun WideGraph(data: GraphData, window: GraphWindow, mmol: Boolean, room: Dp, onScene: (GraphScene) -> Unit, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    RangeChoice(window.range, Modifier.fillMaxWidth()) { window.show(it, data.now) }
+    LeftToRight {
+        BoxWithConstraints {
+            val text = with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() } * 1.15f
+            val room = room - HEADER_HEIGHT - AROUND_WITHOUT_TEXT - text * 3.5f
+            GraphPlot(data, window, mmol, constraints.maxWidth, widePlotHeight(room, lane = LanePicture.HEIGHT - UNDER_LANE + text + ABOVE_BAR), null, onScene, {}, {})
+        }
     }
 }
 
-/** The first lane is whole at any height. Of a second one the title stands over the gesture bar where the plot can spare it. */
-private fun lowPlotHeight(room: Dp, lanes: Int, laneHeight: Dp): Dp {
-    val besideFirst = room - laneHeight * lanes.coerceAtMost(1)
-    if (lanes > 1 && besideFirst - NEXT_LANE >= MIN_PLOT) return besideFirst - NEXT_LANE
-    return besideFirst.coerceAtLeast(MIN_PLOT)
-}
+/** The first lane is in sight whole or not at all: a piece of it says nothing. Then the screen ends under the times. */
+private fun widePlotHeight(room: Dp, lane: Dp): Dp = (room - lane).takeIf { it >= MIN_PLOT_WITH_LANE } ?: room.coerceAtLeast(MIN_PLOT)
 
 @Composable
 @Suppress("LongParameterList")
@@ -283,7 +280,7 @@ private fun graphWords(): GraphWords {
 
 /** One track in the color of the tiles, so that the ranges read as one control. It is lower than what can be tapped. */
 @Composable
-internal fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphRange) -> Unit) = Box(modifier) {
+private fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphRange) -> Unit) = Box(modifier) {
     val scheme = MaterialTheme.colorScheme
     val aroundTrack = if (isBigText) 0.dp else 4.dp
     Spacer(Modifier.matchParentSize().padding(vertical = aroundTrack).background(scheme.surfaceContainer, CircleShape))
@@ -303,7 +300,7 @@ internal fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (Graph
             ) {
                 Text(
                     text = stringResource(R.string.home_graph_range, range.hours),
-                    style = labelStyle.copy(fontSize = largeText(14, 0.3f), fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
+                    style = if (selected) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle,
                     color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
                     maxLines = 1,
                     modifier = Modifier.clearAndSetSemantics { }
@@ -431,11 +428,17 @@ private val LINK_HEIGHT = 48.dp
 private val backStyle = homeText(12.sp, FontWeight.Medium)
 private val BACK_PADDING = 12.dp
 private val BACK_PADDING_VERTICAL = 5.dp
-private val MIN_PLOT = 100.dp
+private val MIN_PLOT_WITH_LANE = 90.dp
+
+/** At the largest text on the lowest phone the screen then ends right under the basal. */
+private val MIN_PLOT = 80.dp
+
+/** From the top of the plot's picture to where the first lane begins, without the plot and its three and a half lines of text. */
+private val AROUND_WITHOUT_TEXT = 44.dp
+private val ABOVE_BAR = 8.dp
 
 /** The empty strip a lane has below its axis. */
-private val UNDER_LANE = 14.dp
-private val NEXT_LANE = 34.dp
+internal val UNDER_LANE = 14.dp
 
 
 /** The parts of the graph over and under the plot, and their three and a half lines of text. */

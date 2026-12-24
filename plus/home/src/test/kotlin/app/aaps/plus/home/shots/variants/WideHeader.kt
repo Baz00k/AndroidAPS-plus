@@ -2,7 +2,6 @@ package app.aaps.plus.home.shots.variants
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,7 +56,7 @@ import app.aaps.plus.home.ageText
 import app.aaps.plus.home.figureStyle
 import app.aaps.plus.home.fitting
 import app.aaps.plus.home.homeColors
-import app.aaps.plus.home.label
+import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelSizes
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.largeText
@@ -66,33 +65,34 @@ import app.aaps.plus.home.shortDuration
 import app.aaps.plus.home.smaller
 import app.aaps.plus.home.steady
 
-/**
- * The header of upright home for a narrow column: the forecast has the line under the glucose, as upright on a small phone at
- * big text, so that the time of a low always fits. [aside] is what runs now, beside the number.
- */
+/** `GlucoseHeader` as it is, except for [BESIDE_BIG]. Glucose stands over the first column of tiles, the forecast over the second one, built like a tile. Their figures share one baseline. */
 @Composable
-internal fun NarrowGlucoseHeader(glucose: Glucose, forecast: Forecast?, size: Int, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier, aside: @Composable () -> Unit = {}) =
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val description = spokenGlucose(glucose)
-        // The line of the number leaves room under its digits, which is taken here and not only covered.
-        Column(verticalArrangement = Arrangement.spacedBy((-9).dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-                Row(
-                    modifier = Modifier.padding(start = HomeGrid.tilePadding).clearAndSetSemantics { contentDescription = description },
-                    horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)
-                ) {
-                    Number(glucose, size, Modifier.alignBy(LastBaseline))
-                    if (glucose is Glucose.Current) Movement(glucose, Modifier.alignBy(LastBaseline))
-                }
-                // It gets what the number leaves, never the other way round.
-                Box(Modifier.weight(1f), contentAlignment = Alignment.TopEnd) { aside() }
+internal fun WideGlucoseHeader(glucose: Glucose, forecast: Forecast?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    val narrow = maxWidth < NARROW
+    // A long number moves the forecast aside rather than losing its change.
+    val column = if (isBigText) 0.dp else (maxWidth - HomeGrid.gap) / 2
+    val forecastBelow = narrow && isBigText
+    val description = spokenGlucose(glucose)
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+            Row(
+                modifier = Modifier
+                    .widthIn(min = column)
+                    .alignBy(LastBaseline)
+                    .padding(start = HomeGrid.tilePadding)
+                    .clearAndSetSemantics { contentDescription = description },
+                horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)
+            ) {
+                Number(glucose, if (narrow || isBigText && this@BoxWithConstraints.maxWidth < BESIDE_BIG) 58 else 64, Modifier.alignBy(LastBaseline))
+                if (glucose is Glucose.Current) Movement(glucose, Modifier.alignBy(LastBaseline))
             }
-            Column(verticalArrangement = Arrangement.spacedBy((-3).dp)) {
-                Details(glucose, this@BoxWithConstraints.maxWidth - HomeGrid.tilePadding * 2, onOpen, Modifier.padding(horizontal = HomeGrid.tilePadding))
-                ForecastLine(forecast, glucose.unit, Modifier.padding(horizontal = HomeGrid.tilePadding))
-            }
+            if (!forecastBelow) ForecastFigure(forecast, glucose.unit, Modifier.weight(1f).alignBy(LastBaseline).padding(start = HomeGrid.tilePadding))
         }
+        // The line of the number leaves room under its digits.
+        Details(glucose, this@BoxWithConstraints.maxWidth - HomeGrid.tilePadding * 2, onOpen, Modifier.offset(y = (-9).dp).padding(horizontal = HomeGrid.tilePadding))
+        if (forecastBelow) ForecastLine(forecast, glucose.unit, Modifier.padding(horizontal = HomeGrid.tilePadding).padding(bottom = HomeGrid.gap))
     }
+}
 
 @Composable
 private fun Number(glucose: Glucose, size: Int, modifier: Modifier) {
@@ -129,6 +129,22 @@ private fun Movement(glucose: Glucose.Current, modifier: Modifier) = Column(modi
         )
     }
     Text(glucose.change ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false)
+}
+
+@Composable
+private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) {
+    val spoken = spokenForecast(forecast, unit)
+    val label = headerLabel
+    Column(modifier.clearAndSetSemantics { contentDescription = spoken }) {
+        Text(
+            text = forecastLabel(forecast),
+            style = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = label.fontSize * 0.52f, maxFontSize = label.fontSize, stepSize = 0.5.sp)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) { ForecastValue(forecast) }
+    }
 }
 
 /** For a small phone at big text, where the forecast has no room beside the glucose. The label gives way to a low. */
@@ -291,6 +307,10 @@ private fun spokenGlucose(glucose: Glucose): String {
     }
 }
 
+private val NARROW = 350.dp
+
+/** Below it, at big text, the number is smaller so that the forecast keeps its hours. */
+private val BESIDE_BIG = 380.dp
 private const val RANGE_ICON = 0.5f
 private const val SEPARATOR = " · "
 private const val STRIKE_HEIGHT = 0.52f
