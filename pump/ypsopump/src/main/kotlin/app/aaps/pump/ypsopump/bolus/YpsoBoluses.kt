@@ -183,7 +183,7 @@ class YpsoBoluses(
         val history = readHistory(pump, followed.fastIdle)
         if (!driver.isCurrent(start)) return BolusOutcome.Unknown("the driver changed during the bolus", centiUnits)
         val given = when (val end = (history as? HistoryOutcome.Read)?.boluses?.get(id)) {
-            is BolusEnd.Bound -> end.centiUnits ?: return BolusOutcome.Unknown("its history row still runs", centiUnits)
+            is BolusEnd.Bound -> end.centiUnits
             BolusEnd.NotGiven -> return BolusOutcome.NotGiven("its history has no row for it")
             null              -> return BolusOutcome.Unknown("history: $history", centiUnits)
         }

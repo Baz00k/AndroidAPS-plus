@@ -80,8 +80,8 @@ data class CompleteRead(val began: Long, val reachedCursor: Boolean, val fastIdl
 
 sealed interface BolusEnd {
 
-    /** [centiUnits] the pump gave, or null while the row still runs. */
-    data class Bound(val centiUnits: Int?) : BolusEnd
+    /** [centiUnits] the pump gave. */
+    data class Bound(val centiUnits: Int) : BolusEnd
 
     /** The read showed the pump gave none of it. */
     data object NotGiven : BolusEnd

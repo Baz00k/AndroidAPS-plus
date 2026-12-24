@@ -63,7 +63,7 @@ class BolusRecordsTest {
     private fun HistoryPhone.waiting(temporaryId: Long): Boolean = ledger.bolusAttempts.byId(serial, temporaryId) != null
 
     @Test
-    fun `a row binds the attempt that carries its sequence, at the request while it runs and at what it gave once it ends`() = runTest {
+    fun `a row binds the attempt that carries its sequence once it ends, at what it gave, and until then AAPS has no pump id to upload it by`() = runTest {
         val phone = anchored()
         phone.rig.pump.speed = EmulatorSpeed.REAL
         val older = phone.sent(12.0)
@@ -78,12 +78,13 @@ class BolusRecordsTest {
 
         phone.read()
         val row = phone.ledger.newest(phone.serial)!!
-        assertThat(phone.record(id).pumpId).isEqualTo(row.pumpId)
+        assertThat(phone.record(id).pumpId).isNull()
         assertThat(phone.record(id).amount).isEqualTo(12.0)
-        assertThat(phone.record(older).pumpId).isNull()
 
         phone.awaitPump { !it.bolusRunning }
         phone.read()
+        assertThat(phone.record(id).pumpId).isEqualTo(row.pumpId)
+        assertThat(phone.record(older).pumpId).isNull()
         assertThat(phone.record(id).amount).isEqualTo(10.0)
         assertThat(phone.aaps.validBoluses.sumOf { it.amount }).isEqualTo(10.0)
         assertThat(phone.waiting(id)).isFalse()

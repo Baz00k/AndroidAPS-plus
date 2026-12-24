@@ -35,8 +35,7 @@ val RowKey.pumpId: Long get() = ypsoPumpId(generation, sequence)
 /** [bound] is done with once the row is marked handled. */
 data class RowImport(val handling: RowHandling, val problem: HistoryProblem? = null, val bound: BoundAttempt? = null)
 
-/** [givenCentiUnits] is null while the row still runs. */
-data class BoundAttempt(val temporaryId: Long, val givenCentiUnits: Int?)
+data class BoundAttempt(val temporaryId: Long, val givenCentiUnits: Int)
 
 /**
  * A row the pump rewrote corrects the record it made before, under the same id. That record keeps whatever AAPS did to
@@ -98,8 +97,10 @@ class YpsoHistoryImporter(
             HistoryEvent.RewindFinished          -> record.therapyEvent(TE.Type.INSULIN_CHANGE, null)
             HistoryEvent.PrimingFinished         -> record.therapyEvent(TE.Type.NOTE, primingNote)
             is HistoryEvent.BolusRunning         ->
-                if (event.kind == RunningBolusKind.STANDARD) record.bound(row.key, null) ?: ignored()
-                else {
+                if (event.kind == RunningBolusKind.STANDARD) {
+                    record.stillRuns(row.key)
+                    ignored()
+                } else {
                     val slow = (bolusStatus() ?: return null).slow
                     // Ended since the scan: the finished row, read next, makes the record.
                     if (slow.state == BolusState.IDLE || slow.sequence != row.row.sequence) ignored()
@@ -114,14 +115,21 @@ class YpsoHistoryImporter(
         // A row seen for the first time takes over the record of the driver's own bolus, so that the bolus is not
         // counted twice. Null when no attempt matches or AAPS does not take the row on that record: the attempt then
         // keeps the row's sequence, so that no read sets it to 0 U and the row's next revision binds it.
-        suspend fun bound(key: RowKey, deliveredCentiUnits: Int?): RowImport? {
+        suspend fun bound(key: RowKey, deliveredCentiUnits: Int): RowImport? {
             if (corrects) return null
-            val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits ?: 0) ?: return null
-            val amount = PumpInsulin((deliveredCentiUnits ?: attempt.centiUnits) / CENTI)
-            if (pumpSync.syncBolusWithTempId(time, amount, attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial))
+            val attempt = ledger.bolusAttempts.bindable(key, time, deliveredCentiUnits) ?: return null
+            if (pumpSync.syncBolusWithTempId(time, PumpInsulin(deliveredCentiUnits / CENTI), attempt.temporaryId, null, id, PumpType.YPSOPUMP, serial))
                 return RowImport(RowHandling.IMPORTED, bound = BoundAttempt(attempt.temporaryId, deliveredCentiUnits))
             ledger.bolusAttempts.seen(serial, attempt.temporaryId, key.sequence)
             return null
+        }
+
+        /**
+         * AAPS uploads a bolus to Nightscout once it has a pump id, and can later take that amount back from there. So
+         * the record gets its pump id only from the finished row, with what the pump gave.
+         */
+        fun stillRuns(key: RowKey) {
+            ledger.bolusAttempts.bindable(key, time, 0)?.let { ledger.bolusAttempts.seen(serial, it.temporaryId, key.sequence) }
         }
 
         /** True when AAPS holds the bolus: created now, corrected, or created by an import cut short before. */
