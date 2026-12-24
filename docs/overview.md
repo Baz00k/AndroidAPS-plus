@@ -15,6 +15,9 @@
 - **The forecast over the tiles is one fixed figure:** the last value of the loop's forecast at most 3 h ahead,
   whatever the graph shows. It says for when, from its own time, and goes by the same points as the graph. Without a
   loop run that is current, or beside an old reading, it is "--". Below 40 mg/dL it only says "<40".
+- **A low on the way is told beside that figure,** with the time of the first forecast point below the user's low mark
+  within the same 3 h, whether or not glucose recovers by the end. A figure alone could look safe. It says nothing while
+  the reading itself is low. Without room for the time it is only "Low", and a screen reader always reads the time.
 - **A late loop run asks for nothing.** Upstream keeps the last run until the next one. Read it through
   `Loop.currentRun()`, or compare with `isLate()`, so that carbs required, the suggestion and the "late" mark go by one
   boundary.
@@ -58,6 +61,8 @@
   what waits for the user is filled.
 - **Page, tiles, text and buttons take the roles of the theme,** so that another color scheme needs no change here.
   `HomeColors` holds what must not follow it: low, high, warnings, and the solid red of what must be done now.
+- **All sheets are built from `SheetParts.kt`:** a title, groups, and items in them without outlines. They are one tone
+  stronger than the page and its tiles, because in the dark theme a sheet in the color of the page would have no edge.
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
 - **An urgent alert is written out unless a tile in sight says the same now.** `cardShowing()` decides by the
   notification's id and the tile's state, and an id it does not list is written out. List one only when a tile names

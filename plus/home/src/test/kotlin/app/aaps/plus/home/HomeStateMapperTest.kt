@@ -7,6 +7,7 @@ import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.overview.graph.BgInfoData
 import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.plus.home.graph.GraphData
 import app.aaps.plus.home.graph.GraphPoint
 import app.aaps.ui.compose.main.MainUiState
 import com.google.common.truth.Truth.assertThat
@@ -27,11 +28,12 @@ internal class HomeStateMapperTest {
         bgInfo: BgInfoData? = reading(ageMs = 0),
         units: GlucoseUnit = GlucoseUnit.MGDL,
         forecast: List<GraphPoint> = emptyList(),
+        lowMark: Double = 72.0,
         insulin: InsulinParts? = InsulinParts(1.62, -0.2),
         scene: ActiveSceneState? = null,
         main: MainUiState = MainUiState(isProfileLoaded = true)
     ) = homeState(
-        now = now, units = units, bgInfo = bgInfo, forecast = forecast, fromMgdl = { if (units == GlucoseUnit.MMOL) "%.1f".format(Locale.US, it / 18) else "%.0f".format(it) }, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
+        now = now, units = units, bgInfo = bgInfo, graph = GraphData(now, lowMark, highMark = 180.0, forecast = forecast), clock = { "+${T.msecs(it - now).mins()} min" }, fromMgdl = { if (units == GlucoseUnit.MMOL) "%.1f".format(Locale.US, it / 18) else "%.0f".format(it) }, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
         activeScene = scene, sceneExpired = false, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
     )
 
@@ -127,6 +129,51 @@ internal class HomeStateMapperTest {
         assertThat(figure(401.0)).isEqualTo(">400")
         assertThat(figure(39.0, GlucoseUnit.MMOL)).isEqualTo("<2.2")
         assertThat(figure(126.0, GlucoseUnit.MMOL)).isEqualTo("7.0")
+    }
+
+    /** A forecast from [now] on: pairs of minutes and mg/dL. */
+    private fun ahead(vararg points: Pair<Int, Double>) = listOf(GraphPoint(now, 100.0)) + points.map { (minutes, mgdl) -> GraphPoint(now + T.mins(minutes.toLong()).msecs(), mgdl) }
+
+    private fun inRange(ageMs: Long = 0) = reading(ageMs, text = "100", range = BgRange.IN_RANGE)
+
+    @Test
+    fun `a low before the end of the forecast is told from its first point on, also when glucose recovers`() {
+        assertThat(state(inRange(), forecast = ahead(30 to 80.0, 40 to 71.9, 60 to 55.0, 90 to 71.0, 180 to 98.0)).forecast).isEqualTo(Forecast("98", minutesAhead = 180, lowAt = "+40 min"))
+        assertThat(state(inRange(), forecast = ahead(60 to 90.0, 175 to 70.0, 180 to 39.0)).forecast).isEqualTo(Forecast("<40", minutesAhead = 180, lowAt = "+175 min"))
+        assertThat(state(reading(ageMs = 0, range = BgRange.HIGH), forecast = ahead(60 to 60.0)).forecast?.lowAt).isEqualTo("+60 min")
+    }
+
+    @Test
+    fun `no low is told while the reading itself is low`() {
+        assertThat(state(reading(ageMs = 0, range = BgRange.LOW), forecast = ahead(60 to 55.0, 180 to 98.0)).forecast).isEqualTo(Forecast("98", minutesAhead = 180))
+    }
+
+    @Test
+    fun `a forecast that only touches the low mark is not low`() {
+        assertThat(state(inRange(), forecast = ahead(60 to 72.0, 180 to 98.0)).forecast?.lowAt).isNull()
+    }
+
+    @Test
+    fun `a low is told up to 3 h ahead, and not one that is over`() {
+        assertThat(state(inRange(), forecast = ahead(175 to 80.0, 180 to 60.0, 185 to 50.0)).forecast?.lowAt).isEqualTo("+180 min")
+        assertThat(state(inRange(), forecast = ahead(180 to 80.0, 185 to 60.0)).forecast?.lowAt).isNull()
+        val since5Min = listOf(GraphPoint(now - T.mins(5).msecs(), 100.0), GraphPoint(now, 71.0), GraphPoint(now + T.mins(5).msecs(), 75.0))
+        assertThat(state(inRange(), forecast = since5Min).forecast).isEqualTo(Forecast("75", minutesAhead = 5))
+    }
+
+    @Test
+    fun `no low is told without a forecast that holds, or beside an old reading`() {
+        val low = ahead(60 to 55.0)
+        assertThat(state(inRange(), forecast = emptyList()).forecast).isNull()
+        assertThat(state(inRange(), forecast = low.map { it.copy(time = it.time - T.mins(10).msecs()) }).forecast).isNull()
+        assertThat(state(inRange(ageMs = T.mins(9).msecs()), forecast = low).forecast).isNull()
+    }
+
+    @Test
+    fun `the low mark of a user of mmol is compared in one unit`() {
+        fun lowAt(mgdl: Double) = state(inRange(), units = GlucoseUnit.MMOL, forecast = ahead(60 to mgdl, 180 to 126.0), lowMark = 4.0 * 18.01559).forecast
+        assertThat(lowAt(70.0)).isEqualTo(Forecast("7.0", minutesAhead = 180, lowAt = "+60 min"))
+        assertThat(lowAt(73.0)).isEqualTo(Forecast("7.0", minutesAhead = 180))
     }
 
     @Test

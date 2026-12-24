@@ -7,19 +7,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 
 /**
- * Colors that are not a role of the theme. [page], [card] and [cardEdge] are of the sheets only. [act] fills only what must
- * be done now, and is solid in the dark theme too; [low] and [high] color only the glucose number and its arrow.
+ * Colors that are not a role of the theme. [act] fills only what must be done now, and is solid in the dark theme too;
+ * [low] and [high] color only the glucose number and its arrow.
  */
 data class HomeColors(
-    val page: Color,
-    val card: Color,
-    val cardEdge: Color,
     val old: Color,
     val low: Color,
     val high: Color,
-    /** A bolus that runs: what was given, and what is left. */
-    val given: Color,
-    val toGive: Color,
     val act: Color,
     val onAct: Color,
     /** Icons of what needs attention: soon, and now. */
@@ -28,14 +22,9 @@ data class HomeColors(
 )
 
 private val LightHomeColors = HomeColors(
-    page = Color(0xFFF3EDF7),
-    card = Color(0xFFFFFFFF),
-    cardEdge = Color(0xFFDAD3DF),
     old = Color(0xFF6F6974),
     low = Color(0xFFB3261E),
     high = Color(0xFFA85200),
-    given = Color(0xFF0B57B0),
-    toGive = Color(0xFFA9C8F5),
     act = Color(0xFFB3261E),
     onAct = Color(0xFFFFFFFF),
     warning = Color(0xFF9A5B00),
@@ -43,14 +32,9 @@ private val LightHomeColors = HomeColors(
 )
 
 private val DarkHomeColors = HomeColors(
-    page = Color(0xFF141218),
-    card = Color(0xFF2B2930),
-    cardEdge = Color(0xFF3D3943),
     old = Color(0xFF938F99),
     low = Color(0xFFFF8A80),
     high = Color(0xFFFFB95C),
-    given = Color(0xFF9CC4FF),
-    toGive = Color(0xFF2F5C94),
     act = Color(0xFFCC3A31),
     onAct = Color(0xFFFFFFFF),
     warning = Color(0xFFFFB95C),

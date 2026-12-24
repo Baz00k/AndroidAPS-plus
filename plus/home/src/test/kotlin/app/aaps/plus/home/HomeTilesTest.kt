@@ -17,6 +17,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -81,7 +82,7 @@ class HomeTilesTest {
                 fontScale = scale
                 state = example
                 compose.waitForIdle()
-                cutTexts().map { "$it in $room at $scale" }
+                compose.cutTexts().map { "$it in $room at $scale" }
             }
         }
         assertThat(cut).isEmpty()
@@ -191,11 +192,12 @@ class HomeTilesTest {
         compose.onNodeWithContentDescription("Close").performClick()
         assertThat(closed).isTrue()
     }
-
-    private fun cutTexts(): List<String> =
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
-            val layouts = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
-            layouts.single().takeIf { it.isLineEllipsized(0) || it.getLineRight(0) > node.size.width + 1 }?.layoutInput?.text?.text
-        }
 }
+
+/** Texts that lose a part of their first line. */
+internal fun ComposeContentTestRule.cutTexts(): List<String> =
+    onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        layouts.single().takeIf { it.isLineEllipsized(0) || it.getLineRight(0) > node.size.width + 1 }?.layoutInput?.text?.text
+    }

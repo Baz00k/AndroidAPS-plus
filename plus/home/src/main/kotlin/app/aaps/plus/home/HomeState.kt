@@ -56,9 +56,12 @@ sealed interface Glucose {
     ) : Glucose
 }
 
-/** Where the loop expects glucose to be in [minutesAhead]. [value] is in the user's unit. */
+/**
+ * Where the loop expects glucose to be in [minutesAhead]. [value] is in the user's unit. [lowAt] is the clock time from which
+ * glucose is expected below the low mark, also where it recovers until then. Null when it is not, or is low already.
+ */
 @Immutable
-data class Forecast(val value: String, val minutesAhead: Int)
+data class Forecast(val value: String, val minutesAhead: Int, val lowAt: String? = null)
 
 enum class GlucoseUnitLabel(@StringRes val label: Int) {
 

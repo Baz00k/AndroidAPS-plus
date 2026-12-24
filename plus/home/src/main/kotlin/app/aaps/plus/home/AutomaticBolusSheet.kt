@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
@@ -32,30 +31,31 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** The bolus over the parts of the insulin on board. */
 @Composable
 internal fun AutomaticBolusDetails(bolus: AutomaticBolus, onStop: () -> Unit) {
     val ended = bolus is AutomaticBolus.Ended
     SheetHeading(stringResource(if (ended) R.string.home_automatic_bolus_ended else R.string.home_automatic_bolus))
-    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!ended) {
-            if (isBigText) {
-                Progress(bolus, Modifier.fillMaxWidth())
-                StopButton(bolus, onStop, Modifier.fillMaxWidth())
-            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Progress(bolus, Modifier.weight(1f))
-                StopButton(bolus, onStop, Modifier.widthIn(min = 136.dp))
+    SheetGroup {
+        SheetItem {
+            Column(Modifier.padding(HomeGrid.tilePadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!ended) {
+                    if (isBigText) {
+                        Progress(bolus, Modifier.fillMaxWidth())
+                        StopButton(bolus, onStop, Modifier.fillMaxWidth())
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Progress(bolus, Modifier.weight(1f))
+                        StopButton(bolus, onStop, Modifier.widthIn(min = 136.dp))
+                    }
+                }
+                // Read out when it changes, which the given amount does too often.
+                Text(bolus.note(), style = labelStyle, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
         }
-        // Read out when it changes, which the given amount does too often.
-        Text(bolus.note(), style = homeText(14.sp), modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 
@@ -63,7 +63,7 @@ internal fun AutomaticBolusDetails(bolus: AutomaticBolus, onStop: () -> Unit) {
 private fun Progress(bolus: AutomaticBolus, modifier: Modifier) {
     val total = bolus.amount?.let(::units)
     val given = (bolus as? AutomaticBolus.Running)?.given?.let(::units)
-    val quiet = SpanStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val quiet = labelStyle.toSpanStyle().copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val spoken = when {
         total == null -> stringResource(R.string.home_automatic_bolus_unknown)
         given == null -> stringResource(R.string.home_automatic_bolus_units, total)
@@ -75,7 +75,7 @@ private fun Progress(bolus: AutomaticBolus, modifier: Modifier) {
                 append(given ?: stringResource(R.string.home_unknown))
                 if (total != null) withStyle(quiet) { append(" " + stringResource(R.string.home_bolus_of, total)) }
             },
-            style = homeText(largeText(22, 0.6f), FontWeight.Medium),
+            style = figureStyle,
             modifier = Modifier.semantics { contentDescription = spoken }
         )
         bolus.share?.let { ProgressLine(it, Modifier.height(6.dp)) }
@@ -90,7 +90,7 @@ private fun StopButton(bolus: AutomaticBolus, onStop: () -> Unit, modifier: Modi
     Button(
         onClick = onStop,
         enabled = !sent && (bolus as? AutomaticBolus.Running)?.complete != true,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors = ButtonDefaults.buttonColors(
             containerColor = homeColors.act,
             contentColor = homeColors.onAct,
@@ -103,16 +103,16 @@ private fun StopButton(bolus: AutomaticBolus, onStop: () -> Unit, modifier: Modi
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!sent) Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(24.dp))
-            Text(stringResource(if (sent) R.string.home_stop_sent else if (stopSent != null) R.string.home_stop_again else R.string.home_stop), style = homeText(largeText(18, 0.8f), FontWeight.Medium))
+            if (!sent) Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(24.dp * HomeGrid.iconScale))
+            Text(stringResource(if (sent) R.string.home_stop_sent else if (stopSent != null) R.string.home_stop_again else R.string.home_stop), style = MaterialTheme.typography.titleMedium.steady)
         }
     }
 }
 
 @Composable
 private fun ProgressLine(share: Float, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().clip(CircleShape).background(homeColors.toGive)) {
-        Spacer(Modifier.fillMaxWidth(share).fillMaxHeight().background(homeColors.given))
+    Box(modifier.fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant)) {
+        Spacer(Modifier.fillMaxWidth(share).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
     }
 }
 

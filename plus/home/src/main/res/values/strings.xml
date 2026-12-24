@@ -8,6 +8,7 @@
     <string name="home_hours_ago">%1$d h ago</string>
     <string name="home_days_ago">%1$d d ago</string>
     <string name="home_low">Low</string>
+    <string name="home_low_at">Low %1$s</string>
     <string name="home_high">High</string>
     <string name="home_forecast_in">Forecast, %1$s</string>
     <string name="home_unit_insulin">U</string>
@@ -262,6 +263,7 @@
     <string name="home_a11y_change">change %1$s</string>
     <string name="home_a11y_in_range">in range</string>
     <string name="home_a11y_forecast">Forecast %1$s %2$s in %3$s</string>
+    <string name="home_a11y_low_from">low from %1$s</string>
     <string name="home_a11y_forecast_unknown">Forecast not known</string>
     <string name="home_a11y_insulin_on_board">%1$s units of insulin on board</string>
     <string name="home_a11y_insulin_unknown">Insulin on board not known</string>

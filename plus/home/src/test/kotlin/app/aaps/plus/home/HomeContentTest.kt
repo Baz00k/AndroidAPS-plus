@@ -3,6 +3,7 @@ package app.aaps.plus.home
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,7 +28,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
-import app.aaps.core.ui.R as CoreUiR
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +36,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import app.aaps.core.ui.R as CoreUiR
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -99,6 +102,33 @@ class HomeContentTest {
         forecast = null
         compose.onNodeWithContentDescription("Forecast not known").assertIsDisplayed()
     }
+
+    private fun lowMarkHasItsPlace() {
+        var fontScale by mutableStateOf(1f)
+        var glucose by mutableStateOf("104")
+        var forecast by mutableStateOf(Forecast("98", minutesAhead = 180, lowAt = "10:50 PM"))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                val current = Glucose.Current(glucose, GlucoseUnitLabel.MMOL, ageMinutes = 1, GlucoseRange.IN_RANGE, Trend.FALLING, change = "−0.2")
+                MaterialTheme { GlucoseHeader(current, forecast, {}, Modifier.padding(horizontal = HomeGrid.margin)) }
+            }
+        }
+        for (scale in listOf(1f, 1.3f, 1.6f, 2f)) for (number in listOf("5.8", "104", "13.8")) for ((value, minutes, time) in listOf(Triple("13.3", 180, "3 h"), Triple("<2.2", 105, "1 h 45 min"))) {
+            fontScale = scale
+            glucose = number
+            forecast = Forecast(value, minutes, lowAt = "10:50 PM")
+            compose.onNodeWithContentDescription("Forecast $value mmol/L in $time, low from 10:50 PM").assertIsDisplayed()
+            compose.onNode(hasText(" Low 10:50 PM") or hasText(" Low"), useUnmergedTree = true).assertIsDisplayed()
+            assertWithMessage("$number, then $value in $time at $scale").that(compose.cutTexts()).isEmpty()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun `a low before the end of the forecast is told on a small phone, and at least as a word where its time has no room`() = lowMarkHasItsPlace()
+
+    @Test
+    fun `a low before the end of the forecast is told on a usual phone, and at least as a word where its time has no room`() = lowMarkHasItsPlace()
 
     @Test
     fun `without a profile the calculator says why and leads to the profiles`() {

@@ -1,15 +1,7 @@
 package app.aaps.plus.home
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -17,13 +9,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 /** In units. Basal counts against the profile, so less basal than the profile gives is negative. */
@@ -44,43 +33,28 @@ internal fun InsulinDetails(parts: InsulinParts?, bolus: AutomaticBolus?, onStop
     var sawItRun by remember { mutableStateOf(false) }
     val ended = bolus is AutomaticBolus.Ended
     if (bolus != null && !ended) SideEffect { sawItRun = true }
-    if (bolus != null && (!ended || sawItRun)) AutomaticBolusDetails(bolus, onStop)
+    if (bolus != null && (!ended || sawItRun)) {
+        AutomaticBolusDetails(bolus, onStop)
+        Spacer(Modifier.height(HomeGrid.margin))
+    }
     InsulinPartsList(parts)
 }
 
 @Composable
-internal fun InsulinPartsList(parts: InsulinParts?) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = homeColors.card,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, homeColors.cardEdge),
-        modifier = Modifier.padding(top = 8.dp)
-    ) {
-        Column {
-            Part(stringResource(R.string.home_from_boluses), parts?.bolus)
-            HorizontalDivider(color = homeColors.cardEdge)
-            Part(stringResource(R.string.home_from_basal), parts?.basal)
-            HorizontalDivider(color = homeColors.cardEdge)
-            Part(stringResource(R.string.home_total), parts?.total)
-        }
-    }
+internal fun InsulinPartsList(parts: InsulinParts?) = SheetGroup {
+    Part(stringResource(R.string.home_from_boluses), parts?.bolus, FontWeight.Normal)
+    Part(stringResource(R.string.home_from_basal), parts?.basal, FontWeight.Normal)
+    Part(stringResource(R.string.home_total), parts?.total, FontWeight.Medium)
 }
 
 @Composable
-private fun Part(label: String, units: Double?) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = homeText(14.sp), modifier = Modifier.weight(1f))
+private fun Part(label: String, units: Double?, weight: FontWeight) = SheetItem {
+    ItemRow(Modifier.semantics(mergeDescendants = true) {}) {
+        val style = nameStyle.copy(fontWeight = weight)
+        Text(label, style = style, modifier = Modifier.weight(1f))
         Text(
             text = units?.let { "%.2f %s".format(Locale.getDefault(), it.withoutNegativeZero(), stringResource(R.string.home_unit_insulin)) } ?: stringResource(R.string.home_unknown),
-            style = homeText(14.sp, FontWeight.Medium)
+            style = style
         )
     }
 }
