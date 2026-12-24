@@ -57,6 +57,7 @@ import app.aaps.pump.ypsopump.compose.YpsoComposeContent
 import app.aaps.pump.ypsopump.di.YpsoBle
 import app.aaps.pump.ypsopump.driver.KeyOffer
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
+import app.aaps.pump.ypsopump.driver.YpsoProblem
 import app.aaps.pump.ypsopump.driver.YpsoPumpDriver
 import app.aaps.pump.ypsopump.history.CompleteRead
 import app.aaps.pump.ypsopump.history.HistoryOutcome
@@ -227,6 +228,8 @@ class YpsoPumpPlugin(
         super.onStart()
         startedAt = phoneTime.now()
         synchronized(this) { driver.start(preferences.get(YpsoStringNonKey.Address)) }
+        // AAPS does not connect to a pump that rejected its key, so nothing else would raise this.
+        if (driver.problem.value == YpsoProblem.KEY_REJECTED) notifications.keyRejected()
         identity?.serial?.let { serial ->
             withContext(Dispatchers.IO) {
                 tempBasalRecords.interrupted(serial)

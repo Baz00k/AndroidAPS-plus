@@ -228,6 +228,33 @@ class YpsoPumpPluginTest {
     }
 
     @Test
+    fun `a key the pump rejected before an app start raises its alert again`() = runBlocking {
+        pair()
+        pump.expireKey()
+        plugin.getPumpStatus("test")
+        clearInvocations(notificationManager)
+
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+
+        verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        Unit
+    }
+
+    @Test
+    fun `a lost Bluetooth pairing raises an urgent alert`() = runBlocking {
+        pair()
+        plugin.disconnect("test")
+        emulator.adapter.removeBond(pump.address)
+
+        plugin.connect("test")
+        withTimeout(5_000) { while (plugin.isConnecting()) delay(10) }
+
+        verify(notificationManager).post(eq(NotificationId.DEVICE_NOT_PAIRED), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
+        Unit
+    }
+
+    @Test
     fun `a removal that reaches the pump ends what AAPS counted and erases the pump`() = runBlocking {
         pair()
 

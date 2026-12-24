@@ -33,7 +33,7 @@ class YpsoNotifications(
 
     override fun bondLost() {
         notificationManager.post(
-            NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), validMinutes = 0,
+            NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), NotificationLevel.URGENT, validMinutes = 0,
             validityCheck = { problem() == YpsoProblem.BOND_LOST }
         )
     }
