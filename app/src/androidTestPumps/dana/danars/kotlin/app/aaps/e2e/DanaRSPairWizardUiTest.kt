@@ -134,8 +134,10 @@ class DanaRSPairWizardUiTest {
         val scenario = ActivityScenario.launch(ComposeMainActivity::class.java)
         try {
             waitForOverview()
-            openVia("Manage", expect = PUMP_MANAGEMENT)
-            openVia(PUMP_MANAGEMENT, expect = "Pairing")   // unpaired → the overview offers Pairing
+            openVia("More", expect = "More actions")
+            ScreenDriver(device).scrollDownTo(PUMP_MANAGEMENT)
+            click(PUMP_MANAGEMENT)
+            find("Pairing")                                // unpaired → the overview offers Pairing
 
             openVia("Pairing", expect = DEVICE_NAME)       // wizard opens, auto-scans, lists the pump
             assertVisibleContains("Select your pump")      // BleScanStep header
