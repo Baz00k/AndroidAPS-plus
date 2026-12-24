@@ -61,7 +61,7 @@ internal fun MergedEditor(state: CalculatorState, callbacks: CalculatorCallbacks
         CalculatorEditor.NOTES      -> SheetFrame("Note", close) {
             OutlinedTextField(
                 rememberTextFieldState(state.notes), Modifier.fillMaxWidth(), textStyle = nameStyle, shape = MaterialTheme.shapes.large,
-                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
+                colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest, unfocusedBorderColor = quietEdge)
             )
         }
         else                        -> Unit

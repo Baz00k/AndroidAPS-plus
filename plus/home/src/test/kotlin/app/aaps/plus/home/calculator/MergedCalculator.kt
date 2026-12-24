@@ -488,7 +488,7 @@ internal fun MergedDose(state: CalculatorState, callbacks: CalculatorCallbacks, 
         onClick = { if (!state.preparing) callbacks.onDose() },
         enabled = enabled,
         shape = MaterialTheme.shapes.large,
-        border = if (record && enabled) BorderStroke(2.dp, scheme.outline) else null,
+        border = if (record && enabled) BorderStroke(1.dp, scheme.outline) else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = if (record) scheme.surface else scheme.primary, contentColor = if (record) scheme.onSurface else scheme.onPrimary,
             disabledContainerColor = scheme.surfaceContainerHighest, disabledContentColor = scheme.onSurfaceVariant

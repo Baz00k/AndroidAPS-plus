@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -105,6 +106,11 @@ private val Input.color: Color?
         Input.WRONG   -> MaterialTheme.colorScheme.error
     }
 
+/** Between Material's `outlineVariant` and `outline`: a field at rest is also told by its fill, its form and its place. */
+internal val quietEdge: Color
+    @Composable @ReadOnlyComposable
+    get() = MaterialTheme.colorScheme.run { lerp(outlineVariant, outline, 0.35f) }
+
 /** Material's outlined field in its round form. Only what can be typed has an edge. */
 @Composable
 internal fun Field(name: String, changed: Boolean, input: Input, onType: () -> Unit, modifier: Modifier = Modifier, minHeight: Dp = 40.dp, content: @Composable RowScope.() -> Unit) {
@@ -129,7 +135,7 @@ private fun Edge(fill: Color, input: Input, modifier: Modifier) {
         isError = input == Input.WRONG,
         interactionSource = remember { MutableInteractionSource() },
         modifier = modifier,
-        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: MaterialTheme.colorScheme.outline),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: quietEdge),
         shape = CircleShape,
         unfocusedBorderThickness = if (ring == null) 1.dp else 2.dp
     )
