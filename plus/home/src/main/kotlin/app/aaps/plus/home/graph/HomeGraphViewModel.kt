@@ -4,9 +4,11 @@ import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
 import app.aaps.core.interfaces.overview.graph.buildTargetLine
@@ -49,6 +51,7 @@ class HomeGraphViewModel(
     private val cache: OverviewDataCache,
     private val loop: Loop,
     private val persistenceLayer: PersistenceLayer,
+    private val iobCobCalculator: IobCobCalculator,
     private val profileFunction: ProfileFunction,
     private val profileUtil: ProfileUtil,
     private val preferences: Preferences,
@@ -87,7 +90,10 @@ class HomeGraphViewModel(
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
-    /** Null until it is known for the first time. */
+    /**
+     * Null until it is known for the first time. The glucose in upstream's flows is in the unit the user had when they were
+     * filled, which a value does not tell: 30 mg/dL or 30 mmol/L. So they only say when to read it again, in mg/dL.
+     */
     val data: StateFlow<GraphData?> = merge(
         every(REFRESH_MS),
         cache.bgReadingsFlow,
@@ -135,7 +141,7 @@ class HomeGraphViewModel(
             LaneKind.ACTIVITY        -> line(cache.activityGraphFlow.value.activity) { it * MINUTES_PER_HOUR }
             LaneKind.TOTAL_INSULIN   -> line(cache.absIobGraphFlow.value.absIob)
 
-            // Upstream's flow keeps the unit it was filled in, which a value does not tell: 30 mg/dL or 30 mmol/L.
+            // Upstream's flow is in a unit it does not tell, see [data].
             LaneKind.ISF             -> dateUtil.now().let { now ->
                 LaneSource(lane, listOf(persistenceLayer.getVariableSensitivities(now - GraphData.HISTORY_MS, now).filter { it.valueMgdl > 0 }.map { GraphPoint(it.timestamp, it.valueMgdl) }.sortedBy { it.time }))
             }
@@ -151,15 +157,26 @@ class HomeGraphViewModel(
         }
     }
 
-    private suspend fun readData(): GraphData = graphData(
-        now = dateUtil.now(),
-        lowMark = preferences.get(UnitDoubleKey.OverviewLowMark),
-        highMark = preferences.get(UnitDoubleKey.OverviewHighMark),
-        toMgdl = profileUtil::convertToMgdlDetect,
-        readings = cache.bgReadingsFlow.value,
-        buckets = cache.bucketedDataFlow.value,
+    /** Stored as the user typed it, but in mmol/L even the highest one allowed is less than the lowest in mg/dL. */
+    private fun mark(key: UnitDoubleKey): Double =
+        preferences.getRaw(key).let { profileUtil.convertToMgdl(it, if (it < key.minMgdl) GlucoseUnit.MMOL else GlucoseUnit.MGDL) }
+
+    private suspend fun readBloodGlucose(from: Long, to: Long): List<BloodGlucose> {
+        val measured = persistenceLayer.getTherapyEventDataFromToTime(from, to).filter { it.type == TE.Type.FINGER_STICK_BG_VALUE || it.type == TE.Type.NS_MBG }
+            .mapNotNull { event -> event.glucose?.let { BloodGlucose(event.timestamp, profileUtil.convertToMgdl(it, event.glucoseUnit), calibration = false) } }
+        val calibrations = persistenceLayer.getValidCalibrationEntriesSince(from).map { BloodGlucose(it.timestamp, it.fingerstickMgdl, calibration = true) }
+        return (measured + calibrations).filter { it.mgdl.isFinite() && it.mgdl > 0 }
+    }
+
+    private suspend fun readData(now: Long = dateUtil.now(), from: Long = now - GraphData.HISTORY_MS): GraphData = graphData(
+        now = now,
+        lowMark = mark(UnitDoubleKey.OverviewLowMark),
+        highMark = mark(UnitDoubleKey.OverviewHighMark),
+        readings = persistenceLayer.getBgReadingsDataFromTimeToTime(from, now + CLOCK_ERROR_MS, true).map { GraphPoint(it.timestamp, it.value) }.filter { it.value.isFinite() },
+        buckets = iobCobCalculator.ads.getBucketedDataTableCopy().orEmpty().filter { it.timestamp >= from }.map { GraphPoint(it.timestamp, it.recalculated) }.filter { it.value.isFinite() },
+        bloodGlucose = readBloodGlucose(from, now),
         // From the loop itself: upstream's graph flow leaves out what is forecast below 40 mg/dL.
-        forecast = loop.currentRun(dateUtil.now())?.constraintsProcessed?.let { result -> result.predictions()?.let { LoopForecast(result.date, it) } },
+        forecast = loop.currentRun(now)?.constraintsProcessed?.let { result -> result.predictions()?.let { LoopForecast(result.date, it) } },
         target = target.value,
         basal = cache.basalGraphFlow.value,
         treatments = cache.treatmentGraphFlow.value,
@@ -196,6 +213,9 @@ class HomeGraphViewModel(
 
         /** What the calculation starts from when it has no hour of data to find a slope in. */
         const val UNKNOWN_SLOPE = 999.0
+
+        /** How far ahead of the phone upstream lets the sensor's clock be. */
+        val CLOCK_ERROR_MS = T.mins(2).msecs()
         val TARGET_REFRESH_MS = T.mins(30).msecs()
 
         /** Longer than any view reaches ahead, by more than the time to the next reading of the target. */

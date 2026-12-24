@@ -36,6 +36,8 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -92,6 +94,21 @@ internal class TherapyViewModelTest : TestBase() {
         assertThat(facts().runningMode).isEqualTo(suspended)
         advanceTimeBy(1)
         assertThat(facts().runningMode).isEqualTo(closed)
+    }
+
+    @Test
+    fun `a mode that ended while nobody looked is replaced at once, and asked for no faster when it comes back`() = runTest(dispatcher) {
+        val over = RunningModeDisplayData(RM.Mode.SUSPENDED_BY_USER, start - T.mins(45).msecs(), T.mins(30).msecs())
+        val closed = RunningModeDisplayData(RM.Mode.CLOSED_LOOP, start - T.days(1).msecs(), 0)
+        runningMode.value = over
+        val facts = factsOf()
+        facts()
+        verify(cache, times(1)).refreshRunningMode()
+        advanceTimeBy(T.secs(30).msecs() - 1)
+        verify(cache, times(1)).refreshRunningMode()
+
+        whenever(cache.refreshRunningMode()).thenAnswer { runningMode.value = closed }
+        assertThat(factsOf()().runningMode).isEqualTo(closed)
     }
 
     @Test

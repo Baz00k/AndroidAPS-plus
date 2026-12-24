@@ -1,36 +1,41 @@
 package app.aaps.plus.home.graph
 
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.iob.InMemoryGlucoseValue
+import app.aaps.core.data.model.CAL
 import app.aaps.core.data.model.EPS
+import app.aaps.core.data.model.GV
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.SourceSensor
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
+import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.aps.AutosensDataStore
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.db.PersistenceLayer
-import app.aaps.core.interfaces.overview.graph.BasalGraphData
-import app.aaps.core.interfaces.overview.graph.RatioGraphData
-import app.aaps.core.interfaces.overview.graph.RunningModeGraphData
-import app.aaps.core.interfaces.overview.graph.GraphDataPoint
-import app.aaps.core.interfaces.overview.graph.DevSlopeGraphData
-import app.aaps.core.interfaces.overview.graph.BgiGraphData
-import app.aaps.core.interfaces.overview.graph.BgType
-import app.aaps.core.interfaces.overview.graph.BgRange
-import app.aaps.core.interfaces.overview.graph.BgDataPoint
 import app.aaps.core.interfaces.overview.graph.ActivityGraphData
+import app.aaps.core.interfaces.overview.graph.BasalGraphData
+import app.aaps.core.interfaces.overview.graph.BgDataPoint
+import app.aaps.core.interfaces.overview.graph.BgRange
+import app.aaps.core.interfaces.overview.graph.BgType
+import app.aaps.core.interfaces.overview.graph.BgiGraphData
 import app.aaps.core.interfaces.overview.graph.CobGraphData
+import app.aaps.core.interfaces.overview.graph.DevSlopeGraphData
+import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.IobGraphData
 import app.aaps.core.interfaces.overview.graph.OverviewDataCache
+import app.aaps.core.interfaces.overview.graph.RatioGraphData
+import app.aaps.core.interfaces.overview.graph.RunningModeGraphData
 import app.aaps.core.interfaces.overview.graph.TargetLineData
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import app.aaps.core.interfaces.overview.graph.VarSensGraphData
 import app.aaps.core.interfaces.profile.EffectiveProfile
-import app.aaps.core.interfaces.profile.ProfileFunction
-import app.aaps.core.interfaces.profile.ProfileUtil
-import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.plus.home.HomeBooleanKey
 import app.aaps.plus.home.HomeStringKey
-import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.shared.tests.TestBase
+import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,25 +56,23 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class HomeGraphViewModelTest : TestBase() {
+internal class HomeGraphViewModelTest : TestBaseWithProfile() {
 
     @Mock lateinit var cache: OverviewDataCache
     @Mock lateinit var loop: Loop
     @Mock lateinit var persistenceLayer: PersistenceLayer
-    @Mock lateinit var profileFunction: ProfileFunction
-    @Mock lateinit var profileUtil: ProfileUtil
-    @Mock lateinit var preferences: Preferences
-    @Mock lateinit var dateUtil: DateUtil
+    @Mock lateinit var ads: AutosensDataStore
 
     private val lanes = MutableStateFlow("[]")
-    private val now = 1_800_000_000_000L
     private fun hours(hours: Int) = now + T.hours(hours.toLong()).msecs()
 
     @BeforeEach
-    fun setUp() {
+    fun setUp() = runBlocking<Unit> {
         Dispatchers.setMain(UnconfinedTestDispatcher())
+        now = 1_800_000_000_000L
         whenever(dateUtil.now()).thenReturn(now)
         whenever(cache.bgReadingsFlow).thenReturn(MutableStateFlow(emptyList()))
         whenever(cache.bucketedDataFlow).thenReturn(MutableStateFlow(emptyList()))
@@ -82,11 +85,88 @@ internal class HomeGraphViewModelTest : TestBase() {
         whenever(cache.targetLineFlow).thenReturn(MutableStateFlow(TargetLineData(emptyList())))
         whenever(cache.tempTargetFlow).thenReturn(MutableStateFlow(null))
         whenever(cache.profileFlow).thenReturn(MutableStateFlow(null))
-        whenever(preferences.get(any<UnitDoubleKey>())).thenReturn(100.0)
-        whenever(preferences.observe(any<UnitDoubleKey>())).thenReturn(MutableStateFlow(100.0))
+        whenever(iobCobCalculator.ads).thenReturn(ads)
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTherapyEventDataFromToTime(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getValidCalibrationEntriesSince(any())).thenReturn(emptyList())
+        marks(low = 72.0, high = 180.0)
         whenever(preferences.observe(HomeStringKey.GraphLanes)).thenReturn(lanes)
         whenever(preferences.observe(HomeBooleanKey.OtherForecasts)).thenReturn(MutableStateFlow(false))
-        whenever(profileUtil.convertToMgdlDetect(any())).thenAnswer { it.arguments[0] }
+    }
+
+    private fun marks(low: Double, high: Double) {
+        whenever(preferences.getRaw(UnitDoubleKey.OverviewLowMark)).thenReturn(low)
+        whenever(preferences.getRaw(UnitDoubleKey.OverviewHighMark)).thenReturn(high)
+    }
+
+    private fun units(units: GlucoseUnit) = whenever(preferences.get(StringKey.GeneralUnits)).thenReturn(units.asText)
+
+    /** As upstream keeps it, in mg/dL. */
+    private suspend fun reading(mgdl: Double, bucket: Double = mgdl) {
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any()))
+            .thenReturn(listOf(GV(timestamp = now, raw = null, value = mgdl, trendArrow = TrendArrow.FLAT, noise = null, sourceSensor = SourceSensor.UNKNOWN)))
+        whenever(ads.getBucketedDataTableCopy()).thenReturn(mutableListOf(InMemoryGlucoseValue(timestamp = now, value = mgdl, smoothed = bucket)))
+    }
+
+    /** As upstream's flows hold it, in the unit the user had when they were filled. */
+    private fun cached(value: Double) {
+        val points = listOf(BgDataPoint(now, value, BgRange.IN_RANGE, BgType.REGULAR))
+        whenever(cache.bgReadingsFlow).thenReturn(MutableStateFlow(points))
+        whenever(cache.bucketedDataFlow).thenReturn(MutableStateFlow(points))
+    }
+
+    private fun viewModel() = HomeGraphViewModel(cache, loop, persistenceLayer, iobCobCalculator, profileFunction, profileUtil, preferences, dateUtil)
+
+    private suspend fun data(): GraphData {
+        val viewModel = viewModel()
+        val data = viewModel.data.first { it != null }!!
+        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        return data
+    }
+
+    @Test
+    fun `a severe low in mg per dL is not taken for mmol`() = runBlocking<Unit> {
+        reading(mgdl = 31.0, bucket = 30.0)
+        cached(30.0)
+        assertThat(data().lastReading).isEqualTo(GraphPoint(now, 30.0))
+        whenever(ads.getBucketedDataTableCopy()).thenReturn(null)
+        assertThat(data().lastReading).isEqualTo(GraphPoint(now, 31.0))
+    }
+
+    @Test
+    fun `a changed unit does not change what was read, before upstream has filled its flows again`() = runBlocking<Unit> {
+        reading(mgdl = 124.0)
+        units(GlucoseUnit.MGDL)
+        cached(6.9)
+        assertThat(data().lastReading!!.value).isEqualTo(124.0)
+        units(GlucoseUnit.MMOL)
+        cached(124.0)
+        assertThat(data().lastReading!!.value).isEqualTo(124.0)
+    }
+
+    @Test
+    fun `the marks mean the same whatever unit they were typed in and is shown now`() = runBlocking<Unit> {
+        for (unit in GlucoseUnit.entries) {
+            units(unit)
+            marks(low = 30.0, high = 180.0)
+            data().let { assertThat(listOf(it.lowMark, it.highMark)).containsExactly(30.0, 180.0).inOrder() }
+            marks(low = 4.0, high = 10.0)
+            data().let { assertThat(it.lowMark).isWithin(0.1).of(72.1); assertThat(it.highMark).isWithin(0.1).of(180.2) }
+        }
+    }
+
+    @Test
+    fun `finger sticks and calibrations are read in the unit they were entered in, other events are not drawn`() = runBlocking<Unit> {
+        fun event(type: TE.Type, glucose: Double?, unit: GlucoseUnit) = TE(timestamp = now, type = type, glucose = glucose, glucoseUnit = unit)
+        whenever(persistenceLayer.getTherapyEventDataFromToTime(any(), any())).thenReturn(
+            listOf(
+                event(TE.Type.FINGER_STICK_BG_VALUE, 28.0, GlucoseUnit.MGDL), event(TE.Type.NS_MBG, 10.0, GlucoseUnit.MMOL),
+                event(TE.Type.NS_MBG, null, GlucoseUnit.MGDL), event(TE.Type.EXERCISE, 90.0, GlucoseUnit.MGDL)
+            )
+        )
+        whenever(persistenceLayer.getValidCalibrationEntriesSince(any())).thenReturn(listOf(CAL(timestamp = now, fingerstickMgdl = 33.0, sensorMgdlAtPairing = 40.0)))
+        val drawn = data().bloodGlucose
+        assertThat(drawn.map { it.mgdl.roundToInt() to it.calibration }).containsExactly(28 to false, 180 to false, 33 to true).inOrder()
     }
 
     @AfterEach
@@ -108,7 +188,7 @@ internal class HomeGraphViewModelTest : TestBase() {
         whenever(persistenceLayer.getTemporaryTargetDataFromTime(any(), any())).thenReturn(
             listOf(TT(id = 1, timestamp = hours(-1), duration = T.hours(2).msecs(), reason = TT.Reason.ACTIVITY, lowTarget = 140.0, highTarget = 150.0))
         )
-        val viewModel = HomeGraphViewModel(cache, loop, persistenceLayer, profileFunction, profileUtil, preferences, dateUtil)
+        val viewModel = viewModel()
 
         val target = viewModel.data.first { it != null && it.target.isNotEmpty() }!!.target
         viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
@@ -122,12 +202,9 @@ internal class HomeGraphViewModelTest : TestBase() {
     }
 
     private suspend fun lanesOf(json: String): List<Lane> {
-        whenever(cache.bgReadingsFlow).thenReturn(MutableStateFlow(listOf(BgDataPoint(now, 100.0, BgRange.IN_RANGE, BgType.REGULAR))))
+        reading(mgdl = 100.0)
         lanes.value = json
-        val viewModel = HomeGraphViewModel(cache, loop, persistenceLayer, profileFunction, profileUtil, preferences, dateUtil)
-        val result = viewModel.data.first { it != null }!!.lanes
-        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
-        return result
+        return data().lanes
     }
 
     @Test

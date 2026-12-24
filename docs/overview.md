@@ -47,7 +47,7 @@
 - **An empty reservoir is not an unknown one,** but upstream's status shows both alike. `PumpFacts.reservoirEmpty` asks
   the pump, and trusts its 0 only once the pump is ready and was read since the app started: many drivers start at 0.
 - **A record ends on time.** Upstream's cache looks again when the database changes, not when a mode, target or profile
-  ends, so `TherapyViewModel` asks it to.
+  ends, so `TherapyViewModel` asks it to, at once for a record that ended while home was away.
 - **One set of actions.** `homeEntries()` makes the entries of More and of the bar, so both open an action the same way
   and with the same gate. Something the pump cannot do has no entry; something off for now has one with its reason.
   After a rebase, `HomeEntriesTest` names a screen upstream added to its sheets that has no entry yet.
@@ -66,12 +66,15 @@
 - **What comes and goes moves nothing.** It goes in the overlay above the bottom bar, not between the values.
 - **An urgent alert is written out unless a tile in sight says the same now.** `cardShowing()` decides by the
   notification's id and the tile's state, and an id it does not list is written out. List one only when a tile names
-  that very fact.
+  that very fact. `CardsInSight` knows which tiles are wholly on the screen, so the text comes back when its tile
+  scrolls away.
 - **An alert that has actions has no Dismiss,** as in upstream's sheet: some confirm the alarm to the pump.
 - **Alerts never replace an open sheet.** Coming back to the app opens them only over the bare home; the bell and the
   urgent text show them otherwise. The sheet closes by itself once neither an alert nor something to fix is left.
 - **What waits to be fixed is not an alert.** The pump, permissions and glucose quality stand in the alerts sheet until
   solved and put a dot on the bell, uncounted. Unfinished objectives stop nothing and stay in More, without a mark.
+- **Glucose is read where upstream keeps it in mg/dL,** not from its overview cache. The cache is in the unit the user
+  had when it was filled, and `convertToMgdlDetect` takes a low of 35 mg/dL for mmol/L. Its flows only say when to read.
 - **The graph is ours.** `graphData()` gathers the series in mg/dL, `GraphGeometry.kt` places them in plain Kotlin, and
   `GraphScene` is the finished picture of the whole day, made off the main thread; dragging only shifts it. Anything
   drawn on the same time axis shares its `GraphWindow` and `TimeScale`.

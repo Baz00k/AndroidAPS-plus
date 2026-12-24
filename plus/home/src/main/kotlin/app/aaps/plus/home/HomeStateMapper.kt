@@ -37,8 +37,8 @@ fun homeState(
     toFix: Int,
     automaticBolus: AutomaticBolus? = null
 ): HomeState = HomeState(
-    forecast = graph?.let { forecast(now, bgInfo, it, fromMgdl, clock) },
-    glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo, hasCgmApp, hasSourceScreen),
+    forecast = graph?.let { forecast(now, bgInfo?.takeIf { shown -> shown.isIn(units) }, it, fromMgdl, clock) },
+    glucose = glucose(now, if (units == GlucoseUnit.MMOL) GlucoseUnitLabel.MMOL else GlucoseUnitLabel.MGDL, bgInfo?.takeIf { it.isIn(units) }, hasCgmApp, hasSourceScreen),
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
     insulinOnBoard = insulin?.total?.takeIf { main.isProfileLoaded }?.withoutNegativeZero(),
     carbs = carbs,
@@ -57,6 +57,12 @@ fun homeState(
     actions = actions,
     automaticBolus = automaticBolus
 )
+
+/**
+ * After the user changed the unit, upstream's texts are in the old one until it has made them again. It writes mmol/L with
+ * one decimal and mg/dL with none.
+ */
+private fun BgInfoData.isIn(units: GlucoseUnit): Boolean = bgText.all { it.isDigit() } == (units == GlucoseUnit.MGDL)
 
 private fun BgInfoData.ageMinutes(now: Long): Long = T.msecs((now - timestamp).coerceAtLeast(0)).mins()
 

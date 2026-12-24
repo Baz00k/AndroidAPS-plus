@@ -33,6 +33,7 @@ import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 
 /** The actions this phone has, and which of them the user put in the bar. */
 @ContributesIntoMap(AppScope::class, binding = binding<ViewModel>())
@@ -82,7 +84,7 @@ class HomeActionsViewModel(
         sceneStore.scenesFlow,
         rxBus.toFlow(EventInitializationChanged::class),
         rxBus.toFlow(EventPumpStatusChanged::class)
-    ).map { readCatalog() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), ActionCatalog(supported = supported(), missingCgmApps = cgmApps.missing()))
+    ).map { readCatalog() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), ActionCatalog(supported = supported(), missingCgmApps = CgmApps.ALL))
 
     fun setBar(keys: List<String>) = preferences.put(HomeStringKey.BarActions, barToJson(keys))
 
@@ -99,7 +101,8 @@ class HomeActionsViewModel(
             targetPresets = preferences.get(StringNonKey.TempTargetPresets).toTTPresets().map { resolver.resolveItem(QuickLaunchAction.TempTargetPreset(it.id)) },
             scenes = sceneStore.getScenes().filter { it.isEnabled }.map { resolver.resolveItem(QuickLaunchAction.SceneAction(it.id)).copy(description = sceneDetail(it)) },
             pumpName = (activePlugin.activePumpInternal as? PluginBase)?.name,
-            missingCgmApps = cgmApps.missing()
+            // It asks another process. The rest stays on the main thread, where upstream changes its lists of wizards and scenes.
+            missingCgmApps = withContext(Dispatchers.IO) { cgmApps.missing() }
         )
     }
 

@@ -83,9 +83,13 @@ class TherapyViewModel(
     /** Upstream reads these again when the database changes, but not when a record ends or the profile goes to its next hour. */
     private fun <T> StateFlow<T?>.keptCurrent(refresh: () -> Unit, time: (T) -> Pair<Long, Long>): Flow<T?> = transformLatest { data ->
         emit(data)
-        if (data != null) while (true) {
-            val (timestamp, duration) = time(data)
-            val left = if (hasEnd(duration)) timestamp + duration - dateUtil.now() else REFRESH_MS
+        if (data == null) return@transformLatest
+        val (timestamp, duration) = time(data)
+        fun left() = if (hasEnd(duration)) timestamp + duration - dateUtil.now() else REFRESH_MS
+        // It ended while nobody looked. Only once, as the same record can come back.
+        if (left() <= 0) refresh()
+        while (true) {
+            val left = left()
             delay(if (left in 1 until REFRESH_MS) left else REFRESH_MS)
             refresh()
         }

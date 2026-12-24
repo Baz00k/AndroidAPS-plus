@@ -120,7 +120,7 @@ private fun ProgressLine(share: Float, modifier: Modifier) {
 internal val AutomaticBolus.share: Float?
     get() = when (this) {
         is AutomaticBolus.Waiting -> 0f
-        is AutomaticBolus.Running -> (given / amount).toFloat().coerceIn(0f, 1f)
+        is AutomaticBolus.Running -> if (amount > 0) (given / amount).toFloat().coerceIn(0f, 1f) else null
         else                      -> null
     }
 

@@ -19,9 +19,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import java.util.Locale
 
-/** Six equal tiles in two columns, or in one at big text. */
+/** Six equal tiles in two columns, or in one at big text. [track] gets the place of those that can say the same as an alert. */
 @Composable
-internal fun HomeTiles(state: HomeState, onAction: (HomeAction) -> Unit, onInsulinOnBoard: () -> Unit, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) {
+internal fun HomeTiles(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+    onInsulinOnBoard: () -> Unit,
+    onOpen: (HomeDestination) -> Unit,
+    modifier: Modifier = Modifier,
+    track: (HomeCard) -> Modifier = { Modifier }
+) {
     val tiles = listOf(
         insulinTile(state, { onAction(HomeAction.INSULIN) }, onInsulinOnBoard),
         carbsTile(state.carbs) { onAction(HomeAction.CARBS) },
@@ -32,7 +39,7 @@ internal fun HomeTiles(state: HomeState, onAction: (HomeAction) -> Unit, onInsul
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
         for (row in tiles.chunked(if (isBigText) 1 else 2)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-            for (tile in row) Tile(tile, Modifier.weight(1f))
+            for (tile in row) Tile(tile, Modifier.weight(1f).then(tile.card?.let(track) ?: Modifier))
         }
     }
 }
@@ -152,6 +159,7 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
         units = listOf(stringResource(R.string.home_unit_basal)),
         state = if (loop.pumpReady || loop.mode.stopped) loop.mode.icon else Icons.Filled.Error,
         alert = SupplyLevel.WARNING.takeIf { loop.needsAttention },
+        card = HomeCard.LOOP,
         spoken = spokenLoop(loop, basal),
         action = R.string.home_a11y_change_loop_mode,
         onClick = { onOpen(HomeDestination.LOOP_MODE) }
@@ -226,6 +234,7 @@ private fun suppliesTile(supplies: List<Supply>, onClick: () -> Unit): Tile {
         words = unit.isEmpty(),
         state = worst?.level?.icon,
         alert = worst?.level,
+        card = HomeCard.SUPPLIES,
         spoken = listOfNotNull(stringResource(R.string.home_supplies), spoken).joinToString(", "),
         action = R.string.home_a11y_see_supplies,
         onClick = onClick
