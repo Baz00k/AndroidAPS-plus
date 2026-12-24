@@ -3,10 +3,7 @@ package app.aaps.plus.home.shots
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
-import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ActivityScenario
 import app.aaps.plus.home.HomeCallbacks
 import app.aaps.plus.home.graph.GraphRange
@@ -51,7 +48,8 @@ class HomeShots {
             }
             compose.waitForIdle()
             if (graph.awaited) awaitGraph(graph)
-            compose.onRoot().captureToImage().asAndroidBitmap()
+            compose.insetOtherWindows(look.phone)
+            compose.picture()
         }
     }
 
