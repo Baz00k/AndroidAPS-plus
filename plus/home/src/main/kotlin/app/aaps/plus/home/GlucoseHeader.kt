@@ -1,33 +1,41 @@
 package app.aaps.plus.home
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Dp
@@ -35,72 +43,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** [showHelp] is false where the button beside an old or missing reading has no room. */
+/** Glucose stands over the first column of tiles, the forecast over the second one, built like a tile. Their figures share one baseline. */
 @Composable
-internal fun GlucoseHeader(glucose: Glucose, showHelp: Boolean, tight: Boolean, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) {
-    val help = when {
-        !showHelp                                          -> null
-        glucose is Glucose.None && glucose.hasSourceScreen -> HomeDestination.GLUCOSE_SOURCE to R.string.home_glucose_source
-        glucose is Glucose.Old && glucose.hasCgmApp        -> HomeDestination.CGM_APP to R.string.home_cgm_app
-        else                                               -> null
-    }
+internal fun GlucoseHeader(glucose: Glucose, forecast: Forecast?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    val narrow = maxWidth < NARROW
+    // A long number moves the forecast aside rather than losing its change.
+    val column = if (isBigText) 0.dp else (maxWidth - HomeGrid.gap) / 2
+    val forecastBelow = narrow && isBigText
     val description = spokenGlucose(glucose)
-    val padding = if (tight && !isBigText) 4.dp else 8.dp
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = if (isBigText) 146.dp else maxOf(if (tight) 72.dp else 92.dp, wrappedHeight() + padding * 2))
-            .padding(vertical = padding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Reading(glucose, Modifier.weight(1f).clearAndSetSemantics { contentDescription = description })
-        if (help != null) HelpButton(stringResource(help.second)) { onOpen(help.first) }
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+            Row(
+                modifier = Modifier
+                    .widthIn(min = column)
+                    .alignBy(LastBaseline)
+                    .padding(start = HomeGrid.tilePadding)
+                    .clearAndSetSemantics { contentDescription = description },
+                horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)
+            ) {
+                Number(glucose, if (narrow) 58 else 64, Modifier.alignBy(LastBaseline))
+                if (glucose is Glucose.Current) Movement(glucose, Modifier.alignBy(LastBaseline))
+            }
+            if (!forecastBelow) ForecastFigure(forecast, glucose.unit, Modifier.weight(1f).alignBy(LastBaseline).padding(start = HomeGrid.tilePadding))
+        }
+        // The line of the number leaves room under its digits.
+        Details(glucose, this@BoxWithConstraints.maxWidth - HomeGrid.tilePadding * 2, onOpen, Modifier.offset(y = (-9).dp).padding(horizontal = HomeGrid.tilePadding))
+        if (forecastBelow) ForecastLine(forecast, glucose.unit, Modifier.padding(horizontal = HomeGrid.tilePadding).padding(bottom = HomeGrid.gap))
     }
 }
 
-/** Kept free where the range may take a line of its own, so that the cards stay where they are when glucose leaves its range. */
 @Composable
-private fun wrappedHeight(): Dp = if (LocalDensity.current.fontScale <= ONE_LINE_SCALE) 0.dp else movementHeight() + textHeight(14) * 1.15f * 2 + LINE_GAP
-
-@Composable
-private fun Reading(glucose: Glucose, modifier: Modifier) {
-    if (isBigText) Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Number(glucose)
-            Column {
-                Movement(glucose)
-                Unit(glucose)
-            }
-        }
-        Details(Modifier.heightIn(min = oldAgeHeight())) { AgeAndRange(glucose) }
-    } else Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Number(glucose)
-        // An old reading has no movement, so its label may take a line of its own without moving the cards.
-        Column(if (glucose is Glucose.Old) Modifier.align(Alignment.Bottom).padding(bottom = 2.dp) else Modifier) {
-            if (glucose !is Glucose.Old) Movement(glucose)
-            Details {
-                Unit(glucose)
-                AgeAndRange(glucose)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Details(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    FlowRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(LINE_GAP),
-        itemVerticalAlignment = Alignment.CenterVertically
-    ) { content() }
-}
-
-@Composable
-private fun Number(glucose: Glucose) {
-    val colors = homeColors
+private fun Number(glucose: Glucose, size: Int, modifier: Modifier) {
     val text = when (glucose) {
         is Glucose.None    -> stringResource(R.string.home_unknown)
         is Glucose.Current -> glucose.value
@@ -109,114 +82,147 @@ private fun Number(glucose: Glucose) {
     val strike = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
         text = text,
-        color = if (glucose is Glucose.Old) colors.old else glucose.rangeColor(),
-        style = homeText(largeText(64, 0.4f), FontWeight.Medium).copy(letterSpacing = (-0.03).em, lineHeight = 1.em, textDirection = TextDirection.Ltr),
+        color = if (glucose is Glucose.Old) homeColors.old else glucose.rangeColor(),
+        style = MaterialTheme.typography.displayLarge.steady.copy(
+            fontSize = largeText(size, 0.4f), lineHeight = 1.em, fontWeight = FontWeight.Medium, letterSpacing = (-0.03).em, textDirection = TextDirection.Ltr
+        ),
         maxLines = 1,
         softWrap = false,
-        modifier = if (glucose is Glucose.Old) Modifier.drawWithContent {
+        modifier = if (glucose is Glucose.Old) modifier.drawWithContent {
             drawContent()
-            val y = size.height * STRIKE_HEIGHT
-            drawLine(strike, Offset(-2.dp.toPx(), y), Offset(size.width + 2.dp.toPx(), y), strokeWidth = size.height * STRIKE_WIDTH)
-        } else Modifier
+            val y = this.size.height * STRIKE_HEIGHT
+            drawLine(strike, Offset(0f, y), Offset(this.size.width, y), strokeWidth = 4.dp.toPx())
+        } else modifier
     )
 }
 
-/** At large text it keeps its height for an old reading, so that the unit stays where it is. */
 @Composable
-private fun Movement(glucose: Glucose) {
-    val iconSize = movementHeight()
-    if (glucose is Glucose.None) {
-        Text(stringResource(R.string.home_no_glucose), style = homeText(16.sp, FontWeight.Medium))
-        return
-    }
-    Row(
-        modifier = Modifier.heightIn(min = iconSize),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (glucose !is Glucose.Current) return@Row
-        glucose.trend?.let { trend ->
-            Icon(
-                imageVector = if (trend.fast) HomeIcons.DoubleArrow else HomeIcons.Arrow,
-                contentDescription = null,
-                tint = glucose.rangeColor(),
-                modifier = Modifier
-                    .size(iconSize)
-                    .rotate(trend.degrees)
-            )
-        }
-        Text(
-            text = glucose.change ?: stringResource(R.string.home_unknown),
-            style = homeText(largeText(26, 0.5f), FontWeight.Medium).copy(textDirection = TextDirection.Ltr),
-            maxLines = 1,
-            softWrap = false
+private fun Movement(glucose: Glucose.Current, modifier: Modifier) = Column(modifier) {
+    glucose.trend?.let { trend ->
+        Icon(
+            imageVector = if (trend.fast) HomeIcons.DoubleArrow else HomeIcons.Arrow,
+            contentDescription = null,
+            tint = glucose.rangeColor(),
+            modifier = Modifier.size(26.dp * HomeGrid.iconScale).rotate(trend.degrees)
         )
     }
+    Text(glucose.change ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false)
 }
 
 @Composable
-private fun Unit(glucose: Glucose) {
-    Text(stringResource(glucose.unit.label), style = homeText(14.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) {
+    val spoken = spokenForecast(forecast, unit)
+    val label = headerLabel
+    Column(modifier.clearAndSetSemantics { contentDescription = spoken }) {
+        Text(
+            text = forecastLabel(forecast),
+            style = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = label.fontSize * 0.6f, maxFontSize = label.fontSize, stepSize = 0.5.sp)
+        )
+        Text(forecast?.value ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false)
+    }
+}
+
+/** For a small phone at big text, where the forecast has no room beside the glucose. */
+@Composable
+private fun ForecastLine(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) {
+    val spoken = spokenForecast(forecast, unit)
+    Row(modifier.clearAndSetSemantics { contentDescription = spoken }, horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+        Text(forecastLabel(forecast), style = headerLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.alignByBaseline())
+        Text(forecast?.value ?: stringResource(R.string.home_unknown), style = headerFigure.copy(textDirection = TextDirection.Ltr), maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+    }
 }
 
 @Composable
-private fun AgeAndRange(glucose: Glucose) {
-    when (glucose) {
-        is Glucose.None    -> return
-        is Glucose.Old     -> OldAge(ageText(glucose.ageMinutes))
-        is Glucose.Current -> {
-            Text(ageText(glucose.ageMinutes), style = homeText(14.sp), maxLines = 1)
-            when (glucose.range) {
-                GlucoseRange.IN_RANGE -> return
-                GlucoseRange.LOW      -> RangeWord(R.string.home_low, up = false)
-                GlucoseRange.HIGH     -> RangeWord(R.string.home_high, up = true)
+private fun forecastLabel(forecast: Forecast?): String =
+    if (forecast == null) stringResource(R.string.home_graph_forecast) else stringResource(R.string.home_forecast_in, shortDuration(forecast.minutesAhead))
+
+@Composable
+private fun spokenForecast(forecast: Forecast?, unit: GlucoseUnitLabel): String =
+    if (forecast == null) stringResource(R.string.home_a11y_forecast_unknown)
+    else stringResource(R.string.home_a11y_forecast, forecast.value, stringResource(unit.label), shortDuration(forecast.minutesAhead))
+
+/** One line at every text size, so that the tiles stay where they are when glucose leaves its range or gets old. */
+@Composable
+private fun Details(glucose: Glucose, room: Dp, onOpen: (HomeDestination) -> Unit, modifier: Modifier) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val unit = stringResource(glucose.unit.label)
+    val middle = when (glucose) {
+        is Glucose.None    -> SEPARATOR + stringResource(R.string.home_no_glucose)
+        is Glucose.Current -> SEPARATOR + ageText(glucose.ageMinutes)
+        is Glucose.Old     -> ageText(glucose.ageMinutes)
+    }
+    val range = when ((glucose as? Glucose.Current)?.range) {
+        GlucoseRange.LOW            -> HomeIcons.TriangleDown to stringResource(R.string.home_low)
+        GlucoseRange.HIGH           -> HomeIcons.TriangleUp to stringResource(R.string.home_high)
+        GlucoseRange.IN_RANGE, null -> null
+    }
+    val help = when {
+        glucose is Glucose.None && glucose.hasSourceScreen -> HomeDestination.GLUCOSE_SOURCE to stringResource(R.string.home_glucose_source)
+        glucose is Glucose.Old && glucose.hasCgmApp        -> HomeDestination.CGM_APP to stringResource(R.string.home_cgm_app)
+        else                                               -> null
+    }
+    val base = labelStyle
+    val sizes = labelSizes
+    val line = base.lineDp
+    val beside = (if (range == null) 0.dp else line * 0.5f) + if (glucose is Glucose.Old) line * 0.9f + 28.dp else 0.dp
+    val texts = unit + middle + (range?.let { "$SEPARATOR ${it.second}" }.orEmpty())
+    val withHelp = help?.let { texts + it.second }
+    // A smaller line first. Where even that is too long, the button goes.
+    val looks = listOfNotNull(withHelp?.let { it to line + 16.dp }, texts to 0.dp).flatMap { (text, more) -> sizes.map { Triple(text, more, base.smaller(it)) } }
+    val (shown, _, style) = fitting(looks, room - beside, aside = { it.second }) { (text, _, its) -> listOf(text to its.copy(fontWeight = FontWeight.Medium)) }
+    val strong = style.copy(fontWeight = FontWeight.Medium)
+    Row(modifier.height(line + 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clearAndSetSemantics { }, verticalAlignment = Alignment.CenterVertically) {
+            Text(unit, style = style, color = quiet, maxLines = 1)
+            when (glucose) {
+                is Glucose.None    -> Text(middle, style = strong, maxLines = 1)
+                is Glucose.Current -> Text(middle, style = style, color = quiet, maxLines = 1)
+                is Glucose.Old     -> OldAge(middle, strong)
+            }
+            if (range != null) {
+                Text(SEPARATOR, style = style, color = quiet)
+                Icon(range.first, contentDescription = null, modifier = Modifier.size(line * 0.5f))
+                Text(" " + range.second, style = strong, maxLines = 1)
             }
         }
+        if (help != null && shown == withHelp) Help(help.second, strong) { onOpen(help.first) }
     }
 }
 
 @Composable
-private fun RangeWord(word: Int, up: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Icon(if (up) HomeIcons.TriangleUp else HomeIcons.TriangleDown, contentDescription = null, modifier = Modifier.size(textHeight(12)))
-        Text(stringResource(word), style = homeText(14.sp, FontWeight.Medium), maxLines = 1)
+private fun OldAge(text: String, style: TextStyle) = Surface(
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.inverseSurface,
+    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+    modifier = Modifier.padding(start = 8.dp)
+) {
+    Row(Modifier.fillMaxHeight().padding(start = 6.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(labelStyle.lineDp * 0.9f))
+        Text(text, style = style, maxLines = 1)
     }
 }
 
+/** Higher than its line for the finger, which moves nothing. */
 @Composable
-private fun OldAge(text: String) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-    ) {
-        Row(
-            modifier = Modifier
-                .height(oldAgeHeight())
-                .padding(start = 6.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(textHeight(18)))
-            Text(text, style = homeText(14.sp, FontWeight.Medium), maxLines = 1)
-        }
-    }
+private fun Help(text: String, style: TextStyle, onClick: () -> Unit) = Row(
+    modifier = Modifier.requiredHeight(48.dp).clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp),
+    verticalAlignment = Alignment.CenterVertically
+) {
+    Text(text, style = style, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(labelStyle.lineDp))
 }
 
-@Composable
-private fun HelpButton(text: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier.heightIn(min = 48.dp)
-    ) {
-        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = homeText(14.sp, FontWeight.Medium), maxLines = 1)
-        }
-    }
-}
+/** The figures beside the glucose take less of the text size than those of the tiles: they share a line with a large number. */
+private val headerFigure: TextStyle
+    @Composable @ReadOnlyComposable
+    get() = figureStyle.copy(fontSize = largeText(22, 0.6f))
+
+private val headerLabel: TextStyle
+    @Composable @ReadOnlyComposable
+    get() = labelStyle.copy(fontSize = largeText(14, 0.6f))
 
 @Composable
 private fun Glucose.rangeColor(): Color = when ((this as? Glucose.Current)?.range) {
@@ -224,17 +230,6 @@ private fun Glucose.rangeColor(): Color = when ((this as? Glucose.Current)?.rang
     GlucoseRange.HIGH           -> homeColors.high
     GlucoseRange.IN_RANGE, null -> MaterialTheme.colorScheme.onSurface
 }
-
-/** Kept free at large text also while the age is plain, so that the cards below never move. */
-@Composable
-private fun oldAgeHeight() = textHeight(18) + 8.dp
-
-@Composable
-private fun movementHeight() = (34 * (1 + (LocalDensity.current.fontScale - 1) * 0.3f)).dp
-
-/** The size of an icon that grows with the text beside it. */
-@Composable
-private fun textHeight(size: Int) = with(LocalDensity.current) { size.sp.toDp() }
 
 @Composable
 internal fun ageText(minutes: Int): String = when {
@@ -265,6 +260,6 @@ private fun spokenGlucose(glucose: Glucose): String {
     }
 }
 
-private val LINE_GAP = 4.dp
-private const val STRIKE_HEIGHT = 0.55f
-private const val STRIKE_WIDTH = 0.08f
+private val NARROW = 350.dp
+private const val SEPARATOR = " · "
+private const val STRIKE_HEIGHT = 0.52f

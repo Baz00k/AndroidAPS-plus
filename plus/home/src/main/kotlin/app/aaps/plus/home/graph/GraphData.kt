@@ -183,6 +183,16 @@ private fun LoopForecast.values(kind: ForecastKind): List<Int>? = when (kind) {
 private fun LoopForecast.points(kind: ForecastKind): List<GraphPoint> =
     values(kind).orEmpty().mapIndexed { i, mgdl -> GraphPoint(date + i * FORECAST_STEP_MS, mgdl.toDouble()) }
 
+/** In the user's unit. Beyond 40 and 400 mg/dL a loop's forecast only says "or lower" and "or higher". */
+internal fun forecastText(mgdl: Double, fromMgdl: (Double) -> String): String = when {
+    mgdl < LOWEST_KNOWN  -> "<" + fromMgdl(LOWEST_KNOWN)
+    mgdl > HIGHEST_KNOWN -> ">" + fromMgdl(HIGHEST_KNOWN)
+    else                 -> fromMgdl(mgdl)
+}
+
+private const val LOWEST_KNOWN = 40.0
+private const val HIGHEST_KNOWN = 400.0
+
 private fun bloodGlucose(treatments: TreatmentGraphData, toMgdl: (Double) -> Double): List<BloodGlucose> {
     val measured = treatments.therapyEvents.filter { it.eventType == TherapyEventType.FINGER_STICK || it.eventType == TherapyEventType.MBG }
         .mapNotNull { event -> event.glucoseUserUnits?.takeIf { it > 0 }?.let { BloodGlucose(event.timestamp, toMgdl(it), calibration = false) } }
@@ -219,4 +229,4 @@ private fun List<GraphDataPoint>.upTo(now: Long) = filter { it.timestamp <= now 
 private val LONGEST_STEP_MS = T.mins(11).msecs()
 private val OLD_MS = T.mins(Constants.OLD_BG_MINUTES.toLong()).msecs()
 internal val STEP_MS = T.mins(5).msecs()
-private val FORECAST_STEP_MS = STEP_MS
+internal val FORECAST_STEP_MS = STEP_MS

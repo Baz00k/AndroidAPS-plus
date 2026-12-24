@@ -2,34 +2,30 @@ package app.aaps.plus.home
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.unit.height
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.aaps.core.data.model.RM
 import com.google.common.truth.Truth.assertThat
-import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,77 +37,54 @@ import app.aaps.core.ui.R as CoreUiR
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp")
-class TherapyCardsTest {
+class HomeTilesTest {
 
     @get:Rule val compose = createComposeRule()
 
     private val opened = mutableListOf<HomeDestination>()
 
     private fun show(therapy: Therapy) = compose.setContent {
-        MaterialTheme { TherapyCards(therapy, width = 379.dp, narrow = false, onOpen = opened::add) }
+        MaterialTheme { HomeTiles(exampleHome.copy(therapy = therapy), onAction = {}, onInsulinOnBoard = {}, onOpen = opened::add) }
     }
 
     private fun card(text: String) = compose.onNode(hasClickAction() and hasContentDescription(text, substring = true))
 
     @Test
-    fun `every running mode fits two lines, also with a long duration`() {
+    fun `no state cuts a word or a figure, on a small phone and at large text`() {
         val running = listOf(LoopMode.CLOSED, LoopMode.LOW_SUSPEND, LoopMode.OPEN)
-        val examples = LoopMode.entries.map { LoopState(it, minutesLeft = 9 * 60 + 59, lastRun = null, suggestion = null) to Basal.Zero } +
+        val loops = LoopMode.entries.map { LoopState(it, minutesLeft = 9 * 60 + 59, lastRun = null, suggestion = null) to Basal.Zero } +
             running.map { LoopState(it, null, LastRun.Late(59), null) to Basal.Rate(10.55, BasalChange.INCREASED) } +
-            running.map { LoopState(it, null, LastRun.NotYet, null) to Basal.Unknown } +
             running.map { LoopState(it, null, LastRun.NotYet, null, pumpReady = false) to Basal.Unknown } +
-            (LoopState(LoopMode.OPEN, null, null, Suggestion.Rate(0.45, 30)) to Basal.Rate(1.0, change = null))
-        var width by mutableStateOf(0.dp)
+            listOf(Suggestion.Rate(10.45, 90), Suggestion.EndTemporaryBasal, Suggestion.Other).map { LoopState(LoopMode.OPEN, null, null, it) to Basal.Rate(1.0, change = null) }
+        val normal = exampleHome.copy(insulinOnBoard = 12.42)
+        val temporary = Target("5.5–6.1", TargetSource.Temporary(CoreUiR.string.eatingsoon, scene = null, TimeLeft(105, 1f)))
+        val states = loops.map { (loop, basal) -> normal.copy(therapy = normalTherapy.copy(loop = loop, basal = basal)) } + listOf(
+            normal.copy(conditions = normal.conditions.copy(runningMode = RM.Mode.DISCONNECTED_PUMP)),
+            normal.copy(automaticBolus = AutomaticBolus.Running(10.4, given = 0.15, complete = false)),
+            normal.copy(automaticBolus = AutomaticBolus.StopSent(0.4)),
+            normal.copy(automaticBolus = AutomaticBolus.ProgressUnknown(null)),
+            normal.copy(carbs = Carbs(onBoard = 108.0, required = 112)),
+            normal.copy(therapy = normalTherapy.copy(target = temporary, profile = ProfileState.None)),
+            normal.copy(therapy = normalTherapy.copy(target = Target("99–110", TargetSource.Loop), supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "64%, 13d4h", SupplyLevel.CRITICAL), Supply(SupplyKind.SENSOR_BATTERY, "4%", SupplyLevel.WARNING))))
+        )
+        var width by mutableStateOf(328.dp)
         var fontScale by mutableStateOf(1f)
-        var loop by mutableStateOf(normalTherapy.loop)
-        var basal by mutableStateOf(normalTherapy.basal)
+        var state by mutableStateOf(normal)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                MaterialTheme { Box(Modifier.testTag("loop").width(width)) { LoopText(loop, basal, width) } }
+                MaterialTheme { Box(Modifier.width(width).verticalScroll(rememberScrollState())) { HomeTiles(state, {}, {}, {}) } }
             }
         }
-        fun height() = compose.onNodeWithTag("loop").getUnclippedBoundsInRoot().height
-        // What the card leaves its text on phones of 360 and 411 dp, beside the target and alone.
-        for ((scale, widths) in mapOf(1f to listOf(180.dp, 198.dp), 1.15f to listOf(304.dp, 355.dp), 1.3f to listOf(304.dp, 355.dp), 2f to listOf(304.dp, 355.dp))) for (room in widths) {
-            width = room
-            fontScale = scale
-            loop = normalTherapy.loop
-            basal = normalTherapy.basal
-            compose.waitForIdle()
-            val twoLines = height()
-            for ((example, itsBasal) in examples) {
-                // Here a suggestion takes a third line: at 12 sp it is still too long, and smaller it must not be.
-                if (example.suggestion != null && scale == 2f && room == 304.dp) continue
-                loop = example
-                basal = itsBasal
+        val cut = listOf(1f to 328.dp, 1f to 379.dp, 1.3f to 328.dp, 1.3f to 379.dp, 1.5f to 328.dp, 2f to 328.dp).flatMap { (scale, room) ->
+            states.flatMap { example ->
+                width = room
+                fontScale = scale
+                state = example
                 compose.waitForIdle()
-                // A bold 0 % is a little higher than a plain rate.
-                assertWithMessage("$loop, $basal in $room at $scale").that(height().value).isLessThan(twoLines.value * 1.2f)
+                cutTexts().map { "$it in $room at $scale" }
             }
         }
-    }
-
-    @Test
-    fun `a basal of zero is written as 0 percent`() {
-        compose.setContent { MaterialTheme { LoopText(normalTherapy.loop, Basal.Zero, 198.dp) } }
-        compose.onNodeWithText("0 %").assertIsDisplayed()
-    }
-
-    @Test
-    fun `the loop card says that the pump is not ready instead of a basal`() {
-        show(normalTherapy.copy(loop = normalTherapy.loop.copy(pumpReady = false), basal = Basal.Unknown))
-        card("Closed loop, Pump not ready").assertIsDisplayed()
-        compose.onNodeWithText("Pump not ready", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("Basal", useUnmergedTree = true).assertDoesNotExist()
-    }
-
-    @Test
-    fun `a long time left of a target is drawn also on a small phone`() {
-        val target = Target("7.8", TargetSource.Temporary(CoreUiR.string.activity, scene = null, TimeLeft(105, 1f)))
-        compose.setContent {
-            MaterialTheme { Row(Modifier.width(91.dp).height(IntrinsicSize.Min).clipToBounds()) { Box(Modifier.weight(1f)) { TargetText(target, 91.dp, wide = false) } } }
-        }
-        compose.onNodeWithText("1 h 45 min").assertIsDisplayed()
+        assertThat(cut).isEmpty()
     }
 
     @Test
@@ -130,6 +103,21 @@ class TherapyCardsTest {
         card("Profile Everyday").performClick()
         card("Supplies, Reservoir 148 U").performClick()
         assertThat(opened).containsExactly(HomeDestination.TEMP_TARGETS, HomeDestination.LOOP_MODE, HomeDestination.PROFILES, HomeDestination.SUPPLIES).inOrder()
+    }
+
+    @Test
+    fun `a screen reader hears what a tap on each tile does`() {
+        var state by mutableStateOf(exampleHome)
+        compose.setContent { MaterialTheme { HomeTiles(state, {}, {}, {}) } }
+        fun action(tile: String) = card(tile).fetchSemanticsNode().config[SemanticsActions.OnClick].label
+        assertThat(listOf("insulin on board", "carbs on board", "Target 105", "Closed loop", "Profile Everyday", "Supplies").map(::action))
+            .containsExactly("give insulin", "enter carbs", "change the target", "change the loop mode", "change the profile", "see the supplies").inOrder()
+
+        state = exampleHome.copy(
+            conditions = exampleHome.conditions.copy(runningMode = RM.Mode.DISCONNECTED_PUMP),
+            therapy = normalTherapy.copy(loop = LoopState(LoopMode.OPEN, null, null, Suggestion.EndTemporaryBasal))
+        )
+        assertThat(listOf("insulin on board", "Suggestion to review").map(::action)).containsExactly("log insulin", "review the suggestion").inOrder()
     }
 
     @Test
@@ -171,37 +159,13 @@ class TherapyCardsTest {
         compose.setContent {
             MaterialTheme {
                 Column {
-                    TherapyCards(normalTherapy.copy(supplies = supplies), width = 379.dp, narrow = false, onOpen = {})
+                    HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(supplies = supplies)), {}, {}, {})
                     SuppliesList(supplies, { Availability.On }, {})
                 }
             }
         }
         card("Supplies, Reservoir empty").assertIsDisplayed()
         compose.onNodeWithText("Reservoir empty").assertIsDisplayed()
-    }
-
-    @Test
-    fun `an amount tells its card about the line of its label`() {
-        var fontScale by mutableStateOf(1f)
-        var amount by mutableStateOf("3.72")
-        compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                MaterialTheme {
-                    Column(Modifier.width(136.dp)) {
-                        for (tag in listOf("alone", "in a card")) Box(Modifier.testTag(tag).then(if (tag == "alone") Modifier else Modifier.height(IntrinsicSize.Min))) {
-                            Amount(amount, "U", "on board", "", 26.sp, room = 136.dp, narrow = true)
-                        }
-                    }
-                }
-            }
-        }
-        for (scale in listOf(1f, 1.3f, 2f)) for (text in listOf("3.72", "10.55")) {
-            fontScale = scale
-            amount = text
-            compose.waitForIdle()
-            fun height(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().height
-            assertWithMessage("$text at $scale").that(height("in a card")).isEqualTo(height("alone"))
-        }
     }
 
     @Test
@@ -227,4 +191,11 @@ class TherapyCardsTest {
         compose.onNodeWithContentDescription("Close").performClick()
         assertThat(closed).isTrue()
     }
+
+    private fun cutTexts(): List<String> =
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { node ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            layouts.single().takeIf { it.isLineEllipsized(0) || it.getLineRight(0) > node.size.width + 1 }?.layoutInput?.text?.text
+        }
 }

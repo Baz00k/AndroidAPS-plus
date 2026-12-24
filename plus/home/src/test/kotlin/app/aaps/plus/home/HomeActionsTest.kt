@@ -17,6 +17,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -160,7 +162,7 @@ class HomeActionsTest {
     @Test
     fun `insulin in the bar is only logged while the pump is disconnected`() {
         show(disconnected.withBar(listOf("insulin", "carbs", "note")))
-        compose.onNodeWithContentDescription("Log insulin").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Log insulin").onLast().assertIsDisplayed()
     }
 
     @Test

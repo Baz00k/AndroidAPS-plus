@@ -10,8 +10,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.aaps.core.interfaces.notifications.NotificationId
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
@@ -32,7 +35,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h914dp")
-class AutomaticBolusCardTest {
+class AutomaticBolusTileTest {
 
     @get:Rule val compose = createComposeRule()
 
@@ -56,32 +59,34 @@ class AutomaticBolusCardTest {
     private fun showDetails() = compose.setContent { MaterialTheme { Column { InsulinDetails(InsulinParts(bolus = 1.5, basal = -0.1), bolus, onStop = { stops++ }) } } }
 
     @Test
-    fun `the card says that a bolus runs, leads to Stop and still opens the insulin screen`() {
+    fun `the tile says that a bolus runs, leads to Stop and still opens the insulin screen`() {
         bolus = AutomaticBolus.Running(0.4, given = 0.15, complete = false)
         showHome()
-        compose.onNodeWithContentDescription("12.42 units of insulin on board. Automatic bolus 0.40 U. 0.15 of 0.40 units given. Details and stop").performClick()
+        compose.onNodeWithContentDescription("Automatic bolus 0.40 U. 0.15 of 0.40 units given. Details and stop").performClick()
         assertThat(used).containsExactly(EntryTarget.InsulinOnBoard)
-        compose.onNodeWithText("Insulin").performClick()
+        assertThat(opened).isEmpty()
+        compose.onNodeWithContentDescription("12.42 units of insulin on board").performClick()
         assertThat(opened).containsExactly(HomeDestination.INSULIN)
     }
 
     @Test
-    fun `the amount opens the insulin screen, and the details only while a bolus runs`() {
+    fun `the details are a button only while a bolus runs`() {
         showHome()
-        fun tapAmount() = compose.onNodeWithContentDescription("12.42 units of insulin on board", substring = true).performTouchInput { click(Offset(width / 4f, height / 4f)) }
+        fun tapEnd() = compose.onNodeWithContentDescription("12.42 units of insulin on board").performTouchInput { click(centerRight - Offset(20f, 0f)) }
         for (idle in listOf(null, AutomaticBolus.Ended(0.4, recorded = 0.4))) {
             opened.clear()
             bolus = idle
-            tapAmount()
+            tapEnd()
             assertThat(opened).containsExactly(HomeDestination.INSULIN)
             assertThat(used).isEmpty()
         }
 
         opened.clear()
         bolus = AutomaticBolus.Running(0.4, given = 0.15, complete = false)
-        tapAmount()
+        tapEnd()
         assertThat(used).containsExactly(EntryTarget.InsulinOnBoard)
         assertThat(opened).isEmpty()
+        compose.onNodeWithContentDescription("Details and stop", substring = true).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
     }
 
     @Test
@@ -160,11 +165,11 @@ class AutomaticBolusCardTest {
     }
 
     @Test
-    fun `a screen reader reads both halves of the insulin card before the carbs`() {
+    fun `a screen reader reads both buttons of the insulin tile before the carbs`() {
         bolus = AutomaticBolus.Running(0.4, given = 0.15, complete = false)
         showHome()
-        val halves = listOf(compose.onNodeWithContentDescription("Automatic bolus", substring = true), compose.onNodeWithText("Insulin")).map { it.fetchSemanticsNode().parent }
-        assertThat(halves[0]?.id).isEqualTo(halves[1]?.id)
-        assertThat(halves[0]?.config?.getOrNull(SemanticsProperties.IsTraversalGroup)).isTrue()
+        val buttons = listOf("12.42 units of insulin on board", "Automatic bolus 0.40 U").map { compose.onNodeWithContentDescription(it, substring = true).fetchSemanticsNode().parent }
+        assertThat(buttons[0]?.id).isEqualTo(buttons[1]?.id)
+        assertThat(buttons[0]?.config?.getOrNull(SemanticsProperties.IsTraversalGroup)).isTrue()
     }
 }

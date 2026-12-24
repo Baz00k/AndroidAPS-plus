@@ -4,7 +4,6 @@ import app.aaps.core.data.configuration.Constants
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import kotlin.math.abs
 
 /** Sizes in px. Heights count down from the top of the graph; the lanes below it can use the same [plotWidth]. */
 data class GraphLayout(
@@ -167,12 +166,6 @@ fun placeMarkers(entries: List<Triple<Long, Double, String>>, time: TimeScale, l
     }
     return listOf(place(rightFirst = true), place(rightFirst = false)).maxBy { markers -> markers.count { it.labelLeft != null } }
 }
-
-/** The height nearest to [wanted] that is [distance] clear of all [others]. */
-fun clearOf(wanted: Float, others: List<Float>, distance: Float): Float =
-    (listOf(wanted) + others.flatMap { listOf(it - distance, it + distance) })
-        .filter { y -> others.all { abs(it - y) >= distance - 0.01f } }
-        .minByOrNull { abs(it - wanted) } ?: wanted
 
 private const val HEADROOM = 6.0
 private const val FORECAST_GAP_MS = 5 * 60_000L

@@ -1,13 +1,18 @@
 package app.aaps.plus.home
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,8 +66,7 @@ private fun SupplyRow(supply: Supply, availabilityOf: (HomeAction) -> Availabili
         },
         supportingContent = if (notes.isEmpty()) null else ({ Text(notes.joinToString("\n")) }),
         leadingContent = {
-            if (supply.level == SupplyLevel.OK) Icon(supply.kind.icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            else SupplyLevelIcon(supply.level, Modifier.size(24.dp))
+            Icon(supply.level.icon ?: supply.kind.icon, contentDescription = null, tint = supply.level.color, modifier = Modifier.size(24.dp))
         },
         trailingContent = supply.change?.let { change ->
             {
@@ -87,4 +91,20 @@ private val SupplyKind.icon: ImageVector
 
         SupplyKind.SENSOR_BATTERY,
         SupplyKind.PUMP_BATTERY   -> HomeIcons.Battery
+    }
+
+/** Null when there is nothing to warn of. */
+internal val SupplyLevel.icon: ImageVector?
+    get() = when (this) {
+        SupplyLevel.CRITICAL -> Icons.Filled.Report
+        SupplyLevel.WARNING  -> Icons.Outlined.WarningAmber
+        SupplyLevel.OK       -> null
+    }
+
+internal val SupplyLevel.color: Color
+    @Composable @ReadOnlyComposable
+    get() = when (this) {
+        SupplyLevel.CRITICAL -> homeColors.critical
+        SupplyLevel.WARNING  -> homeColors.warning
+        SupplyLevel.OK       -> LocalContentColor.current
     }

@@ -11,15 +11,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.notifications.NotificationId
@@ -68,15 +69,16 @@ class HomeContentTest {
     @Test
     fun `values that are not known are not zero`() {
         show(home.copy(insulinOnBoard = null, carbs = Carbs(null, null)))
-        compose.onNodeWithContentDescription("Insulin on board not known", substring = true, useUnmergedTree = true).assertTextIs("--")
-        compose.onNodeWithContentDescription("Carbs on board not known", substring = true, useUnmergedTree = true).assertTextIs("--")
+        compose.onNodeWithContentDescription("Insulin on board not known").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Carbs on board not known").assertIsDisplayed()
+        compose.onAllNodesWithText("--", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @Test
     fun `each dose button opens its own screen`() {
         show(home)
-        compose.onNodeWithText("Insulin", substring = true).performClick()
-        compose.onNodeWithText("Carbs", substring = true).performClick()
+        compose.onNodeWithContentDescription("Insulin").performClick()
+        compose.onNodeWithContentDescription("Carbs").performClick()
         compose.onNodeWithText("Calculator").performClick()
         assertThat(opened).containsExactly(HomeDestination.INSULIN, HomeDestination.CARBS).inOrder()
         assertThat(used).containsExactly(EntryTarget.Launch(QuickLaunchAction.Wizard))
@@ -85,8 +87,17 @@ class HomeContentTest {
     @Test
     fun `insulin is only logged while the pump is disconnected`() {
         show(home.copy(conditions = home.conditions.copy(runningMode = RM.Mode.DISCONNECTED_PUMP)))
-        compose.onNodeWithText("Log insulin", substring = true).performClick()
+        compose.onNodeWithContentDescription("Log insulin").performClick()
         assertThat(opened).containsExactly(HomeDestination.INSULIN)
+    }
+
+    @Test
+    fun `the forecast is said with its unit and its time, or as not known`() {
+        var forecast by mutableStateOf<Forecast?>(Forecast("93", minutesAhead = 180))
+        compose.setContent { MaterialTheme { HomeContent(home.copy(forecast = forecast), HomeCallbacks({}, {}, {}, {}, {}, {})) {} } }
+        compose.onNodeWithContentDescription("Forecast 93 mg/dL in 3 h").assertIsDisplayed()
+        forecast = null
+        compose.onNodeWithContentDescription("Forecast not known").assertIsDisplayed()
     }
 
     @Test
@@ -132,15 +143,15 @@ class HomeContentTest {
         )
         compose.onNodeWithContentDescription("1 alert", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Glucose 62", substring = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("12 grams of carbs required", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").assertIsFullyDisplayed()
+        compose.onNodeWithContentDescription("12 grams of carbs required", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pump disconnected, 2 h 30 min left, Basal 0 percent, no insulin").performScrollTo().assertIsFullyDisplayed()
         compose.onNodeWithText("Calculator").assertIsDisplayed()
         compose.onNodeWithText("More").assertIsDisplayed()
     }
 
     @Test
     @Config(qualifiers = "w360dp-h740dp")
-    fun `the cards stay where they are when glucose leaves its range`() {
+    fun `the tiles stay where they are when glucose leaves its range or gets old`() {
         var fontScale by mutableStateOf(1f)
         var glucose by mutableStateOf<Glucose>(home.glucose)
         compose.setContent {
@@ -149,26 +160,29 @@ class HomeContentTest {
             }
         }
         for (scale in listOf(1f, 1.15f, 1.3f, 1.5f, 2f)) {
-            val places = listOf(GlucoseRange.IN_RANGE, GlucoseRange.HIGH).map { range ->
+            val places = listOf(
+                Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, GlucoseRange.IN_RANGE, Trend.RISING, change = "+11"),
+                Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, GlucoseRange.HIGH, Trend.RISING, change = "+11"),
+                Glucose.Old("236", GlucoseUnitLabel.MGDL, ageMinutes = 23, hasCgmApp = true)
+            ).map { shown ->
                 fontScale = scale
-                glucose = Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, range, Trend.RISING, change = "+11")
+                glucose = shown
                 compose.waitForIdle()
                 compose.onNodeWithContentDescription("Target", substring = true).getUnclippedBoundsInRoot().top.value
             }
-            // A line of text is as high as whole pixels, here of 1 dp.
-            assertWithMessage("at $scale").that(places[1]).isWithin(1f).of(places[0])
+            assertWithMessage("at $scale").that(places.distinct()).hasSize(1)
         }
     }
 
     @Test
-    fun `the graph gets the room the cards leave of the first screen, and leaves the end to its first lane`() {
+    fun `the graph gets the room the tiles leave of the first screen, and leaves the end to its first lane`() {
         compose.setContent {
             MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room).testTag("graph")) } }
         }
         val graph = compose.onNodeWithTag("graph").getUnclippedBoundsInRoot()
-        val cards = compose.onNodeWithContentDescription("Supplies", substring = true).getUnclippedBoundsInRoot()
+        val tiles = compose.onNodeWithContentDescription("Supplies", substring = true).getUnclippedBoundsInRoot()
         val calculator = compose.onNodeWithText("Calculator").getUnclippedBoundsInRoot()
-        assertThat(graph.top.value).isWithin(1f).of(cards.bottom.value)
+        assertThat(graph.top.value).isWithin(1f).of(tiles.bottom.value + 8)
         // A lane is 68 dp high, and the bar has 8 dp over its buttons.
         assertThat((calculator.top - graph.bottom).value).isWithin(1f).of(76f)
     }
@@ -178,7 +192,4 @@ class HomeContentTest {
         assertIsDisplayed()
         with(fetchSemanticsNode()) { assertThat(boundsInRoot.height).isEqualTo(size.height.toFloat()) }
     }
-
-    private fun androidx.compose.ui.test.SemanticsNodeInteraction.assertTextIs(text: String) =
-        assertThat(fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("")).isEqualTo(text)
 }

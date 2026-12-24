@@ -158,14 +158,6 @@ internal class GraphGeometryTest {
     }
 
     @Test
-    fun `the forecast's end value keeps clear of the scale`() {
-        assertThat(clearOf(100f, others = listOf(20f, 95f, 200f), distance = 15f)).isEqualTo(110f)
-        assertThat(clearOf(60f, others = listOf(20f, 95f, 200f), distance = 15f)).isEqualTo(60f)
-        // Between two that are close, it goes past the nearer one.
-        assertThat(clearOf(104f, others = listOf(95f, 115f), distance = 15f)).isEqualTo(80f)
-    }
-
-    @Test
     fun `an extended bolus is as long as it takes, solid as far as it is given`() {
         assertThat(extendedShape(ExtendedBolus(min(-60), min(60), 2.0), now, time)).isEqualTo(ExtendedShape(left = 2300f, given = 2400f, right = 2500f))
         assertThat(extendedShape(ExtendedBolus(min(-120), min(-60), 2.0), now, time)).isEqualTo(ExtendedShape(left = 2200f, given = 2300f, right = 2300f))

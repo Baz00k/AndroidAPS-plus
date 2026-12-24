@@ -5,13 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationImportant
 import androidx.compose.material.icons.filled.Report
@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.stringResource as upstreamString
 
@@ -76,7 +75,7 @@ private fun Bell(alerts: Alerts, spoken: String, onClick: () -> Unit, modifier: 
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            WithDot(shown = alerts.toFix > 0, color = homeColors.warning, edge = homeColors.page) {
+            WithDot(shown = alerts.toFix > 0, color = homeColors.warning, edge = MaterialTheme.colorScheme.surface) {
                 Icon(
                     imageVector = when (alerts.urgency) {
                         AlertUrgency.URGENT     -> Icons.Filled.NotificationImportant
@@ -88,32 +87,31 @@ private fun Bell(alerts: Alerts, spoken: String, onClick: () -> Unit, modifier: 
                     modifier = Modifier.size(if (isBigText) 32.dp else 24.dp)
                 )
             }
-            if (alerts.count > 0) Text("${alerts.count}", style = homeText(16.sp, FontWeight.Medium), maxLines = 1, softWrap = false)
+            if (alerts.count > 0) Text("${alerts.count}", style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
         }
     }
 }
 
 @Composable
 private fun SpelledOut(alerts: Alerts, alert: Alert, spoken: String, onClick: () -> Unit, modifier: Modifier) {
-    // The row must not grow, so two lines of the text have to fit it.
-    val style = homeText(largeText(14, 0.6f), FontWeight.Medium)
+    val style = chipStyle.copy(fontWeight = FontWeight.Medium)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = homeColors.act,
         contentColor = homeColors.onAct,
         modifier = modifier.semantics { role = Role.Button }
     ) {
         Row(
             modifier = Modifier
-                .heightIn(min = 40.dp)
-                .padding(horizontal = 12.dp)
+                .height(chipHeight)
+                .padding(horizontal = HomeGrid.tilePadding)
                 .clearAndSetSemantics { contentDescription = spoken },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             WithDot(shown = alerts.toFix > 0, color = homeColors.onAct, edge = homeColors.act) {
-                Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(if (isBigText) 28.dp else 24.dp))
+                Icon(Icons.Filled.Report, contentDescription = null, modifier = Modifier.size(20.dp))
             }
             Text(alert.text.replace('\n', ' '), style = style, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (alerts.count > 1) Text("+${alerts.count - 1}", style = style, maxLines = 1, softWrap = false)

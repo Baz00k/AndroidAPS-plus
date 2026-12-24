@@ -8,6 +8,8 @@ import app.aaps.core.ui.R as CoreUiR
 @Immutable
 data class HomeState(
     val glucose: Glucose,
+    /** Null when the loop has none that holds now. */
+    val forecast: Forecast?,
     /** In units. */
     val insulinOnBoard: Double?,
     val carbs: Carbs,
@@ -53,6 +55,10 @@ sealed interface Glucose {
         val hasCgmApp: Boolean
     ) : Glucose
 }
+
+/** Where the loop expects glucose to be in [minutesAhead]. [value] is in the user's unit. */
+@Immutable
+data class Forecast(val value: String, val minutesAhead: Int)
 
 enum class GlucoseUnitLabel(@StringRes val label: Int) {
 

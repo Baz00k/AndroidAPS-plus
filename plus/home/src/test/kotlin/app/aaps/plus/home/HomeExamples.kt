@@ -12,6 +12,7 @@ internal val exampleActions = HomeActions(homeEntries(ActionCatalog(supported = 
 
 internal val exampleHome = HomeState(
     glucose = Glucose.Current("62", GlucoseUnitLabel.MGDL, ageMinutes = 4, GlucoseRange.LOW, Trend.FALLING, change = "−8"),
+    forecast = Forecast("<40", minutesAhead = 180),
     insulinOnBoard = 1.42,
     carbs = Carbs(onBoard = 8.0, required = null),
     scene = null,
