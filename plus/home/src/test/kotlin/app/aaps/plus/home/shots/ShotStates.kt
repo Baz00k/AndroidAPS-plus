@@ -11,6 +11,7 @@ import app.aaps.plus.home.AutomaticBolus
 import app.aaps.plus.home.Basal
 import app.aaps.plus.home.BasalChange
 import app.aaps.plus.home.Carbs
+import app.aaps.plus.home.Forecast
 import app.aaps.plus.home.Glucose
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
@@ -40,6 +41,7 @@ import app.aaps.plus.home.graph.Steps
 import app.aaps.plus.home.graph.TargetSpan
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import app.aaps.core.ui.R as CoreUiR
 
 /** One picture's content: [home] for the cards and [graph] for the graph, both of the same day. */
@@ -60,6 +62,11 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
     },
     "old" to { mmol ->
         shot(mmol, simulate(DayPlan(quietLunch, glucose = 124, change = 0, lastReading = -23, rule = after(-23, LoopRule.PROFILE_ONLY)))) { copy(carbs = Carbs(null, null), therapy = therapy.copy(loop = therapy.loop.copy(lastRun = LastRun.Late(22)))) }
+    },
+    "old-100" to { mmol -> oldReading(mmol, "100") },
+    "old-188" to { mmol -> oldReading(mmol, "188") },
+    "cannula" to { mmol ->
+        shot(mmol, simulate(calmDay)) { copy(therapy = therapy.copy(supplies = listOf(Supply(SupplyKind.CANNULA, "2d2h", SupplyLevel.WARNING, R.string.home_due_soon, SupplyChange.CANNULA)))) }
     },
     "suspended" to { mmol ->
         shot(mmol, simulate(calmDay.with(after(-15, LoopRule.PROFILE_ONLY))), forecast = false) { inMode(LoopMode.SUSPENDED_BY_USER, RM.Mode.SUSPENDED_BY_USER, minutesLeft = 45) }
@@ -140,6 +147,11 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
     }
 )
 
+private fun oldReading(mmol: Boolean, value: String): Shot {
+    val day = shotStates.getValue("old")(mmol)
+    return Shot(day.home.copy(glucose = (day.home.glucose as Glucose.Old).copy(value = value)), day.graph)
+}
+
 private class TemporaryTarget(val mgdl: Double, val from: Int, val minutes: Int, val scene: String? = null)
 
 private fun after(minute: Int, rule: LoopRule): (Int) -> LoopRule = { if (it > minute) rule else LoopRule.CLOSED }
@@ -174,6 +186,9 @@ private fun shot(mmol: Boolean, day: ShotDay, temporary: TemporaryTarget? = null
             },
             change = signed(delta, mmol)
         ),
+        forecast = day.forecast.takeIf { forecast && !old }?.lastOrNull { it.time <= SHOT_NOW + 180 * 60_000L }?.let {
+            Forecast(if (it.value < 40) (if (mmol) "<2.2" else "<40") else inUnit(it.value, mmol), (((it.time - SHOT_NOW) / 300_000.0).roundToInt() * 5))
+        },
         insulinOnBoard = day.insulinOnBoard.last().value,
         carbs = Carbs(day.carbsOnBoard.last().value, day.carbsRequired),
         scene = null,

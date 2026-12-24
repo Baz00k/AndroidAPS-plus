@@ -3,6 +3,8 @@ package app.aaps.plus.home.shots
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import app.aaps.plus.home.HomeCallbacks
+import app.aaps.plus.home.shots.variants.review.ReviewContent
+import app.aaps.plus.home.shots.variants.review.ReviewLook
 import app.aaps.plus.home.HomeContent
 import app.aaps.plus.home.HomeState
 import app.aaps.plus.home.graph.GraphData
@@ -14,8 +16,15 @@ internal typealias HomeVariant = @Composable (state: HomeState, callbacks: HomeC
 
 /** The names are those of `--variants`. */
 internal val homeVariants: Map<String, HomeVariant> = mapOf(
-    "current" to { state, callbacks, graph -> HomeContent(state, callbacks) { room -> graph.Present(room) } }
+    "current" to { state, callbacks, graph -> HomeContent(state, callbacks) { room -> graph.Present(room) } },
+    "carbs" to review(ReviewLook(carbsFirst = true, carbsBeforeCalculator = true)),
+    "quiet" to review(ReviewLook(calm = true)),
+    "old" to review(ReviewLook(readableOld = true)),
+    "age" to review(ReviewLook(age = true)),
+    "review" to review(ReviewLook(carbsFirst = true, carbsBeforeCalculator = true, calm = true, readableOld = true, age = true))
 )
+
+private fun review(look: ReviewLook): HomeVariant = { state, callbacks, graph -> ReviewContent(look, state, callbacks) { room -> graph.Present(room) } }
 
 /** [data] is for a variant that draws its own graph. */
 internal class ShotGraph(val data: GraphData, val window: GraphWindow, val mmol: Boolean) {
