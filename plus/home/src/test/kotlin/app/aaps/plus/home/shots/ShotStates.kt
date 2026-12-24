@@ -39,6 +39,7 @@ import app.aaps.plus.home.graph.ExtendedBolus
 import app.aaps.plus.home.graph.ForecastKind
 import app.aaps.plus.home.graph.GraphData
 import app.aaps.plus.home.graph.GraphPoint
+import app.aaps.plus.home.graph.GraphRange
 import app.aaps.plus.home.graph.GraphWindow
 import app.aaps.plus.home.graph.Lane
 import app.aaps.plus.home.graph.LaneKind
@@ -181,8 +182,19 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
         }
     },
     "dip" to { mmol -> shot(mmol, simulate(DayPlan(quietLunch, glucose = 104, change = -4))).withGraph { copy(forecast = forecast.map { it.copy(value = dip(it)) }) } },
+    "steps" to { mmol ->
+        shot(mmol, simulate(calmDay)) { copy(therapy = therapy.copy(target = Target(inUnit(100.0, mmol), TargetSource.Profile))) }.withGraph { copy(target = steppedTargets) }.viewed { show(GraphRange.H24, SHOT_NOW) }
+    },
+    "steps-hold" to { mmol -> shot(mmol, simulate(calmDay)).withGraph { copy(target = steppedTargets) }.viewed { show(GraphRange.H24, SHOT_NOW); inspected = at(-380) } },
+    "target-hold" to { mmol -> shot(mmol, simulate(calmDay), temporary = TemporaryTarget(140.0, from = -21, minutes = 60)).viewed { inspected = at(-11) } },
     "lanes" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) } },
     "lanes-hold" to { mmol -> treated(mmol).withGraph { copy(lanes = allLanes(this)) }.viewed { inspected = at(-60) } }
+)
+
+/** A profile with steps at 20:00, 00:00 and 07:00, and two temporary targets: for activity, and before lunch. */
+private val steppedTargets = listOf(
+    TargetSpan(at(-1440), at(-1151), 100.0, 100.0), TargetSpan(at(-1151), at(-911), 100.0, 110.0), TargetSpan(at(-911), at(-491), 120.0, 120.0), TargetSpan(at(-491), at(-420), 100.0, 100.0),
+    TargetSpan(at(-420), at(-330), 140.0, 140.0), TargetSpan(at(-330), at(-215), 100.0, 100.0), TargetSpan(at(-215), at(-155), 85.0, 85.0), TargetSpan(at(-155), at(180), 100.0, 100.0)
 )
 
 private fun Shot.withGraph(change: GraphData.() -> GraphData) = Shot(home, graph.change(), view)
