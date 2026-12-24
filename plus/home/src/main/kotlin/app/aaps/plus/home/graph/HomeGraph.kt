@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -331,31 +331,30 @@ private fun graphWords(): GraphWords {
 /** With the clock of 12 hours, where ":00" and a leading zero only take the room of the next label. */
 internal fun hourWithoutMinutes(time: Long, zone: ZoneId, locale: Locale): String = DateTimeFormatter.ofPattern("h a", locale).format(Instant.ofEpochMilli(time).atZone(zone))
 
-/** Only the chosen range has a fill. */
+/** One track in the color of the tiles, so that the ranges read as one control. It is lower than what can be tapped. */
 @Composable
-private fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphRange) -> Unit) = Row(modifier.selectableGroup()) {
-    for (range in GraphRange.entries) {
-        val selected = range == chosen
-        val spoken = stringResource(R.string.home_a11y_graph_range, range.hours)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .weight(1f)
-                .height(HEADER_HEIGHT)
-                .selectable(selected, interactionSource = null, indication = null, role = Role.RadioButton) { onRange(range) }
-                .semantics { contentDescription = spoken }
-        ) {
+private fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphRange) -> Unit) = Box(modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val aroundTrack = if (isBigText) 0.dp else 4.dp
+    Spacer(Modifier.matchParentSize().padding(vertical = aroundTrack).background(scheme.surfaceContainer, CircleShape))
+    Row(Modifier.selectableGroup()) {
+        for (range in GraphRange.entries) {
+            val selected = range == chosen
+            val spoken = stringResource(R.string.home_a11y_graph_range, range.hours)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 32.dp)
-                    .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, CircleShape)
+                    .weight(1f)
+                    .height(HEADER_HEIGHT)
+                    .selectable(selected, interactionSource = null, indication = null, role = Role.RadioButton) { onRange(range) }
+                    .semantics { contentDescription = spoken }
+                    .padding(horizontal = AROUND_CHOSEN, vertical = aroundTrack + AROUND_CHOSEN)
+                    .background(if (selected) scheme.surfaceContainerHighest else Color.Transparent, CircleShape)
             ) {
                 Text(
                     text = stringResource(R.string.home_graph_range, range.hours),
                     style = if (selected) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
                     maxLines = 1,
                     modifier = Modifier.clearAndSetSemantics { }
                 )
@@ -474,6 +473,9 @@ private fun Resources.summary(lane: Lane, start: Long, end: Long, words: LaneWor
 }
 
 private val HEADER_HEIGHT = 48.dp
+
+/** From the edge of the track of ranges to the chosen one, on every side. */
+private val AROUND_CHOSEN = 4.dp
 private val PANEL_SHADOW = 3.dp
 private val LINK_HEIGHT = 48.dp
 private val backStyle = homeText(12.sp, FontWeight.Medium)
