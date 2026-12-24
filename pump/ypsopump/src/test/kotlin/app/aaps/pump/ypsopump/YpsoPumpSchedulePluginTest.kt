@@ -49,12 +49,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyBlocking
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -201,15 +204,16 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a start queues one schedule read for a paired pump`() {
+    fun `a start with a paired pump reads its status first, so that it is usable before the long schedule read`() {
         paired()
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         assertThat(plugin.isThisProfileSet(profile(A))).isFalse()
 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
 
-        assertThat(queuedNames()).containsExactly("YpsoReadSchedule")
-        assertThat(runQueue()).containsExactly("YpsoReadSchedule")
+        assertThat(queuedNames()).isEmpty()
+        verifyBlocking(commandQueue, atLeastOnce()) { readStatus(any()) }
+        assertThat(status()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         assertThat(plugin.isThisProfileSet(profile(A))).isTrue()
     }
 
@@ -487,6 +491,7 @@ class YpsoPumpSchedulePluginTest {
         runBlocking { plugin.setNewBasalProfile(profile(A)) }
 
         assertThat(queuedNames()).isEmpty()
+        verifyBlocking(commandQueue, never()) { readStatus(any()) }
     }
 
     private companion object {
