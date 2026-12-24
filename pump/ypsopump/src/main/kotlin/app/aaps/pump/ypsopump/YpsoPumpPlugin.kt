@@ -7,6 +7,7 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.data.pump.defs.TimeChangeType
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
+import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.di.PumpDriver
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
@@ -237,7 +238,8 @@ class YpsoPumpPlugin(
                 lastBolus.value = ledger.lastBolus(serial)
             }
         }
-        queueScheduleRead()
+        // AAPS can use the pump once its status is read. The history read that follows it queues the long schedule read.
+        if (isConfigured()) queueStatusRead(rh.gs(InterfacesStrings.pump_driver_changed))
     }
 
     override suspend fun onStop() {
@@ -428,8 +430,10 @@ class YpsoPumpPlugin(
      * Not awaited, as this can run on the queue. After a backlog a status read, which queues the next history read, is
      * needed in between: the queue refuses a command of the class that runs.
      */
-    private fun queueStatusRead(description: Int) {
-        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(rh.gs(description)) }
+    private fun queueStatusRead(description: Int) = queueStatusRead(rh.gs(description))
+
+    private fun queueStatusRead(reason: String) {
+        pluginScope.launch(start = CoroutineStart.UNDISPATCHED) { commandQueue.readStatus(reason) }
     }
 
     /** Queued before the status read ends, so it runs next; not awaited, as this runs on the queue. */
