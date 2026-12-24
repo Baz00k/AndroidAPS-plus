@@ -9,15 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
@@ -31,6 +27,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -48,10 +45,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.plus.home.graph.LanePicture
@@ -107,47 +106,36 @@ fun HomeContent(
         else scope.launch { snackbars.showSnackbar(resources.getString(R.string.home_no_alerts)) }
     }
 
-    Surface(modifier.fillMaxSize(), color = homeColors.page, contentColor = MaterialTheme.colorScheme.onSurface) {
+    Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
         BoxWithConstraints(Modifier.statusBarsPadding().navigationBarsPadding()) {
-            val cardsWidth = maxWidth - 32.dp
-            val narrow = maxWidth < NARROW_WIDTH
             val pinned = maxHeight >= PINNED_MIN_HEIGHT
-            val tight = maxHeight < TIGHT_HEIGHT
-            val values: @Composable () -> Unit = {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    GlucoseHeader(state.glucose, showHelp = !narrow && LocalDensity.current.fontScale <= 1.1f, tight = tight, onOpen = callbacks.onOpen)
-                    Spacer(Modifier.height(8.dp))
-                    DoseCards(state, cardsWidth, narrow, onAction = {
-                        when (it) {
-                            HomeAction.CARBS -> use(it, HomeDestination.CARBS, R.string.home_carbs)
-                            else             -> use(it, HomeDestination.INSULIN, R.string.home_insulin)
-                        }
-                    }, onInsulinOnBoard = {
-                        snackbars.currentSnackbarData?.dismiss()
-                        callbacks.onUse(EntryTarget.InsulinOnBoard)
-                    })
-                }
-            }
+            val header = @Composable { GlucoseHeader(state.glucose, state.forecast, onOpen = callbacks.onOpen, modifier = Modifier.padding(horizontal = HomeGrid.margin)) }
             Column {
-                TopRow(state, callbacks, narrow, spelledOut = state.alertToSpellOut(cardsInSight(pinned, isBigText)), onAlerts = { showAlerts() })
-                if (pinned) values()
+                TopRow(state, callbacks, spelledOut = state.alertToSpellOut(cardsInSight(pinned, isBigText)), onAlerts = { showAlerts() })
+                if (pinned) header()
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val room = if (pinned) this.maxHeight else 0.dp
                     var overlayHeight by remember { mutableIntStateOf(0) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        if (!pinned) values()
+                        if (!pinned) header()
                         AboveGraphs(
                             room = room,
                             above = {
-                                TherapyCards(
-                                    therapy = state.therapy,
-                                    width = cardsWidth,
-                                    narrow = narrow,
+                                HomeTiles(
+                                    state = state,
+                                    onAction = {
+                                        if (it == HomeAction.CARBS) use(it, HomeDestination.CARBS, R.string.home_carbs)
+                                        else use(it, HomeDestination.INSULIN, R.string.home_insulin)
+                                    },
+                                    onInsulinOnBoard = {
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        callbacks.onUse(EntryTarget.InsulinOnBoard)
+                                    },
                                     onOpen = {
                                         snackbars.currentSnackbarData?.dismiss()
                                         callbacks.onOpen(it)
                                     },
-                                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp)
+                                    modifier = Modifier.padding(horizontal = HomeGrid.margin).padding(bottom = HomeGrid.gap)
                                 )
                             },
                             graphs = graphs
@@ -157,7 +145,7 @@ fun HomeContent(
                     Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { overlayHeight = it.height }) { overlay() }
                     SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
                 }
-                ActionBar(state, onUse = { use(it) }, onMore = callbacks.onMore, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                ActionBar(state, onUse = { use(it) }, onMore = callbacks.onMore, modifier = Modifier.fillMaxWidth().padding(horizontal = HomeGrid.margin, vertical = HomeGrid.gap))
             }
         }
         sheets { use(it) }
@@ -180,69 +168,56 @@ private fun AboveGraphs(room: Dp, above: @Composable () -> Unit, graphs: @Compos
 }
 
 @Composable
-private fun TopRow(state: HomeState, callbacks: HomeCallbacks, narrow: Boolean, spelledOut: Alert?, onAlerts: () -> Unit) {
-    val big = isBigText
-    val iconSize = if (big) 32.dp else 24.dp
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (big) 64.dp else 52.dp)
-            .padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        IconButton(onClick = callbacks.onMenu) {
-            Icon(Icons.Filled.Menu, contentDescription = upstreamString(CoreUiStrings.open_navigation), modifier = Modifier.size(iconSize))
-        }
-        if (spelledOut == null) {
-            Box(Modifier.weight(1f)) { state.scene?.let { SceneChip(it, callbacks.onScene) } }
-            AlertsButton(state.alerts, null, onAlerts)
-        } else {
-            state.scene?.let { SceneChip(it, callbacks.onScene, showName = !narrow && LocalDensity.current.fontScale <= ONE_LINE_SCALE, showMinutes = !big, modifier = Modifier.widthIn(max = 160.dp)) }
-            AlertsButton(state.alerts, spelledOut, onAlerts, Modifier.weight(1f).padding(end = 12.dp))
-        }
-    }
+private fun TopRow(state: HomeState, callbacks: HomeCallbacks, spelledOut: Alert?, onAlerts: () -> Unit) = Row(
+    modifier = Modifier.fillMaxWidth().height(if (isBigText) 56.dp else 48.dp).padding(start = 4.dp, end = if (spelledOut == null) 4.dp else HomeGrid.margin),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)
+) {
+    IconButton(onClick = callbacks.onMenu) { Icon(Icons.Filled.Menu, contentDescription = upstreamString(CoreUiStrings.open_navigation)) }
+    state.scene?.let { SceneChip(it, callbacks.onScene) }
+    if (spelledOut == null) Spacer(Modifier.weight(1f))
+    AlertsButton(state.alerts, spelledOut, onAlerts, if (spelledOut == null) Modifier else Modifier.weight(1f))
 }
 
 @Composable
-private fun SceneChip(scene: RunningScene, onClick: () -> Unit, modifier: Modifier = Modifier, showName: Boolean = true, showMinutes: Boolean = true) {
+private fun SceneChip(scene: RunningScene, onClick: () -> Unit) {
     val end = stringResource(R.string.home_a11y_end_scene, scene.name)
-    val left = scene.minutesLeft?.let { stringResource(R.string.home_scene_minutes, it) }
+    val left = scene.minutesLeft?.let { shortDuration(it) }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = homeColors.card,
-        modifier = modifier.semantics { role = Role.Button }
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.widthIn(max = 140.dp).semantics { role = Role.Button }
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .heightIn(min = 40.dp)
-                .padding(horizontal = 12.dp)
+                .height(chipHeight)
+                .padding(horizontal = HomeGrid.tilePadding)
                 .clearAndSetSemantics { contentDescription = listOfNotNull(end, left).joinToString(", ") },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.Center
         ) {
-            // Without the name the icon has to say what this is.
-            if (!showName) Icon(HomeIcons.Scenes, contentDescription = null, modifier = Modifier.size(24.dp))
-            else Text(scene.name, style = homeText(14.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            if (left != null && showMinutes) Text(left, style = homeText(14.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
+            Text(scene.name, style = chipStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (left != null) Text(left, style = chipStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }
 }
 
+/** Of the scene and the urgent alert. The row must not grow, so two lines have to fit at any text size. */
+internal val chipHeight: Dp
+    @Composable @ReadOnlyComposable
+    get() = if (isBigText) 48.dp else 40.dp
+
+internal val chipStyle: TextStyle
+    @Composable @ReadOnlyComposable
+    get() = labelStyle.copy(fontSize = largeText(13, 0.3f), lineHeight = 1.2.em, letterSpacing = 0.sp)
+
 /** What is seen without scrolling. */
 private fun cardsInSight(pinned: Boolean, bigText: Boolean): Set<HomeCard> = when {
-    !pinned -> setOf(HomeCard.GLUCOSE)
-    bigText -> setOf(HomeCard.GLUCOSE, HomeCard.LOOP)
-    else    -> HomeCard.entries.toSet()
+    !pinned || bigText -> setOf(HomeCard.GLUCOSE)
+    else               -> HomeCard.entries.toSet()
 }
 
-private val NARROW_WIDTH = 390.dp
-
-/** Below this height, as in split screen, the values scroll with the graphs; otherwise the graphs would have no room. */
+/** Below this height, as in split screen, the glucose scrolls with the tiles; otherwise those would have no room. */
 private val PINNED_MIN_HEIGHT = 560.dp
-
-/** Below this height without the system bars, the space around the glucose goes to the graph. */
-private val TIGHT_HEIGHT = 760.dp
 
 private val LANE_HEIGHT = LanePicture.HEIGHT

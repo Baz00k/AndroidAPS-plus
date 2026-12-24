@@ -3,7 +3,6 @@ package app.aaps.plus.home.graph
 import android.content.res.Resources
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -23,10 +22,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LastPage
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,14 +46,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -80,9 +81,9 @@ import app.aaps.core.ui.compose.LeftToRight
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.plus.home.R
-import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.homeText
 import app.aaps.plus.home.isBigText
+import app.aaps.plus.home.labelStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
@@ -129,18 +130,10 @@ internal fun HomeGraph(
 ) {
     val current = data ?: firstScene?.spec?.data
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        BoxWithConstraints {
-            GraphHeader(
-                hasForecast = current?.forecast?.isNotEmpty() == true,
-                // On a small phone the key would push the ranges to a line of their own. Holding the graph names the forecasts.
-                hasOthers = current?.otherForecasts?.isNotEmpty() == true && (isBigText || maxWidth >= 360.dp),
-                window = window,
-                onRange = {
-                    window.show(it, current?.now ?: 0)
-                    onRange(it)
-                    onInteraction()
-                }
-            )
+        GraphHeader(window) {
+            window.show(it, current?.now ?: 0)
+            onRange(it)
+            onInteraction()
         }
         LeftToRight {
             BoxWithConstraints {
@@ -293,13 +286,7 @@ private fun graphWords(): GraphWords {
             now = resources.getString(R.string.home_graph_now),
             basal = resources.getString(R.string.home_graph_basal),
             glucose = { profileUtil.fromMgdlToStringInUnits(it) },
-            forecast = { mgdl ->
-                when {
-                    mgdl < LOWEST_KNOWN  -> "<" + profileUtil.fromMgdlToStringInUnits(LOWEST_KNOWN)
-                    mgdl > HIGHEST_KNOWN -> ">" + profileUtil.fromMgdlToStringInUnits(HIGHEST_KNOWN)
-                    else                 -> profileUtil.fromMgdlToStringInUnits(mgdl)
-                }
-            },
+            forecast = { mgdl -> forecastText(mgdl) { profileUtil.fromMgdlToStringInUnits(it) } },
             clock = dateUtil::timeString,
             units = { resources.getString(R.string.home_graph_units, formatUnits(it)) },
             grams = { resources.getString(R.string.home_graph_grams, formatGrams(it)) },
@@ -308,78 +295,45 @@ private fun graphWords(): GraphWords {
     }
 }
 
+/** The way back to now stands beside the ranges, so that it moves nothing and covers nothing of the graph. */
 @Composable
-private fun GraphHeader(hasForecast: Boolean, hasOthers: Boolean, window: GraphWindow, onRange: (GraphRange) -> Unit) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        itemVerticalAlignment = Alignment.CenterVertically
-    ) {
-        if (window.live) ForecastKey(hasForecast, hasOthers)
-        else TextButton(onClick = window::toPresent, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.home_graph_back_to_now), style = homeText(14.sp, FontWeight.Medium))
-        }
-        RangeChoice(window.range, onRange)
+private fun GraphHeader(window: GraphWindow, onRange: (GraphRange) -> Unit) = Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+    if (!window.live) {
+        val back = stringResource(R.string.home_graph_back_to_now)
+        if (isBigText) IconButton(window::toPresent) { Icon(Icons.AutoMirrored.Filled.LastPage, contentDescription = back, tint = MaterialTheme.colorScheme.primary) }
+        else TextButton(window::toPresent) { Text(back, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1) }
     }
+    RangeChoice(window.range, onRange, Modifier.weight(1f))
 }
 
+/** Only the chosen range has a fill. */
 @Composable
-private fun ForecastKey(hasForecast: Boolean, hasOthers: Boolean) {
-    val color = graphColors.forecast
-    val otherColor = graphColors.other
-    // The key explains lines. What they say is in the description of the graph.
-    Row(if (hasForecast) Modifier.clearAndSetSemantics { } else Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (hasForecast) Canvas(Modifier.size(22.dp, 4.dp)) {
-            drawLine(color, Offset(0f, center.y), Offset(size.width, center.y), 2.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
-        }
-        Text(
-            text = stringResource(if (hasForecast) R.string.home_graph_forecast else R.string.home_graph_no_forecast),
-            style = homeText(12.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (hasOthers) {
-            Canvas(Modifier.padding(start = 4.dp).size(22.dp, 4.dp)) {
-                drawPath(Path().apply { moveTo(1.dp.toPx(), center.y); lineTo(size.width, center.y) }, otherColor, style = otherForecastStroke(this))
-            }
-            Text(stringResource(R.string.home_graph_others), style = homeText(12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit) {
-    val pill = RoundedCornerShape(50)
-    val inset = if (isBigText) 2.dp else 7.dp
-    Box {
+private fun RangeChoice(chosen: GraphRange, onRange: (GraphRange) -> Unit, modifier: Modifier) = Row(modifier.selectableGroup()) {
+    for (range in GraphRange.entries) {
+        val selected = range == chosen
+        val spoken = stringResource(R.string.home_a11y_graph_range, range.hours)
         Box(
-            Modifier
-                .matchParentSize()
-                .padding(vertical = inset)
-                .background(homeColors.card, pill)
-                .border(1.dp, homeColors.cardEdge, pill)
-        )
-        Row(Modifier.selectableGroup()) {
-            for (range in GraphRange.entries) {
-                val selected = range == chosen
-                val spoken = stringResource(R.string.home_a11y_graph_range, range.hours)
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .selectable(selected, interactionSource = null, indication = null, role = Role.RadioButton) { onRange(range) }
-                        .widthIn(min = 50.dp)
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = inset)
-                        .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer, pill) else Modifier)
-                        .semantics { contentDescription = spoken }
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_graph_range, range.hours),
-                        style = homeText(14.sp, if (selected) FontWeight.Medium else FontWeight.Normal),
-                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).clearAndSetSemantics { }
-                    )
-                }
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1f)
+                .height(HEADER_HEIGHT)
+                .selectable(selected, interactionSource = null, indication = null, role = Role.RadioButton) { onRange(range) }
+                .semantics { contentDescription = spoken }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 32.dp)
+                    .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent, CircleShape)
+            ) {
+                Text(
+                    text = stringResource(R.string.home_graph_range, range.hours),
+                    style = if (selected) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.clearAndSetSemantics { }
+                )
             }
         }
     }
@@ -500,7 +454,3 @@ private val BIG_TEXT_PLOT = 200.dp
 
 /** The parts of the graph over and under the plot, without their three lines of text. */
 private val AROUND_PLOT = 48.dp
-
-/** Beyond these a loop's forecast only says "or lower" and "or higher". */
-private const val LOWEST_KNOWN = 40.0
-private const val HIGHEST_KNOWN = 400.0

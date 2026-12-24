@@ -4,7 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import app.aaps.core.ui.R as CoreUiR
 
-/** What the target, loop, profile and supplies cards show. */
+/** What the target, loop, profile and supplies tiles show. */
 @Immutable
 data class Therapy(
     val target: Target,
@@ -44,12 +44,12 @@ data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: Las
     val needsAttention: Boolean get() = mode.stopped || !pumpReady || lastRun is LastRun.Late
 }
 
-/** [label] fits the card, [spoken] is the whole name. [stopped] is a loop that does not work, or may not. */
-enum class LoopMode(@param:StringRes val label: Int, @param:StringRes val spoken: Int, val stopped: Boolean) {
+/** [short] is for the least room, [spoken] is the whole name. [stopped] is a loop that does not work, or may not. */
+enum class LoopMode(@param:StringRes val label: Int, @param:StringRes val spoken: Int, val stopped: Boolean, @param:StringRes val short: Int = label) {
 
-    CLOSED(R.string.home_loop_closed, R.string.home_loop_closed, false),
-    LOW_SUSPEND(R.string.home_loop_low_suspend, R.string.home_a11y_loop_low_suspend, false),
-    OPEN(R.string.home_loop_open, R.string.home_loop_open, false),
+    CLOSED(R.string.home_loop_closed, R.string.home_loop_closed, false, R.string.home_loop_closed_short),
+    LOW_SUSPEND(R.string.home_loop_low_suspend, R.string.home_a11y_loop_low_suspend, false, R.string.home_loop_low_suspend_short),
+    OPEN(R.string.home_loop_open, R.string.home_loop_open, false, R.string.home_loop_open_short),
     DISABLED(R.string.home_loop_disabled, R.string.home_loop_disabled, true),
     SUPER_BOLUS(R.string.home_loop_super_bolus, R.string.home_loop_super_bolus, false),
     DISCONNECTED(R.string.home_loop_disconnected, R.string.home_a11y_loop_disconnected, true),
