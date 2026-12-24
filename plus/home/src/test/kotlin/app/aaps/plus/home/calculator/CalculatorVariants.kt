@@ -5,7 +5,10 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 
 /** The names are those of `--variants`. */
 internal val calculatorVariants: Map<String, CalculatorVariant> = mapOf(
-    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) }
+    "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) },
+    "chips" to CalculatorVariant { state, callbacks -> Chips(state, callbacks) },
+    "chips-apart" to CalculatorVariant { state, callbacks -> androidx.compose.runtime.CompositionLocalProvider(LocalTrial provides "apart") { Chips(state, callbacks) } },
+    "chips-low" to CalculatorVariant { state, callbacks -> androidx.compose.runtime.CompositionLocalProvider(LocalTrial provides "low") { Chips(state, callbacks) } }
 )
 
 /**
