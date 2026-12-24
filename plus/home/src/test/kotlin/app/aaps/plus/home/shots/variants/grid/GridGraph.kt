@@ -53,14 +53,15 @@ import kotlin.math.ceil
 
 /**
  * The graph at rest, for the pictures. It stands on the geometry of the present one: only the drawing is new, so dragging,
- * holding and further lanes can come back by giving this look to GraphScene and LanePicture.
+ * holding and further lanes can come back by giving this look to GraphScene and LanePicture. In a [calm] one the forecast has
+ * its name and figure elsewhere, the carbs stand by the boluses, the limits are dotted and the top of the scale has no label.
  */
 @Composable
-internal fun GridGraph(data: GraphData, range: GraphRange, mmol: Boolean, room: Dp) {
+internal fun GridGraph(data: GraphData, range: GraphRange, mmol: Boolean, room: Dp, calm: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val clinical = clinicalColors
     val look = GraphLook(
-        page = scheme.surface, ink = scheme.onSurface, quiet = scheme.onSurfaceVariant, line = scheme.outline.copy(alpha = 0.8f), target = scheme.surfaceContainerHighest, clinical = clinical,
+        page = scheme.surface, ink = scheme.onSurface, quiet = scheme.onSurfaceVariant, line = scheme.outline.copy(alpha = 0.8f), target = scheme.surfaceContainerHighest, clinical = clinical, calm = calm,
         small = MaterialTheme.typography.bodySmall.steady, strong = MaterialTheme.typography.labelLarge.steady
     )
     val profileUtil = LocalProfileUtil.current
@@ -79,7 +80,7 @@ internal fun GridGraph(data: GraphData, range: GraphRange, mmol: Boolean, room: 
     val fitting = room - around
     val plot = when {
         isLargeText                -> LARGE_TEXT_PLOT
-        fitting < COMFORTABLE_PLOT -> (fitting + HIDDEN_LANE).coerceIn(SMALLEST_PLOT, COMFORTABLE_PLOT)
+        fitting < COMFORTABLE_PLOT -> (fitting + HIDDEN_LANE + if (calm) 4.dp else 0.dp).coerceIn(SMALLEST_PLOT, COMFORTABLE_PLOT)
         else                       -> fitting
     }
     val height = around + plot
@@ -92,7 +93,7 @@ internal fun GridGraph(data: GraphData, range: GraphRange, mmol: Boolean, room: 
 }
 
 internal class GraphLook(
-    val page: Color, val ink: Color, val quiet: Color, val line: Color, val target: Color, val clinical: ClinicalColors, val small: TextStyle, val strong: TextStyle
+    val page: Color, val ink: Color, val quiet: Color, val line: Color, val target: Color, val clinical: ClinicalColors, val calm: Boolean, val small: TextStyle, val strong: TextStyle
 )
 
 private class GraphTexts(val now: String, val forecast: String, val basal: String, val insulinOnBoard: String, val glucose: (Double) -> String, val clock: (Long) -> String)
@@ -109,25 +110,29 @@ private class GridGraphPicture(
     private val end = data.now + range.future
     private val top = scaleTop(data, start, end, mmol)
     private val scaleTexts = listOf(data.lowMark, data.highMark, top).map { it to text(words.glucose(it)) }
-    private val gutter = maxOf(scaleTexts.maxOf { it.second.size.width }, text(words.glucose(WIDEST), look.strong).size.width) + px(8)
+    private val gutter = maxOf(scaleTexts.maxOf { it.second.size.width }, if (look.calm) 0 else text(words.glucose(WIDEST), look.strong).size.width) + px(8)
     private val laneBase = size.height - px(8)
     private val laneTop = laneBase - px(LANE)
     private val laneTitle = laneTop - line - px(2)
     private val axis = laneTitle - px(8) - line - px(4)
     private val layout = (axis - px(BASAL) - line - px(4)).let { plotBottom ->
-        GraphLayout(size.width - gutter, line + px(4), plotBottom - line - px(4), basalTop = axis - px(BASAL), basalHeight = px(BASAL), markerHalfWidth = px(5), labelGap = px(8))
+        // The carbs stand over the plot, in a calm graph right over the boluses.
+        GraphLayout(size.width - gutter, if (look.calm) px(4) else line + px(4), plotBottom - line - px(4), basalTop = axis - px(BASAL), basalHeight = px(BASAL), markerHalfWidth = px(5), labelGap = px(8))
     }
     private val time = TimeScale(data.earliest, range, layout.plotWidth)
     private val scale = GlucoseScale(top, layout)
     private val shift = -time.x(start)
     private val nowX = time.x(data.now)
 
+    private val dots = PathEffect.dashPathEffect(floatArrayOf(0.1f, 5 * density.density))
+
     fun draw(scope: DrawScope) = with(scope) {
         val hair = 1.dp.toPx()
         inPlot { for (band in targetBands(data, time, scale, minHeight = px(6))) drawRect(look.target, Offset(band.left, band.top), Size(band.right - band.left, band.bottom - band.top)) }
         for ((value, label) in scaleTexts) {
             val y = scale.y(value)
-            if (value != top) drawLine(look.line, Offset(0f, y), Offset(layout.plotWidth, y), hair)
+            if (look.calm && value == top) continue
+            if (value != top) drawLine(look.line, Offset(0f, y), Offset(layout.plotWidth, y), if (look.calm) 1.5.dp.toPx() else hair, StrokeCap.Round.takeIf { look.calm } ?: StrokeCap.Butt, dots.takeIf { look.calm })
             drawText(label, look.quiet, Offset(size.width - label.size.width, y - label.size.height / 2f))
         }
         drawBasal()
@@ -159,6 +164,7 @@ private class GridGraphPicture(
         inPlot {
             drawPath(points.map { PlotPoint(time.x(it.time), scale.y(it.value)) }.toPath(), look.quiet, style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))))
         }
+        if (look.calm) return
         val name = text(words.forecast)
         drawText(name, look.quiet, Offset(layout.plotWidth - name.size.width, 0f))
         val last = points.lastOrNull() ?: return
@@ -187,8 +193,8 @@ private class GridGraphPicture(
 
     /** Carbs point up over the plot, insulin points down into the basal. */
     private fun DrawScope.drawTreatments() {
-        fun markers(entries: List<Triple<Long, Double, String>>) = placeMarkers(entries.filter { it.first in start..end }, time, layout, nowX) { text(it, look.small).size.width.toFloat() }
-        val forecastLeft = layout.plotWidth - text(words.forecast).size.width - px(8)
+        fun markers(entries: List<Triple<Long, Double, String>>) = placeMarkers(entries.filter { it.first in start..end }, time, layout, nowX) { text(it, look.small).size.width + if (look.calm) px(4) else 0f }
+        val forecastLeft = if (look.calm) layout.plotWidth else layout.plotWidth - text(words.forecast).size.width - px(8)
         val insulin = look.clinical.insulin
         val bolusMiddle = layout.basalTop - px(2) - line / 2
         inPlot {
@@ -209,7 +215,7 @@ private class GridGraphPicture(
                 if (left >= 0 && left + label.size.width <= (if (up) forecastLeft else layout.plotWidth)) drawText(label, color, Offset(left, middle - label.size.height / 2f))
             }
         }
-        draw(data.carbs.map { Triple(it.time, it.grams, formatGrams(it.grams) + " g") }, look.clinical.carbs, line / 2, up = true)
+        draw(data.carbs.map { Triple(it.time, it.grams, formatGrams(it.grams) + " g") }, look.clinical.carbs, if (look.calm) bolusMiddle - line else line / 2, up = true)
         draw(data.boluses.filterNot { it.automatic }.map { Triple(it.time, it.units, formatUnits(it.units) + " U") }, insulin, bolusMiddle, up = false)
     }
 

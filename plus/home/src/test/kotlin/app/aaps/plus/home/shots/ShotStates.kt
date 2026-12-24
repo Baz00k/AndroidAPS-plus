@@ -113,6 +113,25 @@ internal val shotStates: Map<String, (mmol: Boolean) -> Shot> = mapOf(
             )
         }
     },
+    "long-names" to { mmol ->
+        shot(mmol, simulate(calmDay)) {
+            inMode(LoopMode.LOW_SUSPEND, RM.Mode.CLOSED_LOOP_LGS, minutesLeft = null).let {
+                it.copy(
+                    therapy = it.therapy.copy(
+                        target = Target("${inUnit(99.0, mmol)}–${inUnit(110.0, mmol)}", TargetSource.Loop),
+                        profile = ProfileState.Active("Weekend with long hiking tours", percent = 120, shiftHours = 0, minutesLeft = 320)
+                    )
+                )
+            }
+        }
+    },
+    "super-bolus" to { mmol ->
+        shot(mmol, simulate(calmDay.with(after(-15, LoopRule.NO_BASAL)))) {
+            inMode(LoopMode.SUPER_BOLUS, RM.Mode.SUPER_BOLUS, minutesLeft = 105).let {
+                it.copy(therapy = it.therapy.copy(profile = ProfileState.Active("Weekend sport", percent = 120, shiftHours = 0, minutesLeft = null)))
+            }
+        }
+    },
     "everything" to { mmol ->
         shot(mmol, simulate(mealDay), temporary = TemporaryTarget(140.0, from = -35, minutes = 60, scene = "Exercise")) {
             copy(

@@ -8,6 +8,8 @@ import app.aaps.plus.home.HomeState
 import app.aaps.plus.home.graph.GraphData
 import app.aaps.plus.home.graph.GraphWindow
 import app.aaps.plus.home.graph.HomeGraph
+import app.aaps.plus.home.shots.variants.calm.Grid2
+import app.aaps.plus.home.shots.variants.calm.Grid3
 import app.aaps.plus.home.shots.variants.grid.Grid
 
 /** Draws the whole screen under the system bars, with its own page color and insets, as [HomeContent] does. */
@@ -16,7 +18,9 @@ internal typealias HomeVariant = @Composable (state: HomeState, callbacks: HomeC
 /** The names are those of `--variants`. */
 internal val homeVariants: Map<String, HomeVariant> = mapOf(
     "current" to { state, callbacks, graph -> HomeContent(state, callbacks) { room -> graph.Present(room) } },
-    "grid" to { state, callbacks, graph -> Grid(state, callbacks, graph) }
+    "grid" to { state, callbacks, graph -> Grid(state, callbacks, graph) },
+    "grid2" to { state, callbacks, graph -> Grid2(state, callbacks, graph) },
+    "grid3" to { state, callbacks, graph -> Grid3(state, callbacks, graph) }
 )
 
 /** [data] is for a variant that draws its own graph. */
