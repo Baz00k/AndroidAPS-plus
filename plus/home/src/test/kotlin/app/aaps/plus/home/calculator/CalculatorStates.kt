@@ -58,7 +58,25 @@ internal val calculatorStates: Map<String, (mmol: Boolean) -> CalculatorState> =
             carbsOnBoard = null,
             switches = CalculatorSwitch.entries.associateWith { SwitchState(SwitchPosition.Unavailable(if (it == TEMPORARY_TARGET) SwitchReason.NO_TEMPORARY_TARGET else SwitchReason.NO_PROFILE), null) }
         )
-    }
+    },
+    "dose-typing" to { mmol -> calculator(mmol, meal.copy(correction = -2.5, typing = Typing(TypedField.DOSE, "4.00"))) },
+    "dose-set" to { mmol -> calculator(mmol, meal.copy(correction = -2.5)) },
+    "correction-over-limit" to { mmol ->
+        calculator(mmol, Entry(carbs = 45, typing = Typing(TypedField.CORRECTION, "45", error = "At most ${MAX_BOLUS.toInt()} U")))
+    },
+    "time-typing" to { mmol ->
+        calculator(mmol, Entry(glucose = 168.0, change = 3.0, carbs = 50, carbTime = 20, reminder = true, bolusIob = 0.6, basalIob = -0.2, carbsOnBoard = 0.0, typing = Typing(TypedField.CARB_TIME, "20")))
+    },
+    "glucose-typing" to { mmol ->
+        calculator(mmol, Entry(glucose = 155.0, typed = true, change = null, carbs = 45, carbsOnBoard = null, typing = Typing(TypedField.GLUCOSE, if (mmol) "8.6" else "155")))
+    },
+    "aging" to { mmol -> calculator(mmol, meal.copy(ageMinutes = 7)) },
+    "old-everything" to { mmol ->
+        calculator(mmol, Entry(glucose = 148.0, ageMinutes = 12, carbs = 95, correction = 2.0, change = null, carbsOnBoard = null, temporaryTarget = 140.0)).copy(recordOnly = RecordOnly.PUMP_DISCONNECTED)
+    },
+    "temp-target-low" to { mmol -> calculator(mmol, Entry(glucose = 62.0, change = -6.0, carbs = 15, bolusIob = 2.3, basalIob = -0.5, carbsOnBoard = 5.0, temporaryTarget = 140.0)) },
+    "widest" to { mmol -> calculator(mmol, meal.copy(glucose = 250.0, profile = ShotProfile("Everyday", isf = 11.2, ic = 10.0))) },
+    "widest-aging" to { mmol -> calculator(mmol, meal.copy(glucose = 250.0, ageMinutes = 7, profile = ShotProfile("Everyday", isf = 11.2, ic = 10.0))) }
 )
 
 /** The made-up person has an ISF of 50 mg/dL (2.8 mmol/L), an IC of 10 g and a target of 100 to 110, as on the pictures of home. */

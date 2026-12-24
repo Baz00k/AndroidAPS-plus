@@ -173,7 +173,8 @@ enum class CalculatorEditor { CORRECTION, CARB_TIME, MEAL, GLUCOSE, PERCENTAGE, 
 @Immutable
 data class Typing(val field: TypedField, val text: String, val error: String? = null)
 
-enum class TypedField { CARBS, CORRECTION, GLUCOSE, PERCENTAGE, CARB_TIME }
+/** [DOSE] is the whole dose by hand. What it differs from the suggested one becomes the correction. */
+enum class TypedField { CARBS, CORRECTION, DOSE, GLUCOSE, PERCENTAGE, CARB_TIME }
 
 class CalculatorCallbacks(
     val onClose: () -> Unit = {},
