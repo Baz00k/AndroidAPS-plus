@@ -98,7 +98,7 @@ internal fun FinalGraph(data: GraphData, window: GraphWindow, mmol: Boolean, roo
     }
 }
 
-/** In the row of the times, so that it covers neither data nor the title of the first lane. The rest of its 48 dp touch target reaches up. */
+/** In the row of the times, so that it covers neither data nor the title of the first lane. The real one needs a touch target of 48 dp, reaching up. */
 @Composable
 private fun BackToNow(text: String, style: TextStyle, onClick: () -> Unit, modifier: Modifier) = Text(
     text = text, style = style, color = MaterialTheme.colorScheme.primary, maxLines = 1,
