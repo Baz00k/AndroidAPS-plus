@@ -60,7 +60,7 @@ class CalculatorShots {
         setDevice(look)
         val state = calculatorStates.getValue(look.state)(look.mmol)
         val variant = calculatorVariants.getValue(look.variant)
-        val keyboard = if (state.typing == null) 0.dp else keyboardHeight(look.height)
+        val keyboard = if (state.typing == null) 0.dp else keyboardHeight(look.width, look.height)
         return ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
@@ -68,22 +68,22 @@ class CalculatorShots {
                         variant.draw(state, CalculatorCallbacks())
                     }
                 }
-                activity.window.decorView.insetBars(keyboard)
+                activity.window.decorView.insetBars(look.phone, keyboard)
             }
             compose.waitForIdle()
             variant.touch(compose, state)
             compose.waitForIdle()
-            insetOtherWindows(keyboard)
+            insetOtherWindows(look, keyboard)
             picture(keyboard)
         }
     }
 
     private fun windows(): List<View> = compose.onAllNodes(isRoot()).fetchSemanticsNodes().map { (it.root as ViewRootForTest).view.rootView }
 
-    private fun insetOtherWindows(keyboard: Dp) {
+    private fun insetOtherWindows(look: Look, keyboard: Dp) {
         val others = windows().drop(1)
         if (others.isEmpty()) return
-        compose.runOnUiThread { others.forEach { it.insetBars(keyboard) } }
+        compose.runOnUiThread { others.forEach { it.insetBars(look.phone, keyboard) } }
         compose.waitForIdle()
     }
 

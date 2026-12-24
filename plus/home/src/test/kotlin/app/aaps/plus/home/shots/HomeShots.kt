@@ -47,7 +47,7 @@ class HomeShots {
         return ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent { Phone(look) { homeVariants.getValue(look.variant)(shot.home, HomeCallbacks({}, {}, {}, {}, {}, {}), graph) } }
-                activity.window.decorView.insetBars()
+                activity.window.decorView.insetBars(look.phone)
             }
             compose.waitForIdle()
             if (graph.awaited) awaitGraph(graph)

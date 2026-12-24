@@ -2,6 +2,7 @@ package app.aaps.plus.home.shots
 
 import android.view.View
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.SignalCellularAlt
@@ -58,14 +60,17 @@ import java.util.Date
 import java.util.Locale
 
 /** What one picture shows, by the names of the options. */
-internal class Look(val variant: String, val state: String, val dark: Boolean, val mmol: Boolean, val scale: Float, val size: String, val scheme: String) {
+@Suppress("LongParameterList")
+internal class Look(val variant: String, val state: String, val dark: Boolean, val mmol: Boolean, val scale: Float, val size: String, val scheme: String, holeRight: Boolean) {
 
     val width = size.substringBefore("x").toInt()
     val height = size.substringAfter("x").toInt()
+    val phone = if (width > height) PhoneBars.onItsSide(holeRight) else PhoneBars.Upright
 
     /** Leaves out what is as usual. */
     val name = listOfNotNull(
-        variant, state, "dark".takeIf { dark }, "mmol".takeIf { mmol }, "x$scale".takeIf { scale != 1f }, size.takeIf { it != USUAL_SIZE }, scheme.takeIf { it != "aaps" }
+        variant, state, "dark".takeIf { dark }, "mmol".takeIf { mmol }, "x$scale".takeIf { scale != 1f }, size.takeIf { it != USUAL_SIZE }, scheme.takeIf { it != "aaps" },
+        "hole-right".takeIf { phone.right > 0.dp }
     ).joinToString("_")
 }
 
@@ -75,27 +80,47 @@ internal fun chosenLooks(variants: Set<String>, states: Set<String>): List<Look>
     val themes = choice("themes", "light", setOf("light", "dark"))
     val units = choice("units", "mgdl", setOf("mgdl", "mmol"))
     val schemes = choice("schemes", "aaps", shotSchemes.keys)
+    val holes = choice("holes", "left", setOf("left", "right"))
     return choice("variants", "current", variants).flatMap { variant -> chosenStates.flatMap { state -> themes.flatMap { theme -> units.flatMap { unit ->
         option("scales", "1").split(",").flatMap { scale -> option("sizes", USUAL_SIZE).split(",").flatMap { size ->
-            schemes.map { Look(variant, state, theme == "dark", unit == "mmol", scale.toFloat(), size, it) }
+            schemes.flatMap { scheme -> holes.map { Look(variant, state, theme == "dark", unit == "mmol", scale.toFloat(), size, scheme, holeRight = it == "right") } }
         } }
-    } } } }
+    } } } }.distinctBy { it.name }
+}
+
+/**
+ * What the phone keeps for itself at its edges. Turned, the camera hole lies at the [left] or [right] and the status bar is
+ * low; upright, the hole is why it is high.
+ */
+internal class PhoneBars(val status: Dp, val left: Dp, val right: Dp, val back: Dp) {
+
+    companion object {
+
+        val Upright = PhoneBars(status = 52.dp, left = 0.dp, right = 0.dp, back = 0.dp)
+
+        fun onItsSide(holeRight: Boolean) = PhoneBars(status = 28.dp, left = if (holeRight) 0.dp else HOLE, right = if (holeRight) HOLE else 0.dp, back = 30.dp)
+
+        /** As wide as the status bar is high when the phone is upright. */
+        private val HOLE = 52.dp
+    }
 }
 
 /** Makes the device look as [look] says. Call it before the activity starts. */
 internal fun setDevice(look: Look) {
-    RuntimeEnvironment.setQualifiers("w${look.width}dp-h${look.height}dp-${if (look.dark) "night" else "notnight"}-420dpi")
+    RuntimeEnvironment.setQualifiers("w${look.width}dp-h${look.height}dp${if (look.width > look.height) "-land" else ""}-${if (look.dark) "night" else "notnight"}-420dpi")
     // Set on the device and not on LocalDensity: from Android 14 on large text grows less than small text.
     RuntimeEnvironment.setFontScale(look.scale)
 }
 
-/** Gives a window the bars of the phone, and a keyboard of the height [keyboard] when there is one. */
-internal fun View.insetBars(keyboard: Dp = 0.dp) {
-    val density = resources.displayMetrics.density
+/** Gives a window the bars of the [phone], and a keyboard of the height [keyboard] when there is one. */
+internal fun View.insetBars(phone: PhoneBars, keyboard: Dp = 0.dp) {
+    fun px(size: Dp) = (size.value * resources.displayMetrics.density).toInt()
     val insets = WindowInsetsCompat.Builder()
-        .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (STATUS_BAR.value * density).toInt(), 0, 0))
-        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, (NAVIGATION_BAR.value * density).toInt()))
-        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, (keyboard.value * density).toInt()))
+        .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, px(phone.status), 0, 0))
+        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, px(NAVIGATION_BAR)))
+        .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(px(phone.left), 0, px(phone.right), 0))
+        .setInsets(WindowInsetsCompat.Type.systemGestures(), Insets.of(px(phone.back), 0, px(phone.back), px(NAVIGATION_BAR)))
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, px(keyboard)))
         .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0.dp)
         .build()
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, _ -> insets }
@@ -117,7 +142,7 @@ internal fun Phone(look: Look, over: @Composable BoxScope.() -> Unit = {}, scree
                         screen()
                         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density)) {
                             over()
-                            SystemBars(if (look.dark) Color.White else Color(0xFF1B1B1B))
+                            SystemBars(look.phone, if (look.dark) Color.White else Color(0xFF1B1B1B))
                         }
                     }
                 }
@@ -127,13 +152,16 @@ internal fun Phone(look: Look, over: @Composable BoxScope.() -> Unit = {}, scree
 }
 
 @Composable
-internal fun SystemBars(color: Color) = Box(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().height(STATUS_BAR).padding(horizontal = 28.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+internal fun SystemBars(phone: PhoneBars, color: Color) = Box(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().height(phone.status).padding(start = if (phone.left > 0.dp) phone.left + 12.dp else 28.dp, end = if (phone.right > 0.dp) phone.right + 12.dp else 28.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(if (option("clock", "24") == "12") "3:11" else "15:11", color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (icon in listOf(Icons.Filled.SignalCellularAlt, Icons.Filled.Wifi, Icons.Filled.BatteryFull)) Icon(icon, null, Modifier.size(17.dp), tint = color)
         }
     }
+    val hole = Modifier.size(26.dp).background(Color.Black, CircleShape)
+    if (phone.left > 0.dp) Box(Modifier.align(Alignment.CenterStart).offset(x = 13.dp).then(hole))
+    if (phone.right > 0.dp) Box(Modifier.align(Alignment.CenterEnd).offset(x = (-13).dp).then(hole))
     Canvas(Modifier.align(Alignment.BottomCenter).offset(y = (-10).dp).size(108.dp, 4.dp)) { drawRoundRect(color, cornerRadius = CornerRadius(size.height / 2)) }
 }
 
@@ -158,6 +186,5 @@ internal fun choice(name: String, usual: String, known: Set<String>): List<Strin
 
 internal const val USUAL_SIZE = "412x915"
 
-// As on the emulator the present home was checked on.
-internal val STATUS_BAR = 52.dp
+// As on the emulator the present home was checked on, like the bars above.
 internal val NAVIGATION_BAR = 24.dp
