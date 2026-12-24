@@ -167,13 +167,13 @@ enum class RecordOnly(val text: String) {
     PUMP_NOT_READY("Pump not ready")
 }
 
-enum class CalculatorEditor { CORRECTION, CARB_TIME, MEAL, GLUCOSE, PERCENTAGE, PROFILE, NOTES }
+enum class CalculatorEditor { CORRECTION, DOSE, CARB_TIME, MEAL, GLUCOSE, PERCENTAGE, PROFILE, NOTES }
 
 /** [text] is what stands in the field, which need not be a number yet. */
 @Immutable
 data class Typing(val field: TypedField, val text: String, val error: String? = null)
 
-enum class TypedField { CARBS, CORRECTION, GLUCOSE, PERCENTAGE, CARB_TIME }
+enum class TypedField { CARBS, CORRECTION, DOSE, GLUCOSE, PERCENTAGE, CARB_TIME }
 
 class CalculatorCallbacks(
     val onClose: () -> Unit = {},

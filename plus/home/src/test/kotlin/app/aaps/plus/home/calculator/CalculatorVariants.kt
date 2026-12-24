@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 /** The names are those of `--variants`. */
 internal val calculatorVariants: Map<String, CalculatorVariant> = mapOf(
     "current" to CalculatorVariant(skips = setOf("preparing"), touch = { typeAsUser(it) }) { state, _ -> CurrentCalculator(state) }
-)
+) + receiptVariants
 
 /**
  * [draw] draws the whole screen under the system bars, with its own page color and insets. `WindowInsets.ime` has the height of the keyboard
