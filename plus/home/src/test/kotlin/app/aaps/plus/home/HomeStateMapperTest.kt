@@ -68,6 +68,16 @@ internal class HomeStateMapperTest {
     }
 
     @Test
+    fun `a value still in the unit the user had before is not shown with the new one`() {
+        val forecast = run(minutesAgo = 0, lasts = 90)
+        for ((text, units) in listOf("6.9" to GlucoseUnit.MGDL, "6,9" to GlucoseUnit.MGDL, "124" to GlucoseUnit.MMOL)) {
+            val home = state(reading(ageMs = 0, text = text), units = units, forecast = forecast)
+            assertThat(home.glucose).isInstanceOf(Glucose.None::class.java)
+            assertThat(home.forecast).isNull()
+        }
+    }
+
+    @Test
     fun `an unknown trend and change stay unknown`() {
         val glucose = state(reading(ageMs = 0, delta = null, arrow = TrendArrow.NONE)).glucose as Glucose.Current
         assertThat(glucose.trend).isNull()
@@ -77,8 +87,8 @@ internal class HomeStateMapperTest {
     @Test
     fun `a change that rounds to zero has no sign`() {
         assertThat((state(reading(ageMs = 0, delta = "+0")).glucose as Glucose.Current).change).isEqualTo("0")
-        assertThat((state(reading(ageMs = 0, delta = "-0.0"), units = GlucoseUnit.MMOL).glucose as Glucose.Current).change).isEqualTo("0.0")
-        assertThat((state(reading(ageMs = 0, delta = "+0.4"), units = GlucoseUnit.MMOL).glucose as Glucose.Current).change).isEqualTo("+0.4")
+        assertThat((state(reading(ageMs = 0, text = "3.4", delta = "-0.0"), units = GlucoseUnit.MMOL).glucose as Glucose.Current).change).isEqualTo("0.0")
+        assertThat((state(reading(ageMs = 0, text = "3.4", delta = "+0.4"), units = GlucoseUnit.MMOL).glucose as Glucose.Current).change).isEqualTo("+0.4")
     }
 
     @Test
@@ -116,14 +126,14 @@ internal class HomeStateMapperTest {
     @Test
     fun `there is no forecast beside an old or missing reading`() {
         val current = run(minutesAgo = 2, lasts = 235)
-        assertThat(state(bgInfo = reading(ageMs = T.mins(9).msecs()), forecast = current).forecast).isNull()
-        assertThat(state(bgInfo = reading(ageMs = 0, outdated = true), forecast = current).forecast).isNull()
+        assertThat(state(reading(ageMs = T.mins(9).msecs()), forecast = current).forecast).isNull()
+        assertThat(state(reading(ageMs = 0, outdated = true), forecast = current).forecast).isNull()
         assertThat(state(bgInfo = null, forecast = current).forecast).isNull()
     }
 
     @Test
     fun `a forecast beyond what a sensor can show only says or lower, or higher`() {
-        fun figure(mgdl: Double, units: GlucoseUnit = GlucoseUnit.MGDL) = state(units = units, forecast = listOf(GraphPoint(now, 100.0), GraphPoint(now + T.hours(1).msecs(), mgdl))).forecast?.value
+        fun figure(mgdl: Double, units: GlucoseUnit = GlucoseUnit.MGDL) = state(reading(ageMs = 0, text = if (units == GlucoseUnit.MMOL) "3.4" else "62"), units = units, forecast = listOf(GraphPoint(now, 100.0), GraphPoint(now + T.hours(1).msecs(), mgdl))).forecast?.value
         assertThat(figure(39.0)).isEqualTo("<40")
         assertThat(figure(40.0)).isEqualTo("40")
         assertThat(figure(401.0)).isEqualTo(">400")
@@ -171,7 +181,7 @@ internal class HomeStateMapperTest {
 
     @Test
     fun `the low mark of a user of mmol is compared in one unit`() {
-        fun lowAt(mgdl: Double) = state(inRange(), units = GlucoseUnit.MMOL, forecast = ahead(60 to mgdl, 180 to 126.0), lowMark = 4.0 * 18.01559).forecast
+        fun lowAt(mgdl: Double) = state(inRange().copy(bgText = "6.9"), units = GlucoseUnit.MMOL, forecast = ahead(60 to mgdl, 180 to 126.0), lowMark = 4.0 * 18.01559).forecast
         assertThat(lowAt(70.0)).isEqualTo(Forecast("7.0", minutesAhead = 180, lowAt = "+60 min"))
         assertThat(lowAt(73.0)).isEqualTo(Forecast("7.0", minutesAhead = 180))
     }

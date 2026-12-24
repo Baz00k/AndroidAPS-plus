@@ -19,9 +19,12 @@ class CgmApps(private val context: Context, private val dexcom: DexcomBoyda) {
 
     private fun canOpen(packageName: String) = context.packageManager.getLaunchIntentForPackage(packageName) != null
 
-    private companion object {
+    companion object {
+
+        /** Until it is known which are there, none is offered. */
+        val ALL = setOf(ElementType.CGM_XDRIP, ElementType.CGM_DEX)
 
         /** As in upstream's ElementNavigator. */
-        const val XDRIP = "com.eveningoutpost.dexdrip"
+        private const val XDRIP = "com.eveningoutpost.dexdrip"
     }
 }

@@ -5,16 +5,10 @@ import app.aaps.core.interfaces.aps.Predictions
 import app.aaps.core.data.model.RM
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
 import app.aaps.core.interfaces.overview.graph.RunningModeSegment
-import app.aaps.core.interfaces.overview.graph.BgDataPoint
-import app.aaps.core.interfaces.overview.graph.BgRange
-import app.aaps.core.interfaces.overview.graph.BgType
 import app.aaps.core.interfaces.overview.graph.BolusGraphPoint
 import app.aaps.core.interfaces.overview.graph.BolusType
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
-import app.aaps.core.interfaces.overview.graph.CalibrationGraphPoint
 import app.aaps.core.interfaces.overview.graph.ExtendedBolusGraphPoint
-import app.aaps.core.interfaces.overview.graph.TherapyEventGraphPoint
-import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
@@ -25,14 +19,12 @@ internal class GraphDataTest {
 
     private fun min(minutes: Int) = now + T.mins(minutes.toLong()).msecs()
 
-    private fun bg(minutes: Int, value: Double) = BgDataPoint(min(minutes), value, BgRange.IN_RANGE, BgType.REGULAR)
+    private fun bg(minutes: Int, value: Double) = GraphPoint(min(minutes), value)
 
     private fun data(
-        readings: List<BgDataPoint>,
-        buckets: List<BgDataPoint> = readings,
+        readings: List<GraphPoint>,
+        buckets: List<GraphPoint> = readings,
         forecast: LoopForecast? = null,
-        lowMark: Double = 72.0,
-        highMark: Double = 180.0,
         basal: BasalGraphData = BasalGraphData(emptyList(), emptyList(), 0.0),
         treatments: TreatmentGraphData = TreatmentGraphData(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         iob: List<GraphDataPoint> = emptyList(),
@@ -40,7 +32,7 @@ internal class GraphDataTest {
         withOtherForecasts: Boolean = false,
         lanes: List<LaneSource> = emptyList()
     ) = graphData(
-        now, lowMark, highMark, toMgdl = { if (it < 36) it * 18 else it }, readings, buckets, forecast, target = emptyList(), basal, treatments,
+        now, lowMark = 72.0, highMark = 180.0, readings, buckets, bloodGlucose = emptyList(), forecast, target = emptyList(), basal, treatments,
         insulinOnBoard = iob, carbsOnBoard = emptyList(), runningModes, withOtherForecasts, lanes
     )
 
@@ -63,14 +55,6 @@ internal class GraphDataTest {
     @Test
     fun `fewer than three readings are drawn although upstream makes no buckets of them`() {
         assertThat(data(listOf(bg(-1, 100.0), bg(-6, 101.0)), buckets = emptyList()).glucose.single()).hasSize(2)
-    }
-
-    @Test
-    fun `values in mmol and marks in mg per dL are brought to one scale`() {
-        val data = data(listOf(bg(-1, 10.0)), lowMark = 4.0, highMark = 180.0)
-        assertThat(data.lastReading!!.value).isEqualTo(180.0)
-        assertThat(data.lowMark).isEqualTo(72.0)
-        assertThat(data.highMark).isEqualTo(180.0)
     }
 
     private val predictions = Predictions(IOB = listOf(100, 90), COB = listOf(100, 39), UAM = listOf(100, 120))
@@ -150,7 +134,7 @@ internal class GraphDataTest {
 
     private val everyFiveMinutes = (-60..0 step 5).map { GraphPoint(min(it), 1.0) }
 
-    private fun timesOf(kind: LaneKind, readings: List<BgDataPoint>) =
+    private fun timesOf(kind: LaneKind, readings: List<GraphPoint>) =
         data(readings, lanes = listOf(LaneSource(kind, listOf(everyFiveMinutes)))).lanes.single().runs.map { run -> run.map { (it.time - now) / 60_000 } }
 
     @Test
@@ -168,18 +152,6 @@ internal class GraphDataTest {
     fun `heart rates connect as upstream says, however rarely the watch sends them`() {
         val stretches = listOf(listOf(GraphPoint(min(-120), 60.0), GraphPoint(min(-90), 70.0)), listOf(GraphPoint(min(-85), 80.0)))
         assertThat(data(emptyList(), lanes = listOf(LaneSource(LaneKind.HEART_RATE, stretches))).lanes.single().runs).isEqualTo(stretches)
-    }
-
-    @Test
-    fun `finger sticks and calibrations are kept apart, other events and deleted calibrations are not drawn`() {
-        fun event(type: TherapyEventType, glucose: Double?) = TherapyEventGraphPoint(min(-20), type, "", 0, glucose)
-        val treatments = TreatmentGraphData(
-            emptyList(), emptyList(), emptyList(),
-            listOf(event(TherapyEventType.FINGER_STICK, 6.0), event(TherapyEventType.MBG, null), event(TherapyEventType.EXERCISE, 9.0)),
-            listOf(CalibrationGraphPoint(min(-10), 7.0, isValid = true, label = ""), CalibrationGraphPoint(min(-9), 8.0, isValid = false, label = ""))
-        )
-        assertThat(data(emptyList(), treatments = treatments).bloodGlucose)
-            .containsExactly(BloodGlucose(min(-20), 108.0, calibration = false), BloodGlucose(min(-10), 126.0, calibration = true))
     }
 
     @Test

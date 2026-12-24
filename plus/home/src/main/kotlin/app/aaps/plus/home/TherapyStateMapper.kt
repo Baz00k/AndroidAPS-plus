@@ -44,8 +44,9 @@ fun therapy(
     activeScene: ActiveSceneState?,
     supplies: StatusUiState
 ): Therapy {
-    val stopped = pump.suspended || facts.runningMode?.mode == BASAL_STOPS_IN
-    val loop = loop(now, facts, suggestionWaits, pumpReady = pump.initialized || stopped)
+    val running = facts.runningMode?.takeUnless { end(now, it.timestamp, it.duration) is End.Passed }
+    val stopped = pump.suspended || running?.mode == BASAL_STOPS_IN
+    val loop = loop(now, running, facts.loopRun, suggestionWaits, pumpReady = pump.initialized || stopped)
     return Therapy(
         target = target(now, facts.target, activeScene),
         loop = loop,
@@ -88,11 +89,8 @@ private fun reasonText(reason: TT.Reason?): Int = when (reason) {
     TT.Reason.CUSTOM, null    -> CoreUiR.string.custom
 }
 
-private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean, pumpReady: Boolean): LoopState {
-    val data = facts.runningMode
-    val end = data?.let { end(now, it.timestamp, it.duration) }
-    val mode = if (data == null || end is End.Passed) LoopMode.UNKNOWN else loopMode(data.mode)
-    val run = facts.loopRun
+private fun loop(now: Long, running: RunningModeDisplayData?, run: LoopRunFacts?, suggestionWaits: Boolean, pumpReady: Boolean): LoopState {
+    val mode = running?.let { loopMode(it.mode) } ?: LoopMode.UNKNOWN
     val lastRun = when {
         mode != LoopMode.CLOSED && mode != LoopMode.LOW_SUSPEND && mode != LoopMode.OPEN -> null
         run == null                                                                     -> LastRun.NotYet
@@ -101,7 +99,7 @@ private fun loop(now: Long, facts: TherapyFacts, suggestionWaits: Boolean, pumpR
     }
     return LoopState(
         mode = mode,
-        minutesLeft = (end as? End.In)?.minutes,
+        minutesLeft = running?.let { end(now, it.timestamp, it.duration) as? End.In }?.minutes,
         lastRun = lastRun,
         // Upstream refuses to accept a suggestion that is older than an old reading, or while the pump is not ready.
         suggestion = run?.request?.takeIf { suggestionWaits && pumpReady && mode == LoopMode.OPEN && lastRun == null },

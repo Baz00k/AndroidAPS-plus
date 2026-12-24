@@ -70,6 +70,14 @@ class AutomaticBolusTileTest {
     }
 
     @Test
+    fun `a bolus of nothing has no share to draw`() {
+        bolus = AutomaticBolus.Running(0.0, given = 0.0, complete = false)
+        showDetails()
+        compose.onNodeWithContentDescription("0.00 of 0.00 units given").assertIsDisplayed()
+        assertThat(bolus!!.share).isNull()
+    }
+
+    @Test
     fun `the details are a button only while a bolus runs`() {
         showHome()
         fun tapEnd() = compose.onNodeWithContentDescription("12.42 units of insulin on board").performTouchInput { click(centerRight - Offset(20f, 0f)) }

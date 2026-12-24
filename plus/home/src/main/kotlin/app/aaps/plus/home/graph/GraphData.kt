@@ -5,11 +5,9 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.aps.Predictions
 import app.aaps.core.interfaces.overview.graph.BasalGraphData
-import app.aaps.core.interfaces.overview.graph.BgDataPoint
 import app.aaps.core.interfaces.overview.graph.BolusType
 import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.RunningModeSegment
-import app.aaps.core.interfaces.overview.graph.TherapyEventType
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import app.aaps.plus.home.BASAL_STOPS_IN
 import kotlin.math.abs
@@ -98,14 +96,15 @@ data class GraphData(
 /** A loop run's predictions; the first value of each list is the glucose at [date]. */
 data class LoopForecast(val date: Long, val predictions: Predictions)
 
+/** Glucose and marks are in mg/dL. */
 @Suppress("LongParameterList")
 fun graphData(
     now: Long,
     lowMark: Double,
     highMark: Double,
-    toMgdl: (Double) -> Double,
-    readings: List<BgDataPoint>,
-    buckets: List<BgDataPoint>,
+    readings: List<GraphPoint>,
+    buckets: List<GraphPoint>,
+    bloodGlucose: List<BloodGlucose>,
     forecast: LoopForecast?,
     target: List<TargetSpan>,
     basal: BasalGraphData,
@@ -116,16 +115,15 @@ fun graphData(
     withOtherForecasts: Boolean = false,
     lanes: List<LaneSource> = emptyList()
 ): GraphData {
-    val measured = readings.map { GraphPoint(it.timestamp, toMgdl(it.value)) }.sortedBy { it.time }
-    val smoothed = buckets.map { GraphPoint(it.timestamp, toMgdl(it.value)) }.sortedBy { it.time }
-    val runs = glucoseRuns(measured, smoothed)
+    val measured = readings.sortedBy { it.time }
+    val runs = glucoseRuns(measured, buckets.sortedBy { it.time })
     val old = runs.lastOrNull()?.lastOrNull()?.let { now - it.time >= OLD_MS } ?: true
     val trusted = forecast?.takeIf { !old && abs(now - it.date) < OLD_MS }
     val unread = unreadTimes(measured, now)
     return GraphData(
         now = now,
-        lowMark = toMgdl(lowMark),
-        highMark = toMgdl(highMark),
+        lowMark = lowMark,
+        highMark = highMark,
         glucose = runs,
         old = old,
         forecast = trusted?.let { run -> run.mainForecast()?.let { run.points(it) } }.orEmpty(),
@@ -137,7 +135,7 @@ fun graphData(
         insulinOnBoard = insulinOnBoard.upTo(now),
         carbsOnBoard = carbsOnBoard.upTo(now).outside(unread),
         extendedBoluses = treatments.extendedBoluses.filter { it.amount > 0 && it.duration > 0 }.map { ExtendedBolus(it.timestamp, it.timestamp + it.duration, it.amount) },
-        bloodGlucose = bloodGlucose(treatments, toMgdl).filter { it.time <= now },
+        bloodGlucose = bloodGlucose.filter { it.time <= now },
         otherForecasts = if (withOtherForecasts) trusted?.otherForecasts().orEmpty() else emptyList(),
         lanes = lanes.map { lane(it, now, unread) }
     )
@@ -193,12 +191,6 @@ internal fun forecastText(mgdl: Double, fromMgdl: (Double) -> String): String = 
 private const val LOWEST_KNOWN = 40.0
 private const val HIGHEST_KNOWN = 400.0
 
-private fun bloodGlucose(treatments: TreatmentGraphData, toMgdl: (Double) -> Double): List<BloodGlucose> {
-    val measured = treatments.therapyEvents.filter { it.eventType == TherapyEventType.FINGER_STICK || it.eventType == TherapyEventType.MBG }
-        .mapNotNull { event -> event.glucoseUserUnits?.takeIf { it > 0 }?.let { BloodGlucose(event.timestamp, toMgdl(it), calibration = false) } }
-    return measured + treatments.calibrations.filter { it.isValid }.map { BloodGlucose(it.timestamp, toMgdl(it.fingerstickUserUnits), calibration = true) }
-}
-
 /** The times without readings. Upstream goes on calculating through them, and repeats its last result after the last reading. */
 private fun unreadTimes(readings: List<GraphPoint>, now: Long): List<Pair<Long, Long>> {
     if (readings.isEmpty()) return listOf(Long.MIN_VALUE to Long.MAX_VALUE)
@@ -227,6 +219,6 @@ private fun List<GraphDataPoint>.upTo(now: Long) = filter { it.timestamp <= now 
 
 /** One missed reading, at five minutes each, is no gap. */
 private val LONGEST_STEP_MS = T.mins(11).msecs()
-private val OLD_MS = T.mins(Constants.OLD_BG_MINUTES.toLong()).msecs()
+private val OLD_MS = T.mins(Constants.OLD_BG_MINUTES).msecs()
 internal val STEP_MS = T.mins(5).msecs()
 internal val FORECAST_STEP_MS = STEP_MS

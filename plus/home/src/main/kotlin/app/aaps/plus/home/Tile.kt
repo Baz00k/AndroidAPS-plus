@@ -66,6 +66,8 @@ internal data class Tile(
     val alert: SupplyLevel? = null,
     val mark: TileMark? = null,
     val asks: TileAsks = TileAsks.NOTHING,
+    /** Which one it is, where it can say the same as an alert. */
+    val card: HomeCard? = null,
     val spoken: String,
     /** The button in words, where [mark] stands for one. */
     val spokenButton: String? = null,

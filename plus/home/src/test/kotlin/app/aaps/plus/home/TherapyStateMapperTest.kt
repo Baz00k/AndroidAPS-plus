@@ -105,6 +105,16 @@ internal class TherapyStateMapperTest {
     }
 
     @Test
+    fun `a pump suspension that is over says nothing about the pump and its basal`() {
+        val facts = TherapyFacts(runningMode = mode(RM.Mode.SUSPENDED_BY_PUMP, startedAgo = 60 * minute, duration = 60 * minute), basal = BasalFacts(1.0, 1.0, temporary = false))
+        assertThat(therapy(facts).basal).isEqualTo(Basal.Rate(1.0, change = null))
+        val notReady = therapy(facts, pump = PumpFacts(initialized = false, suspended = false))
+        assertThat(notReady.loop.mode).isEqualTo(LoopMode.UNKNOWN)
+        assertThat(notReady.loop.pumpReady).isFalse()
+        assertThat(notReady.basal).isEqualTo(Basal.Unknown)
+    }
+
+    @Test
     fun `a temporary basal of 0 is zero, whatever the profile asks for`() {
         assertThat(basal(0.0, profileRate = 1.0)).isEqualTo(Basal.Zero)
         assertThat(basal(0.0, profileRate = 0.0)).isEqualTo(Basal.Zero)
