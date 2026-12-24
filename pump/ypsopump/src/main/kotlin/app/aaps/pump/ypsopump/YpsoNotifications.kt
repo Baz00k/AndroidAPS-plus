@@ -26,14 +26,14 @@ class YpsoNotifications(
 
     override fun keyRejected() {
         notificationManager.post(
-            NotificationId.PUMP_ERROR, rh.gs(R.string.ypsopump_key_rejected), validMinutes = 0,
+            NotificationId.PUMP_ERROR, rh.gs(R.string.ypsopump_key_rejected), validMinutes = 0, sound = AlarmSound.ALARM,
             validityCheck = { problem() == YpsoProblem.KEY_REJECTED }
         )
     }
 
     override fun bondLost() {
         notificationManager.post(
-            NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), NotificationLevel.URGENT, validMinutes = 0,
+            NotificationId.DEVICE_NOT_PAIRED, rh.gs(R.string.ypsopump_bond_lost), NotificationLevel.URGENT, validMinutes = 0, sound = AlarmSound.ALARM,
             validityCheck = { problem() == YpsoProblem.BOND_LOST }
         )
     }
