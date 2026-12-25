@@ -53,7 +53,7 @@ import app.aaps.core.ui.compose.stringResource as upstreamString
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SheetFrame(title: String, onDismiss: () -> Unit, headerAction: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+fun SheetFrame(title: String, onDismiss: () -> Unit, headerAction: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -80,7 +80,7 @@ internal fun SheetFrame(title: String, onDismiss: () -> Unit, headerAction: @Com
 }
 
 @Composable
-internal fun SheetHeading(text: String) = Text(
+fun SheetHeading(text: String) = Text(
     text = text,
     style = labelStyle.copy(fontWeight = FontWeight.Medium),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -91,18 +91,18 @@ internal fun SheetHeading(text: String) = Text(
 
 /** Items that belong together: small gaps between them, and the corners of a tile only around all of them. */
 @Composable
-internal fun SheetGroup(content: @Composable ColumnScope.() -> Unit) =
+fun SheetGroup(content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large), verticalArrangement = Arrangement.spacedBy(SheetGap), content = content)
 
 @Composable
-internal fun SheetItem(modifier: Modifier = Modifier, contentColor: Color = MaterialTheme.colorScheme.onSurface, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+fun SheetItem(modifier: Modifier = Modifier, contentColor: Color = MaterialTheme.colorScheme.onSurface, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
     if (onClick == null) Surface(modifier.fillMaxWidth(), ItemShape, color, contentColor, content = content)
     else Surface(onClick, modifier.fillMaxWidth().semantics { role = Role.Button }, shape = ItemShape, color = color, contentColor = contentColor, content = content)
 }
 
 @Composable
-internal fun ItemRow(modifier: Modifier = Modifier, minHeight: Dp = 56.dp, content: @Composable RowScope.() -> Unit) = Row(
+fun ItemRow(modifier: Modifier = Modifier, minHeight: Dp = 56.dp, content: @Composable RowScope.() -> Unit) = Row(
     modifier = modifier.fillMaxWidth().heightIn(min = minHeight).padding(horizontal = HomeGrid.tilePadding, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(HomeGrid.tilePadding),
@@ -110,30 +110,30 @@ internal fun ItemRow(modifier: Modifier = Modifier, minHeight: Dp = 56.dp, conte
 )
 
 @Composable
-internal fun ItemIcon(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
+fun ItemIcon(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp * HomeGrid.iconScale))
 
 @Composable
-internal fun ItemText(name: String, detail: String?, modifier: Modifier = Modifier, quiet: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
+fun ItemText(name: String, detail: String?, modifier: Modifier = Modifier, quiet: Color = MaterialTheme.colorScheme.onSurfaceVariant) =
     ItemText(AnnotatedString(name), detail, modifier, quiet)
 
 @Composable
-internal fun ItemText(name: AnnotatedString, detail: String?, modifier: Modifier = Modifier, quiet: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Column(modifier) {
+fun ItemText(name: AnnotatedString, detail: String?, modifier: Modifier = Modifier, quiet: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Column(modifier) {
     Text(name, style = nameStyle)
     if (!detail.isNullOrEmpty()) Text(detail, style = labelStyle, color = quiet)
 }
 
-internal val nameStyle: TextStyle
+val nameStyle: TextStyle
     @Composable @ReadOnlyComposable
     get() = MaterialTheme.typography.bodyLarge.copy(lineHeight = 1.3.em, letterSpacing = 0.em, fontFeatureSettings = "tnum")
 
 /** As narrow as its text, so that several under each other end at one edge. */
 @Composable
-internal fun WordButton(text: String, modifier: Modifier = Modifier, spoken: String = text, icon: ImageVector? = null, style: TextStyle = labelStyle, onClick: () -> Unit) =
+fun WordButton(text: String, modifier: Modifier = Modifier, spoken: String = text, icon: ImageVector? = null, style: TextStyle = labelStyle, onClick: () -> Unit) =
     TextButton(onClick, modifier.widthIn(min = 1.dp), contentPadding = PaddingValues(horizontal = HomeGrid.tilePadding)) {
         if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(20.dp))
         Text(text, style = style.copy(fontWeight = FontWeight.Medium), modifier = if (spoken == text) Modifier else Modifier.clearAndSetSemantics { contentDescription = spoken })
     }
 
-internal val SheetGap = 2.dp
+val SheetGap = 2.dp
 private val ItemShape = RoundedCornerShape(4.dp)

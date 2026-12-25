@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-internal object HomeIcons {
+object HomeIcons {
 
     val Arrow by lazy { lines("Arrow", 2.8f, "M3 12h17M13 5l7 7-7 7") }
     val DoubleArrow by lazy { lines("DoubleArrow", 2.8f, "M4 7h15M13 1.500 19 7l-6 5.500M4 17h15M13 11.500 19 17l-6 5.500") }
