@@ -64,7 +64,12 @@
     <string name="calculator_whole_grams">Whole grams only</string>
     <string name="calculator_whole_minutes">Whole minutes only</string>
     <string name="calculator_whole">Whole %1$s only</string>
+    <plurals name="calculator_decimals">
+        <item quantity="one">At most %1$d decimal</item>
+        <item quantity="other">At most %1$d decimals</item>
+    </plurals>
     <string name="calculator_no_number">Not a number</string>
+    <string name="calculator_unfinished">Enter a number</string>
     <string name="calculator_record_only">Record only</string>
     <string name="calculator_not_delivered">Not delivered</string>
     <string name="calculator_pump_not_ready">Pump not ready</string>

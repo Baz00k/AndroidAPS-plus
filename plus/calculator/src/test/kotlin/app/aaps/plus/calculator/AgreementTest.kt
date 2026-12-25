@@ -1,6 +1,7 @@
 package app.aaps.plus.calculator
 
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
@@ -849,5 +850,124 @@ internal class AgreementTest : CalculatorTestBase() {
         settle()
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
         assertThat(messages).isEmpty()
+    }
+
+    @Test
+    fun `what is no number gives nothing and never becomes 0 when its field is left`() {
+        openWithMeal()
+        for (text in listOf("$MINUS", "$MINUS.", "${MINUS}0", ".", "+", "+.")) {
+            typeTotal(text)
+            assertThat(state.canGive).isFalse()
+            sut.onLeave(TypedField.DOSE)
+            settle()
+            assertThat(state.canGive).isFalse()
+            assertThat(state.total).isNull()
+            assertThat(total().isWrong).isTrue()
+        }
+    }
+
+    @Test
+    fun `a sign alone gives nothing, but is wrong only after its field was left`() {
+        openWithMeal()
+        for (field in listOf(TypedField.CORRECTION, TypedField.CARB_TIME)) {
+            sut.onType(field, "$MINUS")
+            settle()
+            assertThat(state.canGive).isFalse()
+            assertThat(state.typing.getValue(field).isWrong).isFalse()
+            sut.onLeave(field)
+            settle()
+            assertThat(state.canGive).isFalse()
+            assertThat(state.typing.getValue(field).isWrong).isTrue()
+            sut.onType(field, "")
+            settle()
+            assertThat(state.canGive).isTrue()
+        }
+    }
+
+    @Test
+    fun `decimals the field would not show are not sent`() {
+        units(GlucoseUnit.MMOL)
+        openWithMeal()
+        sut.onType(TypedField.GLUCOSE, "5.55")
+        sut.onLeave(TypedField.GLUCOSE)
+        settle()
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("1", LimitUnit.MMOL, Limit.Kind.DECIMALS)))
+        sut.onType(TypedField.GLUCOSE, "")
+        sut.onType(TypedField.CORRECTION, "+1.2345")
+        settle()
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("2", LimitUnit.INSULIN, Limit.Kind.DECIMALS)))
+    }
+
+    @Test
+    fun `a pump step that comes late counts for what is shown, typed and stepped`() {
+        openWithMealOf(10)
+        pumpStep(0.025)
+        reading(111.25)
+        pass(6_000)
+        assertThat(state.dose).isEqualTo(1.025)
+        assertThat(state.decimals).isEqualTo(3)
+        typeTotal("1.02")
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("1.025", LimitUnit.INSULIN, Limit.Kind.NEAREST)))
+        typeTotal("1.025")
+        assertThat(state.dose).isEqualTo(1.025)
+        sut.onStep(TypedField.DOSE, 1)
+        settle()
+        assertThat(state.dose!!).isWithin(1e-9).of(1.05)
+
+        typeTotal("1.025")
+        pumpStep(0.05)
+        pass(6_000)
+        assertThat(state.canGive).isFalse()
+        assertThat(total().limit).isEqualTo(Limit("2", LimitUnit.INSULIN, Limit.Kind.DECIMALS))
+    }
+
+    @Test
+    fun `a correction keeps no decimals its field no longer shows`() {
+        pumpStep(0.005)
+        openWithMealOf(10)
+        sut.onType(TypedField.CORRECTION, "+0.505")
+        sut.onLeave(TypedField.CORRECTION)
+        settle()
+        pumpStep(0.05)
+        pass(6_000)
+        assertThat(numberOf(signedUnitsText(state.correction, state.decimals))).isEqualTo(state.correction)
+        tap()
+        assertThat(executor.asked.single().directCorrection).isEqualTo(state.correction)
+    }
+
+    @Test
+    fun `one step of the finest pump is a difference to the master too`() {
+        pumpStep(0.0005)
+        openWithMealOf(10)
+        masterAnswers({ it.copy(unclampedInsulin = 1.0005, bolusStep = 0.0005) })
+        tapAndWait()
+        assertThat(confirmations).isEmpty()
+        assertThat(executor.discarded).hasSize(1)
+    }
+
+    @Test
+    fun `a tap goes by the newest calculation, not by its own when that one was overtaken`() {
+        reading(210.0)
+        open()
+        assertThat(state.dose!!).isWithin(0.001).of(2.0)
+        val slow = CompletableDeferred<Unit>()
+        var first = true
+        whileCalculating = {
+            if (first) {
+                first = false
+                slow.await()
+                // It goes by what it read when it began.
+                whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(50.0)
+            }
+        }
+        tap()
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(100.0)
+        rxBus.send(EventAutosensCalculationFinished(true))
+        pass(0)
+        assertThat(state.dose!!).isWithin(0.001).of(1.0)
+        slow.complete(Unit)
+        pass(0)
+        assertThat(executor.asked).isEmpty()
+        assertThat(state.dose!!).isWithin(0.001).of(1.0)
     }
 }

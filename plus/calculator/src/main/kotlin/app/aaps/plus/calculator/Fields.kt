@@ -241,7 +241,7 @@ internal fun NumberField(
         inputTransformation = remember(field, decimals) {
             InputTransformation {
                 val before = originalText.toString()
-                val accepted = accept(field, decimals, before, asCharSequence().toString())
+                val accepted = accept(field, before, asCharSequence().toString())
                 if (accepted == before) revertAllChanges()
                 else {
                     if (accepted != asCharSequence().toString()) replace(0, length, accepted)

@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -132,7 +133,9 @@ internal fun Limit.text(): String = when (kind) {
         else              -> stringResource(R.string.calculator_whole, stringResource(unit.label))
     }
 
+    Limit.Kind.DECIMALS  -> pluralStringResource(R.plurals.calculator_decimals, value.toInt(), value.toInt())
     Limit.Kind.NO_NUMBER -> stringResource(R.string.calculator_no_number)
+    Limit.Kind.UNFINISHED -> stringResource(R.string.calculator_unfinished)
 }
 
 private val LimitUnit.label: Int

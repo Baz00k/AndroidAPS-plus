@@ -35,6 +35,8 @@ internal data class Facts(
     /** In grams, null when not known. */
     val carbsOnBoard: Double?,
     /** Whether one runs. */
+    /** The pump's step in units. It can come late, and change with the insulin. */
+    val step: Double,
     val hasProfile: Boolean,
     val runningProfile: String,
     val storedProfiles: List<String>,
@@ -44,6 +46,8 @@ internal data class Facts(
     val recordOnly: RecordOnly?
 ) {
 
+    /** How many of them a dose needs. */
+    val decimals: Int get() = decimalsOf(step)
     val freshReading: Reading? get() = reading?.takeUnless { it.isOld }
 }
 
@@ -94,6 +98,7 @@ class FactsReader(
             trend = glucoseStatusProvider.glucoseStatusData?.shortAvgDelta.takeUnless { reading != null && reading.ageMinutes == null },
             insulinOnBoard = iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob,
             carbsOnBoard = carbsOnBoard,
+            step = activePlugin.activePump.pumpDescription.bolusStep,
             hasProfile = running != null && store != null,
             runningProfile = profileFunction.getProfileName(),
             storedProfiles = if (running == null || store == null) emptyList() else others(running, store),

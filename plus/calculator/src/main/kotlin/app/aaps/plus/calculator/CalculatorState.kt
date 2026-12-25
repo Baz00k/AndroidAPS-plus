@@ -116,14 +116,18 @@ data class ProfileOption(val index: Int, val name: String) {
  * [edited], it only repeats the value and counts for nothing.
  */
 @Immutable
-data class Typing(val text: String, val limit: Limit? = null, val revision: Int = 0, val edited: Boolean = true)
+data class Typing(val text: String, val limit: Limit? = null, val revision: Int = 0, val edited: Boolean = true) {
+
+    /** A sign alone is on the way to a number. It gives no dose, but is no mistake either. */
+    val isWrong: Boolean get() = limit != null && limit.kind != Limit.Kind.UNFINISHED
+}
 
 /** Why a number cannot be used. [value] is written with [unit]. */
 @Immutable
 data class Limit(val value: String, val unit: LimitUnit, val kind: Kind = Kind.AT_MOST) {
 
-    /** [NEAREST] lies on the pump's step. With [WHOLE] and [NO_NUMBER] there is no value to name. */
-    enum class Kind { AT_MOST, AT_LEAST, NEAREST, WHOLE, NO_NUMBER }
+    /** [NEAREST] lies on the pump's step. [DECIMALS] names how many there can be. After them comes what has no value to name. */
+    enum class Kind { AT_MOST, AT_LEAST, NEAREST, DECIMALS, WHOLE, NO_NUMBER, UNFINISHED }
 }
 
 enum class LimitUnit { GRAMS, INSULIN, MGDL, MMOL, MINUTES, PERCENT }

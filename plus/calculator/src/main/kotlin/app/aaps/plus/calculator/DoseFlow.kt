@@ -130,7 +130,7 @@ class DoseFlow(
     private val EventData.WizardDetail.given: Double get() = unclampedInsulin.coerceAtLeast(0.0)
 
     private fun EventData.WizardDetail.differsFrom(inputs: MasterActionExecutor.WizardInputs, dose: Double): Boolean =
-        Round.isMoreThanRounding(dose, given, maxOf(bolusStep, LEAST_STEP)) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams ||
+        Round.isMoreThanRounding(dose, given, bolusStep.takeIf { it > 0 } ?: LEAST_STEP) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams ||
             eCarbsDelayMinutes != inputs.eCarbsDelayMinutes || eCarbsDurationHours != inputs.eCarbsDurationHours || carbTimeMinutes != inputs.carbTime
 
     private fun confirm(tap: Phase.Preparing, prepared: ActionProgress.Prepared, label: String, closeAt: TimeSource.Monotonic.ValueTimeMark) {

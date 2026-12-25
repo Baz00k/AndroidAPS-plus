@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.pow
 
 /**
  * Keeps one [Preview] for the entries and facts of the moment, which the button, a tap and a record all go by. Upstream's
@@ -75,6 +76,7 @@ class CalculatorViewModel(
     /** Calculations are numbered as they begin. [newest] is the one in [preview]. */
     private var begun = 0
     private var newest = 0
+
     /** The last percentage from this screen, to tell it from one that upstream took from the settings. */
     private var ownPercentage: Int? = null
 
@@ -150,7 +152,18 @@ class CalculatorViewModel(
     }
 
     /** One at a time, or an earlier look that takes longer would replace a later one. */
-    private suspend fun readFacts() = reading.withLock { facts.value = factsReader.read() }
+    private suspend fun readFacts() = reading.withLock {
+        val before = facts.value
+        val now = factsReader.read()
+        facts.value = now
+        if (before != null && before.step != now.step) readAnew(now)
+    }
+
+    /** With another step of the pump, no correction may keep decimals that its field no longer shows. */
+    private fun readAnew(facts: Facts) {
+        entry.update { if (it.correction is Correction.Added) it.copy(correction = Correction.Added(Round.roundTo(it.correction.units, 10.0.pow(-facts.decimals)))) else it }
+        for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited }?.let { take(field, it.text) }
+    }
 
     /** Null until upstream's view model has read the settings and the reading was looked at. */
     private fun question(): Question? {
@@ -158,7 +171,7 @@ class CalculatorViewModel(
         val choices = wizard.uiState.value
         if (!choices.initialized && facts.hasProfile) return null
         val entry = entry.value
-        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, decimalsOf(choices.bolusStep), facts)
+        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
     }
 
     /** The preview for the entries and facts at its end, however often they change on the way. [anew]: also when it is known for the same ones. */
@@ -170,10 +183,12 @@ class CalculatorViewModel(
             val answer = previewer.read(question)
             if (question != question()) continue
             // One that began earlier may end later, with what was true before.
-            if (turn > newest) {
-                newest = turn
-                preview.value = answer
+            if (turn < newest) {
+                preview.value?.takeIf { it.question == question }?.let { return it }
+                continue
             }
+            newest = turn
+            preview.value = answer
             return answer
         }
     }
@@ -211,9 +226,11 @@ class CalculatorViewModel(
         action()
     }
 
-    fun onType(field: TypedField, text: String) = change {
+    fun onType(field: TypedField, text: String) = change { take(field, text) }
+
+    private fun take(field: TypedField, text: String) {
         val number = numberOf(text)
-        val limit = number?.let { flawOf(field, text, decimalsFor(field), wizard.uiState.value.unitOf(field)) ?: limitFor(field, it) }
+        val limit = flawOf(field, text, decimalsFor(field), wizard.uiState.value.unitOf(field)) ?: number?.let { limitFor(field, it) }
         val usable = number?.takeIf { limit == null }
         entry.update {
             val typed = it.copy(typing = it.typing + (field to Typing(text, limit, revision = it.typing[field]?.revision ?: 0)))
@@ -247,7 +264,7 @@ class CalculatorViewModel(
 
     private fun decimalsFor(field: TypedField): Int = when (field) {
         TypedField.CARBS, TypedField.CARB_TIME, TypedField.PERCENTAGE -> 0
-        TypedField.CORRECTION, TypedField.DOSE                        -> decimalsOf(wizard.uiState.value.bolusStep)
+        TypedField.CORRECTION, TypedField.DOSE                        -> facts.value?.decimals ?: 2
         TypedField.GLUCOSE                                            -> if (wizard.uiState.value.isMgdl) 0 else 1
     }
 
@@ -265,7 +282,7 @@ class CalculatorViewModel(
             TypedField.CARBS      -> Limit("${state.maxCarbs}", LimitUnit.GRAMS).takeIf { number > state.maxCarbs }
             TypedField.CORRECTION -> within(state.maxBolus, number, LimitUnit.INSULIN)
             TypedField.CARB_TIME  -> within(MOST_CARB_TIME.toDouble(), number, LimitUnit.MINUTES)
-            TypedField.DOSE       -> Limit("0", LimitUnit.INSULIN, Limit.Kind.AT_LEAST).takeIf { number < 0 }
+            TypedField.DOSE       -> null
 
             TypedField.PERCENTAGE -> when {
                 number < PERCENTAGES.first -> Limit("${PERCENTAGES.first}", LimitUnit.PERCENT, Limit.Kind.AT_LEAST)
@@ -287,25 +304,33 @@ class CalculatorViewModel(
      */
     fun onLeave(field: TypedField) {
         if (field == TypedField.PERCENTAGE) percentageBefore = null
-        entry.update { if (it.typing[field]?.limit == null || field == TypedField.PERCENTAGE) it.copy(typing = it.typing - field) else it }
+        entry.update {
+            val limit = it.typing[field]?.limit
+            when {
+                limit == null || field == TypedField.PERCENTAGE -> it.copy(typing = it.typing - field)
+                limit.kind == Limit.Kind.UNFINISHED             -> it.copy(typing = it.typing + (field to it.typing.getValue(field).copy(limit = limit.copy(kind = Limit.Kind.NO_NUMBER))))
+                else                                            -> it
+            }
+        }
     }
 
     fun onStep(field: TypedField, steps: Int) = change {
         val choices = wizard.uiState.value
         val state = state.value ?: return@change
+        val step = facts.value?.step ?: return@change
         val refused = entry.value.typing[field]?.takeIf { it.limit != null }?.let { numberOf(it.text) }
         when (field) {
             TypedField.CARBS      -> setCarbs(choices.carbs + steps)
 
             TypedField.CORRECTION -> {
                 val shown = refused ?: state.correction
-                val next = Round.roundTo(shown + steps * choices.bolusStep, choices.bolusStep).coerceIn(-choices.maxBolus, choices.maxBolus)
+                val next = Round.roundTo(shown + steps * step, step).coerceIn(-choices.maxBolus, choices.maxBolus)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Added(next)) }
             }
 
             TypedField.DOSE       -> {
                 val total = refused ?: (entry.value.correction as? Correction.Total)?.units ?: state.dose ?: state.suggested ?: return@change
-                val next = Round.roundTo(total + steps * choices.bolusStep, choices.bolusStep).coerceIn(0.0, choices.maxBolus)
+                val next = Round.roundTo(total + steps * step, step).coerceIn(0.0, choices.maxBolus)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Total(next)) }
             }
 
@@ -425,7 +450,7 @@ class CalculatorViewModel(
     fun onRecordConfirmed(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.record(asked) {
         val now = lookAgain()
         val state = now?.shownState()
-        now?.outcome?.takeIf { state?.canGive == true && state.offer.changesFrom(asked.offer) == Highlight(suggested = state.offer.suggested != asked.offer.suggested) && it.recordLines() == asked.lines }?.let { it::record }
+        now?.outcome?.takeIf { state?.canGive == true && !state.offer.changesFrom(asked.offer).dose && it.recordLines() == asked.lines }?.let { it::record }
     }
 
     fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.recordCancelled(asked)

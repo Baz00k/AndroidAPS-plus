@@ -19,7 +19,7 @@ import dev.zacsweers.metro.Inject
 import kotlin.math.abs
 
 /** All that one [Preview] is worked out from. A typed [total] takes the place of the correction in [inputs]. */
-internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val decimals: Int, val facts: Facts)
+internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val facts: Facts)
 
 /** One question and its answer, which never part. [outcome] is null without a profile. */
 internal class Preview(val question: Question, val outcome: Outcome?) {
@@ -34,7 +34,7 @@ internal class Preview(val question: Question, val outcome: Outcome?) {
             dose < total -> Limit.Kind.AT_MOST
             else         -> Limit.Kind.AT_LEAST
         }
-        Limit(unitsText(dose, question.decimals), LimitUnit.INSULIN, kind)
+        Limit(unitsText(dose, question.facts.decimals), LimitUnit.INSULIN, kind)
     }
 }
 

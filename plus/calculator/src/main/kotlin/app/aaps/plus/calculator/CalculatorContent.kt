@@ -168,7 +168,7 @@ private fun EnterCard(state: CalculatorState, callbacks: CalculatorCallbacks) = 
 private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp) {
     val name = stringResource(R.string.calculator_carbs)
     val typing = state.typing[TypedField.CARBS]
-    val tooMany = typing?.limit != null || state.carbs > state.maxCarbs
+    val tooMany = typing?.isWrong == true || state.carbs > state.maxCarbs
     EnterLine(name, inputOf(typing, tooMany), height, helps = {
         for (grams in state.addButtons) HelpButton(
             text = if (grams < 0) "$MINUS${-grams}" else "+$grams",
@@ -194,7 +194,7 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     val typing = state.typing[field]
     val name = stringResource(if (whole) R.string.calculator_total else R.string.calculator_correction)
     val unit = stringResource(R.string.calculator_unit_insulin)
-    val wrong = typing?.limit != null
+    val wrong = typing?.isWrong == true
     val focus = rememberFieldFocus()
     val none = Round.isSame(state.correction, 0.0)
     val suggested = state.suggested?.let { unitsText(it, state.decimals) } ?: stringResource(R.string.calculator_unknown)
@@ -233,7 +233,7 @@ private fun EatLine(state: CalculatorState, callbacks: CalculatorCallbacks, heig
     val now = stringResource(R.string.calculator_now)
     val time = state.carbTime
     val typing = state.typing[TypedField.CARB_TIME]
-    val wrong = typing?.limit != null
+    val wrong = typing?.isWrong == true
     val focus = rememberFieldFocus()
     val typed = focus.has || typing != null
     val before = if (typed) typing?.text?.startsWith(MINUS) ?: (time < 0) else time < 0

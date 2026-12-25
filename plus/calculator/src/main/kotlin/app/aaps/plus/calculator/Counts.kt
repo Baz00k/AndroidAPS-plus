@@ -190,7 +190,7 @@ private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks,
     NumberField(
         field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit,
         spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), mark?.second).joinToString(", "),
-        typing = typing, wrong = typing?.limit != null, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
+        typing = typing, wrong = typing?.isWrong == true, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
         callbacks = callbacks, decimals = state.unit.decimals, focus = focus, ink = range.color, ask = ask(unit).takeIf { state.glucose.value.isEmpty() },
         mark = mark?.first?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
     )
@@ -260,8 +260,8 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         val typing = state.typing[TypedField.GLUCOSE]
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
         Stepper(
-            field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.limit != null,
-            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.limit != null) && typing.canLess, canMore = (hasValue || typing?.limit != null) && typing.canMore,
+            field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,
+            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.isWrong == true) && typing.canLess, canMore = (hasValue || typing?.isWrong == true) && typing.canMore,
             modifier = if (isBigText) Modifier.fillMaxWidth() else Modifier.width(stepperWidth(maxWidth, LocalDensity.current.fontScale)),
             decimals = state.unit.decimals, focus = focus, ask = ask(unit).takeIf { nothing }, hasSteps = !nothing
         )

@@ -26,7 +26,7 @@ internal fun calculatorState(
     val glucose = glucose(wizard, facts, entry.typedGlucose)
     val glucoseCounts = glucose is CalculatorGlucose.Current || glucose is CalculatorGlucose.Typed
     val carbsNow = outcome?.carbs ?: counted.carbs
-    val decimals = preview.question.decimals
+    val decimals = facts.decimals
     val total = (entry.correction as? Correction.Total)?.units
     val missed = preview.missed.takeIf { total != null }
     val noResult = when {
