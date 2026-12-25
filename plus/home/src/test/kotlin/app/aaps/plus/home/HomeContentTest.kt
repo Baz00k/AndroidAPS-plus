@@ -257,7 +257,7 @@ class HomeContentTest {
     @Test
     fun `the graph gets the room the tiles leave of the first screen, and leaves the end to its first lane`() {
         compose.setContent {
-            MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room).testTag("graph")) } }
+            MaterialTheme { HomeContent(home, HomeCallbacks({}, {}, {}, {}, {}, {})) { room -> Box(Modifier.fillMaxWidth().height(room.height).testTag("graph")) } }
         }
         val graph = compose.onNodeWithTag("graph").getUnclippedBoundsInRoot()
         val tiles = compose.onNodeWithContentDescription("Supplies", substring = true).getUnclippedBoundsInRoot()

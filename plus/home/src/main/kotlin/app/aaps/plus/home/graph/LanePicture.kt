@@ -45,7 +45,7 @@ class LanePicture(
     private val plotTop = top + name.size.height + with(density) { 4.dp.toPx() }
     private val base = plotTop + with(density) { PLOT_HEIGHT.toPx() }
 
-    val bottom: Float = base + with(density) { 14.dp.toPx() }
+    val bottom: Float = base + with(density) { UNDER_AXIS.toPx() }
 
     /** Where the title is. Only the lane of insulin on board opens something. */
     val link: Rect? = if (opens) Rect(0f, top, name.size.width + chevron, top + name.size.height) else null
@@ -129,8 +129,11 @@ class LanePicture(
 
         private val PLOT_HEIGHT = 36.dp
 
+        /** Empty, to the end of a lane. */
+        val UNDER_AXIS = 14.dp
+
         /** Of a whole lane, without the text of its title. */
-        val HEIGHT = PLOT_HEIGHT + 20.dp
+        val HEIGHT = PLOT_HEIGHT + 6.dp + UNDER_AXIS
         val TITLE_SIZE = 12.sp
     }
 }

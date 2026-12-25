@@ -30,6 +30,9 @@ internal fun HomeState.alertToSpellOut(visible: Set<HomeCard>): Alert? = alerts.
 internal fun HomeState.noProfileToSpellOut(visible: Set<HomeCard>): Boolean =
     therapy.profile == ProfileState.None && HomeCard.PROFILE !in visible && alertToSpellOut(visible) == null
 
+/** The same for a loop that needs the user. */
+internal fun HomeState.loopToSpellOut(visible: Set<HomeCard>): LoopState? = therapy.loop.takeIf { it.needsAttention && HomeCard.LOOP !in visible }
+
 /** Of equal ones the newest is first: it is the one that sounds. */
 internal fun List<AapsNotification>.mostUrgentFirst(): List<AapsNotification> =
     sortedWith(compareBy<AapsNotification> { it.level.priority }.thenByDescending { it.date })

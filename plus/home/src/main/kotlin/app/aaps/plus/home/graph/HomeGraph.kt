@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -82,9 +83,12 @@ import app.aaps.core.data.time.T
 import app.aaps.core.ui.compose.LeftToRight
 import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
+import app.aaps.plus.home.GraphRoom
+import app.aaps.plus.home.OnLeave
 import app.aaps.plus.home.R
 import app.aaps.plus.home.homeText
 import app.aaps.plus.home.isBigText
+import app.aaps.plus.home.isTurning
 import app.aaps.plus.home.labelStyle
 import java.time.Instant
 import java.time.ZoneId
@@ -96,20 +100,23 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 
 /**
- * [room] is the height left for the graph on the screen, without that of one lane. The plot grows into it. Further lanes
- * take their height from the plot as long as that stays comfortable; then they go on below, where the user scrolls to them.
+ * The plot grows into [room]. Under the values further lanes take their height from the plot as long as that stays comfortable;
+ * then they go on below, where the user scrolls to them. Beside the values the plot goes first.
  */
 @Composable
-fun HomeGraph(viewModel: HomeGraphViewModel, room: Dp, onInteraction: () -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier = Modifier) {
+fun HomeGraph(viewModel: HomeGraphViewModel, room: GraphRoom, onInteraction: () -> Unit, onInsulinOnBoard: () -> Unit, modifier: Modifier = Modifier) {
     val data by viewModel.data.collectAsStateWithLifecycle()
-    val window = remember { GraphWindow(viewModel.storedRange) }
-    // Whoever comes back wants to know how things are now, not where they left the graph.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { window.toPresent() }
+    val window = viewModel.window
+    // Whoever comes back wants to know how things are now, not where they left the graph. Whoever turned the phone never left.
+    val isTurning = isTurning()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!isTurning()) window.toPresent() }
+    OnLeave { window.toPresent() }
     HomeGraph(
         data = data,
         window = window,
         mmol = viewModel.mmol,
-        room = room,
+        room = room.height,
+        besideValues = room.besideValues,
         firstScene = viewModel.scene,
         onScene = { viewModel.scene = it },
         onRange = viewModel::storeRange,
@@ -131,10 +138,11 @@ internal fun HomeGraph(
     onRange: (GraphRange) -> Unit,
     onInteraction: () -> Unit,
     onInsulinOnBoard: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    besideValues: Boolean = false
 ) {
     val current = data ?: firstScene?.spec?.data
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = MARGIN)) {
         RangeChoice(window.range, Modifier.fillMaxWidth()) {
             window.show(it, current?.now ?: 0)
             onRange(it)
@@ -145,6 +153,7 @@ internal fun HomeGraph(
                 val laneHeight = LanePicture.HEIGHT + with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() }
                 val around = AROUND_PLOT + with(LocalDensity.current) { AROUND_PLOT_TEXT.toDp() }
                 val plotHeight = when {
+                    besideValues -> plotHeightBesideValues(room - HEADER_HEIGHT, current?.lanes?.size ?: 1, with(LocalDensity.current) { LanePicture.TITLE_SIZE.toDp() } * LINE_HEIGHT)
                     isBigText    -> BIG_TEXT_PLOT
                     room == 0.dp -> COMFORTABLE_PLOT
                     else         -> plotHeight(room + laneHeight - HEADER_HEIGHT - around, current?.lanes?.size ?: 1, laneHeight)
@@ -247,7 +256,9 @@ private fun GraphPlot(
         }
         if (!window.live && shown != null) BackToNow(back, window::toPresent, Modifier.align(Alignment.TopEnd).offset(y = with(density) { shown.layout.axis.toDp() } + 2.dp + backSize.height - LINK_HEIGHT))
         val moment = window.inspected
-        if (moment != null && shown != null) Popup(popupPositionProvider = AbovePlot) { ReadOutPanel(readOut(shown.spec.data, moment), words) }
+        if (moment != null && shown != null) Popup(popupPositionProvider = remember(density) { AbovePlot(with(density) { MARGIN.roundToPx() }) }) {
+            ReadOutPanel(readOut(shown.spec.data, moment), words, Modifier.width(with(density) { width.toDp() } + MARGIN * 2))
+        }
     }
 }
 
@@ -299,11 +310,22 @@ internal fun plotHeight(room: Dp, lanes: Int, laneHeight: Dp): Dp {
     return besideTitle.coerceIn(MIN_PLOT, COMFORTABLE_PLOT)
 }
 
-/** Above the plot, so that the finger never covers it, and as wide as the screen. */
-private object AbovePlot : PopupPositionProvider {
+/**
+ * Of the [room] for the plot, what is around it and the lanes, with lines of text as high as [line]. Nobody turns a phone for a
+ * flat curve, so the plot gives the first lane its height only while it stays tall. Otherwise the lane begins right below the
+ * edge: a sliver of it would look like a mistake.
+ */
+internal fun plotHeightBesideValues(room: Dp, lanes: Int, line: Dp): Dp {
+    val alone = room - AROUND_LOW_PLOT - line * 3.5f
+    val besideLane = alone - LanePicture.HEIGHT - line
+    return (if (lanes > 0 && besideLane >= TALL_PLOT) besideLane else alone).coerceIn(MIN_LOW_PLOT, MAX_PLOT)
+}
+
+/** Above the plot, so that the finger never covers it, and as wide as the graph with its margins. */
+private class AbovePlot(private val margin: Int) : PopupPositionProvider {
 
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
-        IntOffset(0, (anchorBounds.top - popupContentSize.height).coerceAtLeast(0))
+        IntOffset(anchorBounds.left - margin, (anchorBounds.top - popupContentSize.height).coerceAtLeast(0))
 }
 
 @Composable
@@ -364,7 +386,7 @@ private fun RangeChoice(chosen: GraphRange, modifier: Modifier, onRange: (GraphR
 }
 
 @Composable
-private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
+private fun ReadOutPanel(moment: ReadOut, words: GraphWords, modifier: Modifier) {
     val unknown = stringResource(R.string.home_unknown)
     val parts = buildList {
         add(stringResource(if (moment.ahead) R.string.home_graph_forecast else R.string.home_graph_glucose) to (moment.glucose?.let(if (moment.ahead) words.forecast else words.glucose) ?: unknown))
@@ -390,7 +412,7 @@ private fun ReadOutPanel(moment: ReadOut, words: GraphWords) {
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = PANEL_SHADOW,
         // The window of a popup cuts what lies outside, also a shadow.
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = PANEL_SHADOW, bottom = PANEL_SHADOW * 2)
+        modifier = modifier.padding(start = MARGIN, end = MARGIN, top = PANEL_SHADOW, bottom = PANEL_SHADOW * 2)
     ) {
         FlowRow(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -472,6 +494,7 @@ private fun Resources.summary(lane: Lane, start: Long, end: Long, words: LaneWor
     )
 }
 
+private val MARGIN = 16.dp
 private val HEADER_HEIGHT = 48.dp
 
 /** From the edge of the track of ranges to the chosen one, on every side. */
@@ -484,6 +507,12 @@ private val BACK_PADDING_VERTICAL = 5.dp
 private val MIN_PLOT = 100.dp
 private val COMFORTABLE_PLOT = 170.dp
 private val MAX_PLOT = 300.dp
+private val TALL_PLOT = 150.dp
+
+/** At the largest text on a low screen the times may lie below the edge, but not the basal. */
+private val MIN_LOW_PLOT = 80.dp
+private val AROUND_LOW_PLOT = 44.dp
+private const val LINE_HEIGHT = 1.15f
 
 /** Of a lane, what may stay below the edge of the screen: its title and the top of its line say that there is more. */
 private val HIDDEN_LANE = 44.dp
