@@ -6,14 +6,17 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import app.aaps.core.data.model.CarbsType
+import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.FailureReason
+import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
+import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.ui.CoreUiStrings
 import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
@@ -511,6 +514,110 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `beside a total what is missing below 0 is part of what the user saw`() {
+        for (refreshed in listOf(false, true)) {
+            executor.asked.clear()
+            onBoard(bolus = 7.0, carbs = 0.0)
+            open()
+            sut.onAddCarbs(60)
+            sut.onTypeTotal()
+            sut.onType(TypedField.DOSE, "3")
+            settle()
+            assertThat(state.suggested).isWithin(0.001).of(0.0)
+            onBoard(bolus = 9.0, carbs = 0.0)
+            if (refreshed) {
+                boluses.tryEmit(emptyList())
+                pass(0)
+                assertThat(state.suggestedHighlighted).isTrue()
+            }
+            tap()
+            settle()
+
+            assertThat(executor.asked).isEmpty()
+            assertThat(state.notices).contains(Notice.CarbsNeeded(30, alone = false))
+            tap()
+            assertThat(executor.asked).hasSize(1)
+        }
+    }
+
+    private fun limits(units: Double, grams: Int) {
+        whenever(constraintsChecker.applyCarbsConstraints(any())).thenAnswer { ConstraintObject(minOf(grams, it.getArgument<Constraint<Int>>(0).value()), aapsLogger) }
+        whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer { ConstraintObject(minOf(units, it.getArgument<Constraint<Double>>(0).value()), aapsLogger) }
+        whenever(constraintsChecker.getMaxBolusAllowed()).thenReturn(ConstraintObject(units, aapsLogger))
+        whenever(constraintsChecker.getMaxCarbsAllowed()).thenReturn(ConstraintObject(grams, aapsLogger))
+    }
+
+    @Test
+    fun `fewer carbs than confirmed are not recorded`() {
+        onBoard(bolus = 6.0, carbs = 0.0)
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        assertThat(state.dose).isWithin(0.001).of(0.0)
+        tap()
+        settle()
+        limits(units = 10.0, grams = 48)
+        answer { confirmations.single().onOk() }
+        settle()
+        assertRefused(NO_DOSE)
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("48", LimitUnit.GRAMS)))
+        sut.onStep(TypedField.CARBS, -1)
+        settle()
+        assertThat(state.carbs).isEqualTo(48)
+    }
+
+    @Test
+    fun `a limit that is lowered while the calculator is open counts everywhere`() {
+        openWithMeal()
+        limits(units = 4.0, grams = 100)
+        pass(6_000)
+        assertThat(state.dose).isWithin(0.001).of(4.0)
+        assertThat(state.receipt!!.lines.single { it.part == ReceiptPart.LIMIT }.detail).isEqualTo("4.00")
+        sut.onType(TypedField.CORRECTION, "5")
+        settle()
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("4.00", LimitUnit.INSULIN)))
+    }
+
+    @Test
+    fun `plus ends at what the pump can give of the limit`() {
+        limits(units = 5.026, grams = 100)
+        open()
+        sut.onAddCarbs(20)
+        settle()
+        sut.onTypeTotal()
+        sut.onType(TypedField.DOSE, "5")
+        settle()
+        sut.onLeave(TypedField.DOSE)
+        sut.onStep(TypedField.DOSE, 1)
+        settle()
+        assertThat(state.total).isWithin(1e-9).of(5.0)
+        assertThat(state.canGive).isTrue()
+        assertThat(state.mostUnits).isWithin(1e-9).of(5.0)
+
+        sut.onBackToSuggested()
+        sut.onType(TypedField.CORRECTION, "5")
+        sut.onLeave(TypedField.CORRECTION)
+        settle()
+        for (steps in listOf(1, -300)) {
+            sut.onStep(TypedField.CORRECTION, steps)
+            settle()
+            assertThat(state.correction).isWithin(1e-9).of(if (steps > 0) 5.0 else -5.0)
+        }
+    }
+
+    @Test
+    fun `without a step of the pump plus and minus leave a dose as it is`() {
+        openWithMeal()
+        sut.onType(TypedField.CORRECTION, "1")
+        sut.onLeave(TypedField.CORRECTION)
+        testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.0 }
+        pass(6_000)
+        sut.onStep(TypedField.CORRECTION, 1)
+        pass(0)
+        assertThat(state.correction).isWithin(1e-9).of(1.0)
+    }
+
+    @Test
     fun `whatever comes between the OK and the commit, there is one dose or one refusal`() {
         val between = listOf<() -> Unit>({ answer { confirmations.single().onOk() } }, { answer { confirmations.single().onCancel!!() } }, { sut.onHidden(); sut.onShown() }, { sut.giveUp() }, { tap() }, { close() })
         for (drops in listOf(false, true)) for (what in between) {
@@ -735,8 +842,14 @@ internal class DoseTest : CalculatorTestBase() {
     private fun refusedAtOk() {
         sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
         pass(0)
+        assertThat(state.isLocked).isTrue()
+        // Or the second tap of a double tap would close it unread.
+        pass(DoseFlow.DOUBLE_TAP_MS - 1)
+        assertThat(messages).isEmpty()
+        pass(1)
 
-        assertThat(messages).containsExactly(CHANGED)
+        assertThat(messages).containsExactly(notGiven(CHANGED))
+        assertThat(state.isLocked).isFalse()
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
         runBlocking { verify(persistenceLayer, never()).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
     }
@@ -744,6 +857,115 @@ internal class DoseTest : CalculatorTestBase() {
     @Test
     fun `the question to record closes like the other one`() {
         assertThat(askToRecord().closeAt.elapsedNow()).isIn(Range.closed(-SmbPause.MAX_DURATION, -SmbPause.MAX_DURATION + 1.minutes))
+    }
+
+    private fun assertNotRecorded(why: String) {
+        assertThat(messages).containsExactly(notGiven(why))
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        runBlocking { verify(persistenceLayer, never()).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
+    }
+
+    @Test
+    fun `a look at the OK to record that does not end is told, and the button works again`() {
+        val asked = askToRecord()
+        whileReading = { awaitCancellation() }
+        sut.onRecordConfirmed(asked)
+        pass(9_000)
+        assertThat(messages).isEmpty()
+        whileReading = {}
+        pass(2_000)
+        assertNotRecorded(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+    }
+
+    @Test
+    fun `an OK to record that comes too late records nothing`() {
+        val asked = askToRecord()
+        pass(SmbPause.MAX_DURATION.inWholeMilliseconds)
+        sut.onRecordConfirmed(asked)
+        settle()
+        assertNotRecorded(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+    }
+
+    private fun closing(): Pair<() -> Int, CalculatorCallbacks> {
+        val screen = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        screen.lifecycle.currentState = Lifecycle.State.RESUMED
+        var closed = 0
+        return { closed } to sut.callbacks(screen.lifecycle) { closed++ }
+    }
+
+    @Test
+    fun `the way out waits for what the user said OK to`() {
+        for (record in listOf(false, true)) {
+            dialogs.clear()
+            pumpRefuses(null)
+            val asked = if (record) askToRecord() else null
+            if (!record) askToGive()
+            val (closed, callbacks) = closing()
+            val slow = CompletableDeferred<Unit>()
+            whileReading = { slow.await() }
+            if (asked != null) sut.onRecordConfirmed(asked) else answer { confirmations.single().onOk() }
+            callbacks.onClose()
+            assertThat(closed()).isEqualTo(0)
+            onBoard(bolus = 2.0, carbs = 0.0)
+            slow.complete(Unit)
+            whileReading = {}
+            settle()
+            assertThat(messages).hasSize(1)
+            assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+            callbacks.onClose()
+            assertThat(closed()).isEqualTo(1)
+            onBoard(bolus = 0.0, carbs = 0.0)
+        }
+    }
+
+    @Test
+    fun `all but the executor runs on the main thread`() {
+        val read = mutableListOf<Boolean>()
+        whileReading = { read += isBesideMain }
+        whileCalculating = { read += isBesideMain }
+        whileAsking = { read += isBesideMain }
+        askAdvisor()
+        answer { advisorQuestions.single().onNo!!() }
+        settle()
+        val ofExecutor = mutableListOf<Boolean>()
+        executor.beforeCommitAnswers = { ofExecutor += isBesideMain }
+        answer { confirmations.single().onOk() }
+        settle()
+        assertThat(ofExecutor).containsExactly(true)
+
+        dialogs.clear()
+        val asked = askToRecord()
+        sut.onRecordConfirmed(asked)
+        settle()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
+        assertThat(read).isNotEmpty()
+        assertThat(read).doesNotContain(true)
+    }
+
+    @Test
+    fun `no dialog comes up after the way out was pressed`() {
+        for (advisor in listOf(false, true)) {
+            dialogs.clear()
+            whileAsking = {}
+            if (advisor) askAdvisor() else openWithMeal()
+            var left = false
+            // Another thread is where the main thread can come in between.
+            whileAsking = {
+                if (isBesideMain && sut.phase.value is DoseFlow.Phase.Confirming) {
+                    left = true
+                    sut.giveUp()
+                }
+            }
+            if (advisor) answer { advisorQuestions.single().onYes() } else tap()
+            settle()
+            if (left) assertThat(confirmations).isEmpty() else assertThat(confirmations).hasSize(1)
+
+            val (closed, callbacks) = closing()
+            callbacks.onClose()
+            assertThat(closed()).isEqualTo(if (left) 1 else 0)
+        }
     }
 
     @Test
@@ -754,6 +976,7 @@ internal class DoseTest : CalculatorTestBase() {
         settle()
 
         assertThat(messages).containsExactly(RECORD_UNCLEAR)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
     }
 
     @Test
@@ -763,7 +986,7 @@ internal class DoseTest : CalculatorTestBase() {
         whileReading = { slow.await() }
         sut.onRecordConfirmed(asked)
         sut.onHidden()
-        assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Recording::class.java)
+        assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Giving::class.java)
         sut.onRecordConfirmed(asked)
         slow.complete(Unit)
         settle()

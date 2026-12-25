@@ -18,15 +18,18 @@
   word. The calculator then says "Not confirmed, nothing given" until the next entry or tap, and so it does when a
   question ran out. ✕ and Back drop it when they are pressed, as the screen stays for a moment in which a confirmation
   would come up over home.
+- **`DoseFlow` runs on the main thread,** as the screen does, so between a step and its dialog nobody can leave. Only
+  the executor and what writes a record run in the app's own scope, which the closed screen does not end. The tests
+  give that scope a dispatcher of its own.
 - **It calls the executor itself,** and sends the dialogs of `showWizardBolusConfirmation()` itself. Upstream's
   `deliverManualWizard()` ignores what `commit` answers, so a refusal after the confirmation would look like a given
   dose.
 - **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped
   when it, or under a total the suggestion, is smaller by a pump step or more, and when it cannot be read or given any
   more, also when it would now only be recorded. When it would be more, what was confirmed is given.
-- **An OK ends in one dose or one refusal.** From OK to the commit the phase is `Giving`, which only that one coroutine
-  ends: a second OK, turning, leaving, ✕ and Back do nothing in it. A look that takes 10 s or outlasts the prepared
-  dose is a refusal.
+- **An OK ends in one dose or record, or one refusal.** Both go the same way, `end()`: from OK on the phase is `Giving`,
+  which only that one coroutine ends. A second OK, turning, leaving, ✕ and Back do nothing in it, and no entry or sheet
+  can be opened. A look that takes 10 s or outlasts the confirmation is a refusal.
 - **A refusal says first that nothing was given and nothing recorded,** where that is certain: before the commit, and
   when the prepared dose had expired or a dose with insulin was refused in the very words of `RunningModeGuard`, which
   stands before the queue; later carbs go with the insulin and are refused with it. After any other answer, also one
@@ -44,8 +47,9 @@
   is then held against the button: one that is a pump step or more away is dropped and everything is read again. The
   same difference a second time in a row, in dose and carbs, is confirmed with its true amounts, or there would be no
   way on. Only a difference that was shown counts for that, and leaving the screen forgets it.
-- **The record is checked at its OK** against all that the user saw. The exception is a suggestion that moved
-  under a typed total: what was injected stays true, so it is written, with the calculation that was confirmed.
+- **The record is checked at its OK** against all that the user saw, and no entry may have changed. The exception is a
+  suggestion that moved under a typed total: what was injected stays true, so it is written, with the calculation that
+  was confirmed.
 - **A reading is old from 9 minutes by the clock.** It does not count then, is struck, and its field asks for a value.
   A typed value counts until it is cleared; a new reading does not replace it.
 - **So is a reading more than 5 minutes ahead of the clock,** as in upstream's loop: after the clock was set back it
@@ -68,7 +72,11 @@
   correction above 0: that would cancel insulin on board and give insulin with the next carbs.
 - **"Suggested" is the dose before the limit cuts it,** or it would hide by how much.
 - **Under a total the suggestion is part of what the user saw.** When it moves by a pump step by itself, as after a
-  bolus from elsewhere, "Suggested" is highlighted and a tap waits as for a changed dose.
+  bolus from elsewhere, "Suggested" is highlighted and a tap waits as for a changed dose. That goes by the suggestion
+  below 0 too, where only the missing carbs show it.
+- **The limits are facts too.** One lowered from elsewhere counts at once, in the fields, the dose and the receipt. One
+  that is raised waits for the next opening, as upstream's entries keep to the old one. − and + end at the last step of
+  the pump within the limit.
 - **Numbers have the decimals of the pump's step,** three for 0.025 U. The step is a fact like the others, as it can
   come late and change with the insulin. A total beside the step is refused, not rounded.
 - **No notice hides a warning.** More than two take a second line. "Carbs needed" goes by the dose without the

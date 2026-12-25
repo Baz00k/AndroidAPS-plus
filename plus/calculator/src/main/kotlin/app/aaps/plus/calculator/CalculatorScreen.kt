@@ -85,9 +85,9 @@ internal fun isFromAnotherProcess(process: String = PROCESS): Boolean = remember
 private val PROCESS = UUID.randomUUID().toString()
 
 internal fun CalculatorViewModel.callbacks(lifecycle: Lifecycle, onNavigateBack: () -> Unit) = CalculatorCallbacks(
-    // A dose that is just being given closes the screen itself, and a refusal is told on it.
+    // What the user said OK to closes the screen itself, or is refused on it. And a question on its way would stand over home.
     onClose = {
-        if (phase.value !is DoseFlow.Phase.Giving) {
+        if (phase.value !is DoseFlow.Phase.Giving && phase.value !is DoseFlow.Phase.Confirming) {
             giveUp()
             onNavigateBack()
         }

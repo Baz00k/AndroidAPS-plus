@@ -870,7 +870,7 @@ internal class AgreementTest : CalculatorTestBase() {
         upstream.updateNotes("Soup")
         sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
         settle()
-        assertThat(messages).containsExactly(CHANGED)
+        assertThat(messages).containsExactly(notGiven(CHANGED))
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
     }
 

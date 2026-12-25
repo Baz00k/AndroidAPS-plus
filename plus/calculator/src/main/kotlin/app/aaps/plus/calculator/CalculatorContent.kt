@@ -171,7 +171,7 @@ private fun Upright(state: CalculatorState?, callbacks: CalculatorCallbacks, ope
     // Its switch gives way to the field.
     sides.under = if (state != null && sides.typed == TypedField.GLUCOSE && state.glucoseLine.units != null && !state.glucoseLine.on) ({ InBrief(state, listOf(Spot.GLUCOSE)) }) else null
     Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-        if (!besideKeyboard) Bar(callbacks, canShowSum = state?.receipt != null, open)
+        if (!besideKeyboard) Bar(callbacks, state, open)
         if (state != null) CompositionLocalProvider(LocalSides provides if (low) sides else null) { Lines(state, callbacks, open, low, besideKeyboard) }
     }
 }
@@ -225,12 +225,12 @@ private val BRIEF_LINE = 20.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bar(callbacks: CalculatorCallbacks, canShowSum: Boolean, open: (CalculatorSheet) -> Unit) = TopAppBar(
+private fun Bar(callbacks: CalculatorCallbacks, state: CalculatorState?, open: (CalculatorSheet) -> Unit) = TopAppBar(
     title = { Text(stringResource(R.string.calculator_title), style = figureStyle.copy(fontSize = largeText(22, 0.5f)), maxLines = 1, modifier = Modifier.semantics { heading() }) },
     navigationIcon = { IconButton(callbacks.onClose) { Icon(Icons.Filled.Close, contentDescription = upstreamString(CoreUiStrings.close)) } },
     actions = {
-        IconButton({ open(CalculatorSheet.SUM) }, enabled = canShowSum) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
-        IconButton({ open(CalculatorSheet.SETTINGS) }) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
+        IconButton({ open(CalculatorSheet.SUM) }, enabled = state?.receipt != null && !state.isLocked) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
+        IconButton({ open(CalculatorSheet.SETTINGS) }, enabled = state?.isLocked != true) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
     },
     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
 )
@@ -366,8 +366,8 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
             unit = unit, name = name, spokenUnit = stringResource(R.string.calculator_a11y_units), typing = typing, wrong = wrong,
             standing = if (state.total != null || !whole && !none) Standing.CHANGED else if (whole) Standing.SET else Standing.USUAL,
             callbacks = callbacks, modifier = it, focus = focus, decimals = state.decimals,
-            canLess = typing.canLess && if (typing.isRefused) true else if (whole) dose != null && dose > 0 else state.correction > -state.maxBolus,
-            canMore = typing.canMore && if (typing.isRefused) true else if (whole) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
+            canLess = typing.canLess && if (typing.isRefused) true else if (whole) dose != null && dose > 0 else state.correction > -state.mostUnits,
+            canMore = typing.canMore && if (typing.isRefused) true else if (whole) dose != null && dose < state.mostUnits else state.correction < state.mostUnits
         )
     }
 }

@@ -4,6 +4,7 @@ import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.iob.IobCobCalculator
@@ -36,6 +37,9 @@ internal data class Facts(
     val carbsOnBoard: Double?,
     /** The pump's step in units. It can come late, and change with the insulin. */
     val step: Double,
+    val maxBolus: Double,
+    /** In grams. */
+    val maxCarbs: Int,
     val hasProfile: Boolean,
     val runningProfile: String,
     val storedProfiles: List<String>,
@@ -78,6 +82,7 @@ class FactsReader(
     private val persistenceLayer: PersistenceLayer,
     private val runningModeGuard: RunningModeGuard,
     private val activePlugin: ActivePlugin,
+    private val constraintsChecker: ConstraintsChecker,
     private val preferences: Preferences,
     private val dateUtil: DateUtil
 ) {
@@ -98,6 +103,8 @@ class FactsReader(
             insulinOnBoard = iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob,
             carbsOnBoard = carbsOnBoard,
             step = activePlugin.activePump.pumpDescription.bolusStep,
+            maxBolus = constraintsChecker.getMaxBolusAllowed().value(),
+            maxCarbs = constraintsChecker.getMaxCarbsAllowed().value(),
             hasProfile = running != null && store != null,
             runningProfile = profileFunction.getProfileName(),
             storedProfiles = if (running == null || store == null) emptyList() else others(running, store),

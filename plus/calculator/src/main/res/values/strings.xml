@@ -87,7 +87,7 @@
     <string name="calculator_less_suggested_now">The suggested dose is smaller now. Check the total and tap again.</string>
     <string name="calculator_no_dose_now">There is no dose to give any more.</string>
     <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
-    <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
+    <string name="calculator_changed_meanwhile">The dose has changed. Check it and tap again.</string>
     <string name="calculator_record_unclear">AAPS cannot tell whether the dose was recorded. Look at the treatments before you record it again.</string>
 
     <string name="calculator_a11y_field">%1$s, %2$s %3$s</string>

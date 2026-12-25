@@ -199,6 +199,17 @@ class CalculatorContentTest {
     }
 
     @Test
+    fun `while the dose is on its way no sheet opens`() {
+        state = state.copy(isLocked = true, receipt = Receipt(emptyList(), "100", false, "10", "50", null))
+        show()
+        for (locked in listOf(true, false)) {
+            state = state.copy(isLocked = locked)
+            compose.waitForIdle()
+            for (button in listOf("Show the sum", "Settings")) compose.onNodeWithContentDescription(button).run { if (locked) assertIsNotEnabled() else assertIsEnabled() }
+        }
+    }
+
+    @Test
     fun `while the dose is on its way the second tap of a double tap changes nothing`() {
         var added = 0
         state = state.copy(isLocked = true)

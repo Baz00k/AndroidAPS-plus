@@ -13,7 +13,7 @@ import kotlin.math.pow
 
 /** The fields show the entries of this moment. All that the button says and all that counts comes from the one [preview]. */
 internal fun calculatorState(
-    wizard: WizardDialogUiState,
+    choices: WizardDialogUiState,
     entry: Entry,
     preview: Preview,
     phase: DoseFlow.Phase = DoseFlow.Phase.Open,
@@ -21,6 +21,7 @@ internal fun calculatorState(
     dropped: Notice.Dropped? = null
 ): CalculatorState {
     val facts = preview.question.facts
+    val wizard = choices.within(facts)
     val counted = preview.question.inputs
     val outcome = preview.outcome
     val known = outcome?.parts
@@ -42,7 +43,8 @@ internal fun calculatorState(
     val waits = wizard.smbBeingDelivered && recordOnly == null && dose != null && dose > 0
     val wrong = entry.typing.filterValues { it.limit != null }.keys
     // Without the correction it holds also while that one is too large, and is the way back from there.
-    val suggested = known?.suggested.takeIf { wizard.carbs <= wizard.maxCarbs && wrong.all { it == TypedField.CORRECTION || it == TypedField.DOSE } }
+    val reached = known.takeIf { wizard.carbs <= wizard.maxCarbs && wrong.all { it == TypedField.CORRECTION || it == TypedField.DOSE } }
+    val suggested = reached?.suggested
     val correction = (entry.correction as? Correction.Added)?.units ?: 0.0
     // A total that is left stays, and so does what is wrong with it.
     val standing = if (total == null || missed == null || TypedField.DOSE in entry.typing) emptyMap() else mapOf(TypedField.DOSE to Typing(unitsText(total, decimals), missed))
@@ -66,6 +68,7 @@ internal fun calculatorState(
         total = total,
         decimals = decimals,
         maxBolus = wizard.maxBolus,
+        mostUnits = if (facts.step > 0) Round.floorTo(wizard.maxBolus, facts.step) else wizard.maxBolus,
         typing = typing,
         glucose = glucose,
         glucoseLine = line(counted.useBg, known?.glucose.takeIf { glucoseCounts }),
@@ -86,6 +89,7 @@ internal fun calculatorState(
         carbsNow = carbsNow,
         carbsLater = later,
         suggested = suggested,
+        suggestedUncut = reached?.suggestedUncut,
         noResult = noResult,
         recordOnly = recordOnly != null,
         notices = listOfNotNull(
@@ -108,6 +112,10 @@ internal fun calculatorState(
     )
     return if (outcome == null || noResult != null) state else state.copy(receipt = receipt(state, outcome.sum, outcome.parts, facts.carbsOnBoard, wizard.units))
 }
+
+/** Upstream reads the limits once, at opening. One raised since then waits for the next opening, as upstream's entries keep to the old one. */
+internal fun WizardDialogUiState.within(facts: Facts?): WizardDialogUiState =
+    if (facts == null) this else copy(maxCarbs = minOf(maxCarbs, facts.maxCarbs), maxBolus = minOf(maxBolus, facts.maxBolus))
 
 /** On two lines of two. No warning gives way to another one, only what informs, and [Notice.Suggested] last. */
 private const val MOST_NOTICES = 4

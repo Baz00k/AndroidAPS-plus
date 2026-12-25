@@ -36,6 +36,7 @@ import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.keys.BooleanKey
@@ -43,15 +44,20 @@ import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.UnitDoubleKey
+import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.objects.wizard.BolusWizard
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -59,6 +65,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -67,6 +74,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The calculator over upstream's real view model, arithmetic and dialogs. Only the executor, the pump, the records and the settings
@@ -86,7 +94,35 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     @Mock lateinit var profile: EffectiveProfile
 
     protected val dispatcher = StandardTestDispatcher()
-    private val scope = CoroutineScope(dispatcher)
+
+    /** The app's own scope runs beside the main thread. With one dispatcher for both, no test could see what they do to each other. */
+    @OptIn(InternalCoroutinesApi::class)
+    private inner class BesideMain(private val inner: TestDispatcher = StandardTestDispatcher(dispatcher.scheduler)) : CoroutineDispatcher(), Delay by inner {
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = inner.dispatch(context) {
+            isBesideMain = true
+            try {
+                block.run()
+            } finally {
+                isBesideMain = false
+            }
+        }
+    }
+
+    protected var isBesideMain = false
+        private set
+    private val scope = CoroutineScope(BesideMain())
+
+    /** What `DoseFlow` does between a step and its dialog. */
+    protected var whileAsking: () -> Unit = {}
+    private val asking by lazy {
+        object : TextResolver by baseText {
+            override fun gs(ref: TextRef): String {
+                whileAsking()
+                return baseText.gs(ref)
+            }
+        }
+    }
     protected val executor = FakeExecutor(::master)
     protected val dialogs = mutableListOf<EventShowDialog>()
     protected val smb = MutableStateFlow(false)
@@ -262,9 +298,9 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, runningModeGuard, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
+            DoseFlow(executor, runningModeGuard, automation, rxBus, asking, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
             FactsReader(
-                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
+                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, constraintsChecker, preferences, dateUtil
             ),
             Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
             persistenceLayer, rxBus, preferences, rh
@@ -293,7 +329,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
 
     /** What the user does in a dialog, as upstream's dialog host passes it on. */
     protected fun answer(what: suspend () -> Unit) {
-        scope.launch { what() }
+        CoroutineScope(dispatcher).launch { what() }
         dispatcher.scheduler.runCurrent()
     }
 

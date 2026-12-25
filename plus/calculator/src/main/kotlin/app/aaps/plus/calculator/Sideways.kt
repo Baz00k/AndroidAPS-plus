@@ -183,18 +183,18 @@ internal fun Sideways(state: CalculatorState?, callbacks: CalculatorCallbacks, o
     val around = WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.ime)
     // Not by the bar when it is hidden: another window or a swipe shows it for a moment, and nothing may move then.
     Row(Modifier.fillMaxSize().windowInsetsPadding(if (low) around else around.union(WindowInsets.statusBars)).padding(end = HomeGrid.margin)) {
-        Rail(callbacks, typed != null, canShowSum = state?.receipt != null, open)
+        Rail(callbacks, typed != null, state, open)
         if (state != null) CompositionLocalProvider(LocalSides provides sides) { Both(state, callbacks, sides, typed, open) }
     }
 }
 
 /** While something is typed only the way out stays: the rest would not fit above the keyboard. */
 @Composable
-private fun Rail(callbacks: CalculatorCallbacks, typing: Boolean, canShowSum: Boolean, open: (CalculatorSheet) -> Unit) = Column(Modifier.padding(horizontal = 4.dp)) {
+private fun Rail(callbacks: CalculatorCallbacks, typing: Boolean, state: CalculatorState?, open: (CalculatorSheet) -> Unit) = Column(Modifier.padding(horizontal = 4.dp)) {
     IconButton(callbacks.onClose) { Icon(Icons.Filled.Close, contentDescription = upstreamString(CoreUiStrings.close)) }
     if (!typing) {
-        IconButton({ open(CalculatorSheet.SUM) }, enabled = canShowSum) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
-        IconButton({ open(CalculatorSheet.SETTINGS) }) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
+        IconButton({ open(CalculatorSheet.SUM) }, enabled = state?.receipt != null && !state.isLocked) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
+        IconButton({ open(CalculatorSheet.SETTINGS) }, enabled = state?.isLocked != true) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
     }
 }
 

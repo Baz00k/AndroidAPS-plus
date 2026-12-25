@@ -21,6 +21,8 @@ data class CalculatorState(
     /** How many decimals a dose needs for the pump's step. */
     val decimals: Int,
     val maxBolus: Double,
+    /** What the pump can give of it: [maxBolus] need not lie on its step. */
+    val mostUnits: Double,
     /** What stands in a field that is being typed in, or that holds a number which cannot be used. */
     val typing: Map<TypedField, Typing>,
 
@@ -57,6 +59,8 @@ data class CalculatorState(
     val carbsLater: CarbsLater?,
     /** The dose without the correction, before any limit cuts it. */
     val suggested: Double?,
+    /** The same, but below 0 when carbs are missing. */
+    val suggestedUncut: Double?,
     val noResult: NoResult?,
     val recordOnly: Boolean,
     /** The most urgent first. */
@@ -76,7 +80,7 @@ data class CalculatorState(
 
     val offer: Offer
         get() = Offer(
-            dose, carbsNow, carbsLater, carbTime, profile, recordOnly, suggested.takeIf { total != null },
+            dose, carbsNow, carbsLater, carbTime, profile, recordOnly, suggestedUncut.takeIf { total != null },
             mapOf(
                 CountSwitch.GLUCOSE to glucoseLine, CountSwitch.TREND to trend, CountSwitch.TARGET to target?.line,
                 CountSwitch.CARBS_ON_BOARD to carbsOnBoard, CountSwitch.INSULIN_ON_BOARD to insulinOnBoard
@@ -93,7 +97,7 @@ data class Offer(
     val carbTime: Int,
     val profile: ProfileOption?,
     val recordOnly: Boolean,
-    /** Only beside a total, which stays when this moves. It lies on the pump's step, so another one is at least a step away. */
+    /** Only beside a total, which stays when this moves, also below 0. It lies on the pump's step, so another one is at least a step away. */
     val suggested: Double?,
     val counted: Set<CountSwitch>
 ) {
@@ -115,12 +119,9 @@ data class ProfileOption(val index: Int, val name: String) {
     val isRunning: Boolean get() = index == 0
 }
 
-/**
- * [text] need not be a number yet. A new [revision] means that it was changed by something other than typing. Until it is
- * [edited], it only repeats the value and counts for nothing.
- */
+/** [text] need not be a number yet. Until it is [edited], it only repeats the value and counts for nothing. */
 @Immutable
-data class Typing(val text: String, val limit: Limit? = null, val revision: Int = 0, val edited: Boolean = true) {
+data class Typing(val text: String, val limit: Limit? = null, val edited: Boolean = true) {
 
     /** A sign alone is on the way to a number. It gives no dose, but is no mistake either. */
     val isWrong: Boolean get() = limit != null && limit.kind != Limit.Kind.UNFINISHED
