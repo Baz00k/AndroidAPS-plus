@@ -260,10 +260,14 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
 
 /** As beside an old glucose on home. */
 @Composable
-private fun Age(minutes: Int) = Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
+private fun Age(minutes: Int?) = Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
     Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 2.dp, bottom = 2.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp * HomeGrid.iconScale))
-        val text = if (minutes < 60) stringResource(R.string.calculator_minutes_ago, minutes) else stringResource(R.string.calculator_hours_ago, minutes / 60)
+        val text = when {
+            minutes == null -> stringResource(R.string.calculator_wrong_time)
+            minutes < 60    -> stringResource(R.string.calculator_minutes_ago, minutes)
+            else            -> stringResource(R.string.calculator_hours_ago, minutes / 60)
+        }
         Text(text, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1)
     }
 }

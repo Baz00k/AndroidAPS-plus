@@ -13,6 +13,8 @@
   word.
 - **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
   after the confirmation would look like a given dose. The rest of that function is repeated in `DoseFlow`.
+- **After OK a failure is never "not given".** When `commit` breaks off or has no certain answer, the user is told that
+  AAPS cannot tell and to look at the pump.
 - **The confirmation waits 0.7 s after the tap.** With the keyboard open its OK appears under the finger, and the
   second tap of a double tap would give the dose unread. For the same time the button ignores taps after the dose
   changed by itself.
@@ -20,6 +22,8 @@
   only be recorded, or the other way round, nothing is prepared and the screen shows the new state first.
 - **A reading is old from 9 minutes by the clock.** It does not count then, is struck, and its field asks for a value.
   A typed value counts until it is cleared; a new reading does not replace it.
+- **So is a reading more than 5 minutes ahead of the clock,** as in upstream's loop: after the clock was set back it
+  would stay the newest and seem new however old it gets. Its trend does not count either.
 - **An unknown value is "--", never 0.** It cannot be switched on, and is sent to the executor as not counted.
 - **A number over a limit gives no dose.** It stays in its field in red and the button names the limit. Only a
   calculated dose is cut, and "Cut from" says so. A refused point never joins the digits around it: "4.5" g stays 4,

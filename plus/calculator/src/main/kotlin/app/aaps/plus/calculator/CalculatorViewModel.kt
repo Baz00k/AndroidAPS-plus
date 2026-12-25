@@ -33,6 +33,7 @@ import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ManualViewModelAssistedFactoryKey
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -308,7 +309,13 @@ class CalculatorViewModel(
         if (!seen.canGive || settling?.isActive == true) return
         val tap = doseFlow.begin() ?: return
         viewModelScope.launch {
-            val facts = refresh()
+            val facts = try {
+                refresh()
+            } catch (_: Exception) {
+                ensureActive()
+                doseFlow.release(tap)
+                return@launch doseFlow.tellFailure()
+            }
             val now = calculatorState(wizard.uiState.value, facts, parts.value, entry.value)
             when {
                 !now.canGive || now.glucoseLine.on != seen.glucoseLine.on || now.recordOnly != seen.recordOnly -> {

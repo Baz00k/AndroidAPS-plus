@@ -82,7 +82,7 @@ private fun glucose(wizard: WizardDialogUiState, facts: Facts, typed: Double?): 
     return when {
         typed != null            -> CalculatorGlucose.Typed(glucoseText(typed, wizard.units), rangeOf(typed, facts), hasCurrentReading = facts.freshReading != null)
         reading == null          -> CalculatorGlucose.None
-        reading.isOld(facts.now) -> CalculatorGlucose.Old(glucoseText(reading.value, wizard.units), reading.ageMinutes(facts.now))
+        reading.isOld(facts.now) -> CalculatorGlucose.Old(glucoseText(reading.value, wizard.units), reading.ageMinutes(facts.now).takeUnless { reading.isAhead(facts.now) })
         else                     -> CalculatorGlucose.Current(glucoseText(reading.value, wizard.units), reading.ageMinutes(facts.now), rangeOf(reading.value, facts))
     }
 }

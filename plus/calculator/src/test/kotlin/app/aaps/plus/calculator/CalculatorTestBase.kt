@@ -136,6 +136,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement3)).thenReturn(-10)
         whenever(commandQueue.smbBeingDelivered).thenReturn(smb)
         whenever(rh.gs(R.string.calculator_changed_meanwhile)).thenReturn(CHANGED)
+        whenever(rh.gs(R.string.calculator_unclear)).thenReturn(UNCLEAR)
         doReturn(baseText.gs(InterfacesStrings.bolus_recorded_only)).whenever(rh).gs(InterfacesStrings.bolus_recorded_only)
         testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.05 }
         reading(110.0)
@@ -205,7 +206,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, automation, rxBus, baseText, scope),
+            DoseFlow(executor, automation, rxBus, baseText, rh, scope),
             FactsReader(
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, persistenceLayer, runningModeGuard, activePlugin, preferences, dateUtil
             ),
@@ -252,6 +253,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         val discarded = mutableListOf<Long>()
         var onPrepare: suspend (id: Long) -> ActionProgress = { ActionProgress.Prepared(it, listOf(ConfirmationLine(ConfirmationRole.BOLUS, "dose $it"))) }
         var onCommit: ActionProgress = ActionProgress.Applied
+        var beforeCommitAnswers: () -> Unit = {}
 
         override suspend fun prepare(source: WizardExecutor.WizardSource, label: String): ActionProgress {
             asked += (source as WizardExecutor.WizardSource.Manual).inputs
@@ -260,6 +262,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
 
         override suspend fun commit(bolusId: Long, asAdvisor: Boolean, source: Sources, label: String, correctionU: Double): ActionProgress {
             committed += bolusId
+            beforeCommitAnswers()
             return onCommit
         }
 
@@ -275,5 +278,6 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     protected companion object {
 
         const val CHANGED = "changed"
+        const val UNCLEAR = "unclear"
     }
 }

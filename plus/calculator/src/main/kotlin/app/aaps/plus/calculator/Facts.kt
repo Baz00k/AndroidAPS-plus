@@ -43,7 +43,18 @@ internal data class Facts(
 internal data class Reading(val value: Double, val timestamp: Long) {
 
     fun ageMinutes(now: Long): Int = T.msecs((now - timestamp).coerceAtLeast(0)).mins().toInt()
-    fun isOld(now: Long): Boolean = ageMinutes(now) >= Constants.OLD_BG_MINUTES
+    fun isOld(now: Long): Boolean = ageMinutes(now) >= Constants.OLD_BG_MINUTES || isAhead(now)
+
+    /**
+     * After the clock was set back, this one stays the newest however old it gets. Upstream's loop refuses it from the same limit
+     * on, although `actualBg()` takes it for current.
+     */
+    fun isAhead(now: Long): Boolean = timestamp - now > T.mins(MOST_AHEAD_MINUTES).msecs()
+
+    private companion object {
+
+        const val MOST_AHEAD_MINUTES = 5L
+    }
 }
 
 @Inject
@@ -61,16 +72,18 @@ class FactsReader(
 ) {
 
     internal suspend fun read(): Facts {
+        val now = dateUtil.now()
         val units = profileFunction.getUnits()
-        val target = persistenceLayer.getTemporaryTargetActiveAt(dateUtil.now())
+        val reading = iobCobCalculator.ads.lastBg()?.let { Reading(it.valueToUnits(units), it.timestamp) }
+        val target = persistenceLayer.getTemporaryTargetActiveAt(now)
         val refusal = runningModeGuard.rejectionMessage(PumpCommandGate.CommandKind.BOLUS)
         val carbsOnBoard = iobCobCalculator.getCobInfo("Calculator").displayCob
         val hasProfile = profileFunction.getProfile() != null && profileRepository.profile.value != null
         return Facts(
-            now = dateUtil.now(),
-            reading = iobCobCalculator.ads.lastBg()?.let { Reading(it.valueToUnits(units), it.timestamp) },
+            now = now,
+            reading = reading,
             marks = preferences.get(UnitDoubleKey.OverviewLowMark)..preferences.get(UnitDoubleKey.OverviewHighMark),
-            trendKnown = glucoseStatusProvider.glucoseStatusData != null,
+            trendKnown = glucoseStatusProvider.glucoseStatusData != null && reading?.isAhead(now) != true,
             carbsOnBoard = carbsOnBoard,
             hasProfile = hasProfile,
             temporaryTarget = target?.let { profileUtil.toTargetRangeString(it.lowTarget, it.highTarget, GlucoseUnit.MGDL) },

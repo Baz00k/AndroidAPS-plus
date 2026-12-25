@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.bolus.WizardExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.queue.SmbPause
+import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowDialog
@@ -15,9 +16,10 @@ import app.aaps.core.ui.clientcontrol.failText
 import app.aaps.core.ui.compose.icons.IcCalculator
 import app.aaps.ui.compose.wizardDialog.showWizardBolusConfirmation
 import dev.zacsweers.metro.Inject
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,7 @@ class DoseFlow(
     private val automation: Automation,
     private val rxBus: RxBus,
     private val rh: TextResolver,
+    private val texts: ResourceHelper,
     private val appScope: CoroutineScope
 ) {
 
@@ -66,16 +69,16 @@ class DoseFlow(
             val doubleTap = launch { delay(DOUBLE_TAP_MS) }
             val answer = try {
                 executor.prepare(WizardExecutor.WizardSource.Manual(inputs), label)
-            } catch (e: CancellationException) {
-                throw e
             } catch (_: Exception) {
+                // A time-out inside is a cancellation too, but not ours.
+                ensureActive()
                 null
             }
             doubleTap.join()
             if (answer is ActionProgress.Prepared) confirm(tap, answer, label, closeAt)
             else {
                 release(tap)
-                tell(answer?.refusal() ?: rh.gs(CoreUiStrings.clientcontrol_fail_internal))
+                answer?.refusal()?.let(::tell) ?: tellFailure()
             }
         }
     }
@@ -97,7 +100,13 @@ class DoseFlow(
     }
 
     private suspend fun commit(prepared: ActionProgress.Prepared, asAdvisor: Boolean, label: String) {
-        val result = executor.commit(prepared.id, asAdvisor, Sources.WizardDialog, label)
+        val result = try {
+            executor.commit(prepared.id, asAdvisor, Sources.WizardDialog, label)
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            // The dose may have reached the queue already.
+            return tell(texts.gs(R.string.calculator_unclear))
+        }
         if (result == ActionProgress.Applied) {
             val detail = prepared.wizardDetail
             if ((detail?.totalInsulin ?: 0.0) > 0.0) automation.removeAutomationEventBolusReminder()
@@ -129,9 +138,12 @@ class DoseFlow(
 
     fun tell(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))
 
+    /** Only for before the commit: nothing was given. */
+    fun tellFailure() = tell(rh.gs(CoreUiStrings.clientcontrol_fail_internal))
+
     private fun ActionProgress.refusal(): String? = when (this) {
         is ActionProgress.Rejected    -> detail ?: rh.gs(reason.failText())
-        is ActionProgress.Unconfirmed -> detail ?: rh.gs(reason.failText())
+        is ActionProgress.Unconfirmed -> texts.gs(R.string.calculator_unclear)
         else                          -> null
     }
 

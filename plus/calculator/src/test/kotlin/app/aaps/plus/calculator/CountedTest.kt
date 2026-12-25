@@ -89,6 +89,25 @@ internal class CountedTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `a reading the clock was set back behind does not count, nor does its trend`() {
+        trend(10.0)
+        reading(210.0, ageMinutes = -5)
+        open()
+        assertThat(state.glucose).isInstanceOf(CalculatorGlucose.Current::class.java)
+
+        laterBy(minutes = -1)
+        pass(6_000)
+        assertThat(state.glucose).isEqualTo(CalculatorGlucose.Old("210", ageMinutes = null))
+        assertThat(state.glucoseLine).isEqualTo(CountedLine.Unknown)
+        assertThat(state.trend).isEqualTo(CountedLine.Unknown)
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        assertThat(executor.asked.single().useBg).isFalse()
+        assertThat(executor.asked.single().useTrend).isFalse()
+    }
+
+    @Test
     fun `a reading that turned old since the last look is not sent`() {
         reading(200.0, ageMinutes = 8)
         open()

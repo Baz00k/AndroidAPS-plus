@@ -9,14 +9,17 @@ import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.ui.CoreUiStrings
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 /** One tap, one dose, and every refusal is told. */
 internal class DoseTest : CalculatorTestBase() {
@@ -125,6 +128,17 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `a preparation that times out does not lock the button`() {
+        openWithMeal()
+        executor.onPrepare = { throw CancellationException("timed out") }
+        tap()
+        settle()
+
+        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
     fun `a refusal after the confirmation is told, and reminders stay`() {
         openWithMeal()
         executor.onPrepare = { ActionProgress.Prepared(it, wizardDetail = detail(insulin = 6.0, carbs = 60)) }
@@ -137,6 +151,51 @@ internal class DoseTest : CalculatorTestBase() {
         assertThat(messages).containsExactly("Pump disconnected")
         verify(automation, never()).removeAutomationEventBolusReminder()
         verify(automation, never()).removeAutomationEventEatReminder()
+    }
+
+    @Test
+    fun `a commit that breaks off is told as unclear, never as not given`() = commitFailsWith(IllegalStateException("database closed"))
+
+    @Test
+    fun `a commit that times out is told as unclear`() = commitFailsWith(CancellationException("timed out"))
+
+    private fun commitFailsWith(failure: Exception) {
+        openWithMeal()
+        executor.beforeCommitAnswers = { throw failure }
+        tap()
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(messages).containsExactly(UNCLEAR)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
+        verify(automation, never()).removeAutomationEventBolusReminder()
+    }
+
+    @Test
+    fun `a commit without a certain answer is told as unclear`() {
+        openWithMeal()
+        executor.onCommit = ActionProgress.Unconfirmed(FailureReason.NoReply)
+        tap()
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(messages).containsExactly(UNCLEAR)
+    }
+
+    @Test
+    fun `a tap that finds the records unreadable is told, gives nothing and frees the button`() {
+        openWithMeal()
+        whenever(iobCobCalculator.ads).thenThrow(IllegalStateException("database closed"))
+        tap()
+
+        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(executor.asked).isEmpty()
+        doReturn(ads).whenever(iobCobCalculator).ads
+        settle()
+        tap()
+        assertThat(executor.asked).hasSize(1)
     }
 
     @Test

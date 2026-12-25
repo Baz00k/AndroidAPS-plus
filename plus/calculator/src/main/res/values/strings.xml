@@ -13,6 +13,7 @@
     <string name="calculator_minutes">%1$d min</string>
     <string name="calculator_minutes_ago">%1$d min ago</string>
     <string name="calculator_hours_ago">%1$d h ago</string>
+    <string name="calculator_wrong_time">Wrong time</string>
     <string name="calculator_trend">Trend</string>
     <string name="calculator_target">Target %1$s</string>
     <string name="calculator_carbs_on_board">Carbs on board</string>
@@ -30,6 +31,7 @@
     <string name="calculator_more_carbs">%1$d g more carbs</string>
     <string name="calculator_carbs_needed">%1$d g carbs needed</string>
     <string name="calculator_suggested">Suggested %1$s U</string>
+    <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
     <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
 
     <string name="calculator_a11y_field">%1$s, %2$s %3$s</string>

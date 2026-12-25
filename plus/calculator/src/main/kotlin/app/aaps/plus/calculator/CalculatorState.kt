@@ -63,8 +63,8 @@ sealed interface CalculatorGlucose {
 
     data class Current(val value: String, val ageMinutes: Int, val range: GlucoseRange) : CalculatorGlucose
 
-    /** Too old to count, so it carries no range. */
-    data class Old(val value: String, val ageMinutes: Int) : CalculatorGlucose
+    /** Too old to count, so it carries no range. [ageMinutes] is null when its time lies ahead, so nobody knows how old it is. */
+    data class Old(val value: String, val ageMinutes: Int?) : CalculatorGlucose
 
     data class Typed(val value: String, val range: GlucoseRange, val hasCurrentReading: Boolean) : CalculatorGlucose
 }
