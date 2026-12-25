@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.clearFocusOnTap
 import app.aaps.plus.home.HomeGrid
+import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.isTwoColumns
 import kotlin.math.max
 import app.aaps.core.ui.compose.stringResource as upstreamString
@@ -90,6 +91,7 @@ internal class Sides {
 
     /** Beside the keyboard. */
     var typed by mutableStateOf<TypedField?>(null)
+    var isBig by mutableStateOf(false)
 
     /** Takes the place of what helps with the typed field. */
     var under by mutableStateOf<(@Composable () -> Unit)?>(null)
@@ -123,6 +125,7 @@ internal fun Sideways(state: CalculatorState?, callbacks: CalculatorCallbacks, o
     val typed = inUse.field.takeIf { isKeyboardOpen }
     val sides = remember { Sides() }
     sides.typed = typed
+    sides.isBig = isBigText
     val around = WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.ime)
     // Not by the bar when it is hidden: another window or a swipe shows it for a moment, and nothing may move then.
     Row(Modifier.fillMaxSize().windowInsetsPadding(if (low) around else around.union(WindowInsets.statusBars)).padding(end = HomeGrid.margin)) {
@@ -172,7 +175,7 @@ private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: 
         {
             val dose: @Composable () -> Unit = { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = 4.dp, bottom = if (veryLow) 4.dp else 8.dp), lowDoseHeight) }
             // Higher, it would push the warnings out from under the edge of the screen.
-            if (typed != null && (veryLow || state.recordOnly)) Restrained(dose) else dose()
+            Restrained(typed != null && (veryLow || state.recordOnly), dose)
         }
     ), Modifier.fillMaxSize()) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
         val gap = (if (veryLow) 8.dp else 12.dp).roundToPx()
@@ -218,9 +221,9 @@ private fun Pane(scroll: ScrollState, sides: Sides, typed: Boolean, content: @Co
 
 /** What stands above the dose grows less with the text, so that it never pushes the dose out. */
 @Composable
-private fun Restrained(content: @Composable () -> Unit) {
+internal fun Restrained(isRestrained: Boolean = true, content: @Composable () -> Unit) {
     val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, if (isVeryLow) 1.15f else 1.3f)), content)
+    CompositionLocalProvider(LocalDensity provides if (isRestrained) Density(density.density, minOf(density.fontScale, if (isVeryLow) 1.15f else 1.3f)) else density, content)
 }
 
 /** Scrolls, and shows at either end that it goes on. */

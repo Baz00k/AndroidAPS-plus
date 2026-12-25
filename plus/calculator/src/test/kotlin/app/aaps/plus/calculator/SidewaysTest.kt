@@ -141,9 +141,9 @@ class SidewaysTest {
     fun `at 130 percent text nothing but the help buttons gives way`() = crowdedAt(1.3f)
 
     @Test
-    fun `at 200 percent text the typed field, the warnings and the dose stay whole`() = crowdedAt(2f, causes = false)
+    fun `at 200 percent text the most urgent causes are in sight too`() = crowdedAt(2f, 3)
 
-    private fun crowdedAt(scale: Float, causes: Boolean = true) {
+    private fun crowdedAt(scale: Float, causes: Int = told.size) {
         state = crowded
         show(scale)
         insets()
@@ -153,7 +153,7 @@ class SidewaysTest {
         dose.assertWhole("dose", room)
         notice("19 g more carbs").assertWhole("warning", room)
         assertThat(notice("19 g more carbs").getUnclippedBoundsInRoot().bottom).isAtMost(dose.getUnclippedBoundsInRoot().top)
-        if (causes) for (cause in told) told(cause).assertWhole(cause, room)
+        for (cause in told.take(causes)) told(cause).assertWhole(cause, room)
     }
 
     @Test
@@ -224,6 +224,7 @@ class SidewaysTest {
         type("lucose, ")
         field("lucose, ").assertIsFocused().assertWhole("glucose", 125.dp)
         assertThat(field("lucose, ").getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
+        assertThat(compose.onNodeWithText("Glucose").assertIsDisplayed().getUnclippedBoundsInRoot().right).isLessThan(field("lucose, ").getUnclippedBoundsInRoot().left)
         insets()
         field("lucose, ").assertIsFocused()
         assertThat(field("lucose, ").getUnclippedBoundsInRoot().left).isGreaterThan(MIDDLE)

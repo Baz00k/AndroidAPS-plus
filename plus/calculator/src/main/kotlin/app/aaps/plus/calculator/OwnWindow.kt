@@ -25,11 +25,13 @@ internal fun NoPushingUp() {
         // Set within the first layout of a new window, as after turning, it is lost.
         withFrameNanos { }
         val before = window.attributes.softInputMode
+        val rest = before and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()
         try {
-            window.setSoftInputMode(before and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv() or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            window.setSoftInputMode(rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             awaitCancellation()
         } finally {
-            window.setSoftInputMode(before)
+            // Android keeps the last mode when none is asked for. Without one it pushes up a window that holds Compose.
+            window.setSoftInputMode(if (before == rest) rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN else before)
         }
     }
 }

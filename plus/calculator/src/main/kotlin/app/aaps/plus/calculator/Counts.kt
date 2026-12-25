@@ -68,7 +68,7 @@ internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks, 
     if (!focus.has) inLine = fits
     val sides = LocalSides.current
     Column(Modifier.at(Spot.GLUCOSE).typedLine(TypedField.GLUCOSE)) {
-        if (inLine) GlucoseInLine(state, callbacks, focus, height) else GlucoseOpened(state, callbacks, focus, height)
+        Restrained(sides?.typed == TypedField.GLUCOSE) { if (inLine) GlucoseInLine(state, callbacks, focus, height) else GlucoseOpened(state, callbacks, focus, height) }
         if (sides?.typed == TypedField.GLUCOSE) sides.under?.invoke()
     }
     CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, Spot.TREND, CountSwitch.TREND, callbacks, height)
@@ -267,12 +267,12 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
             if (hasValue) CountUnits(state.glucoseLine, state.decimals)
         }
         LineSwitch(name, state.glucoseLine, state.decimals, CountSwitch.GLUCOSE, callbacks, Modifier.padding(start = 12.dp))
-    } else if (isBigText) Text(name, style = nameStyle)
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.CenterEnd) {
         val unit = stringResource(state.unit.label)
         val typing = state.typing[TypedField.GLUCOSE]
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
-        if (beside && !isBigText) Text(name, style = nameStyle, modifier = Modifier.align(Alignment.CenterStart))
+        if (beside) Text(name, style = nameStyle, modifier = Modifier.align(Alignment.CenterStart))
         Stepper(
             field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,
             standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.isWrong == true) && typing.canLess, canMore = (hasValue || typing?.isWrong == true) && typing.canMore,

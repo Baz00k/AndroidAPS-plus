@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -116,19 +118,30 @@ internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room -
 /** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
 internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight: Dp, modifier: Modifier = Modifier, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints(modifier.typedLine(field)) {
-    val under = LocalSides.current?.takeIf { it.typed == field }?.under
+    val sides = LocalSides.current
+    val typed = sides?.typed == field
+    val under = sides?.takeIf { typed }?.under
     val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
-    val big = isBigText
+    val density = LocalDensity.current
+    // A value with sign and unit needs that much beside the name and the buttons.
+    val big = isBigText || sides != null && maxWidth < 225.dp * density.fontScale
+    // Beside the keyboard there is no room for a line of its own.
+    val close = big && typed
     val label: @Composable (Modifier) -> Unit = {
         Text(name, style = if (input != Input.RESTING) nameStyle.copy(fontWeight = FontWeight.Medium) else nameStyle, color = input.color ?: Color.Unspecified, maxLines = 1, softWrap = false, modifier = it)
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (big) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!close) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 label(Modifier.weight(1f))
                 mark?.invoke()
             }
-            stepper(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            CompositionLocalProvider(LocalDensity provides if (close) Density(density.density, minOf(density.fontScale, 1.5f)) else density) {
+                Row(Modifier.fillMaxWidth().padding(bottom = if (close) 0.dp else 8.dp), Arrangement.spacedBy(if (close) 8.dp else 0.dp), Alignment.CenterVertically) {
+                    if (close) label(Modifier)
+                    stepper(Modifier.weight(1f))
+                }
+            }
         } else Box(Modifier.heightIn(min = minHeight), contentAlignment = Alignment.Center) {
             Row {
                 label(Modifier.weight(1f).alignByBaseline())
@@ -170,12 +183,13 @@ internal fun Stepper(
     before: String = "",
     words: Boolean = false
 ) = Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-    if (hasSteps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
+    val steps = hasSteps && LocalSides.current?.let { it.isBig && it.typed == field } != true
+    if (steps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
     NumberField(
         field, value, unit, spoken, typing, wrong, standing, callbacks,
         Modifier.weight(1f), style, minHeight, decimals, focus, ask, before = before, words = words
     )
-    if (hasSteps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore) { callbacks.onStep(field, 1) }
+    if (steps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore) { callbacks.onStep(field, 1) }
 }
 
 /**
