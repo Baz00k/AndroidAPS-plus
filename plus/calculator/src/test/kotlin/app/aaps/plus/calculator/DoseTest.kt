@@ -602,6 +602,50 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `from a total beside the step the next dose in that direction comes`() {
+        openWithMeal()
+        for ((typed, less, more) in listOf(Triple("5.12", 5.10, 5.15), Triple("5.1", 5.05, 5.15), Triple("0.02", 0.0, 0.05))) for ((steps, next) in listOf(-1 to less, 1 to more)) {
+            sut.onTypeTotal()
+            sut.onType(TypedField.DOSE, typed)
+            settle()
+            sut.onStep(TypedField.DOSE, steps)
+            settle()
+            assertThat(state.total).isWithin(1e-9).of(next)
+            sut.onBackToSuggested()
+        }
+    }
+
+    @Test
+    fun `with a step of half a unit too, for the dose and the correction`() {
+        testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.5 }
+        openWithMeal()
+        for (field in listOf(TypedField.DOSE, TypedField.CORRECTION)) for ((typed, less, more) in listOf(Triple("3.3", 3.0, 3.5), Triple("5.1", 5.0, 5.5), Triple("5", 4.5, 5.5))) for ((steps, next) in listOf(-1 to less, 1 to more)) {
+            sut.onType(field, typed)
+            sut.onLeave(field)
+            settle()
+            sut.onStep(field, steps)
+            settle()
+            assertThat(if (field == TypedField.DOSE) state.total else state.correction).isWithin(1e-9).of(next)
+            sut.onBackToSuggested()
+        }
+    }
+
+    @Test
+    fun `a dose on the step always goes on by exactly one step`() {
+        openWithMeal()
+        for (times in 1..199) {
+            sut.onType(TypedField.DOSE, "0")
+            sut.onLeave(TypedField.DOSE)
+            settle()
+            sut.onStep(TypedField.DOSE, times)
+            settle()
+            sut.onStep(TypedField.DOSE, 1)
+            settle()
+            assertThat(state.total).isWithin(1e-9).of((times + 1) * 0.05)
+        }
+    }
+
+    @Test
     fun `plus ends at what the pump can give of the limit`() {
         limits(units = 5.026, grams = 100)
         open()

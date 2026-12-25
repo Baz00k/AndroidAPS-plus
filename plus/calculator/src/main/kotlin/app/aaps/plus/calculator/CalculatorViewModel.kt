@@ -357,13 +357,13 @@ class CalculatorViewModel(
 
             TypedField.CORRECTION -> {
                 val shown = refused ?: state.correction
-                val next = Round.roundTo(shown + steps * step, step).coerceIn(-state.mostUnits, state.mostUnits)
+                val next = nextStep(shown, steps, step).coerceIn(-state.mostUnits, state.mostUnits)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Added(next)) }
             }
 
             TypedField.DOSE       -> {
                 val total = refused ?: (entry.value.correction as? Correction.Total)?.units ?: state.dose ?: state.suggested ?: return@change
-                val next = Round.roundTo(total + steps * step, step).coerceIn(0.0, state.mostUnits)
+                val next = nextStep(total, steps, step).coerceIn(0.0, state.mostUnits)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Total(next)) }
             }
 
@@ -377,6 +377,9 @@ class CalculatorViewModel(
             }
         }
     }
+
+    /** From 5.12 on to 5.15 or back to 5.10 with a [step] of 0.05. */
+    private fun nextStep(value: Double, steps: Int, step: Double): Double = Round.roundTo((if (steps > 0) Round.floorTo(value, step) else Round.ceilTo(value, step)) + steps * step, step)
 
     /** From 7 on to 10 or back to 5. */
     private fun nextTick(value: Int, steps: Int): Int = if (steps > 0) (value.floorDiv(TICK) + steps) * TICK else -((-value).floorDiv(TICK) - steps) * TICK

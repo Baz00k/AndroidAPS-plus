@@ -22,9 +22,16 @@
   give that scope a dispatcher of its own.
 - **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
   after the confirmation would look like a given dose.
-- **`CalculatorScreen` shows every question itself,** as the phase says, in upstream's dialogs. Upstream's own way is an
-  event for `GlobalDialogHost`. That one shows one dialog after the other, and its bus drops the oldest event: behind an
-  alarm the confirmation could come late or never, and the calculator would wait for it.
+- **`CalculatorScreen` shows every question itself,** as the phase says. Upstream's own way is an event for
+  `GlobalDialogHost`. That one shows one dialog after the other, and its bus drops the oldest event: behind an alarm the
+  confirmation could come late or never, and the calculator would wait for it. The advisor's question is upstream's
+  dialog; a "Yes" by accident only leads to the confirmation.
+- **OK of a confirmation counts only after 0.7 s to read it.** An alarm or another dialog can stand over it, and the
+  second tap of a double tap on that one would give the dose unread. So `Confirmation` looks like upstream's dialogs but
+  takes OK only when its own window has had the focus for 0.7 s without a break; until then OK does nothing and the
+  dialog stays. Cancel counts at once. `Told`, which says what became of a dose, is guarded the same way.
+- **What a dialog says scrolls beside its buttons,** so that at any text size OK and Cancel stay in sight and it can be
+  seen that there is more to read.
 - **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped
   when it, or under a total the suggestion, is smaller by a pump step or more, and when it cannot be read or given any
   more, also when it would now only be recorded. When it would be more, what was confirmed is given.
@@ -67,6 +74,7 @@
   shown. − and + go on from the refused number and only towards the range, and are off where there is no number. A
   refused percentage gives back the one from before the typing.
 - **A tap waits for the settings** that were just closed. `refreshAfterSettings()` hands back its job for that.
+- **− and + go to the next step of the pump.** From a typed 5.12 they go to 5.10 and 5.15 with a step of 0.05.
 - **"Total dose" gives exactly the number in the field, or nothing.** It stays the dose until the user changes or clears
   it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
   Each preview works out the correction it takes from the unrounded dose without one. A total of 0 never takes a

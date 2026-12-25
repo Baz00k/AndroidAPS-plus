@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -284,8 +285,7 @@ internal fun RestrainedDose(besideKeyboard: Boolean, record: Boolean, dose: @Com
 
 /** Scrolls, and shows at either end that it goes on. */
 @Composable
-internal fun Modifier.fading(scroll: ScrollState, above: Boolean = true): Modifier {
-    val page = MaterialTheme.colorScheme.surface
+internal fun Modifier.fading(scroll: ScrollState, above: Boolean = true, page: Color = MaterialTheme.colorScheme.surface): Modifier {
     return fillMaxWidth().clipToBounds().drawWithContent {
         drawContent()
         val fade = minOf(20.dp.toPx(), size.height)
