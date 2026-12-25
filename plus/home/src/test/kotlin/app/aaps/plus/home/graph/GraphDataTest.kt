@@ -77,6 +77,18 @@ internal class GraphDataTest {
     }
 
     @Test
+    fun `there is no forecast from a reading more than five minutes ahead of the clock`() {
+        val fresh = LoopForecast(min(0), predictions)
+        // The readings are read to 2 min ahead, upstream's buckets go on.
+        fun upTo(newest: GraphPoint) = data(listOf(bg(-4, 100.0), bg(1, 100.0)), buckets = listOf(newest, bg(1, 100.0), bg(-4, 100.0)), forecast = fresh)
+        assertThat(upTo(bg(5, 100.0)).old).isFalse()
+        assertThat(upTo(bg(5, 100.0)).forecast).isNotEmpty()
+        val beyond = upTo(GraphPoint(min(5) + 1, 100.0))
+        assertThat(beyond.old).isTrue()
+        assertThat(beyond.forecast).isEmpty()
+    }
+
+    @Test
     fun `basal is known up to now, or to where upstream stopped`() {
         fun basalTo(end: Int) = data(emptyList(), basal = BasalGraphData(emptyList(), listOf(GraphDataPoint(min(-60), 1.0), GraphDataPoint(min(-30), 0.0), GraphDataPoint(min(end), 0.0)), 1.0)).basal
         val basal = basalTo(end = 120)

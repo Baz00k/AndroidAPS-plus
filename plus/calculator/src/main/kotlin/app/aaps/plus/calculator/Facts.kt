@@ -1,9 +1,7 @@
 package app.aaps.plus.calculator
 
-import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TT
-import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
@@ -22,6 +20,8 @@ import app.aaps.core.objects.extensions.valueToUnits
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.objects.runningMode.RunningModeGuard
+import app.aaps.plus.home.isOldAge
+import app.aaps.plus.home.readingAgeMinutes
 import dev.zacsweers.metro.Inject
 
 /** What was read at one look, glucose in the user's unit. Equal ones change nothing, however many records came in between. */
@@ -57,18 +57,12 @@ internal data class Facts(
 /** [ageMinutes] is null when its time lies ahead, so nobody knows how old it is. */
 internal data class Reading(val value: Double, val ageMinutes: Int?) {
 
-    val isOld: Boolean get() = ageMinutes == null || ageMinutes >= Constants.OLD_BG_MINUTES
+    val isOld: Boolean get() = isOldAge(ageMinutes)
 
     companion object {
 
-        /**
-         * After the clock was set back, a reading from before stays the newest however old it gets. Upstream's loop refuses it from the
-         * same limit on, although `actualBg()` takes it for current.
-         */
-        fun at(timestamp: Long, value: Double, now: Long) =
-            Reading(value, if (timestamp - now > T.mins(MOST_AHEAD_MINUTES).msecs()) null else T.msecs((now - timestamp).coerceAtLeast(0)).mins().toInt())
-
-        private const val MOST_AHEAD_MINUTES = 5L
+        /** Not from `actualBg()`, which takes a reading far ahead of the clock for current. */
+        fun at(timestamp: Long, value: Double, now: Long) = Reading(value, readingAgeMinutes(timestamp, now))
     }
 }
 

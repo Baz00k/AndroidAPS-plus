@@ -74,6 +74,14 @@ class HomeContentTest {
     }
 
     @Test
+    fun `a reading of unknown age says that its time is wrong and nothing about where it goes`() {
+        show(home.copy(glucose = Glucose.Old("62", GlucoseUnitLabel.MGDL, ageMinutes = null, hasCgmApp = true), forecast = null))
+        compose.onNodeWithContentDescription("Reading with a wrong time. It was 62 mg/dL").assertIsDisplayed()
+        compose.onNodeWithText("Wrong time", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Forecast not known").assertIsDisplayed()
+    }
+
+    @Test
     fun `values that are not known are not zero`() {
         show(home.copy(insulinOnBoard = null, carbs = Carbs(null, null)))
         compose.onNodeWithContentDescription("Insulin on board not known").assertIsDisplayed()
@@ -243,7 +251,8 @@ class HomeContentTest {
             val places = listOf(
                 Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, GlucoseRange.IN_RANGE, Trend.RISING, change = "+11"),
                 Glucose.Current("236", GlucoseUnitLabel.MGDL, ageMinutes = 8, GlucoseRange.HIGH, Trend.RISING, change = "+11"),
-                Glucose.Old("236", GlucoseUnitLabel.MGDL, ageMinutes = 23, hasCgmApp = true)
+                Glucose.Old("236", GlucoseUnitLabel.MGDL, ageMinutes = 23, hasCgmApp = true),
+                Glucose.Old("236", GlucoseUnitLabel.MGDL, ageMinutes = null, hasCgmApp = true)
             ).map { shown ->
                 fontScale = scale
                 glucose = shown
