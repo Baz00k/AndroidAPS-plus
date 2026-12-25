@@ -166,13 +166,13 @@ class CalculatorViewModel(
         val before = facts.value
         val now = factsReader.read()
         facts.value = now
-        if (before != null && before.step != now.step) readAnew(now)
+        if (before != null && (before.step != now.step || before.maxBolus != now.maxBolus)) readAnew(now)
     }
 
-    /** With another step of the pump, no correction may keep decimals that its field no longer shows. */
+    /** A changed limit can allow or refuse what is typed. With another step of the pump, no correction may keep decimals that its field no longer shows. */
     private fun readAnew(facts: Facts) {
         entry.update { if (it.correction is Correction.Added) it.copy(correction = Correction.Added(Round.roundTo(it.correction.units, 10.0.pow(-facts.decimals)))) else it }
-        for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited }?.let { take(field, it.text) }
+        for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited && it.limit?.kind != Limit.Kind.NO_NUMBER }?.let { take(field, it.text) }
         val total = (entry.value.correction as? Correction.Total)?.units?.let { plainText(it) } ?: return
         if (TypedField.DOSE !in entry.value.typing && flawOf(TypedField.DOSE, total, facts.decimals, LimitUnit.INSULIN) != null) take(TypedField.DOSE, total)
     }

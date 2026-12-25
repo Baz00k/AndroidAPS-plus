@@ -206,11 +206,12 @@ class DoseFlow(
         return true
     }
 
-    /** The dialog calls this also when nobody has answered in time. */
+    /** The dialog calls this also when nobody has answered in time, and in the same moment as OK. */
     fun cancelled(asked: Phase.Confirming) = cancelled(asked, asked.pending)
 
     private fun cancelled(asked: Phase, pending: Pending) {
-        if (_phase.compareAndSet(asked, Phase.Open) && pending.closeAt.hasPassedNow()) pending.asker.onRanOut()
+        if (!_phase.compareAndSet(asked, Phase.Open)) return
+        if (pending.closeAt.hasPassedNow()) pending.asker.onRanOut()
         executor.discard(pending.id)
     }
 

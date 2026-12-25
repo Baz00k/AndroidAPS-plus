@@ -602,6 +602,28 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `a typed correction is read again when the limit for insulin changes`() {
+        limits(units = 5.0, grams = 60)
+        open()
+        sut.onType(TypedField.CORRECTION, "6")
+        sut.onLeave(TypedField.CORRECTION)
+        settle()
+        assertThat(sut.typed(TypedField.CORRECTION).isRefused).isTrue()
+        assertThat(state.canGive).isFalse()
+
+        limits(units = 7.0, grams = 60)
+        pass(6_000)
+        assertThat(sut.typed(TypedField.CORRECTION).isRefused).isFalse()
+        assertThat(state.correction).isWithin(1e-9).of(6.0)
+        assertThat(state.canGive).isTrue()
+
+        limits(units = 5.5, grams = 60)
+        pass(6_000)
+        assertThat(sut.typed(TypedField.CORRECTION).isRefused).isTrue()
+        assertThat(state.canGive).isFalse()
+    }
+
+    @Test
     fun `from a total beside the step the next dose in that direction comes`() {
         openWithMeal()
         for ((typed, less, more) in listOf(Triple("5.12", 5.10, 5.15), Triple("5.1", 5.05, 5.15), Triple("0.02", 0.0, 0.05))) for ((steps, next) in listOf(-1 to less, 1 to more)) {
@@ -682,6 +704,23 @@ internal class DoseTest : CalculatorTestBase() {
         sut.onStep(TypedField.CORRECTION, 1)
         pass(0)
         assertThat(state.correction).isWithin(1e-9).of(1.0)
+    }
+
+    @Test
+    fun `a cancel in the same moment after the answer to the advisor drops nothing`() {
+        askAdvisor()
+        advisorQuestions.single().run {
+            answer {
+                onYes()
+                onCancel()
+            }
+        }
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+        assertThat(executor.committed).hasSize(1)
+        assertThat(executor.discarded).isEmpty()
+        assertThat(messages).isEmpty()
     }
 
     @Test

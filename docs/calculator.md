@@ -30,6 +30,8 @@
   second tap of a double tap on that one would give the dose unread. So `Confirmation` looks like upstream's dialogs but
   takes OK only when its own window has had the focus for 0.7 s without a break; until then OK does nothing and the
   dialog stays. Cancel counts at once. `Told`, which says what became of a dose, is guarded the same way.
+  In split screen, with the focus in the other app, a click of TalkBack is ignored once: Android moves the focus with it,
+  and the next one counts (tried on Android 17).
 - **What a dialog says scrolls beside its buttons,** so that at any text size OK and Cancel stay in sight and it can be
   seen that there is more to read.
 - **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped

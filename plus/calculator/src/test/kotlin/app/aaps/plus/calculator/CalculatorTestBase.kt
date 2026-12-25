@@ -30,6 +30,7 @@ import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.bolus.WizardExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
+import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
@@ -353,6 +354,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         }
 
         override suspend fun commit(bolusId: Long, asAdvisor: Boolean, source: Sources, label: String, correctionU: Double): ActionProgress {
+            if (bolusId in discarded) return ActionProgress.Rejected(FailureReason.NoPendingBolus)
             committed += bolusId
             beforeCommitAnswers()
             return onCommit
