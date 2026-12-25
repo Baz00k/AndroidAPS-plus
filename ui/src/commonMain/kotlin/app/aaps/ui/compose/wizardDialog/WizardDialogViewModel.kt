@@ -56,6 +56,7 @@ import dev.zacsweers.metro.binding
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactory
 import dev.zacsweers.metrox.viewmodel.ViewModelAssistedFactoryKey
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -382,9 +383,7 @@ class WizardDialogViewModel(
         _uiState.update { it.copy(calculationExpanded = !it.calculationExpanded) }
     }
 
-    fun refreshAfterSettings() {
-        viewModelScope.launch { refreshAfterSettingsSuspend() }
-    }
+    fun refreshAfterSettings(): Job = viewModelScope.launch { refreshAfterSettingsSuspend() }
 
     private suspend fun refreshAfterSettingsSuspend() {
         // Re-read preferences that may have changed in settings sheet

@@ -25,7 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.aaps.core.interfaces.notifications.NotificationId
+import app.aaps.ui.compose.quickLaunch.QuickLaunchAction
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -65,6 +70,27 @@ class TwoColumnsTest {
         val calculator = compose.onNodeWithText("Calculator").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertThat(calculator.top).isAtLeast(graph.bottom)
         assertThat(calculator.left).isAtLeast(graph.left)
+    }
+
+    @Test
+    fun `a double tap on the calculator beside the graph opens it once`() {
+        val home = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        home.lifecycle.currentState = Lifecycle.State.RESUMED
+        val used = mutableListOf<EntryTarget>()
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides home) {
+                val use = onlyInFront<EntryTarget>({ it == EntryTarget.Launch(QuickLaunchAction.Wizard) }) {
+                    used += it
+                    // As when the calculator comes in over home.
+                    home.lifecycle.currentState = Lifecycle.State.STARTED
+                }
+                MaterialTheme { HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, opened::add, use)) { Box(Modifier.fillMaxWidth().height(it.height).testTag("graph")) } }
+            }
+        }
+        repeat(2) { compose.onNodeWithText("Calculator").performClick() }
+        assertThat(used).containsExactly(EntryTarget.Launch(QuickLaunchAction.Wizard))
     }
 
     @Test

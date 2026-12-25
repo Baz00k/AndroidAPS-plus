@@ -107,6 +107,7 @@ import app.aaps.ui.compose.loopSheet.LoopActionViewModel
 import app.aaps.ui.compose.main.AppLockGate
 import app.aaps.ui.compose.main.AppLockState
 import app.aaps.ui.compose.main.MainViewModel
+import app.aaps.plus.calculator.CalculatorScreen
 import app.aaps.plus.home.HomeScreen as OverviewScreen
 import app.aaps.ui.compose.maintenance.ImportViewModel
 import app.aaps.ui.compose.maintenance.MaintenanceViewModel
@@ -525,6 +526,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                     }
                 },
                 onRequestPermission = { group -> permissionsViewModel.requestPermission(group) },
+                calculator = { onNavigateBack -> CalculatorScreen(config, builtInSearchables.wizardSettings, onNavigateBack) },
                 overview = {
                     OverviewScreen(
                         mainViewModel = mainViewModel,

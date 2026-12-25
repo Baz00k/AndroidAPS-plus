@@ -30,6 +30,17 @@
    - The graph flows keep their unit and sign: sensitivity as percent above or below 100, insulin effect
      (`bgi`) above zero for a fall, activity per minute (`HomeGraphViewModel.readLane`).
    Then open the home on an emulator with the virtual pump and tap through More.
+
+   `:plus:calculator` leans on upstream in the same way:
+   - `DoseFlow` still does all that `WizardDialogViewModel.deliverManualWizard()` does, and `toInputs()` sends the same
+     inputs.
+   - `Previewer` still calls `BolusWizard.doCalc()` as `MasterActionExecutorImpl.prepareWizard()` does.
+   - The host of `EventShowDialog` still drops an open dialog without `onCancel` when the screen is turned, and still
+     calls it at `closeAt`.
+   - `WizardDialogViewModel` still forces "record only" in the cases of `FactsReader`, and `recordOnly()` is still
+     only `BolusWizard.executeRecordOnly()`.
+   - `bgRange`, the steps and what a switch turns off with it are unchanged.
+   Then give a dose to the virtual pump from it.
 6. **Run CI on the branch.** Push it and run `gh workflow run "AAPS+ CI" --ref rebase/<new-tag>`. Fix a failure in the
    stack commit that caused it. Done when the run is green.
 7. **Replace `main`.** Its ruleset blocks force-pushes: ask the maintainer to switch it off, run
