@@ -7,6 +7,7 @@
     <string name="home_minutes_ago">%1$d min ago</string>
     <string name="home_hours_ago">%1$d h ago</string>
     <string name="home_days_ago">%1$d d ago</string>
+    <string name="home_wrong_time">Wrong time</string>
     <string name="home_low">Low</string>
     <string name="home_low_at">Low %1$s</string>
     <string name="home_high">High</string>
@@ -263,6 +264,7 @@
     </plurals>
     <string name="home_a11y_glucose">Glucose %1$s %2$s</string>
     <string name="home_a11y_old_glucose">Old reading, %1$s. It was %2$s %3$s</string>
+    <string name="home_a11y_wrong_time_glucose">Reading with a wrong time. It was %1$s %2$s</string>
     <string name="home_a11y_change">change %1$s</string>
     <string name="home_a11y_in_range">in range</string>
     <string name="home_a11y_forecast">Forecast %1$s %2$s in %3$s</string>

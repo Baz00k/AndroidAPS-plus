@@ -54,7 +54,7 @@ internal val NotificationLevel.urgency: AlertUrgency
  * high and missing glucose.
  */
 private fun HomeState.cardShowing(id: NotificationId): HomeCard? = when (id) {
-    NotificationId.BG_READINGS_MISSED  -> HomeCard.GLUCOSE.takeIf { glucose !is Glucose.Current }
+    NotificationId.BG_READINGS_MISSED  -> HomeCard.GLUCOSE.takeIf { glucose is Glucose.None || (glucose as? Glucose.Old)?.ageMinutes != null }
     NotificationId.PUMP_SUSPENDED      -> HomeCard.LOOP.takeIf { therapy.loop.mode == LoopMode.SUSPENDED_BY_PUMP }
     // The card names only the first supply.
     NotificationId.EQUIL_ALARM_INSULIN -> HomeCard.SUPPLIES.takeIf { therapy.supplies.firstOrNull()?.let { it.kind == SupplyKind.RESERVOIR && it.level != SupplyLevel.OK } == true }

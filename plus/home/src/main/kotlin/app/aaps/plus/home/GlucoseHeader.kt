@@ -190,7 +190,7 @@ private fun Details(glucose: Glucose, room: Dp, onOpen: (HomeDestination) -> Uni
     val middle = when (glucose) {
         is Glucose.None    -> SEPARATOR + stringResource(R.string.home_no_glucose)
         is Glucose.Current -> SEPARATOR + ageText(glucose.ageMinutes)
-        is Glucose.Old     -> ageText(glucose.ageMinutes)
+        is Glucose.Old     -> glucose.ageMinutes?.let { ageText(it) } ?: stringResource(R.string.home_wrong_time)
     }
     val range = when ((glucose as? Glucose.Current)?.range) {
         GlucoseRange.LOW            -> HomeIcons.TriangleDown to stringResource(R.string.home_low)
@@ -280,7 +280,8 @@ private fun spokenGlucose(glucose: Glucose): String {
     val unit = stringResource(glucose.unit.label)
     return when (glucose) {
         is Glucose.None    -> stringResource(R.string.home_no_glucose)
-        is Glucose.Old     -> stringResource(R.string.home_a11y_old_glucose, ageText(glucose.ageMinutes), glucose.value, unit)
+        is Glucose.Old     -> glucose.ageMinutes?.let { stringResource(R.string.home_a11y_old_glucose, ageText(it), glucose.value, unit) }
+            ?: stringResource(R.string.home_a11y_wrong_time_glucose, glucose.value, unit)
         is Glucose.Current -> listOfNotNull(
             stringResource(R.string.home_a11y_glucose, glucose.value, unit),
             stringResource(

@@ -1,6 +1,5 @@
 package app.aaps.plus.home
 
-import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TrendArrow
@@ -64,18 +63,16 @@ fun homeState(
  */
 private fun BgInfoData.isIn(units: GlucoseUnit): Boolean = bgText.all { it.isDigit() } == (units == GlucoseUnit.MGDL)
 
-private fun BgInfoData.ageMinutes(now: Long): Long = T.msecs((now - timestamp).coerceAtLeast(0)).mins()
-
-internal fun BgInfoData.isOld(now: Long): Boolean = isOutdated || ageMinutes(now) >= Constants.OLD_BG_MINUTES
+internal fun BgInfoData.isOld(now: Long): Boolean = isOutdated || isOldAge(readingAgeMinutes(timestamp, now))
 
 private fun glucose(now: Long, unit: GlucoseUnitLabel, bgInfo: BgInfoData?, hasCgmApp: Boolean, hasSourceScreen: Boolean): Glucose {
     if (bgInfo == null) return Glucose.None(unit, hasSourceScreen)
-    val age = bgInfo.ageMinutes(now)
-    if (bgInfo.isOld(now)) return Glucose.Old(bgInfo.bgText, unit, age.toInt(), hasCgmApp)
+    val age = readingAgeMinutes(bgInfo.timestamp, now)
+    if (age == null || bgInfo.isOld(now)) return Glucose.Old(bgInfo.bgText, unit, age, hasCgmApp)
     return Glucose.Current(
         value = bgInfo.bgText,
         unit = unit,
-        ageMinutes = age.toInt(),
+        ageMinutes = age,
         range = when (bgInfo.bgRange) {
             BgRange.LOW      -> GlucoseRange.LOW
             BgRange.IN_RANGE -> GlucoseRange.IN_RANGE

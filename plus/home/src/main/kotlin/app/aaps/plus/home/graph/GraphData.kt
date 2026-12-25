@@ -10,6 +10,8 @@ import app.aaps.core.interfaces.overview.graph.GraphDataPoint
 import app.aaps.core.interfaces.overview.graph.RunningModeSegment
 import app.aaps.core.interfaces.overview.graph.TreatmentGraphData
 import app.aaps.plus.home.BASAL_STOPS_IN
+import app.aaps.plus.home.isOldAge
+import app.aaps.plus.home.readingAgeMinutes
 import kotlin.math.abs
 
 @Immutable
@@ -117,7 +119,7 @@ fun graphData(
 ): GraphData {
     val measured = readings.sortedBy { it.time }
     val runs = glucoseRuns(measured, buckets.sortedBy { it.time })
-    val old = runs.lastOrNull()?.lastOrNull()?.let { now - it.time >= OLD_MS } ?: true
+    val old = runs.lastOrNull()?.lastOrNull()?.let { isOldAge(readingAgeMinutes(it.time, now)) } ?: true
     val trusted = forecast?.takeIf { !old && abs(now - it.date) < OLD_MS }
     val unread = unreadTimes(measured, now)
     return GraphData(

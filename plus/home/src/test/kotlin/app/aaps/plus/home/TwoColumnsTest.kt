@@ -73,6 +73,13 @@ class TwoColumnsTest {
     }
 
     @Test
+    fun `a reading of unknown age says so beside the graph too`() {
+        show(exampleHome.copy(glucose = Glucose.Old("62", GlucoseUnitLabel.MGDL, ageMinutes = null, hasCgmApp = true), forecast = null))
+        compose.onNodeWithContentDescription("Reading with a wrong time. It was 62 mg/dL").assertIsDisplayed()
+        compose.onNodeWithText("Wrong time", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun `a double tap on the calculator beside the graph opens it once`() {
         val home = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this)

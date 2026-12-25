@@ -47,11 +47,14 @@ sealed interface Glucose {
         val change: String?
     ) : Glucose
 
-    /** Too old to act on, so it carries neither range, trend nor change. */
+    /**
+     * Too old to act on, so it carries neither range, trend nor change. [ageMinutes] is null when its time lies ahead, so nobody
+     * knows how old it is.
+     */
     data class Old(
         val value: String,
         override val unit: GlucoseUnitLabel,
-        val ageMinutes: Int,
+        val ageMinutes: Int?,
         val hasCgmApp: Boolean
     ) : Glucose
 }
