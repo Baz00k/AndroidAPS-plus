@@ -18,6 +18,7 @@
    Go through upstream's diff between the two tags. Done when each point below holds or its code is corrected in the
    stack commit that owns it:
    - `OverviewScreen` and `MainScreen` host nothing that `HomeScreen` lacks: a dialog, a sheet, an effect, a request.
+   - `CancelQuestion` still does what `ManageSheetHost` does with each side effect of `ManageViewModel`.
    - The insulin dialog and the calculator force "record only" in exactly the cases of `manualDose()` in
      `HomeAvailability.kt`. A wrong "Log insulin" can double a dose. The reasons in `runningLoop()` and `refusal()` still
      match what upstream refuses.

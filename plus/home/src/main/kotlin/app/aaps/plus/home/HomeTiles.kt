@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import java.util.Locale
 
-/** Six equal tiles in two columns, or in one at big text. [track] gets the place of those that can say the same as an alert. */
+/** Six equal tiles in [columns]. Two at big text are narrow: there only the short words keep the value large. [track] gets the place of those that can say the same as an alert. */
 @Composable
 internal fun HomeTiles(
     state: HomeState,
@@ -26,18 +26,20 @@ internal fun HomeTiles(
     onInsulinOnBoard: () -> Unit,
     onOpen: (HomeDestination) -> Unit,
     modifier: Modifier = Modifier,
+    columns: Int = if (isBigText) 1 else 2,
     track: (HomeCard) -> Modifier = { Modifier }
 ) {
+    val short = isBigText && columns > 1
     val tiles = listOf(
-        insulinTile(state, { onAction(HomeAction.INSULIN) }, onInsulinOnBoard),
+        insulinTile(state, short, { onAction(HomeAction.INSULIN) }, onInsulinOnBoard),
         carbsTile(state.carbs) { onAction(HomeAction.CARBS) },
-        targetTile(state.therapy.target) { onOpen(HomeDestination.TEMP_TARGETS) },
+        targetTile(state.therapy.target, short) { onOpen(HomeDestination.TEMP_TARGETS) },
         loopTile(state.therapy.loop, state.therapy.basal, onOpen),
         profileTile(state.therapy.profile) { onOpen(HomeDestination.PROFILES) },
         suppliesTile(state.therapy.supplies) { onOpen(HomeDestination.SUPPLIES) }
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-        for (row in tiles.chunked(if (isBigText) 1 else 2)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+        for (row in tiles.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
             for (tile in row) Tile(tile, Modifier.weight(1f).then(tile.card?.let(track) ?: Modifier))
         }
     }
@@ -45,7 +47,7 @@ internal fun HomeTiles(
 
 /** Opens Insulin, also while the loop gives a bolus. Then its mark is a second button, for the details and Stop. */
 @Composable
-private fun insulinTile(state: HomeState, onClick: () -> Unit, onDetails: () -> Unit): Tile {
+private fun insulinTile(state: HomeState, short: Boolean, onClick: () -> Unit, onDetails: () -> Unit): Tile {
     val automatic = state.automaticBolus?.takeUnless { it is AutomaticBolus.Ended }
     val recordOnly = state.availabilityOf(HomeAction.INSULIN) == Availability.RecordOnly
     val amount = state.insulinOnBoard?.let(::units)
@@ -54,7 +56,7 @@ private fun insulinTile(state: HomeState, onClick: () -> Unit, onDetails: () -> 
     return Tile(
         names = listOf(TileName(stringResource(R.string.home_entry_insulin_on_board))),
         value = amount ?: stringResource(R.string.home_unknown),
-        units = if (automatic == null) listOfNotNull(unit) else automatic.tileTexts().map { listOfNotNull(unit, it).joinToString(" · ") },
+        units = if (automatic == null) listOfNotNull(unit) else automatic.tileTexts().shortest(short).map { listOfNotNull(unit, it).joinToString(" · ") },
         mark = when {
             automatic != null -> TileMark.Progress(automatic.share, HomeIcons.Syringe, TileButton(automatic.spoken(), onDetails))
             recordOnly        -> TileMark.Words(button)
@@ -66,6 +68,8 @@ private fun insulinTile(state: HomeState, onClick: () -> Unit, onDetails: () -> 
         onClick = onClick
     )
 }
+
+private fun List<String>.shortest(only: Boolean) = if (only) takeLast(1) else this
 
 /** From the one that says most to the shortest. */
 @Composable
@@ -117,7 +121,7 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
 }
 
 @Composable
-private fun targetTile(target: Target, onClick: () -> Unit): Tile {
+private fun targetTile(target: Target, short: Boolean, onClick: () -> Unit): Tile {
     val source = target.source
     val names = when (source) {
         TargetSource.Profile      -> listOf(stringResource(R.string.home_target))
@@ -126,7 +130,7 @@ private fun targetTile(target: Target, onClick: () -> Unit): Tile {
     }
     val duration = (source as? TargetSource.Temporary)?.minutesLeft?.let { shortDuration(it) }
     return Tile(
-        names = names.map { TileName(it, duration) },
+        names = names.shortest(short).map { TileName(it, duration) },
         value = target.value ?: stringResource(R.string.home_unknown),
         strong = source is TargetSource.Temporary,
         spoken = spokenTarget(target),
@@ -242,7 +246,7 @@ private fun suppliesTile(supplies: List<Supply>, onClick: () -> Unit): Tile {
     )
 }
 
-private val LoopMode.icon: ImageVector
+internal val LoopMode.icon: ImageVector
     get() = when (this) {
         LoopMode.CLOSED                    -> Icons.Filled.RadioButtonChecked
         LoopMode.LOW_SUSPEND               -> HomeIcons.LowSuspend
@@ -318,7 +322,7 @@ private fun spokenTarget(target: Target): String {
 }
 
 @Composable
-private fun spokenLoop(loop: LoopState, basal: Basal): String = listOfNotNull(
+internal fun spokenLoop(loop: LoopState, basal: Basal): String = listOfNotNull(
     stringResource(loop.mode.spoken),
     loop.minutesLeft?.let { spokenLeft(it) },
     when (loop.lastRun) {

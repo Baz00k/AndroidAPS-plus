@@ -245,7 +245,7 @@ class HomeGraphTest {
             CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
                 MaterialTheme {
                     HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, {}, {})) { room ->
-                        HomeGraph(data, window, mmol = false, room = room, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
+                        HomeGraph(data, window, mmol = false, room = room.height, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
                     }
                 }
             }
@@ -309,7 +309,7 @@ class HomeGraphTest {
             CompositionLocalProvider(LocalDateUtil provides dateUtil, LocalProfileUtil provides profileUtil) {
                 MaterialTheme {
                     HomeContent(exampleHome, HomeCallbacks({}, {}, {}, {}, {}, {})) { room ->
-                        HomeGraph(data, window, mmol = false, room = room, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
+                        HomeGraph(data, window, mmol = false, room = room.height, firstScene = null, onScene = { scene = it }, onRange = {}, onInteraction = {})
                     }
                 }
             }
