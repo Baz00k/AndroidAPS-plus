@@ -100,11 +100,17 @@ internal class CountedTest : CalculatorTestBase() {
         assertThat(state.glucose).isEqualTo(CalculatorGlucose.Old("210", ageMinutes = null))
         assertThat(state.glucoseLine).isEqualTo(CountedLine.Unknown)
         assertThat(state.trend).isEqualTo(CountedLine.Unknown)
+        assertThat(state.dose!!).isEqualTo(0.0)
         sut.onAddCarbs(60)
         settle()
+        assertThat(state.dose!!).isWithin(0.001).of(6.0)
         tap()
         assertThat(executor.asked.single().useBg).isFalse()
         assertThat(executor.asked.single().useTrend).isFalse()
+
+        reading(110.0)
+        pass(6_000)
+        assertThat(state.trend.on).isTrue()
     }
 
     @Test

@@ -75,6 +75,7 @@ class CalculatorViewModel(
     private var wantsGlucose = true
     private var wantsTarget = true
     private var wantsCarbsOnBoard = false
+    private var trendHeldBack = false
 
     /** Runs while the dose may have changed under the user's finger. */
     private var settling: Job? = null
@@ -136,6 +137,7 @@ class CalculatorViewModel(
         val before = facts.value
         facts.value = now
         countGlucose()
+        holdBackTrend(now.reading?.isAhead(now.now) == true)
         if (recalculate || before != null && now.changesPreview(before)) wizard.recalculate()
         return now
     }
@@ -156,6 +158,17 @@ class CalculatorViewModel(
         if (wizard.uiState.value.useTT != useTarget) wizard.toggleTT(useTarget)
     }
 
+    /** Upstream's preview would count the trend of a reading from the future. Its switch is a stored setting, so it is given back. */
+    private fun holdBackTrend(hold: Boolean) {
+        if (hold && wizard.uiState.value.useTrend) {
+            wizard.toggleTrend(false)
+            trendHeldBack = true
+        } else if (!hold && trendHeldBack) {
+            wizard.toggleTrend(true)
+            trendHeldBack = false
+        }
+    }
+
     /** Upstream follows the readings until a value differs from the last one, so a typed one that does not would be replaced later. */
     private fun WizardDialogViewModel.setGlucose(value: Double, typed: Boolean) {
         val state = uiState.value
@@ -174,7 +187,10 @@ class CalculatorViewModel(
         doseFlow.abandon()
     }
 
-    override fun onCleared() = doseFlow.abandon()
+    override fun onCleared() {
+        doseFlow.abandon()
+        holdBackTrend(false)
+    }
 
     private fun settle(highlight: Boolean) {
         settling?.cancel()
