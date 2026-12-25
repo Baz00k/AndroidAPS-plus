@@ -8,6 +8,8 @@ import app.aaps.plus.home.GlucoseUnitLabel
 import app.aaps.ui.compose.wizardDialog.WizardDialogUiState
 import app.aaps.ui.compose.wizardDialog.isMgdl
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.pow
 
 /** The fields show the entries of this moment. All that the button says and all that counts comes from the one [preview]. */
 internal fun calculatorState(
@@ -135,6 +137,11 @@ internal fun signedGlucoseText(change: Double, units: GlucoseUnit): String =
 
 /** "3.25" */
 internal fun unitsText(value: Double, decimals: Int = 2): String = NumberFormat.withDecimals(decimals).plain(abs(value))
+
+/** Never rounded up, or the number it names would be refused itself. */
+internal fun mostUnitsText(most: Double, decimals: Int): String = 10.0.pow(decimals).let { unitsText(floor(most * it + ROUNDING_ERROR) / it, decimals) }
+
+private const val ROUNDING_ERROR = 1e-6
 
 /** 2, or 3 for a step of 0.025. Diluted insulin makes it finer still. */
 internal fun decimalsOf(step: Double): Int = if (Round.isSame(Round.roundTo(step, 0.01), step)) 2 else if (Round.isSame(Round.roundTo(step, 0.001), step)) 3 else 4

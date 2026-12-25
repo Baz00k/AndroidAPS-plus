@@ -125,6 +125,7 @@ internal fun CalculatorContent(state: CalculatorState?, callbacks: CalculatorCal
     val inUse = rememberSaveable(saver = FieldInUse.Saver) { FieldInUse() }
     KeepKeyboard(inUse)
     NoPushingUp()
+    OnKeyboardMoved(callbacks.onLaidOut)
     val sideways = isSideways
     inUse.KeepField(sideways)
     CompositionLocalProvider(LocalFieldInUse provides inUse) { if (sideways) Sideways(state, callbacks, open) else Upright(state, callbacks, open) }
@@ -195,19 +196,31 @@ private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open
     val line = with(LocalDensity.current) { 50.dp.roundToPx() }
     // Where not even one line fits, its middle.
     if (typed != null) LaunchedEffect(typed, sides.typedTop, scroll.viewportSize) { scroll.scrollTo(sides.typedTop + max(0, line - scroll.viewportSize) / 2) }
-    Column(
+    val inSight = remember { TypedLine() }
+    if (sides == null && isKeyboardOpen && LocalFieldInUse.current.field != null) {
+        val rest = rememberKeyboardRest()
+        val under = with(LocalDensity.current) { fade.roundToPx() }
+        LaunchedEffect(inSight.top, inSight.bottom, scroll.viewportSize, under) {
+            rest()
+            if (inSight.bottom > 0) scroll.animateScrollTo(scroll.value.coerceIn(minOf(inSight.top, max(0, inSight.bottom + under - scroll.viewportSize)), inSight.top))
+        }
+    }
+    CompositionLocalProvider(LocalTypedLine provides inSight) { Column(
         modifier.drawWithContent {
             drawContent()
             val height = fade.toPx()
             if (height > 0 && scroll.maxValue - scroll.value > 4.dp.toPx())
                 drawRect(Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.5f to page, startY = size.height - height, endY = size.height), Offset(0f, size.height - height))
-        }.verticalScroll(scroll).clearFocusOnTap(LocalFocusManager.current).onPlaced { sides?.content = it }.padding(horizontal = HomeGrid.margin),
+        }.verticalScroll(scroll).clearFocusOnTap(LocalFocusManager.current).onPlaced {
+            sides?.content = it
+            inSight.content = it
+        }.padding(horizontal = HomeGrid.margin),
         verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 8.dp else 16.dp)
     ) {
         EnterCard(state, callbacks, if (isShortScreen) 52.dp else 56.dp)
         CountsCard(state, callbacks)
         OptionTiles(state, if (isShortScreen) 48.dp else 56.dp, open)
-    }
+    } }
 }
 
 @Composable
@@ -235,7 +248,7 @@ private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, he
         for (grams in state.addButtons) HelpButton(
             text = if (grams < 0) "$MINUS${-grams}" else "+$grams",
             spoken = if (grams < 0) stringResource(R.string.calculator_a11y_take_off, -grams) else stringResource(R.string.calculator_a11y_add, grams),
-            enabled = if (grams < 0) state.carbs > 0 else state.carbs < state.maxCarbs,
+            enabled = !typing.isRefused && if (grams < 0) state.carbs > 0 else state.carbs < state.maxCarbs,
             modifier = Modifier.weight(1f)
         ) { callbacks.onAddCarbs(grams) }
     }) {
@@ -243,7 +256,7 @@ private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, he
             field = TypedField.CARBS, value = "${state.carbs}", unit = unit, name = name,
             spokenUnit = stringResource(R.string.calculator_a11y_grams), typing = typing, wrong = tooMany,
             standing = if (state.carbs == 0) Standing.USUAL else Standing.SET, callbacks = callbacks, modifier = it, style = figureStyle, minHeight = 48.dp,
-            canLess = typing.isRefused || state.carbs > 0, canMore = typing.canMore && (typing.isRefused || state.carbs < state.maxCarbs)
+            canLess = typing.canLess && (typing.isRefused || state.carbs > 0), canMore = typing.canMore && (typing.isRefused || state.carbs < state.maxCarbs)
         )
     }
 }
@@ -318,6 +331,7 @@ private fun EatLine(state: CalculatorState, callbacks: CalculatorCallbacks, heig
             typing = typing, wrong = wrong, standing = if (time == 0) Standing.USUAL else Standing.CHANGED, callbacks = callbacks, modifier = it, focus = focus,
             canLess = typing.canLess && (typing.isRefused || time > -60), canMore = typing.canMore && (typing.isRefused || time < 60), ask = now.takeIf { time == 0 && typing?.text.isNullOrEmpty() },
             spoken = "$name, " + when {
+                typing.isRefused -> typing.textOr("")
                 time == 0 -> now
                 time > 0  -> stringResource(R.string.calculator_a11y_in_minutes, time)
                 else      -> stringResource(R.string.calculator_a11y_minutes_before, -time)

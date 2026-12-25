@@ -325,7 +325,7 @@ internal class CountedTest : CalculatorTestBase() {
     @Test
     fun `a correction over the limit gives no dose, on either side`() {
         open()
-        for ((text, limit) in listOf("+10.5" to Limit("10", LimitUnit.INSULIN), "\u221245" to Limit("\u221210", LimitUnit.INSULIN, Limit.Kind.AT_LEAST))) {
+        for ((text, limit) in listOf("+10.5" to Limit("10.00", LimitUnit.INSULIN), "+10.555" to Limit("10.00", LimitUnit.INSULIN), "\u221245" to Limit("\u221210.00", LimitUnit.INSULIN, Limit.Kind.AT_LEAST))) {
             sut.onType(TypedField.CORRECTION, text)
             settle()
             assertThat(state.canGive).isFalse()

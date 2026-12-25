@@ -31,7 +31,7 @@ internal fun flawOf(field: TypedField, text: String, decimals: Int, unit: LimitU
     decimals == 0 && !Regex("[+$MINUS]?[0-9]+").matches(text)           -> Limit("", unit, Limit.Kind.WHOLE)
     !NUMBER.matches(text)                                               -> Limit("", unit, Limit.Kind.NO_NUMBER)
     decimals == 0 && !field.signed && MINUS in text                     -> Limit("", unit, Limit.Kind.WHOLE)
-    field == TypedField.DOSE && MINUS in text                           -> Limit("0", unit, Limit.Kind.AT_LEAST)
+    field == TypedField.DOSE && MINUS in text                           -> Limit(unitsText(0.0, decimals), unit, Limit.Kind.AT_LEAST)
     text.replace(',', '.').substringAfter('.', "").length > decimals    -> Limit("$decimals", unit, Limit.Kind.DECIMALS)
     else                                                                -> null
 }

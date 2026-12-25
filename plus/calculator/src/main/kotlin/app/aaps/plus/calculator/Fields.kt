@@ -410,9 +410,9 @@ private fun TextFieldState.write(value: String, select: Boolean) = edit {
 /** Whether a step leads back from a number that is refused, whatever counts instead of it. */
 internal val Typing?.isRefused: Boolean get() = this?.limit != null
 
-/** One step cannot lead back from the limit it is beyond. */
-internal val Typing?.canLess: Boolean get() = this?.limit?.kind != Limit.Kind.AT_LEAST
-internal val Typing?.canMore: Boolean get() = this?.limit?.kind != Limit.Kind.AT_MOST
+/** A refused number can only be stepped back towards the range. Where there is no number, no other one may take its place. */
+internal val Typing?.canLess: Boolean get() = this?.limit == null || limit.kind in listOf(Limit.Kind.AT_MOST, Limit.Kind.NEAREST, Limit.Kind.DECIMALS)
+internal val Typing?.canMore: Boolean get() = this?.limit == null || limit.kind in listOf(Limit.Kind.AT_LEAST, Limit.Kind.NEAREST, Limit.Kind.DECIMALS)
 
 internal fun Typing?.textOr(placeholder: String): String = this?.text?.ifEmpty { null } ?: placeholder
 

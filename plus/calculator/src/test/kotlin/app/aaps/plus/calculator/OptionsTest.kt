@@ -337,33 +337,56 @@ internal class OptionsTest : CalculatorTestBase() {
         assertThat(state.notices.map { it::class }).containsExactly(Notice.NotDelivered::class, Notice.WhyNotDelivered::class, Notice.InsulinNotCounted::class, Notice.Suggested::class).inOrder()
     }
 
+    /** The 6 of a 60 that is over the limit must never count for the meal. */
     @Test
-    fun `a refused text changes nothing behind its field`() {
+    fun `nothing is left behind a refused text`() {
+        pumpRefuses("Pump disconnected")
         open()
-        sut.onAddCarbs(60)
-        for (text in listOf("4.5", "250", ".")) {
+        sut.onMeal(CarbsType.PIZZA)
+        for (refused in listOf("250", "4.5", "2.")) {
+            sut.onAddCarbs(60)
+            for (length in 1..refused.length) sut.onType(TypedField.CARBS, refused.take(length))
+            for (way in listOf<() -> Unit>({ sut.onAddCarbs(10) }, { sut.onLeave(TypedField.CARBS) }, { sut.onHidden(); sut.onShown() }, { sut.onPercentage(80) }, { sut.onSettingsClosed() }, { sut.onStep(TypedField.CARBS, 1) })) {
+                way()
+                settle()
+                assertWithMessage(refused).that(state.carbs).isEqualTo(0)
+                assertThat(state.typing.getValue(TypedField.CARBS).text).isEqualTo(refused)
+                assertThat(state.suggested).isNull()
+                assertThat(state.carbsLater).isNull()
+                assertThat(state.receipt).isNull()
+                assertThat(state.dose).isNull()
+                assertThat(state.canGive).isFalse()
+            }
+            sut.onType(TypedField.CARBS, "")
+            settle()
+            assertThat(state.carbs).isEqualTo(0)
+        }
+        for (refused in listOf("200", "15.5", "\u2212200")) {
+            for (length in 1..refused.length) sut.onType(TypedField.CARB_TIME, refused.take(length))
+            settle()
+            assertWithMessage(refused).that(state.carbTime).isEqualTo(0)
+            assertThat(state.canGive).isFalse()
+        }
+    }
+
+    @Test
+    fun `a refused number is stepped only towards the range, and one that is none not at all`() {
+        open()
+        for ((text, less, more) in listOf(Triple("250", 100, null), Triple("4.5", null, null), Triple("4\u22125", null, null))) for ((steps, wanted) in listOf(1 to more, -1 to less)) {
+            sut.onType(TypedField.CARBS, "3")
             sut.onType(TypedField.CARBS, text)
+            sut.onStep(TypedField.CARBS, steps)
             settle()
-            assertWithMessage(text).that(state.carbs).isEqualTo(60)
-            assertWithMessage(text).that(state.canGive).isFalse()
+            assertWithMessage("$text $steps").that(state.typing[TypedField.CARBS]?.text).isEqualTo(if (wanted == null) text else null)
+            assertWithMessage("$text $steps").that(state.carbs).isEqualTo(wanted ?: 0)
         }
-        sut.onAddCarbs(10)
-        settle()
-        assertThat(state.carbs).isEqualTo(70)
-        for (text in listOf("65", "1.5", "+")) {
-            sut.onType(TypedField.CARB_TIME, text)
+        for ((text, less, more) in listOf(Triple("\u221245", null, -10.0), Triple("+", null, null), Triple("+123.456", 10.0, null))) for ((steps, wanted) in listOf(1 to more, -1 to less)) {
+            sut.onType(TypedField.CORRECTION, "+2")
+            sut.onType(TypedField.CORRECTION, text)
+            sut.onStep(TypedField.CORRECTION, steps)
             settle()
-            assertWithMessage(text).that(state.carbTime).isEqualTo(0)
-            assertWithMessage(text).that(state.reminder).isFalse()
+            assertWithMessage("$text $steps").that(state.correction).isEqualTo(wanted ?: 0.0)
         }
-        sut.onType(TypedField.CARB_TIME, "")
-        sut.onType(TypedField.CARBS, "250")
-        sut.onStep(TypedField.CARBS, -1)
-        settle()
-        assertThat(state.carbs).isEqualTo(100)
-        sut.onType(TypedField.CARBS, "")
-        settle()
-        assertThat(state.carbs).isEqualTo(0)
     }
 
     @Test

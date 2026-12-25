@@ -96,7 +96,7 @@ internal fun receipt(state: CalculatorState, sum: Sum, parts: Parts, carbsOnBoar
     }
     roundTo(sum.uncut)
     if (sum.uncut.rounded() < 0) total(ReceiptPart.BELOW_ZERO, printed, if (parts.missingCarbs > 0) "${parts.missingCarbs}" else "")
-    else if (printed != sum.dose.rounded()) part(ReceiptPart.LIMIT, sum.dose.rounded() - printed, plainText(state.maxBolus))
+    else if (printed != sum.dose.rounded()) part(ReceiptPart.LIMIT, sum.dose.rounded() - printed, mostUnitsText(state.maxBolus, state.decimals))
     total(ReceiptPart.DOSE, sum.dose.rounded())
 
     val low = glucoseText(sum.target.start, units)

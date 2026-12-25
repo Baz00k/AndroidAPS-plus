@@ -80,7 +80,7 @@
     <string name="calculator_cut_from">Cut from %1$s U</string>
     <string name="calculator_more_carbs">%1$d g more carbs</string>
     <string name="calculator_carbs_needed">%1$d g carbs needed</string>
-    <string name="calculator_more_later">%1$d g more %2$s</string>
+    <string name="calculator_more_later">%1$d g later, %2$s</string>
     <string name="calculator_suggested">Suggested %1$s U</string>
     <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
     <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>

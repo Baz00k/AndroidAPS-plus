@@ -32,7 +32,7 @@ internal class TypingRuleTest {
         }
         for (text in listOf("1.25", "+1,2", "\u22120.5", ".5", "5.", "0")) assertThat(flawOf(TypedField.CORRECTION, text, decimals = 2, LimitUnit.INSULIN)).isNull()
         for (text in listOf(".", ",", "+.", "\u2212.")) assertThat(flawOf(TypedField.CORRECTION, text, decimals = 2, LimitUnit.INSULIN)!!.kind).isEqualTo(Limit.Kind.NO_NUMBER)
-        for (text in listOf("\u22120", "\u22124")) assertThat(flawOf(TypedField.DOSE, text, decimals = 2, LimitUnit.INSULIN)).isEqualTo(Limit("0", LimitUnit.INSULIN, Limit.Kind.AT_LEAST))
+        for (text in listOf("\u22120", "\u22124")) assertThat(flawOf(TypedField.DOSE, text, decimals = 2, LimitUnit.INSULIN)).isEqualTo(Limit("0.00", LimitUnit.INSULIN, Limit.Kind.AT_LEAST))
     }
 
     @Test

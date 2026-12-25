@@ -15,14 +15,15 @@
 - **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase
   it belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving,
   turning or stopping the screen drops the prepared dose: upstream's dialog host drops the open confirmation without a
-  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap.
+  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap. ✕ and Back
+  drop it when they are pressed, as the screen stays for a moment in which a confirmation would come up over home.
 - **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
   after the confirmation would look like a given dose. The rest of that function is repeated in `DoseFlow`.
 - **After OK a failure is never "not given".** When `commit` breaks off or has no certain answer, the user is told
   that AAPS cannot tell and to look at the pump.
 - **The confirmation waits 0.7 s after the tap.** With the keyboard open its OK appears under the finger, and the
   second tap of a double tap would give the dose unread. For the same time the button ignores taps after the dose
-  changed by itself.
+  changed by itself, and after the keyboard moved the button: its ✓ lies where the button lands.
 - **What the user saw counts.** The tap waits for the preview of that moment. When it has another dose, other carbs or
   other counted lines than the screen had, nothing is prepared and the new state is shown first. The master's answer
   is then held against the button: one that is a pump step or more away is dropped and everything is read again. The
@@ -40,8 +41,11 @@
 - **An empty field counts its placeholder:** no carbs, no correction, the current reading, the suggested dose.
 - **A number that cannot be used gives no dose.** It stays in its field in red and the button says why. No key is
   dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. "−", "." and more
-  decimals than the field shows are no numbers and never become 0. Only a calculated dose is cut. A refused number
-  changes nothing behind its field: "+10" goes on from the last good one.
+  decimals than the field shows are no numbers and never become 0. Only a calculated dose is cut.
+- **Nothing is left behind a refused text.** The last good number can be a digit on the way, as the 6 of a 60 over the
+  limit, so carbs and eating time count as 0 while their text is refused, nothing adds to them, and no suggestion is
+  shown. − and + go on from the refused number and only towards the range, and are off where there is no number. A
+  refused percentage gives back the one from before the typing.
 - **A tap waits for the settings** that were just closed. `refreshAfterSettings()` hands back its job for that.
 - **"Total dose" gives exactly the number in the field, or nothing.** It stays the dose until the user changes or clears
   it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
@@ -61,6 +65,8 @@
   later is in the notice, the receipt and the confirmation, and belongs to what a tap compares.
 - **Profiles are upstream's:** the running one with its percentage and time shift, the others as stored. The running
   one is offered a second time only when it runs otherwise than it is stored.
+- **Units are written by one function,** `unitsText()`, in the button, the limits, the notices and the receipt. Only a
+  correction field at rest says "0".
 - **The receipt adds up as printed.** It rounds every line to the decimals of the pump's step, and "Rounding" takes what
   that and the step leave. `ReceiptTest` adds the column up in some 1,600 states.
 - **Sideways it stands in two columns,** by the size of the window as home does (`isTwoColumns` in `:plus:ui`): left

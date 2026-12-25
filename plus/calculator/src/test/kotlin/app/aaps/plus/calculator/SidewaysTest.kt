@@ -57,7 +57,9 @@ class SidewaysTest {
     private lateinit var shown: WindowInsetsCompat
 
     private val left = mutableListOf<TypedField>()
+    private var laidOut = 0
     private val callbacks = CalculatorCallbacks(
+        onLaidOut = { laidOut++ },
         onType = { field, text -> state = state.copy(typing = state.typing + (field to Typing(text))) },
         onLeave = { left += it }
     )
@@ -399,6 +401,40 @@ class SidewaysTest {
         val middle = field("Carbs").getUnclippedBoundsInRoot().let { (it.top + it.bottom) / 2 }
         assertThat(middle).isAtLeast(12.dp)
         assertThat(middle).isAtMost(warning.top - 12.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp")
+    fun `upright the typed line comes into view with its help, clear of the fade`() {
+        state = exampleState.copy(glucose = CalculatorGlucose.Old("118", ageMinutes = 23), glucoseLine = CountedLine.Unknown, notices = listOf(Notice.CarbsNeeded(37, alone = true)))
+        var scale by mutableStateOf(1f)
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { MaterialTheme { CalculatorContent(state, callbacks) } }
+        }
+        for ((next, name, last) in listOf(Triple(1f, "lucose, ", null), Triple(2f, "Correction", "Total dose"))) {
+            scale = next
+            insets()
+            type(name, keyboard = 420)
+            val end = compose.onNode(hasText("carbs", substring = true) and hasText("needed", substring = true)).getUnclippedBoundsInRoot().top - 12.dp
+            assertWithMessage(name).that(field(name).getUnclippedBoundsInRoot().bottom).isAtMost(end)
+            if (last != null) assertThat(compose.onNodeWithContentDescription(last).getUnclippedBoundsInRoot().bottom).isAtMost(end)
+        }
+    }
+
+    @Test
+    fun `the button waits after the keyboard has moved it, and not for a digit`() {
+        show()
+        insets()
+        laidOut = 0
+        type("Carbs")
+        assertThat(laidOut).isAtLeast(1)
+        laidOut = 0
+        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("60")))
+        compose.waitForIdle()
+        assertThat(laidOut).isEqualTo(0)
+        insets()
+        assertThat(laidOut).isAtLeast(1)
     }
 
     @Test

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -303,16 +304,16 @@ class CalculatorContentTest {
         state = state.copy(meal = CarbsType.PIZZA, carbsNow = 36, carbsLater = CarbsLater(15, 60, 240), notices = listOf(Notice.MoreLater(CarbsLater(15, 60, 240))))
         show()
         compose.onNodeWithContentDescription("Give 4.10 units, record 36 grams").assertIsDisplayed()
-        compose.onNodeWithText("15 g more in 1 to 4 h".replace(' ', '\u00a0')).assertIsDisplayed()
+        compose.onNodeWithText("15 g later, in 1 to 4 h".replace(' ', '\u00a0')).assertIsDisplayed()
     }
 
     @Test
     fun `carbs that do not start on the hour say the minutes`() {
         state = state.copy(notices = listOf(Notice.MoreLater(CarbsLater(15, 80, 260))))
         show()
-        compose.onNodeWithText("15 g more in 1:20 to 4:20 h".replace(' ', '\u00a0')).assertIsDisplayed()
+        compose.onNodeWithText("15 g later, in 1:20 to 4:20 h".replace(' ', '\u00a0')).assertIsDisplayed()
         state = state.copy(notices = listOf(Notice.MoreLater(CarbsLater(15, 0, 180))))
-        compose.onNodeWithText("15 g more within 3 h".replace(' ', '\u00a0')).assertIsDisplayed()
+        compose.onNodeWithText("15 g later, within 3 h".replace(' ', '\u00a0')).assertIsDisplayed()
     }
 
     @Test
@@ -433,6 +434,42 @@ class CalculatorContentTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Less, Percentage").assertIsEnabled()
         compose.onNodeWithContentDescription("More, Percentage").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `beside a refused number nothing adds to what is behind it`() {
+        val limit = Limit("48", LimitUnit.GRAMS)
+        state = state.copy(carbs = 6, maxCarbs = 48, typing = mapOf(TypedField.CARBS to Typing("60", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+        show()
+        for (help in listOf("Add 5 grams", "Add 10 grams", "Take off 10 grams", "More, Carbs")) compose.onNodeWithContentDescription(help).assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Less, Carbs").assertIsEnabled()
+        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("4.5", Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE)), TypedField.CARB_TIME to Typing("200", Limit("60", LimitUnit.MINUTES))))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Less, Carbs").assertIsNotEnabled()
+        field("Eat, 200").assertExists()
+    }
+
+    @Test
+    fun `the percentage sheet says the dose of the button`() {
+        show()
+        compose.onNodeWithContentDescription("Percentage, 100 %").performClick()
+        compose.waitForIdle()
+        val title = { text: String, spoken: String -> compose.onNode(hasText(text) and hasContentDescription(spoken)).assertIsDisplayed() }
+        title("4.10 U", "Give 4.10 units, record 45 grams")
+        state = state.copy(percentage = 105, dose = 4.3)
+        compose.waitForIdle()
+        title("4.30 U", "Give 4.30 units, record 45 grams")
+        state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("250", Limit("200", LimitUnit.PERCENT))))
+        compose.waitForIdle()
+        compose.onNode(hasContentDescription("Give 4.30 units, record 45 grams") and hasText("4.30 U")).assertDoesNotExist()
+        compose.onNodeWithText("--").assertIsDisplayed()
+    }
+
+    @Test
+    fun `no dose is written as every other`() {
+        state = state.copy(dose = 0.0, carbs = 0, carbsNow = 0, carbsOnBoard = CountedLine(0.4, on = true), canGive = false)
+        show()
+        compose.onNodeWithText("0.00", useUnmergedTree = true).assertExists()
     }
 
     @Test

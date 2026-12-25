@@ -112,10 +112,30 @@ internal fun Modifier.at(spot: Spot): Modifier {
     return onGloballyPositioned { sides.hidden[spot] = it.boundsInWindow().height < it.size.height * MOST_OF_A_LINE }
 }
 
-/** Comes to the top while [field] is typed in. */
+/** Where the typed line stands in [content], which scrolls. */
+@Stable
+internal class TypedLine {
+
+    var content: LayoutCoordinates? = null
+    var top by mutableIntStateOf(0)
+    var bottom by mutableIntStateOf(0)
+
+    fun place(line: LayoutCoordinates) {
+        top = content?.localPositionOf(line, Offset.Zero)?.y?.toInt() ?: return
+        bottom = top + line.size.height
+    }
+}
+
+internal val LocalTypedLine = compositionLocalOf<TypedLine?> { null }
+
+/** Comes to the top while [field] is typed in, or into view where everything stands under each other. */
 @Composable
 internal fun Modifier.typedLine(field: TypedField): Modifier {
-    val sides = LocalSides.current ?: return this
+    val sides = LocalSides.current
+    if (sides == null) {
+        val typed = LocalTypedLine.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
+        return onPlaced(typed::place)
+    }
     return if (sides.typed == field) onPlaced { line -> sides.content?.let { sides.typedTop = it.localPositionOf(line, Offset.Zero).y.toInt() } } else this
 }
 
