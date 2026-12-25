@@ -16,7 +16,6 @@ import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.keys.BooleanNonKey
 import app.aaps.di.ResetGraphRule
 import app.aaps.di.testGraphs
-import app.aaps.core.data.model.CarbsType
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -24,8 +23,6 @@ import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import java.util.regex.Pattern
-import app.aaps.core.ui.R as CoreUiR
-import app.aaps.ui.R as UiR
 
 /**
  * **In-process** end-to-end UI test: drives a fresh AAPS setup wizard all the way to a running,
@@ -385,33 +382,13 @@ class SetupWizardE2ETest {
         returnToOverview()
     }
 
-    /** Treatments → Bolus wizard: open the calculator, add a quick-carb preset, then CANCEL (no delivery). */
+    /** Open the calculator, add carbs, then CANCEL (no delivery). */
     private fun openAndCancelBolusWizard() {
-        openVia("Calculator", expect = correctionHeader()) // → wizard dialog (calculator)
-        click(cakeCarbsTypeLabel())                    // a quick-carb preset → exercises the calculation
+        openVia("Calculator", expect = "Correction")
+        click("Add 10 grams")                          // a quick-carb button → exercises the calculation
         device.waitForIdle(IDLE_MS)
         click("Close")                                 // dismiss WITHOUT delivering — the cancel path
         returnToOverview()
-    }
-
-    /**
-     * The correction row opens closed, and a closed row shows its label with a colon ("Correction:"). Built from the
-     * same resources the row uses, so the test follows the real text.
-     */
-    private fun correctionHeader(): String = with(instrumentation.targetContext) {
-        getString(CoreUiR.string.label_with_colon, getString(CoreUiR.string.wizard_correction))
-    }
-
-    /**
-     * The CAKE carbs-type button's description. It was the enum name "CAKE"; it now says what the
-     * choice does to the carbs, built from the same resource and numbers the dialog uses, so a
-     * rewording of that string cannot break this test.
-     */
-    private fun cakeCarbsTypeLabel(): String = with(CarbsType.CAKE) {
-        instrumentation.targetContext.getString(
-            UiR.string.wizard_carbs_type_desc,
-            100 - carbsPercent, eCarbsPercent, eCarbsDelayMinutes, eCarbsDurationHours
-        )
     }
 
     /**

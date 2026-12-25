@@ -188,6 +188,8 @@ fun NavGraphBuilder.appNavGraph(
      * should get - an unresolved route rather than a blank screen.
      */
     overview: (@Composable () -> Unit)? = null,
+    /** The bolus calculator. Null shows [WizardDialogScreen]. */
+    calculator: (@Composable (onNavigateBack: () -> Unit) -> Unit)? = null,
 ) {
     // Walked once, here, rather than on every navigation: this builder runs once when the graph is
     // assembled, which is where the Android implementation's `by lazy` field effectively put it.
@@ -395,7 +397,8 @@ fun NavGraphBuilder.appNavGraph(
             }
         )
     ) {
-        WizardDialogScreen(
+        if (calculator != null) calculator { navController.safePopBackStack() }
+        else WizardDialogScreen(
             wizardSettingsDef = builtInSearchables.wizardSettings,
             onNavigateBack = { navController.safePopBackStack() }
         )

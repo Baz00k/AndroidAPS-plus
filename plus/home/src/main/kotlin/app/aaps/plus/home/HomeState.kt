@@ -63,13 +63,6 @@ sealed interface Glucose {
 @Immutable
 data class Forecast(val value: String, val minutesAhead: Int, val lowAt: String? = null)
 
-enum class GlucoseUnitLabel(@StringRes val label: Int) {
-
-    MGDL(CoreUiR.string.mgdl), MMOL(CoreUiR.string.mmol)
-}
-
-enum class GlucoseRange { LOW, IN_RANGE, HIGH }
-
 /** [degrees] turns an arrow that points right. */
 enum class Trend(val degrees: Float, val fast: Boolean, @StringRes val description: Int) {
 
