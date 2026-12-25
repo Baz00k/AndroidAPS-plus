@@ -1,0 +1,353 @@
+package app.aaps.plus.calculator
+
+import app.aaps.core.data.ui.ConfirmationLine
+import app.aaps.core.data.ui.ConfirmationRole
+import app.aaps.core.interfaces.clientcontrol.ActionProgress
+import app.aaps.core.interfaces.clientcontrol.FailureReason
+import app.aaps.core.interfaces.queue.SmbPause
+import app.aaps.core.interfaces.rx.events.EventShowDialog
+import app.aaps.core.interfaces.rx.weardata.EventData
+import app.aaps.core.ui.CoreUiStrings
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+
+/** One tap, one dose, and every refusal is told. */
+internal class DoseTest : CalculatorTestBase() {
+
+    private fun openWithMeal() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        assertThat(state.dose).isWithin(0.001).of(6.0)
+    }
+
+    @Test
+    fun `taps before the master answers and during the confirmation prepare no second dose`() {
+        openWithMeal()
+        val answer = CompletableDeferred<ActionProgress>()
+        executor.onPrepare = { answer.await() }
+
+        tap()
+        tap()
+        settle()
+        assertThat(state.preparing).isTrue()
+        tap()
+        answer.complete(ActionProgress.Prepared(1, emptyList()))
+        settle()
+        tap()
+        settle()
+
+        assertThat(executor.asked).hasSize(1)
+        assertThat(confirmations).hasSize(1)
+        assertThat(executor.committed).isEmpty()
+    }
+
+    @Test
+    fun `OK gives the prepared dose once, closes the calculator and ends its button`() {
+        openWithMeal()
+        tap()
+        settle()
+
+        answer { confirmations.single().onOk() }
+        answer { confirmations.single().onOk() }
+        settle()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
+        tap()
+        settle()
+
+        assertThat(executor.asked).hasSize(1)
+        assertThat(executor.committed).containsExactly(1L)
+        assertThat(executor.discarded).isEmpty()
+    }
+
+    @Test
+    fun `the confirmation waits until a double tap is over`() {
+        openWithMeal()
+
+        tap()
+        pass(DoseFlow.DOUBLE_TAP_MS - 1)
+        assertThat(dialogs).isEmpty()
+        pass(1)
+
+        assertThat(confirmations).hasSize(1)
+    }
+
+    @Test
+    fun `cancel drops the prepared dose and keeps the entries, and the next tap prepares a new one`() {
+        openWithMeal()
+        tap()
+        settle()
+        // Upstream's dialog host calls the same when nobody has answered until closeAt.
+        assertThat(confirmations.single().closeAt!!.elapsedNow()).isAtLeast(-SmbPause.MAX_DURATION)
+        answer { confirmations.single().onCancel!!() }
+        settle()
+
+        assertThat(executor.discarded).containsExactly(1L)
+        assertThat(state.carbs).isEqualTo(60)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+
+        tap()
+        settle()
+        answer { confirmations.last().onOk() }
+        settle()
+        assertThat(executor.committed).containsExactly(2L)
+    }
+
+    @Test
+    fun `a refused preparation is told, and the button works again`() {
+        openWithMeal()
+        executor.onPrepare = { ActionProgress.Rejected(FailureReason.ExecutionFailed, "Pump disconnected") }
+        tap()
+        settle()
+
+        assertThat(messages).containsExactly("Pump disconnected")
+        assertThat(confirmations).isEmpty()
+        tap()
+        assertThat(executor.asked).hasSize(2)
+    }
+
+    @Test
+    fun `a preparation that fails unexpectedly does not lock the button`() {
+        openWithMeal()
+        executor.onPrepare = { error("database closed") }
+        tap()
+        settle()
+
+        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
+    fun `a refusal after the confirmation is told, and reminders stay`() {
+        openWithMeal()
+        executor.onPrepare = { ActionProgress.Prepared(it, wizardDetail = detail(insulin = 6.0, carbs = 60)) }
+        executor.onCommit = ActionProgress.Rejected(FailureReason.ExecutionFailed, "Pump disconnected")
+        tap()
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(messages).containsExactly("Pump disconnected")
+        verify(automation, never()).removeAutomationEventBolusReminder()
+        verify(automation, never()).removeAutomationEventEatReminder()
+    }
+
+    @Test
+    fun `a dose the master no longer has is told as well`() {
+        openWithMeal()
+        executor.onCommit = ActionProgress.Rejected(FailureReason.NoPendingBolus)
+        tap()
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+    }
+
+    @Test
+    fun `a given dose ends the reminders for what it contains`() {
+        openWithMeal()
+        executor.onPrepare = { ActionProgress.Prepared(it, wizardDetail = detail(insulin = 6.0, carbs = 60)) }
+        tap()
+        settle()
+        answer { confirmations.single().onOk() }
+        settle()
+
+        verify(automation).removeAutomationEventBolusReminder()
+        verify(automation).removeAutomationEventEatReminder()
+    }
+
+    @Test
+    fun `correct now and eat later gives the master's correction and keeps the reminder to eat`() {
+        openWithMeal()
+        executor.onPrepare = {
+            ActionProgress.Prepared(it, listOf(line("all")), advisorApplies = true, advisorLines = listOf(line("correction")), wizardDetail = detail(insulin = 6.0, carbs = 60))
+        }
+        tap()
+        settle()
+        answer { dialogs.filterIsInstance<EventShowDialog.YesNoCancel>().single().onYes() }
+        settle()
+        assertThat(confirmations.single().confirmationLines).containsExactly(line("correction"))
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(executor.committed).containsExactly(1L)
+        verify(automation).removeAutomationEventBolusReminder()
+        verify(automation, never()).removeAutomationEventEatReminder()
+    }
+
+    @Test
+    fun `turning the phone during the confirmation drops the dose and frees the button`() {
+        openWithMeal()
+        tap()
+        settle()
+
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(executor.discarded).containsExactly(1L)
+        answer { confirmations.single().onOk() }
+        settle()
+        assertThat(executor.committed).isEmpty()
+        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+
+        tap()
+        settle()
+        assertThat(executor.asked).hasSize(2)
+    }
+
+    @Test
+    fun `turning the phone before the master answers shows no confirmation`() {
+        openWithMeal()
+        val answer = CompletableDeferred<ActionProgress>()
+        executor.onPrepare = { answer.await() }
+        tap()
+
+        sut.onHidden()
+        sut.onShown()
+        answer.complete(ActionProgress.Prepared(7, emptyList()))
+        settle()
+
+        assertThat(confirmations).isEmpty()
+        assertThat(executor.discarded).containsExactly(7L)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
+    fun `the button waits after the phone was turned`() {
+        openWithMeal()
+        sut.onHidden()
+        sut.onShown()
+
+        tap()
+        pass(CalculatorViewModel.SETTLE_MS)
+        assertThat(executor.asked).isEmpty()
+        tap()
+
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a dose that changes by itself is highlighted and not given by a tap meant for the old one`() {
+        openWithMeal()
+        onBoard(bolus = 2.0, carbs = 0.0)
+        boluses.tryEmit(emptyList())
+        pass(0)
+
+        assertThat(state.dose).isWithin(0.001).of(4.0)
+        assertThat(state.highlighted).isTrue()
+        tap()
+        assertThat(executor.asked).isEmpty()
+
+        pass(CalculatorViewModel.SETTLE_MS)
+        assertThat(state.highlighted).isFalse()
+        tap()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a dose the user changes can be given at once`() {
+        openWithMeal()
+        sut.onAddCarbs(10)
+        pass(0)
+        assertThat(state.highlighted).isFalse()
+        tap()
+
+        assertThat(executor.asked.single().carbs).isEqualTo(70)
+    }
+
+    @Test
+    fun `without a pump the dose is only recorded, once, and never sent`() {
+        openWithMeal()
+        pumpRefuses("Pump disconnected")
+        pass(6_000)
+        assertThat(state.recordOnly).isTrue()
+
+        tap()
+        tap()
+        settle()
+        val asked = sut.phase.value as DoseFlow.Phase.ConfirmingRecord
+        assertThat(asked.lines.map { it.role }).containsExactly(ConfirmationRole.BOLUS, ConfirmationRole.CARBS, ConfirmationRole.WARNING)
+        sut.onRecordConfirmed(asked)
+        sut.onRecordConfirmed(asked)
+        settle()
+
+        assertThat(executor.asked).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
+        runBlocking {
+            verify(persistenceLayer, times(1)).insertOrUpdateBolus(any(), any(), any(), anyOrNull())
+            verify(persistenceLayer, times(1)).insertOrUpdateCarbs(any(), any(), any(), anyOrNull())
+        }
+    }
+
+    @Test
+    fun `a cancelled record is not kept, and the entries stay`() {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        tap()
+        settle()
+        sut.onRecordCancelled(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
+        settle()
+
+        assertThat(state.carbs).isEqualTo(60)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        runBlocking { verify(persistenceLayer, never()).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
+    }
+
+    @Test
+    fun `another dose than the confirmed one is not recorded`() {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        tap()
+        settle()
+        onBoard(bolus = 2.0, carbs = 0.0)
+        boluses.tryEmit(emptyList())
+        settle()
+        sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
+        settle()
+
+        assertThat(messages).containsExactly(CHANGED)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        runBlocking { verify(persistenceLayer, never()).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
+    }
+
+    @Test
+    fun `a pump that comes back is given the dose, although it was away at opening`() {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        pumpRefuses(null)
+        pass(6_000)
+
+        assertThat(state.recordOnly).isFalse()
+        tap()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a pump that went away since the last look is seen at the tap`() {
+        openWithMeal()
+        pumpRefuses("Pump disconnected")
+
+        tap()
+        settle()
+
+        assertThat(executor.asked).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        assertThat(state.recordOnly).isTrue()
+    }
+
+    private fun line(text: String) = ConfirmationLine(ConfirmationRole.NORMAL, text)
+
+    private fun detail(insulin: Double, carbs: Int) = EventData.WizardDetail(
+        totalInsulin = insulin, unclampedInsulin = insulin, carbs = carbs, insulinFromBG = 0.0, insulinFromTrend = 0.0, insulinFromCOB = 0.0, insulinFromCarbs = insulin,
+        insulinFromBolusIOB = 0.0, insulinFromBasalIOB = 0.0, includeBolusIOB = true, includeBasalIOB = true, percentageCorrection = 100, cob = 0.0, tempTargetLabel = null,
+        ic = 10.0, sens = 50.0
+    )
+}

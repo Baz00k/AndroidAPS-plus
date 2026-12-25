@@ -1,0 +1,157 @@
+package app.aaps.plus.calculator
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import app.aaps.plus.home.GlucoseRange
+import app.aaps.plus.home.GlucoseUnitLabel
+import com.google.common.truth.Truth.assertThat
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h914dp")
+class CalculatorContentTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    private val typed = mutableListOf<Pair<TypedField, String>>()
+    private val given = mutableListOf<CalculatorState>()
+    private var state by mutableStateOf(
+        CalculatorState(
+            unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, maxBolus = 10.0, typing = emptyMap(),
+            glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
+            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, dose = 4.1, suggested = 4.1,
+            noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false
+        )
+    )
+
+    /** Keeps what is typed, as the view model does. */
+    private fun show(fontScale: Float = 1f) = compose.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            MaterialTheme {
+                CalculatorContent(
+                    state,
+                    CalculatorCallbacks(
+                        onType = { field, text ->
+                            typed += field to text
+                            state = state.copy(typing = state.typing + (field to Typing(text)))
+                        },
+                        onDose = given::add
+                    )
+                )
+            }
+        }
+    }
+
+    private fun field(name: String) = compose.onNode(hasSetTextAction() and hasContentDescription(name, substring = true))
+
+    private fun typeInto(name: String, text: String) {
+        field(name).performClick()
+        compose.mainClock.advanceTimeBy(200)
+        for (character in text) field(name).performTextInput("$character")
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `typed digits replace the value and are told one by one`() {
+        show()
+        typeInto("Carbs", "60")
+        assertThat(typed).containsExactly(TypedField.CARBS to "6", TypedField.CARBS to "60").inOrder()
+    }
+
+    @Test
+    fun `a point typed for carbs never makes them ten times as many`() {
+        show()
+        typeInto("Carbs", "4.5")
+        assertThat(typed.last()).isEqualTo(TypedField.CARBS to "4")
+    }
+
+    @Test
+    fun `a correction is typed with its point`() {
+        show()
+        typeInto("Correction", "1.5")
+        assertThat(numberOf(typed.last().second)).isEqualTo(1.5)
+    }
+
+    @Test
+    fun `a new value from elsewhere replaces what a field shows`() {
+        show()
+        field("Carbs").assertTextEquals("45")
+        state = state.copy(carbs = 55)
+        compose.waitForIdle()
+        field("Carbs").assertTextEquals("55")
+    }
+
+    @Test
+    fun `the button says what it gives and hands over what was shown`() {
+        show()
+        compose.onNodeWithContentDescription("Give 4.10 units, record 45 grams").assertIsEnabled().performClick()
+        assertThat(given).containsExactly(state)
+    }
+
+    @Test
+    fun `a dose that is only recorded is never called given`() {
+        state = state.copy(recordOnly = true, notices = listOf(Notice.NotDelivered))
+        show()
+        compose.onNodeWithContentDescription("Record only, not delivered, 4.10 units and 45 grams").assertIsEnabled()
+        compose.onNodeWithText("Not\u00a0delivered").assertIsDisplayed()
+    }
+
+    @Test
+    fun `over the limit the button names the limit and gives nothing`() {
+        val limit = OverLimit("48", LimitUnit.GRAMS)
+        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("60", limit)), dose = null, noResult = NoResult.TooMuch(limit), canGive = false)
+        show()
+        compose.onNodeWithContentDescription("At most 48 g").assertIsNotEnabled().performClick()
+        assertThat(given).isEmpty()
+    }
+
+    @Test
+    fun `what is not known cannot be switched on`() {
+        state = state.copy(trend = CountedLine.Unknown)
+        show()
+        compose.onNodeWithContentDescription("Trend unknown").assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Insulin on board, −1.20 units").assertIsOn().assertIsEnabled()
+    }
+
+    @Test
+    fun `an old glucose is struck and its field asks for a new one`() {
+        state = state.copy(glucose = CalculatorGlucose.Old("142", ageMinutes = 23), glucoseLine = CountedLine.Unknown)
+        show()
+        compose.onNodeWithContentDescription("Old value 142").assertIsDisplayed()
+        compose.onNodeWithText("23 min ago").assertIsDisplayed()
+        typeInto("lucose, ", "98")
+        assertThat(typed.last()).isEqualTo(TypedField.GLUCOSE to "98")
+    }
+
+    @Test
+    fun `at 200 percent text every line can be reached and the button stays in sight`() {
+        show(fontScale = 2f)
+        compose.onNodeWithContentDescription("Insulin on board, −1.20 units").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Give 4.10 units, record 45 grams").assertIsDisplayed()
+    }
+}

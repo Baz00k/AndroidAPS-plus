@@ -1,0 +1,333 @@
+package app.aaps.plus.calculator
+
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.aaps.plus.home.HomeGrid
+import app.aaps.plus.home.isBigText
+import app.aaps.plus.home.labelStyle
+import app.aaps.plus.home.nameStyle
+import kotlinx.coroutines.delay
+
+/** Who a value comes from: [USUAL] is gray, [READ] is AAPS's, [SET] is the user's, [CHANGED] is the user's and easily forgotten. */
+internal enum class Standing { USUAL, READ, SET, CHANGED }
+
+internal enum class Input { RESTING, TYPED, WRONG }
+
+internal val quietInk: Color
+    @Composable @ReadOnlyComposable
+    get() = MaterialTheme.colorScheme.onSurfaceVariant
+
+private val Input.color: Color?
+    @Composable @ReadOnlyComposable get() = when (this) {
+        Input.RESTING -> null
+        Input.TYPED   -> MaterialTheme.colorScheme.primary
+        Input.WRONG   -> MaterialTheme.colorScheme.error
+    }
+
+internal fun inputOf(typing: Typing?, wrong: Boolean, focused: Boolean = false): Input = when {
+    wrong                     -> Input.WRONG
+    typing != null || focused -> Input.TYPED
+    else                      -> Input.RESTING
+}
+
+internal class FieldFocus {
+
+    val requester = FocusRequester()
+    var has by mutableStateOf(false)
+}
+
+@Composable
+internal fun rememberFieldFocus() = remember { FieldFocus() }
+
+/** Of [room] inside a card. The names need 92 dp and more with larger text, and more than 240 dp would tear − and + apart. */
+internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room - maxOf(92.dp, 88.dp * fontScale))
+
+/** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
+@Composable
+internal fun EnterLine(name: String, input: Input, minHeight: Dp, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
+    val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
+    val big = isBigText
+    val label: @Composable (Modifier) -> Unit = {
+        Text(name, style = if (input != Input.RESTING) nameStyle.copy(fontWeight = FontWeight.Medium) else nameStyle, color = input.color ?: Color.Unspecified, maxLines = 1, softWrap = false, modifier = it)
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        if (big) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { label(Modifier) }
+            stepper(Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        } else Box(Modifier.heightIn(min = minHeight), contentAlignment = Alignment.Center) {
+            Row {
+                label(Modifier.weight(1f).alignByBaseline())
+                stepper(Modifier.width(wide).alignByBaseline())
+            }
+        }
+        if (helps != null) Row(
+            (if (big) Modifier.fillMaxWidth() else Modifier.width(wide)).padding(bottom = if (big) 8.dp else if (minHeight < 56.dp) 0.dp else 4.dp),
+            Arrangement.spacedBy(HomeGrid.gap),
+            content = helps
+        )
+    }
+}
+
+/** − field +. */
+@Composable
+@Suppress("LongParameterList")
+internal fun Stepper(
+    field: TypedField,
+    value: String,
+    unit: String,
+    name: String,
+    spokenUnit: String,
+    typing: Typing?,
+    wrong: Boolean,
+    standing: Standing,
+    callbacks: CalculatorCallbacks,
+    canLess: Boolean,
+    canMore: Boolean,
+    modifier: Modifier = Modifier,
+    style: TextStyle = nameStyle,
+    minHeight: Dp = 40.dp,
+    decimals: Int = if (field == TypedField.CARBS) 0 else 2,
+    focus: FieldFocus = rememberFieldFocus(),
+    ask: String? = null,
+    hasSteps: Boolean = true
+) = Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    if (hasSteps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
+    NumberField(
+        field, value, unit,
+        if (ask != null) stringResource(R.string.calculator_a11y_enter, spokenUnit) else stringResource(R.string.calculator_a11y_field, name, typing?.text ?: value, spokenUnit),
+        typing, wrong, standing, callbacks,
+        Modifier.weight(1f), style, minHeight, decimals, focus, ask
+    )
+    if (hasSteps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore && !wrong) { callbacks.onStep(field, 1) }
+}
+
+/**
+ * Material's outlined field in its round form. What is typed is told at once, in [TypingRule]'s form, so that a tap on the dose
+ * never comes before the last digit. [ask] stands in an empty field, [mark] before the value.
+ */
+@Composable
+@Suppress("LongParameterList")
+internal fun NumberField(
+    field: TypedField,
+    value: String,
+    unit: String,
+    spoken: String,
+    typing: Typing?,
+    wrong: Boolean,
+    standing: Standing,
+    callbacks: CalculatorCallbacks,
+    modifier: Modifier = Modifier,
+    style: TextStyle = nameStyle,
+    minHeight: Dp = 40.dp,
+    decimals: Int = 0,
+    focus: FieldFocus = rememberFieldFocus(),
+    ask: String? = null,
+    ink: Color? = null,
+    mark: (@Composable () -> Unit)? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shown = typing?.text ?: value
+    val text = rememberTextFieldState(shown)
+    val input = inputOf(typing, wrong, focus.has)
+    val changed = standing == Standing.CHANGED && input == Input.RESTING
+    val number = when {
+        wrong                                                -> scheme.error
+        ink != null                                          -> ink
+        changed                                              -> scheme.onPrimaryContainer
+        standing == Standing.USUAL && input == Input.RESTING -> quietInk
+        else                                                 -> scheme.onSurface
+    }
+    val weight = if (standing == Standing.SET || standing == Standing.CHANGED || input != Input.RESTING) FontWeight.Medium else FontWeight.Normal
+    val rule = remember(field, decimals) { TypingRule(field, decimals) }
+    val onType by rememberUpdatedState(callbacks.onType)
+    val onLeave by rememberUpdatedState(callbacks.onLeave)
+
+    // The field is the one source while it is typed in. Only what something else changed is written into it.
+    LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing == null) value else null) {
+        val wanted = if (focus.has && typing == null && numberOf(shown) == 0.0) "" else shown
+        if (text.text.toString() != wanted) text.write(wanted)
+    }
+    LaunchedEffect(field, focus.has) {
+        if (focus.has) {
+            // The tap that gave the focus sets the cursor after it.
+            delay(SELECT_AFTER_MS)
+            text.edit { selection = TextRange(0, length) }
+        } else {
+            text.edit { selection = TextRange(length) }
+            rule.left()
+            onLeave(field)
+        }
+    }
+    BasicTextField(
+        state = text,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .focusRequester(focus.requester)
+            .onFocusChanged { focus.has = it.isFocused }
+            .semantics { contentDescription = spoken },
+        inputTransformation = remember(rule, field) {
+            InputTransformation {
+                val before = originalText.toString()
+                val accepted = rule.accept(before, asCharSequence().toString())
+                if (accepted == before) revertAllChanges()
+                else {
+                    if (accepted != asCharSequence().toString()) replace(0, length, accepted)
+                    onType(field, accepted)
+                }
+            }
+        },
+        textStyle = style.copy(fontWeight = weight, color = number),
+        keyboardOptions = KeyboardOptions(keyboardType = if (decimals == 0) KeyboardType.Number else KeyboardType.Decimal, imeAction = ImeAction.Done),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        cursorBrush = SolidColor(if (wrong) scheme.error else scheme.primary),
+        decorator = { inner ->
+            Box(contentAlignment = Alignment.Center, propagateMinConstraints = true) {
+                Edge(if (changed) scheme.primaryContainer else scheme.surfaceContainerLowest, input, Modifier.matchParentSize())
+                Box(Modifier.heightIn(min = minHeight).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    val asks = ask != null && text.text.isEmpty() && !focus.has
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (asks) Text(ask, style = style, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+                        mark?.invoke()
+                        Box((if (asks) Modifier.size(0.dp) else Modifier.width(IntrinsicSize.Min)).alignByBaseline()) { inner() }
+                        if (!asks && unit.isNotEmpty()) Text(" $unit", style = labelStyle.copy(fontWeight = weight), color = if (changed || wrong) number else if (input == Input.TYPED) scheme.onSurface else quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().clearAndSetSemantics { })
+                    }
+                }
+            }
+        }
+    )
+}
+
+private fun TextFieldState.write(value: String) = edit {
+    replace(0, length, value)
+    selection = TextRange(length)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Edge(fill: Color, input: Input, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val ring = input.color
+    OutlinedTextFieldDefaults.Container(
+        enabled = true,
+        isError = input == Input.WRONG,
+        interactionSource = remember { MutableInteractionSource() },
+        modifier = modifier,
+        // At rest between Material's two outlines: a field is told by its fill, form and place too.
+        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: lerp(scheme.outlineVariant, scheme.outline, 0.35f)),
+        shape = CircleShape,
+        unfocusedBorderThickness = if (ring == null) 1.dp else 2.dp
+    )
+}
+
+/** Goes on while it is held. */
+@Composable
+private fun StepButton(icon: ImageVector, spoken: String, enabled: Boolean, onStep: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val step by rememberUpdatedState(onStep)
+    var repeated by remember { mutableStateOf(false) }
+    LaunchedEffect(pressed && enabled) {
+        if (pressed && enabled) {
+            repeated = false
+            delay(HOLD_MS)
+            while (true) {
+                repeated = true
+                step()
+                delay(REPEAT_MS)
+            }
+        }
+    }
+    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        FilledTonalIconButton(
+            onClick = { if (!repeated) onStep() },
+            enabled = enabled,
+            interactionSource = interactions,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = scheme.primary, disabledContainerColor = scheme.surfaceContainerHigh)
+        ) { Icon(icon, contentDescription = spoken, modifier = Modifier.size(24.dp)) }
+    }
+}
+
+/** What helps with the value of the field above it. */
+@Composable
+internal fun HelpButton(text: String, spoken: String, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = scheme.primary, disabledContainerColor = scheme.surfaceContainerHigh),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        modifier = modifier
+    ) {
+        Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(text, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+private const val SELECT_AFTER_MS = 50L
+private const val HOLD_MS = 500L
+private const val REPEAT_MS = 100L

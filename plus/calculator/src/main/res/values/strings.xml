@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="calculator_title">Calculator</string>
+    <string name="calculator_unknown">--</string>
+    <string name="calculator_unit_carbs">g</string>
+    <string name="calculator_unit_insulin">U</string>
+
+    <string name="calculator_carbs">Carbs</string>
+    <string name="calculator_correction">Correction</string>
+    <string name="calculator_total">Total dose</string>
+    <string name="calculator_glucose">Glucose</string>
+    <string name="calculator_enter">Enter %1$s</string>
+    <string name="calculator_minutes">%1$d min</string>
+    <string name="calculator_minutes_ago">%1$d min ago</string>
+    <string name="calculator_hours_ago">%1$d h ago</string>
+    <string name="calculator_trend">Trend</string>
+    <string name="calculator_target">Target %1$s</string>
+    <string name="calculator_carbs_on_board">Carbs on board</string>
+    <string name="calculator_insulin_on_board">Insulin on board</string>
+    <string name="calculator_percentage">Dose %1$d %%</string>
+
+    <string name="calculator_no_profile">No profile</string>
+    <string name="calculator_at_most">At most %1$s %2$s</string>
+    <string name="calculator_record_only">Record only</string>
+    <string name="calculator_not_delivered">Not delivered</string>
+    <string name="calculator_pump_not_ready">Pump not ready</string>
+    <string name="calculator_automatic_bolus">Automatic bolus running</string>
+    <string name="calculator_insulin_not_counted">Insulin on board not counted</string>
+    <string name="calculator_cut_from">Cut from %1$s U</string>
+    <string name="calculator_more_carbs">%1$d g more carbs</string>
+    <string name="calculator_carbs_needed">%1$d g carbs needed</string>
+    <string name="calculator_suggested">Suggested %1$s U</string>
+    <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
+
+    <string name="calculator_a11y_field">%1$s, %2$s %3$s</string>
+    <string name="calculator_a11y_less">Less, %1$s</string>
+    <string name="calculator_a11y_more">More, %1$s</string>
+    <string name="calculator_a11y_grams">grams</string>
+    <string name="calculator_a11y_units">units</string>
+    <string name="calculator_a11y_add">Add %1$d grams</string>
+    <string name="calculator_a11y_take_off">Take off %1$d grams</string>
+    <string name="calculator_a11y_back_to">Back to the suggested %1$s units</string>
+    <string name="calculator_a11y_enter">Enter glucose, %1$s</string>
+    <string name="calculator_a11y_old_value">Old value %1$s</string>
+    <string name="calculator_a11y_counted">%1$s, %2$s units</string>
+    <string name="calculator_a11y_not_counted">%1$s, not counted</string>
+    <string name="calculator_a11y_unknown">%1$s unknown</string>
+    <string name="calculator_a11y_low">Low</string>
+    <string name="calculator_a11y_high">High</string>
+    <string name="calculator_a11y_give_both">Give %1$s units, record %2$d grams</string>
+    <string name="calculator_a11y_give">Give %1$s units</string>
+    <string name="calculator_a11y_carbs">Record %1$d grams</string>
+    <string name="calculator_a11y_record_both">Record only, not delivered, %1$s units and %2$d grams</string>
+    <string name="calculator_a11y_record">Record only, not delivered, %1$s units</string>
+    <string name="calculator_a11y_nothing">Nothing to give</string>
+    <string name="calculator_a11y_preparing">Preparing</string>
+</resources>

@@ -1,0 +1,279 @@
+package app.aaps.plus.calculator
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.iob.CobInfo
+import app.aaps.core.data.iob.InMemoryGlucoseValue
+import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.CA
+import app.aaps.core.data.model.EB
+import app.aaps.core.data.model.EPS
+import app.aaps.core.data.model.GV
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.RM
+import app.aaps.core.data.model.SourceSensor
+import app.aaps.core.data.model.TB
+import app.aaps.core.data.model.TT
+import app.aaps.core.data.model.TrendArrow
+import app.aaps.core.data.pump.defs.PumpDescription
+import app.aaps.core.data.time.T
+import app.aaps.core.data.ue.Sources
+import app.aaps.core.data.ui.ConfirmationLine
+import app.aaps.core.data.ui.ConfirmationRole
+import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.alerts.EatReminder
+import app.aaps.core.interfaces.aps.AutosensDataStore
+import app.aaps.core.interfaces.aps.GlucoseStatus
+import app.aaps.core.interfaces.aps.GlucoseStatusSMB
+import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.automation.Automation
+import app.aaps.core.interfaces.bolus.MasterActionExecutor
+import app.aaps.core.interfaces.bolus.WizardExecutor
+import app.aaps.core.interfaces.clientcontrol.ActionProgress
+import app.aaps.core.interfaces.constraints.Constraint
+import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.iob.GlucoseStatusProvider
+import app.aaps.core.interfaces.logging.UserEntryLogger
+import app.aaps.core.interfaces.profile.EffectiveProfile
+import app.aaps.core.interfaces.queue.CommandQueue
+import app.aaps.core.interfaces.rx.events.EventShowDialog
+import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.BooleanNonKey
+import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.StringKey
+import app.aaps.core.keys.UnitDoubleKey
+import app.aaps.core.objects.constraints.ConstraintObject
+import app.aaps.core.objects.runningMode.RunningModeGuard
+import app.aaps.core.objects.wizard.BolusWizard
+import app.aaps.shared.tests.TestBaseWithProfile
+import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.mockito.Mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.whenever
+
+/**
+ * The calculator over upstream's real view model, arithmetic and dialogs. Only the executor, the pump, the records and the settings
+ * are made up: ISF 50 mg/dL, IC 10 g, target 90 to 110, steps of 0.05 U, at most 10 U and 100 g.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal abstract class CalculatorTestBase : TestBaseWithProfile() {
+
+    @Mock lateinit var runningModeGuard: RunningModeGuard
+    @Mock lateinit var commandQueue: CommandQueue
+    @Mock lateinit var persistenceLayer: PersistenceLayer
+    @Mock lateinit var uel: UserEntryLogger
+    @Mock lateinit var automation: Automation
+    @Mock lateinit var eatReminder: EatReminder
+    @Mock lateinit var ads: AutosensDataStore
+    @Mock lateinit var profile: EffectiveProfile
+
+    protected val dispatcher = StandardTestDispatcher()
+    private val scope = CoroutineScope(dispatcher)
+    protected val executor = FakeExecutor()
+    protected val dialogs = mutableListOf<EventShowDialog>()
+    protected val smb = MutableStateFlow(false)
+    protected val targets = MutableSharedFlow<List<TT>>(extraBufferCapacity = 1)
+    protected val boluses = MutableSharedFlow<List<BS>>(extraBufferCapacity = 1)
+    private var trend: Double? = null
+    private val glucoseStatusProvider = object : GlucoseStatusProvider {
+
+        override val glucoseStatusData: GlucoseStatus? get() = trend?.let { GlucoseStatusSMB(0.0, shortAvgDelta = it) }
+        override fun getGlucoseStatusData(allowOldData: Boolean) = glucoseStatusData
+    }
+
+    protected lateinit var upstream: WizardDialogViewModel
+    protected lateinit var sut: CalculatorViewModel
+
+    protected val state get() = sut.state.value!!
+
+    @BeforeEach
+    fun prepareCalculator() = runBlocking<Unit> {
+        Dispatchers.setMain(dispatcher)
+        units(GlucoseUnit.MGDL)
+        whenever(profile.getTargetLowMgdl()).thenReturn(90.0)
+        whenever(profile.getTargetHighMgdl()).thenReturn(110.0)
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(50.0)
+        whenever(profile.getIc()).thenReturn(10.0)
+        whenever(profile.units).thenReturn(GlucoseUnit.MGDL)
+        whenever(profile.iCfg).thenReturn(someICfg)
+        whenever(profileFunction.getProfile()).thenReturn(profile)
+        whenever(profileFunction.getProfileName()).thenReturn("Everyday")
+        whenever(persistenceLayer.getLoopSensitivities(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.observeChanges(TT::class)).thenReturn(targets)
+        whenever(persistenceLayer.observeChanges(BS::class)).thenReturn(boluses)
+        whenever(persistenceLayer.observeChanges(CA::class)).thenReturn(MutableSharedFlow())
+        whenever(persistenceLayer.observeChanges(TB::class)).thenReturn(MutableSharedFlow())
+        whenever(persistenceLayer.observeChanges(EB::class)).thenReturn(MutableSharedFlow())
+        whenever(persistenceLayer.observeChanges(EPS::class)).thenReturn(MutableSharedFlow())
+        whenever(persistenceLayer.observeChanges(RM::class)).thenReturn(MutableSharedFlow())
+        whenever(iobCobCalculator.ads).thenReturn(ads)
+        whenever(constraintsChecker.applyCarbsConstraints(any())).thenAnswer { ConstraintObject(minOf(100, it.getArgument<Constraint<Int>>(0).value()), aapsLogger) }
+        whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer { ConstraintObject(minOf(10.0, it.getArgument<Constraint<Double>>(0).value()), aapsLogger) }
+        whenever(constraintsChecker.getMaxBolusAllowed()).thenReturn(ConstraintObject(10.0, aapsLogger))
+        whenever(constraintsChecker.getMaxCarbsAllowed()).thenReturn(ConstraintObject(100, aapsLogger))
+        whenever(preferences.get(BooleanKey.OverviewUseBolusAdvisor)).thenReturn(false)
+        whenever(preferences.get(BooleanNonKey.WizardIncludeTrend)).thenReturn(true)
+        whenever(preferences.get(BooleanNonKey.WizardIncludeCob)).thenReturn(true)
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(100)
+        whenever(preferences.get(IntKey.OverviewResetBolusPercentageTime)).thenReturn(16)
+        whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement1)).thenReturn(5)
+        whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement2)).thenReturn(10)
+        whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement3)).thenReturn(-10)
+        whenever(commandQueue.smbBeingDelivered).thenReturn(smb)
+        whenever(rh.gs(R.string.calculator_changed_meanwhile)).thenReturn(CHANGED)
+        doReturn(baseText.gs(InterfacesStrings.bolus_recorded_only)).whenever(rh).gs(InterfacesStrings.bolus_recorded_only)
+        testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.05 }
+        reading(110.0)
+        trend(0.0)
+        onBoard(bolus = 0.0, carbs = 0.0)
+    }
+
+    @AfterEach
+    fun stop() {
+        if (::sut.isInitialized) sut.viewModelScope.cancel()
+        if (::upstream.isInitialized) upstream.viewModelScope.cancel()
+        scope.cancel()
+        dispatcher.scheduler.runCurrent()
+        Dispatchers.resetMain()
+    }
+
+    protected fun units(units: GlucoseUnit) {
+        val mgdl = units == GlucoseUnit.MGDL
+        whenever(profileFunction.getUnits()).thenReturn(units)
+        whenever(preferences.get(StringKey.GeneralUnits)).thenReturn(units.asText)
+        whenever(preferences.get(UnitDoubleKey.OverviewLowMark)).thenReturn(if (mgdl) 72.0 else 4.0)
+        whenever(preferences.get(UnitDoubleKey.OverviewHighMark)).thenReturn(if (mgdl) 180.0 else 10.0)
+    }
+
+    /** Null: there is none. */
+    protected fun reading(mgdl: Double?, ageMinutes: Long = 1) {
+        val value = mgdl?.let { InMemoryGlucoseValue(timestamp = now - T.mins(ageMinutes).msecs(), value = it) }
+        whenever(ads.lastBg()).thenReturn(value)
+        whenever(ads.actualBg()).thenAnswer { value?.takeIf { it.timestamp > now - T.mins(9).msecs() } }
+        runBlocking {
+            whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(
+                value?.let { GV(timestamp = it.timestamp, value = it.value, raw = null, noise = null, trendArrow = TrendArrow.FLAT, sourceSensor = SourceSensor.UNKNOWN) }
+            )
+        }
+    }
+
+    /** In mg/dL in 5 minutes. Null: not known. */
+    protected fun trend(change: Double?) {
+        trend = change
+    }
+
+    protected fun onBoard(bolus: Double, carbs: Double?) = runBlocking<Unit> {
+        whenever(iobCobCalculator.calculateIobFromBolus()).thenAnswer { IobTotal(0).also { it.iob = bolus } }
+        whenever(iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended()).thenAnswer { IobTotal(0) }
+        whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, carbs, 0.0))
+    }
+
+    protected fun temporaryTarget(mgdl: Double?) = runBlocking<Unit> {
+        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).thenReturn(
+            mgdl?.let { TT(timestamp = now, reason = TT.Reason.ACTIVITY, highTarget = it, lowTarget = it, duration = T.mins(60).msecs()) }
+        )
+    }
+
+    protected fun pumpRefuses(why: String?) = runBlocking<Unit> { whenever(runningModeGuard.rejectionMessage(any())).thenReturn(why) }
+
+    protected fun open(route: Map<String, String> = emptyMap()) {
+        scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } }
+        val wizards = {
+            BolusWizard(
+                aapsLogger, baseText, preferences, profileFunction, profileUtil, constraintsChecker, iobCobCalculator, dateUtil, config, uel, automation, eatReminder,
+                glucoseStatusProvider, persistenceLayer, ch
+            )
+        }
+        upstream = WizardDialogViewModel(
+            SavedStateHandle(route), wizards, constraintsChecker, profileFunction, profileUtil, profileRepository, activePlugin, ch, iobCobCalculator, persistenceLayer,
+            preferences, config, baseText, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, executor, rxBus, scope, commandQueue
+        )
+        sut = CalculatorViewModel(
+            upstream,
+            DoseFlow(executor, automation, rxBus, baseText, scope),
+            FactsReader(
+                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, persistenceLayer, runningModeGuard, activePlugin, preferences, dateUtil
+            ),
+            PartsReader(wizards, profileFunction, persistenceLayer, dateUtil),
+            persistenceLayer, rxBus, rh
+        )
+        sut.onShown()
+        settle()
+    }
+
+    /** Lets everything that was started end, and the time run out in which the button waits for a changed dose. */
+    protected fun settle() = pass(1_000)
+
+    protected fun pass(ms: Long) {
+        dispatcher.scheduler.advanceTimeBy(ms)
+        dispatcher.scheduler.runCurrent()
+    }
+
+    /** The phone's clock goes on. */
+    protected fun laterBy(minutes: Long) {
+        now += T.mins(minutes).msecs()
+        whenever(dateUtil.now()).thenReturn(now)
+    }
+
+    protected fun tap() {
+        sut.onDose(state)
+        dispatcher.scheduler.runCurrent()
+    }
+
+    /** What the user does in a dialog, as upstream's dialog host passes it on. */
+    protected fun answer(what: suspend () -> Unit) {
+        scope.launch { what() }
+        dispatcher.scheduler.runCurrent()
+    }
+
+    protected val confirmations get() = dialogs.filterIsInstance<EventShowDialog.OkCancel>()
+    protected val messages get() = dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
+
+    /** Answers as the master does, or with what a test puts here. */
+    protected class FakeExecutor : WizardExecutor {
+
+        val asked = mutableListOf<MasterActionExecutor.WizardInputs>()
+        val committed = mutableListOf<Long>()
+        val discarded = mutableListOf<Long>()
+        var onPrepare: suspend (id: Long) -> ActionProgress = { ActionProgress.Prepared(it, listOf(ConfirmationLine(ConfirmationRole.BOLUS, "dose $it"))) }
+        var onCommit: ActionProgress = ActionProgress.Applied
+
+        override suspend fun prepare(source: WizardExecutor.WizardSource, label: String): ActionProgress {
+            asked += (source as WizardExecutor.WizardSource.Manual).inputs
+            return onPrepare(asked.size.toLong())
+        }
+
+        override suspend fun commit(bolusId: Long, asAdvisor: Boolean, source: Sources, label: String, correctionU: Double): ActionProgress {
+            committed += bolusId
+            return onCommit
+        }
+
+        override fun discard(bolusId: Long) {
+            discarded += bolusId
+        }
+
+        fun neverAnswers() {
+            onPrepare = { awaitCancellation() }
+        }
+    }
+
+    protected companion object {
+
+        const val CHANGED = "changed"
+    }
+}
