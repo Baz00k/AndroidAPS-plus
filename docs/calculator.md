@@ -66,17 +66,24 @@
 - **Sideways it stands in two columns,** by the size of the window as home does (`isTwoColumns` in `:plus:ui`): left
   what is entered, right what is counted and what comes of it. One `Layout` in `Sideways.kt` measures the dose first,
   then the notice, and gives the rest what is left. Typing glucose moves its whole pane to the left and no field out
-  of its place in the tree, or it would lose the focus.
+  of its place in the tree, or it would lose the focus. The pane that has no place meanwhile is not composed: Compose
+  crashes when something in it changed before it is placed again.
 - **A keyboard sideways leaves 84 dp in the smallest window** (Gboard with the gesture bar, 800x360; its height varies
   by 13 dp, and 122 dp are left at 915x412). So in windows lower than 480 dp the status bar is hidden, and nothing is
   laid out by it, because a sheet, a dialog or a swipe can bring it back for a moment. The dose is 48 dp high in
   windows lower than 400 dp.
-- **What changes the dose and is out of sight is said in brief** above the notice (`toTell()`), but only what is not
-  at its usual value. Beside the keyboard it takes the place of the help buttons when it does not fit there, and stays
-  there until another field is typed in. Room is given up in this order: help buttons, brief, typed field. Never the
-  notice or the dose.
-- **Turning makes the activity anew.** Entries and typed text are in the view models; `FieldInUse` keeps the field,
-  its cursor and whether the keyboard was open. A focus that goes while the screen is not resumed is no leaving of the
-  field. The button waits 0.7 s after the first frame in the new arrangement.
+- **What changes the dose and is out of sight is said in brief** above the notice (`toTell()`), but only what is not at
+  its usual value, which for trend and carbs on board is what the settings say. A glucose that is switched off is said
+  also while it is typed in, as its field looks the same. Beside the keyboard the brief takes the place of the help
+  buttons when it does not fit there, and stays there until another field is typed in. Room is given up in this order:
+  help buttons, brief, typed field. Never the notice or the dose.
+- **No value is cut.** What does not fit beside its neighbour stands under it, and − and + go before the longest value
+  of their field would be cut (`widestField()`). In windows narrower than 320 dp the text grows less.
+- **Turning makes the activity anew,** and a moved navigation bar can change the arrangement without that. Entries and
+  typed text are in the view models; `FieldInUse` keeps the field, its cursor and whether the keyboard was open. A focus
+  that goes while the screen is not resumed is no leaving of the field. The button waits 0.7 s after the first frame in
+  the new arrangement.
 - **The window does not move for the keyboard.** The activity asks for no mode, and Android then pushes the window up,
-  warnings first. `NoPushingUp` turns that off while the calculator is open and back on after it.
+  warnings first. `NoPushingUp` turns that off while the calculator is open and back on after it. Two calculators can
+  overlap, so what is asked of a window is counted: the first asks, the last gives back.
+- **A double tap on home opens one calculator.** `onlyInFront()` lets the button open it only while home is in front.

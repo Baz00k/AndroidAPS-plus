@@ -3,7 +3,6 @@ package app.aaps.plus.calculator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,11 +54,14 @@ internal fun CalculatorState.toTell(hidden: Set<Spot>): List<Spot> = Spot.entrie
 /** Text without a surface, so that nobody takes it for a control. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun InBrief(state: CalculatorState, spots: List<Spot>, modifier: Modifier = Modifier) = CompositionLocalProvider(LocalMany provides (spots.size > MANY)) {
+internal fun InBrief(state: CalculatorState, spots: List<Spot>, modifier: Modifier = Modifier) = CompositionLocalProvider(LocalMany provides (state.toTell(Spot.entries.toSet()).size > MANY)) {
     FlowRow(modifier.fillMaxWidth(), Arrangement.spacedBy(if (LocalMany.current) 8.dp else 12.dp)) { for (spot in spots) InBrief(state, spot) }
 }
 
-/** So many that they only fit beside the keyboard in the smallest window when they are smaller. */
+/**
+ * So many that they only fit beside the keyboard in the smallest window when they are smaller. Not by those out of sight:
+ * smaller text uncovers a line, which then is not told, and larger text would cover it again without end.
+ */
 private val LocalMany = compositionLocalOf { false }
 private const val MANY = 5
 
@@ -94,7 +96,7 @@ private fun CountInBrief(line: CountedLine, decimals: Int) {
     val units = line.units?.let { "${signedUnitsText(it, decimals)} ${stringResource(R.string.calculator_unit_insulin)}" }
     Text(
         text = units ?: stringResource(R.string.calculator_unknown), style = briefStyle.copy(textDecoration = if (line.on || units == null) null else TextDecoration.LineThrough),
-        color = if (line.on || units == null) Color.Unspecified else homeColors.old, modifier = Modifier.padding(start = 4.dp)
+        color = if (line.on || units == null) Color.Unspecified else homeColors.old, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 4.dp)
     )
 }
 
@@ -110,8 +112,9 @@ private fun GlucoseInBrief(state: CalculatorState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun One(text: String, icon: ImageVector? = null, ink: Color? = null, after: @Composable () -> Unit = {}) = Row(Modifier.semantics(mergeDescendants = true) { }, verticalAlignment = Alignment.CenterVertically) {
+private fun One(text: String, icon: ImageVector? = null, ink: Color? = null, after: @Composable () -> Unit = {}) = FlowRow(Modifier.semantics(mergeDescendants = true) { }, itemVerticalAlignment = Alignment.CenterVertically) {
     if (icon != null) Icon(icon, contentDescription = null, tint = ink ?: quietInk, modifier = Modifier.padding(end = 4.dp).size((if (ink != null) 10.dp else if (LocalMany.current) 14.dp else 18.dp) * HomeGrid.iconScale))
     Text(text, style = briefStyle, color = ink ?: Color.Unspecified)
     after()

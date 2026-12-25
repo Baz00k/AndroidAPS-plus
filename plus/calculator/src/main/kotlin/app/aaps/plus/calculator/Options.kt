@@ -141,6 +141,14 @@ private fun OptionButton(tile: OptionTile, modifier: Modifier, onClick: () -> Un
     }
 }
 
+/** What it shows can be gone when the calculator comes back. */
+internal fun CalculatorSheet.hasContents(state: CalculatorState): Boolean = when (this) {
+    CalculatorSheet.SUM                                                        -> state.receipt != null
+    CalculatorSheet.PROFILE                                                    -> !state.profiles.isNullOrEmpty()
+    CalculatorSheet.NOTE                                                       -> state.note != null
+    CalculatorSheet.SETTINGS, CalculatorSheet.PERCENTAGE, CalculatorSheet.MEAL -> true
+}
+
 @Composable
 internal fun CalculatorSheets(sheet: CalculatorSheet, state: CalculatorState, callbacks: CalculatorCallbacks, settings: @Composable () -> Unit, close: () -> Unit) {
     when (sheet) {
@@ -189,7 +197,7 @@ internal fun CalculatorSheet(title: String, close: () -> Unit, headerAction: @Co
 private fun InSheet() {
     KeepKeyboard(LocalFieldInUse.current)
     NoPushingUp()
-    if (isSideways && isLow) NoStatusBar()
+    if (isLow) NoStatusBar()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

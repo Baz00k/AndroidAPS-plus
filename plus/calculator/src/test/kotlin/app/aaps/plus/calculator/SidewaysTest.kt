@@ -9,6 +9,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -22,6 +24,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -30,6 +34,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import app.aaps.core.data.model.CarbsType
 import app.aaps.plus.home.GlucoseRange
+import app.aaps.plus.home.GlucoseUnitLabel
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
@@ -51,10 +56,16 @@ class SidewaysTest {
     private lateinit var view: View
     private lateinit var shown: WindowInsetsCompat
 
+    private val left = mutableListOf<TypedField>()
+    private val callbacks = CalculatorCallbacks(
+        onType = { field, text -> state = state.copy(typing = state.typing + (field to Typing(text))) },
+        onLeave = { left += it }
+    )
+
     private fun show(fontScale: Float = 1f) = compose.setContent {
         view = LocalView.current
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-            MaterialTheme { CalculatorContent(state, CalculatorCallbacks(onType = { field, text -> state = state.copy(typing = state.typing + (field to Typing(text))) })) }
+            MaterialTheme { CalculatorContent(state, callbacks) }
         }
     }
 
@@ -79,10 +90,10 @@ class SidewaysTest {
     private val dose get() = compose.onNode(hasContentDescription("Give", substring = true) or hasContentDescription("Record only", substring = true))
     private fun notice(text: String) = compose.onNodeWithText(text.replace(' ', '\u00a0'), substring = true)
 
-    private fun type(name: String, keyboard: Int = 248) {
+    private fun type(name: String, keyboard: Int = 248, cutout: Int = 0, bars: Insets = Insets.of(0, 0, 0, 24)) {
         field(name).performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(200)
-        insets(keyboard = keyboard)
+        insets(left = cutout, bars = bars, keyboard = keyboard)
         compose.mainClock.advanceTimeBy(200)
         compose.waitForIdle()
     }
@@ -231,6 +242,135 @@ class SidewaysTest {
     }
 
     @Test
+    fun `a typed glucose that is switched off is told beside the keyboard too`() {
+        for (glucose in listOf(CalculatorGlucose.Typed("210", GlucoseRange.HIGH, hasCurrentReading = false), CalculatorGlucose.Current("210", ageMinutes = 1, GlucoseRange.HIGH))) {
+            state = exampleState.copy(glucose = glucose, glucoseLine = CountedLine(2.0, on = false))
+            if (glucose is CalculatorGlucose.Typed) show()
+            insets()
+            type("lucose, ")
+            field("lucose, ").assertIsFocused()
+            told("Glucose 210 mg/dL").assertWhole("glucose", 112.dp)
+            state = state.copy(glucoseLine = CountedLine(2.0, on = true))
+            compose.waitForIdle()
+            told("Glucose 210 mg/dL").assertDoesNotExist()
+        }
+    }
+
+    /** Beside a camera and the three buttons of Android, the narrowest that still stands in two columns. */
+    @Test
+    @Config(qualifiers = "w674dp-h360dp-land-xhdpi")
+    fun `glucose has the room its text needs, whatever stands beside it`() {
+        state = state.copy(unit = GlucoseUnitLabel.MMOL, glucose = CalculatorGlucose.Current("18.5", ageMinutes = 12, GlucoseRange.HIGH), glucoseLine = CountedLine(-10.0125, on = true), decimals = 4)
+        var scale by mutableStateOf(1f)
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { MaterialTheme { CalculatorContent(state, callbacks) } }
+        }
+        for (next in listOf(1f, 1.3f, 1.55f, 2f, 2.3f)) {
+            scale = next
+            insets(left = 45, bars = NARROW)
+            val field = field("Glucose").performScrollTo().getUnclippedBoundsInRoot()
+            assertWithMessage("$next").that(field.right - field.left).isAtLeast(minOf(95.dp * next, 200.dp))
+            assertThat(compose.onNodeWithContentDescription("Glucose, −10.0125 units").getUnclippedBoundsInRoot().right).isAtMost((674 - 48).dp)
+        }
+    }
+
+    @Test
+    fun `what changes out of sight while a number is typed is there afterwards`() {
+        val before = exampleState.copy(carbTime = -20)
+        val after = before.copy(carbTime = 20, recordOnly = true, glucose = CalculatorGlucose.Old("142", ageMinutes = 23), glucoseLine = CountedLine.Unknown, target = TargetLine("144", CountedLine(-0.88, on = true)))
+        state = before
+        show()
+        for (name in listOf("lucose, ", "Carbs, ")) for (now in listOf(after, before)) {
+            insets()
+            type(name)
+            state = now
+            insets()
+            field(if (now.carbTime > 0) "Eat, in 20" else "Eat, 20").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Trend, +0.20 units").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w220dp-h600dp")
+    fun `the narrowest window cuts no text, however large`() {
+        state = crowded.copy(profile = exampleState.profile, notices = emptyList())
+        show(2f)
+        assertNothingCut()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun `upright a value that does not fit beside its name goes under it, and only that one`() {
+        state = exampleState.copy(carbTime = 20, glucose = CalculatorGlucose.Typed("210", GlucoseRange.HIGH, hasCurrentReading = false))
+        show(1.3f)
+        assertNothingCut()
+        fun gap(name: String) = field(name).getUnclippedBoundsInRoot().top - compose.onNodeWithText(name).getUnclippedBoundsInRoot().bottom
+        assertThat(gap("Eat")).isAtLeast(0.dp)
+        assertThat(gap("Correction")).isLessThan(0.dp)
+    }
+
+    private fun assertNothingCut() {
+        insets()
+        val cut = compose.onAllNodes(hasText("", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().filter { node ->
+            val results = mutableListOf<TextLayoutResult>()
+            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            results.any { !it.layoutInput.softWrap && it.multiParagraph.maxIntrinsicWidth > it.size.width + 1 }
+        }.map { it.config.getOrNull(SemanticsProperties.Text) }
+        assertThat(cut).isEmpty()
+    }
+
+    /** It can uncover the very line that it tells of. */
+    @Test
+    fun `what is told comes to rest wherever the lines are scrolled`() {
+        state = crowded.copy(profile = exampleState.profile, notices = emptyList(), recordOnly = true)
+        var scale by mutableStateOf(1f)
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { MaterialTheme { CalculatorContent(state, callbacks) } }
+        }
+        compose.mainClock.autoAdvance = false
+        for (next in listOf(1f, 1.15f, 1.3f, 1.5f, 2f)) for (keyboard in listOf(240, 0)) {
+            scale = next
+            if (keyboard > 0) field("Carbs").performSemanticsAction(SemanticsActions.RequestFocus)
+            insets(left = 45, keyboard = keyboard)
+            repeat(20) { compose.mainClock.advanceTimeByFrame() }
+            val seen = List(4) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodes(SemanticsMatcher("told") { SemanticsActions.OnClick !in it.config && it.config.isMergingSemanticsOfDescendants }).fetchSemanticsNodes().size
+            }
+            assertWithMessage("$next $keyboard").that(seen.toSet()).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `beside the keyboard the buttons go before the value is cut`() {
+        state = state.copy(correction = 9.75)
+        show(fontScale = 1.55f)
+        insets(left = 45, bars = NARROW)
+        type("Correction", 235, 45, NARROW)
+        val field = field("Correction").getUnclippedBoundsInRoot()
+        assertThat(field.right - field.left).isAtLeast(105.dp)
+        compose.onNodeWithContentDescription("More, Correction").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w620dp-h360dp-land-xhdpi")
+    fun `a bar that moves beside the calculator leaves the user in the field`() {
+        show()
+        insets()
+        type("Correction", keyboard = 235)
+        left.clear()
+        for (bars in listOf(NARROW, Insets.of(0, 0, 0, 24))) {
+            insets(bars = bars, keyboard = 235)
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+            field("Correction").assertIsFocused()
+            assertWithMessage("$bars").that(left).doesNotContain(TypedField.CORRECTION)
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w400dp-h360dp")
     fun `in half a divided screen the dose and the warning stay whole above the keyboard`() {
         state = state.copy(notices = listOf(Notice.InsulinNotCounted, Notice.CutFrom(11.0), Notice.CarbsNeeded(19, alone = false)))
@@ -241,6 +381,24 @@ class SidewaysTest {
         dose.assertWhole("dose", 112.dp)
         assertThat(dose.getUnclippedBoundsInRoot().let { it.bottom - it.top }).isAtLeast(48.dp)
         notice("19 g more carbs").assertWhole("warning", 112.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h360dp")
+    fun `in half a divided screen large text leaves the field and every warning in sight`() {
+        val warnings = listOf(Notice.NotDelivered, Notice.WhyNotDelivered(RecordOnly("Pump disconnected")), Notice.InsulinNotCounted, Notice.CutFrom(11.0))
+        state = exampleState.copy(recordOnly = true, notices = warnings)
+        show(2f)
+        insets()
+        type("Carbs", keyboard = 235)
+        field("Carbs").assertIsFocused()
+        dose.assertWhole("dose", 125.dp)
+        val warning = notice("Cut from 11.00 U").getUnclippedBoundsInRoot()
+        assertThat(warning.bottom).isAtMost(dose.getUnclippedBoundsInRoot().top)
+        // Less than its edge, but all of the number.
+        val middle = field("Carbs").getUnclippedBoundsInRoot().let { (it.top + it.bottom) / 2 }
+        assertThat(middle).isAtLeast(12.dp)
+        assertThat(middle).isAtMost(warning.top - 12.dp)
     }
 
     @Test
@@ -261,5 +419,8 @@ class SidewaysTest {
 
         /** Without a camera hole. */
         val MIDDLE = 420.dp
+
+        /** The three buttons of Android stand beside it. */
+        val NARROW: Insets = Insets.of(0, 0, 48, 0)
     }
 }

@@ -47,7 +47,7 @@ class DoseFlow(
 
         /** Only now a tap counts. */
         data object Open : Phase
-        class Preparing : Phase
+        class Preparing internal constructor(internal val record: Boolean) : Phase
         class Confirming(val id: Long) : Phase
         class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val offer: Offer, internal val preview: Preview) : Phase {
 
@@ -65,8 +65,8 @@ class DoseFlow(
     private val _phase = MutableStateFlow<Phase>(Phase.Open)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
-    /** Takes the button for one tap. Null while another one has it. */
-    fun begin(): Phase.Preparing? = Phase.Preparing().takeIf { _phase.compareAndSet(Phase.Open, it) }
+    /** Takes the button for one tap, for a dose or only its [record]. Null while another one has it. */
+    fun begin(record: Boolean): Phase.Preparing? = Phase.Preparing(record).takeIf { _phase.compareAndSet(Phase.Open, it) }
 
     fun holds(tap: Phase.Preparing): Boolean = _phase.value == tap
 
@@ -208,7 +208,7 @@ class DoseFlow(
         val phase = _phase.value
         if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return null
         if (phase is Phase.Confirming) executor.discard(phase.id)
-        return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord)
+        return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord || phase is Phase.Preparing && phase.record)
     }
 
     fun tell(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))

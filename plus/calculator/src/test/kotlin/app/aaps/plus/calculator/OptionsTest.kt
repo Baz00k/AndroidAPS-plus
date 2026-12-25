@@ -22,6 +22,7 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
 
 /** The options that change the dose, the carbs or what is recorded. The stored profile has other ratios than the running one. */
@@ -453,6 +454,71 @@ internal class OptionsTest : CalculatorTestBase() {
         tap()
         settle()
         assertThat(state.notices).doesNotContain(Notice.Dropped(record = true))
+    }
+
+    @Test
+    fun `a record on its way was not recorded when the phone is turned`() {
+        pumpRefuses("Pump disconnected")
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        pass(DoseFlow.DOUBLE_TAP_MS - 100)
+        assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Preparing::class.java)
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).contains(Notice.Dropped(record = true))
+        assertThat(state.notices).doesNotContain(Notice.Dropped(record = false))
+    }
+
+    @Test
+    fun `a dose that changed by itself stays marked when everything stands elsewhere`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onHidden()
+        pass(0)
+        onBoard(bolus = 2.0, carbs = 0.0)
+        sut.onShown()
+        for (move in listOf(sut::onLaidOut, sut::onShown)) {
+            pass(100)
+            assertThat(state.highlighted).isTrue()
+            move()
+            pass(0)
+            assertThat(state.highlighted).isTrue()
+        }
+        pass(DoseFlow.DOUBLE_TAP_MS)
+        assertThat(state.highlighted).isFalse()
+    }
+
+    @Test
+    fun `what the settings count is the usual, not what the switches stored`() {
+        val stored = mutableMapOf(BooleanNonKey.WizardIncludeTrend to true, BooleanNonKey.WizardIncludeCob to true)
+        for (key in stored.keys) {
+            whenever(preferences.get(key)).thenAnswer { stored[key] }
+            whenever(preferences.put(eq(key), any())).thenAnswer { stored[key] = it.getArgument(1) }
+        }
+        open()
+        sut.onSwitch(CountSwitch.TREND, false)
+        settle()
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.TREND)
+
+        stored[BooleanNonKey.WizardIncludeTrend] = true
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.unusual).isEmpty()
+
+        stored.keys.forEach { stored[it] = false }
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.trend.on).isFalse()
+        assertThat(state.unusual).isEmpty()
+        sut.onSwitch(CountSwitch.CARBS_ON_BOARD, true)
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD)
     }
 
     @Test

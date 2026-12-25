@@ -30,6 +30,11 @@ internal class FieldInUse(field: TypedField? = null, var selection: TextRange = 
     /** Until its new field has the focus again. */
     var returning = restored && field != null
 
+    /** Before the fields stand elsewhere and are made anew, with or without a new activity. */
+    fun turn() {
+        returning = field != null
+    }
+
     fun returnsTo(field: TypedField) = returning && this.field == field
 
     fun onFocus(field: TypedField, has: Boolean) {
@@ -49,6 +54,16 @@ internal class FieldInUse(field: TypedField? = null, var selection: TextRange = 
 }
 
 internal val LocalFieldInUse = compositionLocalOf { FieldInUse() }
+
+/** Has to stand before the fields that another [arrangement] makes anew. */
+@Composable
+internal fun FieldInUse.KeepField(arrangement: Any, isIn: (TypedField) -> Boolean = { true }) {
+    val last = remember { arrayOf(arrangement) }
+    if (last[0] != arrangement) {
+        last[0] = arrangement
+        if (field?.let(isIn) == true) turn()
+    }
+}
 
 /** From the first moment on in which it opens or closes. One that floats takes no room. */
 @OptIn(ExperimentalLayoutApi::class)

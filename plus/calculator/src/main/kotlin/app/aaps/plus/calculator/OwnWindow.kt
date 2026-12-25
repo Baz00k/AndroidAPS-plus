@@ -17,6 +17,45 @@ import kotlinx.coroutines.awaitCancellation
 private val ownWindow: Window?
     @Composable get() = (LocalView.current.parent as? DialogWindowProvider)?.window ?: LocalActivity.current?.window
 
+/** Asked of a window by any number of calculators, as one that closes and one that opens overlap. The first asks, the last gives back. */
+private class Wish(private val ask: (Window) -> () -> Unit) {
+
+    private class Held(val giveBack: () -> Unit, var by: Int = 0)
+
+    private val held = mutableMapOf<Window, Held>()
+
+    fun take(window: Window) {
+        held.getOrPut(window) { Held(ask(window)) }.by++
+    }
+
+    fun leave(window: Window) {
+        val it = held.getValue(window)
+        if (--it.by == 0) {
+            held.remove(window)
+            it.giveBack()
+        }
+    }
+}
+
+private val noPushingUp = Wish { window ->
+    val before = window.attributes.softInputMode
+    val rest = before and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()
+    window.setSoftInputMode(rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+    // Android keeps the last mode when none is asked for. Without one it pushes up a window that holds Compose.
+    { window.setSoftInputMode(if (before == rest) rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN else before) }
+}
+
+private val noStatusBar = Wish { window ->
+    val bars = WindowCompat.getInsetsController(window, window.decorView)
+    val before = bars.systemBarsBehavior
+    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    bars.hide(WindowInsetsCompat.Type.statusBars());
+    {
+        bars.show(WindowInsetsCompat.Type.statusBars())
+        bars.systemBarsBehavior = before
+    }
+}
+
 /** The calculator makes room for the keyboard itself. Android would also push the window up, and with it warnings out of sight. */
 @Composable
 internal fun NoPushingUp() {
@@ -24,14 +63,11 @@ internal fun NoPushingUp() {
     LaunchedEffect(window) {
         // Set within the first layout of a new window, as after turning, it is lost.
         withFrameNanos { }
-        val before = window.attributes.softInputMode
-        val rest = before and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()
+        noPushingUp.take(window)
         try {
-            window.setSoftInputMode(rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             awaitCancellation()
         } finally {
-            // Android keeps the last mode when none is asked for. Without one it pushes up a window that holds Compose.
-            window.setSoftInputMode(if (before == rest) rest or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN else before)
+            noPushingUp.leave(window)
         }
     }
 }
@@ -39,16 +75,9 @@ internal fun NoPushingUp() {
 /** For as long as it is composed, in the window it stands in: a sheet has its own, which would bring the bar back. A swipe from the edge shows it for a moment. */
 @Composable
 internal fun NoStatusBar() {
-    val view = LocalView.current
     val window = ownWindow ?: return
     DisposableEffect(window) {
-        val bars = WindowCompat.getInsetsController(window, view)
-        val before = bars.systemBarsBehavior
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.statusBars())
-        onDispose {
-            bars.show(WindowInsetsCompat.Type.statusBars())
-            bars.systemBarsBehavior = before
-        }
+        noStatusBar.take(window)
+        onDispose { noStatusBar.leave(window) }
     }
 }

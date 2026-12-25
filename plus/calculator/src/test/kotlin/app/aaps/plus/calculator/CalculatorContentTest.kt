@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -454,6 +456,25 @@ class CalculatorContentTest {
         field("Correction").assertIsFocused().assertTextEquals("+125").performTextInput(".")
         assertThat(typed.last()).isEqualTo(TypedField.CORRECTION to "+.125")
         assertThat(left).doesNotContain(TypedField.CORRECTION)
+    }
+
+    @Test
+    fun `a sheet whose contents are gone closes and stays closed`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        val full = state
+        for ((tile, gone) in listOf("Profile, Everyday" to full.copy(profiles = emptyList()), "Add a note" to full.copy(note = null))) {
+            compose.onNodeWithContentDescription(tile).performScrollTo().performClick()
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(2)
+            state = gone
+            turning.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(1)
+            state = full
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(1)
+        }
     }
 
     @Test

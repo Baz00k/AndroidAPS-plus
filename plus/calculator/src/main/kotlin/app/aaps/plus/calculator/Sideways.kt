@@ -85,9 +85,12 @@ private val isVeryLow: Boolean @Composable get() = LocalWindowInfo.current.conta
 
 internal val lowDoseHeight: Dp @Composable get() = if (isVeryLow) 48.dp else 56.dp
 
-/** What the lines have to know of the sides they stand in. Null when everything stands under each other. */
+/**
+ * What the lines have to know of the sides they stand in. Null when everything stands under each other, unless that is so low
+ * that the typed line needs all of the room, and its text no more than [mostText].
+ */
 @Stable
-internal class Sides {
+internal class Sides(val mostText: Float = 1.5f) {
 
     /** Beside the keyboard. */
     var typed by mutableStateOf<TypedField?>(null)
@@ -149,7 +152,7 @@ private fun Rail(callbacks: CalculatorCallbacks, typing: Boolean, canShowSum: Bo
 private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: Sides, typed: TypedField?, open: (CalculatorSheet) -> Unit) {
     val veryLow = isVeryLow
     val lineHeight = if (veryLow) 48.dp else 52.dp
-    val hidden = if (typed == null) sides.hidden.filterValues { it }.keys else Spot.entries.toSet() - typed.spots
+    val hidden = if (typed == null) sides.hidden.filterValues { it }.keys else Spot.entries.toSet() - typed.spots(state)
     val told = state.toTell(hidden)
     // Once it stands under the field it stays there until another one is typed in, or it would jump while a number is typed.
     var under by remember(typed) { mutableStateOf(false) }
@@ -162,24 +165,23 @@ private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: 
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
     val bars = WindowInsets.navigationBars
+    // A side without a place is not composed at all: Compose crashes when something in it has changed before it gets one again.
     Layout(contents = listOf(
         {
-            Pane(entries, sides, typed != null && typed != TypedField.GLUCOSE) {
+            if (typed != TypedField.GLUCOSE) Pane(entries, sides, typed != null && typed != TypedField.GLUCOSE) {
                 EnterCard(state, callbacks, lineHeight)
                 OptionTiles(state, if (veryLow) 48.dp else 56.dp, open)
             }
         },
-        { Pane(counts, sides, typed == TypedField.GLUCOSE) { CountsCard(state, callbacks, lineHeight.coerceAtMost(48.dp)) } },
+        { if (typed == null || typed == TypedField.GLUCOSE) Pane(counts, sides, typed == TypedField.GLUCOSE) { CountsCard(state, callbacks, lineHeight.coerceAtMost(48.dp)) } },
         { Box { if (!under && told.isNotEmpty()) brief() } },
         { Box(Modifier.fading(rememberScrollState())) { Restrained { NoticeLine(state.notices, state.decimals, state.suggestedHighlighted, if (typed != null || veryLow) 24.dp else 36.dp, fits = true) } } },
         {
-            val dose: @Composable () -> Unit = { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = 4.dp, bottom = if (veryLow) 4.dp else 8.dp), lowDoseHeight) }
-            // Higher, it would push the warnings out from under the edge of the screen.
-            Restrained(typed != null && (veryLow || state.recordOnly), dose)
+            RestrainedDose(typed != null, state.recordOnly) { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = 4.dp, bottom = if (veryLow) 4.dp else 8.dp), lowDoseHeight) }
         }
     ), Modifier.fillMaxSize()) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
         val gap = (if (veryLow) 8.dp else 12.dp).roundToPx()
-        val width = (constraints.maxWidth - gap) / 2
+        val width = max(0, constraints.maxWidth - gap) / 2
         val height = constraints.maxHeight
         fun side(most: Int) = Constraints(minWidth = width, maxWidth = width, maxHeight = max(0, most))
         val dose = doses.single().measure(side(height))
@@ -204,14 +206,13 @@ private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: 
     }
 }
 
-/** What can be seen of the dose's causes in the line that is typed. */
-private val TypedField.spots: Set<Spot>
-    get() = when (this) {
-        TypedField.CORRECTION, TypedField.DOSE                        -> setOf(Spot.CORRECTION)
-        TypedField.GLUCOSE                                            -> setOf(Spot.GLUCOSE)
-        TypedField.PERCENTAGE                                         -> setOf(Spot.PERCENTAGE)
-        TypedField.CARBS, TypedField.CARB_TIME                        -> emptySet()
-    }
+/** What can be seen of the dose's causes in the line that is typed. The field looks the same when its glucose does not count. */
+private fun TypedField.spots(state: CalculatorState): Set<Spot> = when (this) {
+    TypedField.CORRECTION, TypedField.DOSE -> setOf(Spot.CORRECTION)
+    TypedField.GLUCOSE                     -> if (state.glucoseLine.units != null && !state.glucoseLine.on) emptySet() else setOf(Spot.GLUCOSE)
+    TypedField.PERCENTAGE                  -> setOf(Spot.PERCENTAGE)
+    TypedField.CARBS, TypedField.CARB_TIME -> emptySet()
+}
 
 @Composable
 private fun Pane(scroll: ScrollState, sides: Sides, typed: Boolean, content: @Composable () -> Unit) = Column(
@@ -225,6 +226,10 @@ internal fun Restrained(isRestrained: Boolean = true, content: @Composable () ->
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides if (isRestrained) Density(density.density, minOf(density.fontScale, if (isVeryLow) 1.15f else 1.3f)) else density, content)
 }
+
+/** Higher, it would push the warnings out from under the edge of the screen. */
+@Composable
+internal fun RestrainedDose(besideKeyboard: Boolean, record: Boolean, dose: @Composable () -> Unit) = Restrained(besideKeyboard && (isVeryLow || record), dose)
 
 /** Scrolls, and shows at either end that it goes on. */
 @Composable

@@ -208,7 +208,7 @@ class CalculatorViewModel(
     fun onShown() {
         shown.value = true
         // The button may lie elsewhere now.
-        settle()
+        settle(highlighted.value)
     }
 
     fun onHidden() {
@@ -216,7 +216,7 @@ class CalculatorViewModel(
         doseFlow.abandon()?.let { dropped.value = it }
     }
 
-    fun onLaidOut() = settle()
+    fun onLaidOut() = settle(highlighted.value)
 
     override fun onCleared() {
         doseFlow.abandon()
@@ -381,9 +381,18 @@ class CalculatorViewModel(
     fun onNote(note: String) = change { wizard.updateNotes(note) }
 
     fun onSettingsClosed() = change {
+        // Every switch of the calculator is stored at once, so what is different afterwards was changed in the settings.
+        val before = wizard.uiState.value
         val refresh = wizard.refreshAfterSettings()
         refreshing = viewModelScope.launch {
             refresh.join()
+            val now = wizard.uiState.value
+            entry.update {
+                it.copy(
+                    usualTrend = if (now.useTrend != before.useTrend) now.useTrend else it.usualTrend,
+                    usualCarbsOnBoard = if (now.useCOB != before.useCOB) now.useCOB else it.usualCarbsOnBoard
+                )
+            }
             val stored = preferences.get(IntKey.OverviewBolusPercentage)
             if (stored != storedPercentage) {
                 storedPercentage = stored
@@ -433,7 +442,7 @@ class CalculatorViewModel(
     /** Gives or records only what was on the screen at the tap, [seen]. When anything of it is different by now, that is shown first. */
     fun onDose(seen: CalculatorState) {
         if (!seen.canGive || settling?.isActive == true) return
-        val tap = doseFlow.begin() ?: return
+        val tap = doseFlow.begin(record = seen.recordOnly) ?: return
         dropped.value = null
         viewModelScope.launch {
             try {

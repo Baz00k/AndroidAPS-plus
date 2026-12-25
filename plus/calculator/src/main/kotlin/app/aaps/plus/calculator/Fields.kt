@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -63,10 +65,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -116,22 +120,65 @@ internal class FieldFocus {
 internal fun rememberFieldFocus() = remember { FieldFocus() }
 
 /** Of [room] inside a card. The names need 92 dp and more with larger text, and more than 240 dp would tear − and + apart. */
-internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room - maxOf(92.dp, 88.dp * fontScale))
+internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room - maxOf(92.dp, 88.dp * fontScale)).coerceAtLeast(0.dp)
+
+/** − and + with their gaps. */
+internal val STEPS_WIDTH = 96.dp
+
+/** False where the buttons would leave no room for the value. */
+internal val LocalHasSteps = compositionLocalOf { true }
+
+/** Of the field with the longest value it can have, so that none is cut and the buttons do not come and go while it changes. */
+@Composable
+internal fun widestField(field: TypedField, unit: String, decimals: Int = 0, style: TextStyle = nameStyle, words: String? = null, ask: String? = null): Dp {
+    val digits = if (decimals == 0) "" else ".".padEnd(decimals + 1, '8')
+    val number = when (field) {
+        TypedField.CARBS, TypedField.PERCENTAGE -> "888"
+        TypedField.CARB_TIME                    -> "${MINUS}88"
+        TypedField.CORRECTION                   -> "${MINUS}88$digits"
+        TypedField.DOSE                         -> "88$digits"
+        TypedField.GLUCOSE                      -> if (decimals == 0) "888" else "88$digits"
+    }
+    val value = if (words == null) fieldWidth(number, unit, style) else fieldWidth("$words $number $unit", style = style)
+    return if (ask == null) value else maxOf(value, fieldWidth(ask, style = style))
+}
+
+@Composable
+internal fun fieldWidth(text: String, unit: String = "", style: TextStyle = nameStyle): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    fun width(text: String, style: TextStyle) = with(density) { measurer.measure(text, style.copy(fontWeight = FontWeight.Medium), softWrap = false, maxLines = 1).size.width.toDp() }
+    // With the ends of the field and the cursor.
+    return width(text, style) + (if (unit.isEmpty()) 0.dp else width(" $unit", labelStyle)) + 18.dp
+}
+
+/**
+ * Whether a field and its buttons need more than [room]. In two columns by the [widest] value, as there is no room to change
+ * while a number is typed. Else by the value of the moment, [now], and not back before the user has [left] the field.
+ */
+@Composable
+internal fun needsOwnLine(room: Dp, widest: Dp, now: Dp, left: Boolean): Boolean {
+    val before = remember { booleanArrayOf(false) }
+    val needs = isBigText || room < (if (LocalSides.current == null) now else widest) + STEPS_WIDTH || before[0] && !left
+    before[0] = needs
+    return needs
+}
 
 /** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
-internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight: Dp, modifier: Modifier = Modifier, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints(modifier.typedLine(field)) {
+internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight: Dp, widest: Dp, now: Dp, modifier: Modifier = Modifier, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints(modifier.typedLine(field)) {
     val sides = LocalSides.current
     val typed = sides?.typed == field
     val under = sides?.takeIf { typed }?.under
-    val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
+    val room = maxWidth
+    val wide = stepperWidth(room, LocalDensity.current.fontScale)
     val density = LocalDensity.current
-    // A value with sign and unit needs that much beside the name and the buttons.
-    val big = isBigText || sides != null && maxWidth < 225.dp * density.fontScale
+    val big = needsOwnLine(wide, widest, now, left = input == Input.RESTING)
+    LocalFieldInUse.current.KeepField(big) { it == field }
     // Beside the keyboard there is no room for a line of its own.
     val close = big && typed
     val label: @Composable (Modifier) -> Unit = {
-        Text(name, style = if (input != Input.RESTING) nameStyle.copy(fontWeight = FontWeight.Medium) else nameStyle, color = input.color ?: Color.Unspecified, maxLines = 1, softWrap = false, modifier = it)
+        Text(name, style = if (input != Input.RESTING) nameStyle.copy(fontWeight = FontWeight.Medium) else nameStyle, color = input.color ?: Color.Unspecified, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = it)
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (big) {
@@ -139,9 +186,10 @@ internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight:
                 label(Modifier.weight(1f))
                 mark?.invoke()
             }
-            CompositionLocalProvider(LocalDensity provides if (close) Density(density.density, minOf(density.fontScale, 1.5f)) else density) {
+            val scale = if (close) minOf(density.fontScale, sides?.mostText ?: 1f) else density.fontScale
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale), LocalHasSteps provides (!big || !close && room >= widest + STEPS_WIDTH)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = if (close) 0.dp else 8.dp), Arrangement.spacedBy(if (close) 8.dp else 0.dp), Alignment.CenterVertically) {
-                    if (close) label(Modifier)
+                    if (close) label(Modifier.widthIn(max = (room - 8.dp - widest * (scale / density.fontScale)).coerceAtLeast(0.dp)))
                     stepper(Modifier.weight(1f))
                 }
             }
@@ -186,7 +234,7 @@ internal fun Stepper(
     before: String = "",
     words: Boolean = false
 ) = Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-    val steps = hasSteps && LocalSides.current?.let { it.isBig && it.typed == field } != true
+    val steps = hasSteps && LocalHasSteps.current
     if (steps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
     NumberField(
         field, value, unit, spoken, typing, wrong, standing, callbacks,
