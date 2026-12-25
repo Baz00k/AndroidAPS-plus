@@ -8,14 +8,17 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.plugin.ActivePlugin
+import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
+import app.aaps.core.interfaces.profile.ProfileStore
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.extensions.round
 import app.aaps.core.objects.extensions.valueToUnits
+import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import dev.zacsweers.metro.Inject
@@ -31,7 +34,10 @@ internal data class Facts(
     val insulinOnBoard: Double,
     /** In grams, null when not known. */
     val carbsOnBoard: Double?,
+    /** Whether one runs. */
     val hasProfile: Boolean,
+    val runningProfile: String,
+    val storedProfiles: List<String>,
     /** The temporary one, while it runs. */
     val target: TT?,
     val targetText: String?,
@@ -80,14 +86,17 @@ class FactsReader(
         val target = persistenceLayer.getTemporaryTargetActiveAt(now)
         val refusal = runningModeGuard.rejectionMessage(PumpCommandGate.CommandKind.BOLUS)
         val carbsOnBoard = iobCobCalculator.getCobInfo("Calculator").displayCob
-        val hasProfile = profileFunction.getProfile() != null && profileRepository.profile.value != null
+        val running = profileFunction.getProfile()
+        val store = profileRepository.profile.value
         return Facts(
             reading = reading,
             marks = preferences.get(UnitDoubleKey.OverviewLowMark)..preferences.get(UnitDoubleKey.OverviewHighMark),
             trend = glucoseStatusProvider.glucoseStatusData?.shortAvgDelta.takeUnless { reading != null && reading.ageMinutes == null },
             insulinOnBoard = iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob,
             carbsOnBoard = carbsOnBoard,
-            hasProfile = hasProfile,
+            hasProfile = running != null && store != null,
+            runningProfile = profileFunction.getProfileName(),
+            storedProfiles = if (running == null || store == null) emptyList() else others(running, store),
             target = target,
             targetText = target?.let { profileUtil.toTargetRangeString(it.lowTarget, it.highTarget, GlucoseUnit.MGDL) },
             recordOnly = when {
@@ -96,5 +105,12 @@ class FactsReader(
                 else                                     -> null
             }
         )
+    }
+
+    /** One is left out only when it runs exactly as it is stored. A running one can have a percentage or be from before an edit. */
+    private suspend fun others(running: EffectiveProfile, store: ProfileStore): List<String> {
+        val name = profileFunction.getOriginalProfileName()
+        val runsAsStored = store.getSpecificProfile(name)?.let { ProfileSealed.Pure(it, activePlugin).isEqual(running, ignoreName = true) } == true
+        return store.getProfileList().map { it.toString() }.filterNot { runsAsStored && it == name }
     }
 }

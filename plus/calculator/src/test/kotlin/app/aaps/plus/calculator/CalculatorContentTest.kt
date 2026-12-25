@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
+import app.aaps.core.data.model.CarbsType
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
 import com.google.common.truth.Truth.assertThat
@@ -48,8 +50,9 @@ class CalculatorContentTest {
         CalculatorState(
             unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, total = null, decimals = 2, maxBolus = 10.0, typing = emptyMap(),
             glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
-            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, dose = 4.1, carbsNow = 45, suggested = 4.1,
-            noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false
+            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, usualPercentage = 100, carbsNow = 45, carbsLater = null, carbTime = 0, reminder = false, meal = CarbsType.BREAD,
+            profile = ProfileOption(0, "Everyday"), profiles = listOf(ProfileOption(0, "Everyday"), ProfileOption(2, "Weekend")), note = "", receipt = null, dose = 4.1, suggested = 4.1,
+            noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false, suggestedHighlighted = false
         )
     )
 
@@ -66,7 +69,12 @@ class CalculatorContentTest {
                         },
                         onLeave = left::add,
                         onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
-                        onDose = given::add
+                        onDose = given::add,
+                        onCarbTime = { state = state.copy(carbTime = it, reminder = it > 0) },
+                        onPercentage = { state = state.copy(percentage = it) },
+                        onMeal = { state = state.copy(meal = it) },
+                        onProfile = { state = state.copy(profile = it) },
+                        onNote = { state = state.copy(note = it) }
                     )
                 )
             }
@@ -111,6 +119,16 @@ class CalculatorContentTest {
         state = state.copy(carbs = 55)
         compose.waitForIdle()
         field("Carbs").assertTextEquals("55")
+    }
+
+    @Test
+    fun `a digit after a quick button starts anew`() {
+        show()
+        typeInto("Carbs", "45")
+        state = state.copy(carbs = 55, typing = emptyMap())
+        compose.waitForIdle()
+        field("Carbs").performTextInput("6")
+        assertThat(typed.last()).isEqualTo(TypedField.CARBS to "6")
     }
 
     @Test
@@ -268,5 +286,122 @@ class CalculatorContentTest {
         state = state.copy(noResult = null, dose = 1.025, decimals = 3, canGive = true)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Give 1.025 units, record 45 grams").assertIsEnabled()
+    }
+
+    @Test
+    fun `the button gives what is eaten now, and the notice says the rest`() {
+        state = state.copy(meal = CarbsType.PIZZA, carbsNow = 36, carbsLater = CarbsLater(15, 60, 240), notices = listOf(Notice.MoreLater(CarbsLater(15, 60, 240))))
+        show()
+        compose.onNodeWithContentDescription("Give 4.10 units, record 36 grams").assertIsDisplayed()
+        compose.onNodeWithText("15 g more in 1 to 4 h".replace(' ', '\u00a0')).assertIsDisplayed()
+    }
+
+    @Test
+    fun `carbs that do not start on the hour say the minutes`() {
+        state = state.copy(notices = listOf(Notice.MoreLater(CarbsLater(15, 80, 260))))
+        show()
+        compose.onNodeWithText("15 g more in 1:20 to 4:20 h".replace(' ', '\u00a0')).assertIsDisplayed()
+        state = state.copy(notices = listOf(Notice.MoreLater(CarbsLater(15, 0, 180))))
+        compose.onNodeWithText("15 g more within 3 h".replace(' ', '\u00a0')).assertIsDisplayed()
+    }
+
+    @Test
+    fun `the time to eat is said in words and typed in minutes with a sign`() {
+        show()
+        compose.onNodeWithText("Now").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remind me to eat").assertDoesNotExist()
+        typeInto("Eat", "20")
+        assertThat(typed.last()).isEqualTo(TypedField.CARB_TIME to "20")
+
+        state = state.copy(typing = emptyMap(), carbTime = 30, reminder = true)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Remind me to eat").assertIsOn()
+        typed.clear()
+        typeInto("Eat", "-15")
+        assertThat(typed.last()).isEqualTo(TypedField.CARB_TIME to "${MINUS}15")
+    }
+
+    @Test
+    fun `the percentage is chosen in its sheet, which leaves the field when it closes`() {
+        show()
+        compose.onNodeWithContentDescription("Percentage, 100 %").performClick()
+        compose.onNodeWithContentDescription("80 percent").performClick()
+        compose.waitForIdle()
+        assertThat(state.percentage).isEqualTo(80)
+        assertThat(left).contains(TypedField.PERCENTAGE)
+        compose.onNodeWithContentDescription("Percentage, 80 %").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the meal type says what becomes of the entered carbs`() {
+        show()
+        compose.onNodeWithContentDescription("Meal type, Bread").performClick()
+        compose.onNodeWithText("36 g now, 15 g in 1 to 4 h", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Pizza").performClick()
+        assertThat(state.meal).isEqualTo(CarbsType.PIZZA)
+    }
+
+    @Test
+    fun `the running profile is told from a stored one`() {
+        show()
+        compose.onNodeWithContentDescription("Profile, Everyday").performClick()
+        compose.onNodeWithText("Running now", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Weekend").performClick()
+        assertThat(state.profile).isEqualTo(ProfileOption(2, "Weekend"))
+    }
+
+    @Test
+    fun `a note is typed in its sheet`() {
+        show()
+        compose.onNodeWithContentDescription("Add a note").performClick()
+        compose.onNode(hasSetTextAction() and hasContentDescription("Note")).performTextInput("Soup")
+        compose.waitForIdle()
+        assertThat(state.note).isEqualTo("Soup")
+    }
+
+    @Test
+    fun `simple mode and notes switched off leave no empty options`() {
+        state = state.copy(profiles = null, note = null)
+        show()
+        compose.onNodeWithContentDescription("Meal type, Bread").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Profile", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("note", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the sum opens only when there is one`() {
+        show()
+        compose.onNodeWithContentDescription("Show the sum").assertIsNotEnabled()
+        state = state.copy(
+            receipt = Receipt(
+                listOf(ReceiptLine(ReceiptPart.CARBS, ReceiptAmount.Counted(450), "45"), ReceiptLine(ReceiptPart.TREND, ReceiptAmount.Off), ReceiptLine(ReceiptPart.DOSE, ReceiptAmount.Counted(410))),
+                target = "140", targetIsTemporary = true, covers = "10", lowers = "50", carbsLater = null
+            )
+        )
+        compose.onNodeWithContentDescription("Show the sum").performClick()
+        compose.onNodeWithText("Temporary target", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("+4.50", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Off", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `only the suggestion lights up when only it has changed`() {
+        state = state.copy(total = 3.0, dose = 3.0, notices = listOf(Notice.InsulinNotCounted, Notice.Suggested(4.1)), suggestedHighlighted = true)
+        show()
+        val shown = { compose.onNodeWithText("Suggested\u00a04.10\u00a0U", substring = true).fetchSemanticsNode().config[SemanticsProperties.Text].single() }
+        val lit = shown().spanStyles.single()
+        assertThat(shown().substring(lit.start, lit.end)).isEqualTo("Suggested\u00a04.10\u00a0U")
+        state = state.copy(suggestedHighlighted = false)
+        compose.waitForIdle()
+        assertThat(shown().spanStyles).isEmpty()
+    }
+
+    @Test
+    fun `a percentage that is no whole one says so in its sheet`() {
+        show()
+        compose.onNodeWithContentDescription("Percentage, 100 %").performClick()
+        state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("80.5", Limit("", LimitUnit.PERCENT, Limit.Kind.WHOLE))))
+        compose.waitForIdle()
+        compose.onNodeWithText("Whole % only").assertIsDisplayed()
     }
 }

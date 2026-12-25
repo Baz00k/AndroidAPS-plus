@@ -1,9 +1,12 @@
 package app.aaps.plus.calculator
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,6 +19,7 @@ import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
 import app.aaps.core.ui.compose.dialogs.ElementConfirmationDialog
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.platformMetroViewModelFactory
+import app.aaps.core.ui.compose.preference.PreferenceSheetContent
 import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.ui.compose.smallestScreenWidthDp
 import app.aaps.ui.compose.wizardDialog.WizardDialogScreen
@@ -62,8 +66,15 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
             onTypeTotal = viewModel::onTypeTotal,
             onBackToSuggested = viewModel::onBackToSuggested,
             onSwitch = viewModel::onSwitch,
-            onDose = viewModel::onDose
+            onDose = viewModel::onDose,
+            onCarbTime = viewModel::onCarbTime,
+            onReminder = viewModel::onReminder,
+            onPercentage = viewModel::onPercentage,
+            onMeal = viewModel::onMeal,
+            onProfile = viewModel::onProfile,
+            onNote = viewModel::onNote,
+            onSettingsClosed = viewModel::onSettingsClosed
         )
     }
-    CalculatorContent(state, callbacks)
+    CalculatorContent(state, callbacks) { PreferenceSheetContent(wizardSettings, Modifier.padding(bottom = 24.dp)) }
 }

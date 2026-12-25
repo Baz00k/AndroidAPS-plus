@@ -14,7 +14,9 @@ internal data class Entry(
     val countsGlucose: Boolean = true,
     val countsTarget: Boolean = true,
     /** Whether carbs on board come back with insulin on board: upstream turns both off, but only one on. */
-    val countsCarbsOnBoardAgain: Boolean = false
+    val countsCarbsOnBoardAgain: Boolean = false,
+    /** What upstream took from the settings. Null until then. */
+    val usualPercentage: Int? = null
 )
 
 /** In units. */
@@ -51,6 +53,6 @@ internal fun WizardDialogUiState.toInputs(entry: Entry, facts: Facts): WizardInp
         eCarbsGrams = carbsType.eCarbs(carbs),
         eCarbsDelayMinutes = carbsType.eCarbsDelayMinutes + carbTime,
         eCarbsDurationHours = carbsType.eCarbsDurationHours,
-        profileName = if (selectedProfileIndex == 0) null else profileNames.getOrNull(selectedProfileIndex)
+        profileName = if (selectedProfileIndex == 0) null else profileNames[selectedProfileIndex]
     )
 }

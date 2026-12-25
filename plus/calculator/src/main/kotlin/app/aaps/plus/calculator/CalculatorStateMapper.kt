@@ -15,7 +15,7 @@ internal fun calculatorState(
     entry: Entry,
     preview: Preview,
     phase: DoseFlow.Phase = DoseFlow.Phase.Open,
-    highlighted: Boolean = false
+    highlighted: Highlight = Highlight()
 ): CalculatorState {
     val facts = preview.question.facts
     val counted = preview.question.inputs
@@ -50,7 +50,11 @@ internal fun calculatorState(
             else                     -> typed.copy(text = dose?.let { unitsText(it, decimals) }.orEmpty())
         }
     }
-    return CalculatorState(
+    val later = counted.takeIf { it.eCarbsGrams > 0 }?.let { CarbsLater(it.eCarbsGrams, it.eCarbsDelayMinutes, it.eCarbsDelayMinutes + it.eCarbsDurationHours * 60) }
+    // Upstream finds a profile by its place in the list it read at opening.
+    val profiles = if (!facts.hasProfile) emptyList()
+    else listOf(ProfileOption(0, facts.runningProfile)) + facts.storedProfiles.mapNotNull { name -> wizard.profileNames.drop(1).indexOf(name).takeIf { it >= 0 }?.let { ProfileOption(it + 1, name) } }
+    val state = CalculatorState(
         unit = if (wizard.isMgdl) GlucoseUnitLabel.MGDL else GlucoseUnitLabel.MMOL,
         carbs = wizard.carbs,
         maxCarbs = wizard.maxCarbs,
@@ -67,8 +71,16 @@ internal fun calculatorState(
         carbsOnBoard = line(counted.useCob, known?.carbsOnBoard.takeIf { facts.carbsOnBoard != null }),
         insulinOnBoard = line(counted.useIob, known?.insulinOnBoard),
         percentage = counted.percentage,
+        carbTime = wizard.carbTime,
+        reminder = wizard.alarmChecked,
+        usualPercentage = entry.usualPercentage ?: wizard.percentage,
+        meal = wizard.carbsType,
+        profile = if (outcome == null) null else ProfileOption(wizard.selectedProfileIndex, counted.profileName ?: facts.runningProfile),
+        profiles = profiles.takeIf { !wizard.simpleMode },
+        note = wizard.notes.takeIf { wizard.showNotes || it.isNotEmpty() },
         dose = dose,
         carbsNow = carbsNow,
+        carbsLater = later,
         suggested = suggested,
         noResult = noResult,
         recordOnly = recordOnly != null,
@@ -79,12 +91,16 @@ internal fun calculatorState(
             Notice.InsulinNotCounted.takeIf { !counted.useIob },
             outcome?.takeIf { dose != null && !Round.isSame(it.beforeLimit, it.dose) }?.let { Notice.CutFrom(it.beforeLimit) },
             known?.missingCarbs?.takeIf { dose != null && it > 0 }?.let { Notice.CarbsNeeded(it, alone = carbsNow == 0) },
+            later?.takeIf { noResult == null }?.let(Notice::MoreLater),
             suggested?.takeIf { total != null || noResult == null && !Round.isSame(correction, 0.0) }?.let(Notice::Suggested)
         ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.take(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
         canGive = dose != null && (dose > 0 || carbsNow > 0) && !waits,
         preparing = phase is DoseFlow.Phase.Preparing,
-        highlighted = highlighted
+        highlighted = highlighted.dose,
+        suggestedHighlighted = highlighted.suggested,
+        receipt = null
     )
+    return if (outcome == null || noResult != null) state else state.copy(receipt = receipt(state, outcome.sum, outcome.parts, facts.carbsOnBoard, wizard.units))
 }
 
 /** On two lines of two. No warning gives way to another one, only what informs, and [Notice.Suggested] last. */
@@ -110,6 +126,10 @@ private fun rangeOf(value: Double, facts: Facts): GlucoseRange = when {
 internal fun glucoseText(value: Double, units: GlucoseUnit): String =
     (if (units == GlucoseUnit.MGDL) NumberFormat.INTEGER else NumberFormat.DECIMAL_1).plain(value)
 
+/** "+8" or "−0.4", for a change. */
+internal fun signedGlucoseText(change: Double, units: GlucoseUnit): String =
+    glucoseText(abs(change), units).let { if (numberOf(it) == 0.0) it else if (change < 0) "$MINUS$it" else "+$it" }
+
 /** "3.25" */
 internal fun unitsText(value: Double, decimals: Int = 2): String = NumberFormat.withDecimals(decimals).plain(abs(value))
 
@@ -124,4 +144,4 @@ internal fun signedUnitsText(value: Double, decimals: Int = 2): String = when {
 } + unitsText(value, decimals)
 
 /** "10" or "7.5" */
-internal fun plainText(value: Double): String = NumberFormat(maxFractionDigits = 4).plain(value)
+internal fun plainText(value: Double, decimals: Int = 4): String = NumberFormat(maxFractionDigits = decimals).plain(value)

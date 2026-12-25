@@ -3,7 +3,7 @@ package app.aaps.plus.calculator
 import app.aaps.core.data.format.NumberFormat
 
 /** [DOSE] is the whole dose, in the place of [CORRECTION]. */
-enum class TypedField { CARBS, CORRECTION, DOSE, GLUCOSE }
+enum class TypedField { CARBS, CORRECTION, DOSE, GLUCOSE, CARB_TIME, PERCENTAGE }
 
 /**
  * What stands in a field after the user changed [before] to [wanted], in plain digits. All that the keys for numbers can type stands
@@ -26,11 +26,11 @@ internal fun accept(field: TypedField, decimals: Int, before: String, wanted: St
 /** Null while nothing is typed, when the placeholder counts. What has no digit yet counts 0. */
 internal fun numberOf(text: String): Double? = if (text.isEmpty()) null else text.trim().replace(MINUS, '-').replace(',', '.').toDoubleOrNull() ?: 0.0
 
-/** Why [text] is no number for a field with so many [decimals], whatever the limits are. */
-internal fun flawOf(text: String, decimals: Int, unit: LimitUnit): Limit? = when {
-    decimals == 0 && text.trim().any { !it.isDigit() } -> Limit("", unit, Limit.Kind.WHOLE)
-    !NUMBER.matches(text)                              -> Limit("", unit, Limit.Kind.NO_NUMBER)
-    else                                               -> null
+/** Why [text] is no number for [field] with so many [decimals], whatever the limits are. */
+internal fun flawOf(field: TypedField, text: String, decimals: Int, unit: LimitUnit): Limit? = when {
+    decimals == 0 && !(if (field == TypedField.CARB_TIME) SIGNED else UNSIGNED).matches(text) -> Limit("", unit, Limit.Kind.WHOLE)
+    !NUMBER.matches(text) -> Limit("", unit, Limit.Kind.NO_NUMBER)
+    else -> null
 }
 
 /** For fields: digits every keyboard has and [numberOf] reads, with the decimal sign of the language where that is one of the two. */
@@ -46,5 +46,7 @@ private fun String.withPlainDigits(): String = map {
 
 internal const val MINUS = '\u2212'
 private val NUMBER = Regex("[+$MINUS]?[0-9]*([.,][0-9]*)? *")
+private val SIGNED = Regex("[+$MINUS]?[0-9]* *")
+private val UNSIGNED = Regex("[0-9]* *")
 private const val LONGEST = 10
 private const val ARABIC_POINT = '\u066b'

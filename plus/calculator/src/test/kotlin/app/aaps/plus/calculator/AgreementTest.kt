@@ -778,4 +778,76 @@ internal class AgreementTest : CalculatorTestBase() {
         tapAndWait()
         assertThat(confirmations).hasSize(1)
     }
+
+    private fun bolusFromElsewhere(units: Double) {
+        onBoard(bolus = units, carbs = 0.0)
+        boluses.tryEmit(emptyList())
+        pass(0)
+    }
+
+    @Test
+    fun `under a total a suggestion that moves by itself is highlighted and holds a tap back`() {
+        openWithMeal()
+        typeTotal("4")
+        bolusFromElsewhere(2.0)
+        assertThat(state.dose!!).isWithin(1e-9).of(4.0)
+        assertThat(state.suggested!!).isWithin(1e-9).of(4.0)
+        assertThat(state.suggestedHighlighted).isTrue()
+        assertThat(state.highlighted).isFalse()
+        tap()
+        assertThat(executor.asked).isEmpty()
+
+        settle()
+        assertThat(state.suggestedHighlighted).isFalse()
+        tap()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a suggestion that moved just before the tap is shown first, one that moved less than a step is not`() {
+        openWithMeal()
+        typeTotal("4")
+        onBoard(bolus = 0.05, carbs = 0.0)
+        tap()
+        assertThat(executor.asked).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        assertThat(state.suggestedHighlighted).isTrue()
+        assertThat(state.highlighted).isFalse()
+
+        settle()
+        onBoard(bolus = 0.07, carbs = 0.0)
+        tap()
+        assertThat(state.suggestedHighlighted).isFalse()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a suggestion the user moves is neither highlighted nor waits`() {
+        openWithMeal()
+        typeTotal("4")
+        for (entry in listOf<() -> Unit>({ sut.onAddCarbs(10) }, { sut.onType(TypedField.GLUCOSE, "210") }, { sut.onPercentage(80) }, { sut.onSwitch(CountSwitch.GLUCOSE, false) })) {
+            val before = state.suggested
+            entry()
+            pass(0)
+            assertThat(state.suggested).isNotEqualTo(before)
+            assertThat(state.suggestedHighlighted).isFalse()
+            assertThat(state.highlighted).isFalse()
+        }
+        tap()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `a record under a total is written although the suggestion moved while it was asked`() {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        typeTotal("4")
+        tap()
+        pass(DoseFlow.DOUBLE_TAP_MS)
+        bolusFromElsewhere(1.0)
+        sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
+        settle()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
+        assertThat(messages).isEmpty()
+    }
 }

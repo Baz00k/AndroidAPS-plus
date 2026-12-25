@@ -13,22 +13,25 @@ internal class TypingRuleTest {
     fun `no key for numbers is dropped in silence in a field of whole ones`() {
         for (field in listOf(TypedField.CARBS, TypedField.GLUCOSE)) for (keys in listOf("4.5", ".5", "8,6", "4 5", "1.2.3")) {
             assertThat(type(field, keys)).isEqualTo(keys)
-            assertThat(flawOf(keys, decimals = 0, LimitUnit.GRAMS)).isEqualTo(Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE))
+            assertThat(flawOf(field, keys, decimals = 0, LimitUnit.GRAMS)).isEqualTo(Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE))
         }
         assertThat(type(TypedField.CARBS, "-4")).isEqualTo("\u22124")
         assertThat(type(TypedField.CARBS, "4-5")).isEqualTo("4\u22125")
         assertThat(type(TypedField.GLUCOSE, "1800")).isEqualTo("1800")
-        assertThat(flawOf("60", decimals = 0, LimitUnit.GRAMS)).isNull()
-        assertThat(flawOf("60 ", decimals = 0, LimitUnit.GRAMS)).isNull()
+        assertThat(flawOf(TypedField.CARBS, "60", decimals = 0, LimitUnit.GRAMS)).isNull()
+        assertThat(flawOf(TypedField.CARBS, "\u22124", decimals = 0, LimitUnit.GRAMS)!!.kind).isEqualTo(Limit.Kind.WHOLE)
+        assertThat(flawOf(TypedField.CARB_TIME, "\u22124", decimals = 0, LimitUnit.MINUTES)).isNull()
+        for (keys in listOf("4.5", "4\u22125")) assertThat(flawOf(TypedField.CARB_TIME, keys, decimals = 0, LimitUnit.MINUTES)!!.kind).isEqualTo(Limit.Kind.WHOLE)
+        assertThat(flawOf(TypedField.CARBS, "60 ", decimals = 0, LimitUnit.GRAMS)).isNull()
     }
 
     @Test
     fun `nor in one with decimals, and what is no number is said`() {
         for (keys in listOf("1.2.3", "1 2", "1..")) {
             assertThat(type(TypedField.DOSE, keys, decimals = 2)).isEqualTo(keys)
-            assertThat(flawOf(keys, decimals = 2, LimitUnit.INSULIN)).isEqualTo(Limit("", LimitUnit.INSULIN, Limit.Kind.NO_NUMBER))
+            assertThat(flawOf(TypedField.DOSE, keys, decimals = 2, LimitUnit.INSULIN)).isEqualTo(Limit("", LimitUnit.INSULIN, Limit.Kind.NO_NUMBER))
         }
-        for (text in listOf("1.25", "+1,2", "\u22120.5", ".", "+")) assertThat(flawOf(text, decimals = 2, LimitUnit.INSULIN)).isNull()
+        for (text in listOf("1.25", "+1,2", "\u22120.5", ".", "+")) assertThat(flawOf(TypedField.DOSE, text, decimals = 2, LimitUnit.INSULIN)).isNull()
         assertThat(type(TypedField.DOSE, "1.0255", decimals = 3)).isEqualTo("1.025")
         // More than the field shows later would count unseen.
         assertThat(type(TypedField.GLUCOSE, "5.55", decimals = 1)).isEqualTo("5.5")

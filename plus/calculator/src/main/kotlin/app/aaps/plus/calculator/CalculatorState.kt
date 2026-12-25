@@ -1,6 +1,7 @@
 package app.aaps.plus.calculator
 
 import androidx.compose.runtime.Immutable
+import app.aaps.core.data.model.CarbsType
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
 
@@ -8,7 +9,7 @@ import app.aaps.plus.home.GlucoseUnitLabel
 @Immutable
 data class CalculatorState(
     val unit: GlucoseUnitLabel,
-    /** In grams, as entered. */
+    /** In grams, as entered, before the meal type splits them. */
     val carbs: Int,
     val maxCarbs: Int,
     /** In grams, from the settings. Can be negative. */
@@ -32,10 +33,26 @@ data class CalculatorState(
     val insulinOnBoard: CountedLine,
     val percentage: Int,
 
+    /** In minutes from now, negative for already eaten. */
+    val carbTime: Int,
+    /** Whether to remind the user to eat. Counts only while [carbTime] lies ahead. */
+    val reminder: Boolean,
+    /** What the percentage was before the user touched it. */
+    val usualPercentage: Int,
+    val meal: CarbsType,
+    /** The one the dose is worked out with. */
+    val profile: ProfileOption?,
+    /** Null in simple mode. */
+    val profiles: List<ProfileOption>?,
+    /** Null when notes are switched off and none came along. */
+    val note: String?,
+
     /** In units: what will be given, after the limit. Null when there is no result. */
     val dose: Double?,
     /** In grams: what will be recorded with [dose]. Both come from one calculation. */
     val carbsNow: Int,
+    /** What the meal type leaves for later. It changes nothing in [dose]. */
+    val carbsLater: CarbsLater?,
     /** The dose without the correction. */
     val suggested: Double?,
     val noResult: NoResult?,
@@ -46,12 +63,16 @@ data class CalculatorState(
     val canGive: Boolean,
     val preparing: Boolean,
     /** The dose has just changed without the user. */
-    val highlighted: Boolean
+    val highlighted: Boolean,
+    /** So has the suggested one, while a [total] stands beside it. */
+    val suggestedHighlighted: Boolean,
+    /** Null without a result. */
+    val receipt: Receipt?
 ) {
 
     val offer: Offer
         get() = Offer(
-            dose, carbsNow, recordOnly,
+            dose, carbsNow, carbsLater, carbTime, profile, recordOnly, suggested.takeIf { total != null },
             mapOf(
                 CountSwitch.GLUCOSE to glucoseLine, CountSwitch.TREND to trend, CountSwitch.TARGET to target?.line,
                 CountSwitch.CARBS_ON_BOARD to carbsOnBoard, CountSwitch.INSULIN_ON_BOARD to insulinOnBoard
@@ -61,7 +82,34 @@ data class CalculatorState(
 
 /** What a tap agrees to. */
 @Immutable
-data class Offer(val dose: Double?, val carbs: Int, val recordOnly: Boolean, val counted: Set<CountSwitch>)
+data class Offer(
+    val dose: Double?,
+    val carbs: Int,
+    val carbsLater: CarbsLater?,
+    val carbTime: Int,
+    val profile: ProfileOption?,
+    val recordOnly: Boolean,
+    /** Only beside a total, which stays when this moves. It lies on the pump's step, so another one is at least a step away. */
+    val suggested: Double?,
+    val counted: Set<CountSwitch>
+) {
+
+    internal fun changesFrom(before: Offer) = Highlight(dose = copy(suggested = before.suggested) != before, suggested = suggested != before.suggested)
+}
+
+/** What has just changed without the user. */
+internal data class Highlight(val dose: Boolean = false, val suggested: Boolean = false)
+
+/** [from] and [to] are in minutes from now. */
+@Immutable
+data class CarbsLater(val grams: Int, val from: Int, val to: Int)
+
+/** [index] is upstream's: 0 is the running profile with its percentage and time shift, the others are as stored. */
+@Immutable
+data class ProfileOption(val index: Int, val name: String) {
+
+    val isRunning: Boolean get() = index == 0
+}
 
 /**
  * [text] need not be a number yet. A new [revision] means that it was changed by something other than typing. Until it is
@@ -78,7 +126,7 @@ data class Limit(val value: String, val unit: LimitUnit, val kind: Kind = Kind.A
     enum class Kind { AT_MOST, AT_LEAST, NEAREST, WHOLE, NO_NUMBER }
 }
 
-enum class LimitUnit { GRAMS, INSULIN, MGDL, MMOL }
+enum class LimitUnit { GRAMS, INSULIN, MGDL, MMOL, MINUTES, PERCENT }
 
 @Immutable
 sealed interface CalculatorGlucose {
@@ -137,6 +185,11 @@ sealed interface Notice {
     /** [alone]: no carbs are entered. */
     data class CarbsNeeded(val grams: Int, val alone: Boolean) : Notice
     data class WhyNotDelivered(val reason: RecordOnly) : Notice
+    data class MoreLater(val carbs: CarbsLater) : Notice {
+
+        override val quiet get() = true
+    }
+
     data class Suggested(val units: Double) : Notice {
 
         override val quiet get() = true

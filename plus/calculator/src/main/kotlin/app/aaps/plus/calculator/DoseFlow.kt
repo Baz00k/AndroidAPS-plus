@@ -95,7 +95,7 @@ class DoseFlow(
                 null
             }
             doubleTap.join()
-            val other = (answer as? ActionProgress.Prepared)?.wizardDetail?.takeIf { it.differsFrom(inputs, dose) }?.let { Difference(inputs, dose, it.given, it.carbs, it.eCarbsGrams) }
+            val other = (answer as? ActionProgress.Prepared)?.wizardDetail?.takeIf { it.differsFrom(inputs, dose) }?.let { Difference(inputs, dose, it.given, it.carbs, it.carbTimeMinutes, it.eCarbsGrams, it.eCarbsDelayMinutes, it.eCarbsDurationHours) }
             val before = lastOther
             // What a given up tap found was never shown.
             if (holds(tap)) lastOther = other
@@ -113,7 +113,16 @@ class DoseFlow(
         }
     }
 
-    private data class Difference(val inputs: MasterActionExecutor.WizardInputs, val asked: Double, val given: Double, val carbs: Int, val carbsLater: Int)
+    private data class Difference(
+        val inputs: MasterActionExecutor.WizardInputs,
+        val asked: Double,
+        val given: Double,
+        val carbs: Int,
+        val carbTime: Int,
+        val eCarbs: Int,
+        val eCarbsDelay: Int,
+        val eCarbsDuration: Int
+    )
 
     @Volatile private var lastOther: Difference? = null
 
@@ -121,7 +130,8 @@ class DoseFlow(
     private val EventData.WizardDetail.given: Double get() = unclampedInsulin.coerceAtLeast(0.0)
 
     private fun EventData.WizardDetail.differsFrom(inputs: MasterActionExecutor.WizardInputs, dose: Double): Boolean =
-        Round.isMoreThanRounding(dose, given, maxOf(bolusStep, LEAST_STEP)) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams
+        Round.isMoreThanRounding(dose, given, maxOf(bolusStep, LEAST_STEP)) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams ||
+            eCarbsDelayMinutes != inputs.eCarbsDelayMinutes || eCarbsDurationHours != inputs.eCarbsDurationHours || carbTimeMinutes != inputs.carbTime
 
     private fun confirm(tap: Phase.Preparing, prepared: ActionProgress.Prepared, label: String, closeAt: TimeSource.Monotonic.ValueTimeMark) {
         val confirming = Phase.Confirming(prepared.id)
