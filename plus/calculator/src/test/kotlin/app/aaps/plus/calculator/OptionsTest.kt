@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.profile.ProfileStore
 import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
@@ -320,5 +321,69 @@ internal class OptionsTest : CalculatorTestBase() {
             .containsExactly(Triple(48.0, 20L, 0L), Triple(21.0, 80L, 3L))
         assertThat(carbs.allValues.map { it.notes }.toSet()).containsExactly("Pizza at the lake")
         verify(eatReminder).start(T.mins(20).msecs())
+    }
+
+    @Test
+    fun `the user is told when a turned phone or another app closed the confirmation`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).isEmpty()
+
+        for (untilConfirmed in listOf(false, true)) {
+            tap()
+            if (untilConfirmed) settle()
+            sut.onHidden()
+            sut.onHidden()
+            sut.onShown()
+            settle()
+            assertThat(state.notices).containsExactly(Notice.Dropped(record = false))
+            assertThat(state.canGive).isTrue()
+        }
+        sut.onAddCarbs(5)
+        settle()
+        assertThat(state.notices).isEmpty()
+
+        pumpRefuses("Pump disconnected")
+        pass(6_000)
+        tap()
+        settle()
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).contains(Notice.Dropped(record = true))
+        tap()
+        settle()
+        assertThat(state.notices).doesNotContain(Notice.Dropped(record = true))
+    }
+
+    @Test
+    fun `what counts otherwise than at opening is known`() {
+        whenever(preferences.get(BooleanNonKey.WizardIncludeCob)).thenReturn(false)
+        open()
+        assertThat(state.unusual).isEmpty()
+        sut.onSwitch(CountSwitch.CARBS_ON_BOARD, true)
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD)
+        trend(null)
+        pass(6_000)
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD, CountSwitch.TREND)
+    }
+
+    @Test
+    fun `the button waits once more when everything stands in its new place`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onLaidOut()
+        pass(CalculatorViewModel.SETTLE_MS - 1)
+        tap()
+        assertThat(executor.asked).isEmpty()
+        pass(1)
+        tap()
+        assertThat(executor.asked).hasSize(1)
     }
 }

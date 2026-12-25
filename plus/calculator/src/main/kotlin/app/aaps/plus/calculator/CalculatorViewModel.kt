@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -70,6 +71,7 @@ class CalculatorViewModel(
     private val entry = MutableStateFlow(Entry())
     private val preview = MutableStateFlow<Preview?>(null)
     private val highlighted = MutableStateFlow(Highlight())
+    private val dropped = MutableStateFlow<Notice.Dropped?>(null)
     private val shown = MutableStateFlow(false)
     private val reading = Mutex()
 
@@ -90,11 +92,15 @@ class CalculatorViewModel(
 
     /** Null until everything was read and calculated once. */
     val state: StateFlow<CalculatorState?> =
-        combine(wizard.uiState, entry, preview, doseFlow.phase, highlighted) { wizard, entry, preview, phase, highlighted ->
-            preview?.let { calculatorState(wizard, entry, it, phase, highlighted) }
+        combine(wizard.uiState, entry, preview, doseFlow.phase, combine(highlighted, dropped, ::Pair)) { wizard, entry, preview, phase, (highlighted, dropped) ->
+            preview?.let { calculatorState(wizard, entry, it, phase, highlighted, dropped) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
+        viewModelScope.launch {
+            val settings = wizard.uiState.first { it.initialized }
+            entry.update { it.copy(usualTrend = settings.useTrend, usualCarbsOnBoard = settings.useCOB) }
+        }
         viewModelScope.launch {
             wizard.uiState.filter { it.initialized }.map { it.percentage }.distinctUntilChanged().collect { percentage ->
                 if (percentage != ownPercentage) entry.update { it.copy(usualPercentage = percentage) }
@@ -207,10 +213,14 @@ class CalculatorViewModel(
 
     fun onHidden() {
         shown.value = false
-        doseFlow.abandon()
+        doseFlow.abandon()?.let { dropped.value = it }
     }
 
-    override fun onCleared() = doseFlow.abandon()
+    fun onLaidOut() = settle()
+
+    override fun onCleared() {
+        doseFlow.abandon()
+    }
 
     private fun settle(highlight: Highlight = Highlight()) {
         settling?.cancel()
@@ -223,6 +233,7 @@ class CalculatorViewModel(
 
     private inline fun change(action: () -> Unit) {
         doseFlow.dropPreparing()
+        dropped.value = null
         action()
     }
 
@@ -415,6 +426,7 @@ class CalculatorViewModel(
     fun onDose(seen: CalculatorState) {
         if (!seen.canGive || settling?.isActive == true) return
         val tap = doseFlow.begin() ?: return
+        dropped.value = null
         viewModelScope.launch {
             try {
                 val now = lookAgain()

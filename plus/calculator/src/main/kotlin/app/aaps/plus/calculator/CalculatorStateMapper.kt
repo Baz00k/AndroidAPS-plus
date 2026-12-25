@@ -15,7 +15,8 @@ internal fun calculatorState(
     entry: Entry,
     preview: Preview,
     phase: DoseFlow.Phase = DoseFlow.Phase.Open,
-    highlighted: Highlight = Highlight()
+    highlighted: Highlight = Highlight(),
+    dropped: Notice.Dropped? = null
 ): CalculatorState {
     val facts = preview.question.facts
     val counted = preview.question.inputs
@@ -70,6 +71,7 @@ internal fun calculatorState(
         target = facts.targetText?.takeIf { glucoseCounts }?.let { TargetLine(it, line(counted.useTt, known?.target)) },
         carbsOnBoard = line(counted.useCob, known?.carbsOnBoard.takeIf { facts.carbsOnBoard != null }),
         insulinOnBoard = line(counted.useIob, known?.insulinOnBoard),
+        unusual = setOfNotNull(CountSwitch.TREND.takeIf { counted.useTrend != entry.usualTrend }, CountSwitch.CARBS_ON_BOARD.takeIf { counted.useCob != entry.usualCarbsOnBoard }),
         percentage = counted.percentage,
         carbTime = wizard.carbTime,
         reminder = wizard.alarmChecked,
@@ -85,6 +87,7 @@ internal fun calculatorState(
         noResult = noResult,
         recordOnly = recordOnly != null,
         notices = listOfNotNull(
+            dropped,
             Notice.NotDelivered.takeIf { recordOnly != null },
             recordOnly?.let(Notice::WhyNotDelivered),
             Notice.AutomaticBolus.takeIf { waits },

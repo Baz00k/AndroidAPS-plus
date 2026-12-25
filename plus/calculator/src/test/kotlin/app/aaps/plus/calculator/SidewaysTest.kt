@@ -1,0 +1,264 @@
+package app.aaps.plus.calculator
+
+import android.view.View
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import app.aaps.core.data.model.CarbsType
+import app.aaps.plus.home.GlucoseRange
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Gboard's number keyboard is 235 dp high in the smaller window and 261 dp in the larger, with the gesture bar. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xhdpi")
+class SidewaysTest {
+
+    @get:Rule val compose = createComposeRule()
+
+    private var state by mutableStateOf(exampleState)
+    private lateinit var view: View
+    private lateinit var shown: WindowInsetsCompat
+
+    private fun show(fontScale: Float = 1f) = compose.setContent {
+        view = LocalView.current
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            MaterialTheme { CalculatorContent(state, CalculatorCallbacks(onType = { field, text -> state = state.copy(typing = state.typing + (field to Typing(text))) })) }
+        }
+    }
+
+    private fun insets(left: Int = 0, right: Int = 0, bars: Insets = Insets.of(0, 0, 0, 24), keyboard: Int = 0) {
+        fun Insets.px() = view.resources.displayMetrics.density.let { Insets.of((this.left * it).toInt(), (top * it).toInt(), (this.right * it).toInt(), (bottom * it).toInt()) }
+        compose.runOnUiThread {
+            shown = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(left, 0, right, 0).px())
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), bars.px())
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 28, 0, 0).px())
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard).px())
+                .build()
+            // Robolectric sends its own after every change of the focus.
+            val parent = view.parent as View
+            ViewCompat.setOnApplyWindowInsetsListener(parent) { _, _ -> shown }
+            ViewCompat.dispatchApplyWindowInsets(parent, shown)
+        }
+        compose.waitForIdle()
+    }
+
+    private fun field(name: String) = compose.onNode(hasSetTextAction() and hasContentDescription(name, substring = true))
+    private val dose get() = compose.onNode(hasContentDescription("Give", substring = true) or hasContentDescription("Record only", substring = true))
+    private fun notice(text: String) = compose.onNodeWithText(text.replace(' ', '\u00a0'), substring = true)
+
+    private fun type(name: String, keyboard: Int = 235) {
+        field(name).performScrollTo().performClick()
+        compose.mainClock.advanceTimeBy(200)
+        insets(keyboard = keyboard)
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+    }
+
+    private fun SemanticsNodeInteraction.assertWhole(what: String, bottom: Dp) = getUnclippedBoundsInRoot().let {
+        assertWithMessage("$what, top").that(it.top).isAtLeast(0.dp)
+        assertWithMessage("$what, bottom").that(it.bottom).isAtMost(bottom)
+    }
+
+    /** Everything unusual at once, and as many warnings as there can be. */
+    private val crowded = exampleState.copy(
+        glucose = CalculatorGlucose.Current("61", ageMinutes = 1, GlucoseRange.LOW), glucoseLine = CountedLine(-0.78, on = true), trend = CountedLine(-0.75, on = true), unusual = setOf(CountSwitch.TREND, CountSwitch.CARBS_ON_BOARD),
+        carbsOnBoard = CountedLine(0.89, on = false), insulinOnBoard = CountedLine(-2.3, on = false), target = TargetLine("144", CountedLine(-0.88, on = true)), percentage = 80, meal = CarbsType.PIZZA,
+        profile = ProfileOption(2, "Weekend"), correction = 0.5, notices = listOf(Notice.AutomaticBolus, Notice.InsulinNotCounted, Notice.CutFrom(11.0), Notice.CarbsNeeded(19, alone = false))
+    )
+    private val told = listOf("Glucose 61 mg/dL", "Trend", "Target 144", "Carbs on board", "Dose 80 %", "Pizza", "Weekend", "Correction +0.50 U")
+
+    /** Not the line or tile of the same name. */
+    private fun told(text: String) = compose.onNode(hasText(text) and SemanticsMatcher("no control") { SemanticsActions.OnClick !in it.config && it.config.isMergingSemanticsOfDescendants })
+
+    @Test
+    fun `entries stand left, what is counted and the dose right`() {
+        show()
+        insets()
+        for (entry in listOf("Carbs, 45", "Correction, 0", "Eat, ")) assertThat(field(entry).getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
+        val counted = compose.onNodeWithContentDescription("Insulin on board, −1.20 units").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertThat(counted.left).isGreaterThan(MIDDLE)
+        dose.assertIsDisplayed()
+        assertThat(dose.getUnclippedBoundsInRoot().left).isGreaterThan(MIDDLE)
+        for (option in listOf("Percentage, 100 %", "Meal type, Bread", "Profile, Everyday", "Add a note")) compose.onNodeWithContentDescription(option).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port")
+    fun `upright everything stands under each other`() {
+        show()
+        assertThat(field("Carbs").getUnclippedBoundsInRoot().bottom).isLessThan(compose.onNodeWithContentDescription("Trend, +0.20 units").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `beside the keyboard the typed field, the warnings, the causes and the dose are whole`() {
+        state = crowded
+        show()
+        for ((name, own) in listOf("Carbs" to "", "Correction" to "Correction +0.50 U", "Eat" to "", "Glucose" to "Glucose 61 mg/dL")) {
+            insets()
+            type(name)
+            val room = (360 - 235).dp
+            field(name).assertIsFocused().assertWhole(name, room)
+            dose.assertWhole("$name: dose", room)
+            for (warning in listOf("Automatic bolus running", "Insulin on board not counted", "Cut from 11.00 U", "19 g more carbs")) notice(warning).assertWhole("$name: $warning", room)
+            for (cause in told - own) told(cause).assertWhole("$name: $cause", room)
+        }
+    }
+
+    @Test
+    fun `at 130 percent text nothing but the help buttons gives way`() = crowdedAt(1.3f)
+
+    @Test
+    fun `at 200 percent text the typed field, the warnings and the dose stay whole`() = crowdedAt(2f, causes = false)
+
+    private fun crowdedAt(scale: Float, causes: Boolean = true) {
+        state = crowded
+        show(scale)
+        insets()
+        type("Carbs")
+        val room = (360 - 235).dp
+        field("Carbs").assertWhole("field", room)
+        dose.assertWhole("dose", room)
+        notice("19 g more carbs").assertWhole("warning", room)
+        assertThat(notice("19 g more carbs").getUnclippedBoundsInRoot().bottom).isAtMost(dose.getUnclippedBoundsInRoot().top)
+        if (causes) for (cause in told) told(cause).assertWhole(cause, room)
+    }
+
+    @Test
+    @Config(qualifiers = "w915dp-h412dp-land-xhdpi")
+    fun `what is usual is not said, and the help buttons stay`() {
+        show()
+        insets()
+        type("Carbs", keyboard = 261)
+        for (usual in listOf("Glucose 142 mg/dL", "Dose 100 %", "Bread", "Everyday")) told(usual).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Add 10 grams").assertIsDisplayed()
+
+        state = state.copy(percentage = 80)
+        compose.waitForIdle()
+        assertThat(told("Dose 80 %").getUnclippedBoundsInRoot().left).isGreaterThan(450.dp)
+        compose.onNodeWithContentDescription("Add 10 grams").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the causes do not jump back while a number is typed`() {
+        state = crowded
+        show()
+        insets()
+        type("Carbs")
+        assertThat(told("Dose 80 %").getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
+        state = crowded.copy(notices = emptyList(), glucose = exampleState.glucose, target = null, unusual = emptySet(), profile = exampleState.profile, meal = CarbsType.BREAD)
+        compose.waitForIdle()
+        assertThat(told("Dose 80 %").getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
+    }
+
+    @Test
+    fun `without the keyboard only what a scroll hides is said`() {
+        state = crowded
+        show()
+        insets()
+        told("Dose 80 %").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Percentage, 80 %").assertIsDisplayed()
+
+        field("Carbs").performScrollTo()
+        state = crowded.copy(insulinOnBoard = CountedLine(-2.3, on = false), notices = listOf(Notice.InsulinNotCounted))
+        compose.onNodeWithContentDescription("Insulin on board, not counted").performScrollTo()
+        compose.waitForIdle()
+        told("Glucose 61 mg/dL").run { if (compose.onNodeWithContentDescription("Glucose, −0.78 units").getUnclippedBoundsInRoot().top < 0.dp) assertIsDisplayed() else assertDoesNotExist() }
+    }
+
+    @Test
+    fun `the camera and the buttons of Android lie over nothing, on either side`() {
+        show()
+        insets(left = 45, bars = Insets.of(0, 0, 48, 0))
+        assertThat(compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot().left).isAtLeast(45.dp)
+        assertThat(dose.getUnclippedBoundsInRoot().right).isAtMost((800 - 48).dp)
+        insets(right = 45, bars = Insets.of(48, 0, 0, 0))
+        assertThat(compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot().left).isAtLeast(48.dp)
+        assertThat(dose.getUnclippedBoundsInRoot().right).isAtMost((800 - 45).dp)
+    }
+
+    @Test
+    fun `nothing moves when the status bar shows for a moment`() {
+        show()
+        insets()
+        assertThat(compose.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot().top).isLessThan(10.dp)
+    }
+
+    @Test
+    fun `beside the keyboard an old glucose is typed next to its name`() {
+        state = state.copy(glucose = CalculatorGlucose.Old("142", ageMinutes = 23), glucoseLine = CountedLine.Unknown)
+        show()
+        insets()
+        type("lucose, ")
+        field("lucose, ").assertIsFocused().assertWhole("glucose", 125.dp)
+        assertThat(field("lucose, ").getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
+        insets()
+        field("lucose, ").assertIsFocused()
+        assertThat(field("lucose, ").getUnclippedBoundsInRoot().left).isGreaterThan(MIDDLE)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h360dp")
+    fun `in half a divided screen the dose and the warning stay whole above the keyboard`() {
+        state = state.copy(notices = listOf(Notice.InsulinNotCounted, Notice.CutFrom(11.0), Notice.CarbsNeeded(19, alone = false)))
+        show()
+        insets()
+        type("Carbs", keyboard = 235)
+        compose.onNodeWithContentDescription("Show the sum").assertDoesNotExist()
+        dose.assertWhole("dose", 125.dp)
+        assertThat(dose.getUnclippedBoundsInRoot().let { it.bottom - it.top }).isAtLeast(48.dp)
+        notice("19 g more carbs").assertWhole("warning", 125.dp)
+    }
+
+    @Test
+    fun `the sum stands in two columns, the dose in sight`() {
+        val counted = ReceiptAmount.Counted(100)
+        state = state.copy(receipt = Receipt(ReceiptPart.entries.filter { it != ReceiptPart.BELOW_ZERO }.map { ReceiptLine(it, counted) }, target = "100", targetIsTemporary = false, covers = "10", lowers = "50", carbsLater = null))
+        show()
+        insets()
+        compose.onNodeWithContentDescription("Show the sum").performClick()
+        compose.waitForIdle()
+        val text = { it: String -> compose.onNodeWithText(it, substring = true) }
+        text("Subtotal").assertIsDisplayed()
+        val total = compose.onNode(hasText("Dose", substring = true) and SemanticsMatcher("line") { it.config.isMergingSemanticsOfDescendants } and hasText("1.00", substring = true)).assertIsDisplayed()
+        assertThat(total.getUnclippedBoundsInRoot().left).isGreaterThan(text("Subtotal").getUnclippedBoundsInRoot().right - 1.dp)
+    }
+
+    private companion object {
+
+        /** Without a camera hole. */
+        val MIDDLE = 420.dp
+    }
+}

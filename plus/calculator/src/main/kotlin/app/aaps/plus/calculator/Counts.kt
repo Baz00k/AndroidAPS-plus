@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
@@ -59,22 +60,26 @@ private val COUNT_HEIGHT = 52.dp
 private const val AGING_MINUTES = 5
 
 @Composable
-internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks) = LineCard {
+internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp = COUNT_HEIGHT) = LineCard {
     val focus = rememberFieldFocus()
     val fits = state.glucose is CalculatorGlucose.Current || state.glucose is CalculatorGlucose.Typed && state.glucose.hasCurrentReading
     // A reading that comes or turns old must not take the field away from under the fingers.
     var inLine by remember { mutableStateOf(fits) }
     if (!focus.has) inLine = fits
-    if (inLine) GlucoseInLine(state, callbacks, focus) else GlucoseOpened(state, callbacks, focus)
-    CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, CountSwitch.TREND, callbacks)
-    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, state.decimals, CountSwitch.TARGET, callbacks, enabled = state.glucoseLine.on)
-    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, state.decimals, CountSwitch.CARBS_ON_BOARD, callbacks)
-    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, state.decimals, CountSwitch.INSULIN_ON_BOARD, callbacks)
+    val sides = LocalSides.current
+    Column(Modifier.at(Spot.GLUCOSE).typedLine(TypedField.GLUCOSE)) {
+        if (inLine) GlucoseInLine(state, callbacks, focus, height) else GlucoseOpened(state, callbacks, focus, height)
+        if (sides?.typed == TypedField.GLUCOSE) sides.under?.invoke()
+    }
+    CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, Spot.TREND, CountSwitch.TREND, callbacks, height)
+    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, state.decimals, Spot.TARGET, CountSwitch.TARGET, callbacks, height, enabled = state.glucoseLine.on)
+    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, state.decimals, Spot.CARBS_ON_BOARD, CountSwitch.CARBS_ON_BOARD, callbacks, height)
+    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, state.decimals, Spot.INSULIN_ON_BOARD, CountSwitch.INSULIN_ON_BOARD, callbacks, height)
 }
 
 @Composable
-private fun CountLine(name: String, line: CountedLine, decimals: Int, which: CountSwitch, callbacks: CalculatorCallbacks, enabled: Boolean = true) =
-    Row(Modifier.fillMaxWidth().heightIn(min = COUNT_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+private fun CountLine(name: String, line: CountedLine, decimals: Int, spot: Spot, which: CountSwitch, callbacks: CalculatorCallbacks, height: Dp, enabled: Boolean = true) =
+    Row(Modifier.at(spot).fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
         if (isBigText) Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(name, style = nameStyle)
             CountUnits(line, decimals)
@@ -117,7 +122,7 @@ private fun LineSwitch(name: String, line: CountedLine, decimals: Int, which: Co
 
 /** The value begins where the steppers begin. It gives way to long units, then has a line of its own, as always with large text. */
 @Composable
-private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus) {
+private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, height: Dp) {
     val big = isBigText
     val name = stringResource(R.string.calculator_glucose)
     val unit = stringResource(state.unit.label)
@@ -164,7 +169,7 @@ private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks
             val own = end - least < label.width + gap
             val start = if (own) wanted else minOf(maxOf(wanted, label.width + gap), end - least)
             val field = children[1].measure(Constraints.fixedWidth(if (own) constraints.maxWidth - start else end - start))
-            val line = maxOf(COUNT_HEIGHT.roundToPx(), label.height)
+            val line = maxOf(height.roundToPx(), label.height)
             val base = (line - label.height) / 2 + label.baseline()
             layout(constraints.maxWidth, if (own) line + field.height + 4.dp.roundToPx() else line) {
                 label.placeRelative(0, base - label.baseline())
@@ -182,17 +187,17 @@ private fun Placeable.baseline(): Int = this[FirstBaseline]
 private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, unit: String) {
     val typing = state.typing[TypedField.GLUCOSE]
     val range = state.glucose.range
-    val mark = when (range) {
-        GlucoseRange.LOW      -> HomeIcons.TriangleDown to stringResource(R.string.calculator_a11y_low)
+    val spokenRange = when (range) {
+        GlucoseRange.LOW      -> stringResource(R.string.calculator_a11y_low)
         GlucoseRange.IN_RANGE -> null
-        GlucoseRange.HIGH     -> HomeIcons.TriangleUp to stringResource(R.string.calculator_a11y_high)
+        GlucoseRange.HIGH     -> stringResource(R.string.calculator_a11y_high)
     }
     NumberField(
         field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit,
-        spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), mark?.second).joinToString(", "),
+        spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), spokenRange).joinToString(", "),
         typing = typing, wrong = typing?.isWrong == true, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
         callbacks = callbacks, decimals = state.unit.decimals, focus = focus, ink = range.color, ask = ask(unit).takeIf { state.glucose.value.isEmpty() },
-        mark = mark?.first?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
+        mark = range.icon?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
     )
 }
 
@@ -204,7 +209,7 @@ private fun ask(unit: String): String = stringResource(R.string.calculator_enter
 
 private val GlucoseUnitLabel.decimals: Int get() = if (this == GlucoseUnitLabel.MGDL) 0 else 1
 
-private val CalculatorGlucose.value: String
+internal val CalculatorGlucose.value: String
     get() = when (this) {
         is CalculatorGlucose.Current -> value
         is CalculatorGlucose.Typed   -> value
@@ -213,7 +218,7 @@ private val CalculatorGlucose.value: String
         CalculatorGlucose.None       -> ""
     }
 
-private val CalculatorGlucose.range: GlucoseRange
+internal val CalculatorGlucose.range: GlucoseRange
     get() = when (this) {
         is CalculatorGlucose.Current -> range
         is CalculatorGlucose.Typed   -> range
@@ -221,16 +226,23 @@ private val CalculatorGlucose.range: GlucoseRange
         CalculatorGlucose.None       -> GlucoseRange.IN_RANGE
     }
 
-private val GlucoseRange.color: Color?
+internal val GlucoseRange.color: Color?
     @Composable get() = when (this) {
         GlucoseRange.LOW      -> homeColors.low
         GlucoseRange.IN_RANGE -> null
         GlucoseRange.HIGH     -> homeColors.high
     }
 
+internal val GlucoseRange.icon: ImageVector?
+    get() = when (this) {
+        GlucoseRange.LOW      -> HomeIcons.TriangleDown
+        GlucoseRange.IN_RANGE -> null
+        GlucoseRange.HIGH     -> HomeIcons.TriangleUp
+    }
+
 /** Without a current reading the field is open by itself, and stays so after a value was typed. */
 @Composable
-private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus) {
+private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, height: Dp) {
     val name = stringResource(R.string.calculator_glucose)
     val old = state.glucose as? CalculatorGlucose.Old
     val before: @Composable () -> Unit = {
@@ -243,7 +255,8 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         }
     }
     val hasValue = state.glucose is CalculatorGlucose.Typed
-    Row(Modifier.fillMaxWidth().heightIn(min = COUNT_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+    val beside = LocalSides.current?.typed == TypedField.GLUCOSE
+    if (!beside) Row(Modifier.fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
         if (isBigText) Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
             Text(name, style = nameStyle)
             before()
@@ -254,11 +267,12 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
             if (hasValue) CountUnits(state.glucoseLine, state.decimals)
         }
         LineSwitch(name, state.glucoseLine, state.decimals, CountSwitch.GLUCOSE, callbacks, Modifier.padding(start = 12.dp))
-    }
+    } else if (isBigText) Text(name, style = nameStyle)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.CenterEnd) {
         val unit = stringResource(state.unit.label)
         val typing = state.typing[TypedField.GLUCOSE]
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
+        if (beside && !isBigText) Text(name, style = nameStyle, modifier = Modifier.align(Alignment.CenterStart))
         Stepper(
             field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,
             standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.isWrong == true) && typing.canLess, canMore = (hasValue || typing?.isWrong == true) && typing.canMore,

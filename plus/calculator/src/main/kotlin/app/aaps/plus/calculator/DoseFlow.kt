@@ -201,13 +201,14 @@ class DoseFlow(
 
     /**
      * The screen was left, turned or stopped. Upstream's dialog host drops an open confirmation then without a word, so nobody
-     * else would free the button and the prepared dose.
+     * else would free the button and the prepared dose. The answer is what to tell the user.
      */
-    fun abandon() {
+    fun abandon(): Notice.Dropped? {
         lastOther = null
         val phase = _phase.value
-        if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return
+        if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return null
         if (phase is Phase.Confirming) executor.discard(phase.id)
+        return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord)
     }
 
     fun tell(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))

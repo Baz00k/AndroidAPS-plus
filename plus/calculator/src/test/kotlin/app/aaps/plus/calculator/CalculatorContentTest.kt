@@ -9,14 +9,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,10 +25,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.CarbsType
 import app.aaps.plus.home.GlucoseRange
-import app.aaps.plus.home.GlucoseUnitLabel
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -46,37 +48,31 @@ class CalculatorContentTest {
     private val typed = mutableListOf<Pair<TypedField, String>>()
     private val left = mutableListOf<TypedField>()
     private val given = mutableListOf<CalculatorState>()
-    private var state by mutableStateOf(
-        CalculatorState(
-            unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, total = null, decimals = 2, maxBolus = 10.0, typing = emptyMap(),
-            glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
-            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, usualPercentage = 100, carbsNow = 45, carbsLater = null, carbTime = 0, reminder = false, meal = CarbsType.BREAD,
-            profile = ProfileOption(0, "Everyday"), profiles = listOf(ProfileOption(0, "Everyday"), ProfileOption(2, "Weekend")), note = "", receipt = null, dose = 4.1, suggested = 4.1,
-            noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false, suggestedHighlighted = false
-        )
-    )
+    private var state by mutableStateOf(exampleState)
+
+    private var laidOut = 0
 
     /** Keeps what is typed, as the view model does. */
+    private val callbacks = CalculatorCallbacks(
+        onType = { field, text ->
+            typed += field to text
+            state = state.copy(typing = state.typing + (field to Typing(text)))
+        },
+        onLeave = left::add,
+        onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
+        onDose = given::add,
+        onCarbTime = { state = state.copy(carbTime = it, reminder = it > 0) },
+        onPercentage = { state = state.copy(percentage = it) },
+        onMeal = { state = state.copy(meal = it) },
+        onProfile = { state = state.copy(profile = it) },
+        onNote = { state = state.copy(note = it) },
+        onLaidOut = { laidOut++ }
+    )
+
     private fun show(fontScale: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             MaterialTheme {
-                CalculatorContent(
-                    state,
-                    CalculatorCallbacks(
-                        onType = { field, text ->
-                            typed += field to text
-                            state = state.copy(typing = state.typing + (field to Typing(text)))
-                        },
-                        onLeave = left::add,
-                        onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
-                        onDose = given::add,
-                        onCarbTime = { state = state.copy(carbTime = it, reminder = it > 0) },
-                        onPercentage = { state = state.copy(percentage = it) },
-                        onMeal = { state = state.copy(meal = it) },
-                        onProfile = { state = state.copy(profile = it) },
-                        onNote = { state = state.copy(note = it) }
-                    )
-                )
+                CalculatorContent(state, callbacks)
             }
         }
     }
@@ -317,7 +313,8 @@ class CalculatorContentTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Remind me to eat").assertIsOn()
         typed.clear()
-        typeInto("Eat", "-15")
+        for (character in "-15") field("Eat").performTextInput("$character")
+        compose.waitForIdle()
         assertThat(typed.last()).isEqualTo(TypedField.CARB_TIME to "${MINUS}15")
     }
 
@@ -403,5 +400,50 @@ class CalculatorContentTest {
         state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("80.5", Limit("", LimitUnit.PERCENT, Limit.Kind.WHOLE))))
         compose.waitForIdle()
         compose.onNodeWithText("Whole % only").assertIsDisplayed()
+    }
+
+    @Test
+    fun `what is typed comes back as it stood, with its cursor, and nobody has left it`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        typeInto("Correction", "125")
+        field("Correction").performTextInputSelection(TextRange(1))
+        compose.waitForIdle()
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Correction").assertIsFocused().assertTextEquals("+125").performTextInput(".")
+        assertThat(typed.last()).isEqualTo(TypedField.CORRECTION to "+.125")
+        assertThat(left).doesNotContain(TypedField.CORRECTION)
+    }
+
+    @Test
+    fun `a total that was not edited yet and an open sheet are still there after turning`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        field("Correction").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithContentDescription("Total dose").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Total dose").assertIsFocused()
+        assertThat(left).doesNotContain(TypedField.DOSE)
+
+        compose.onNodeWithContentDescription("Percentage, 100 %").performScrollTo().performClick()
+        typeInto("Percentage", "8")
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Percentage").assertIsFocused().assertTextEquals("8")
+        assertThat(left).doesNotContain(TypedField.PERCENTAGE)
+    }
+
+    @Test
+    fun `the button is told to wait once everything stands`() {
+        show()
+        compose.waitForIdle()
+        assertThat(laidOut).isEqualTo(1)
     }
 }

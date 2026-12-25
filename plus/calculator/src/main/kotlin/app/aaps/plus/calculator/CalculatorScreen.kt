@@ -73,7 +73,8 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
             onMeal = viewModel::onMeal,
             onProfile = viewModel::onProfile,
             onNote = viewModel::onNote,
-            onSettingsClosed = viewModel::onSettingsClosed
+            onSettingsClosed = viewModel::onSettingsClosed,
+            onLaidOut = viewModel::onLaidOut
         )
     }
     CalculatorContent(state, callbacks) { PreferenceSheetContent(wizardSettings, Modifier.padding(bottom = 24.dp)) }

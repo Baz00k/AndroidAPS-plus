@@ -21,7 +21,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -43,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -58,12 +58,16 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.aaps.plus.home.HomeGrid
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
@@ -111,7 +115,8 @@ internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room -
 
 /** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
-internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
+internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight: Dp, modifier: Modifier = Modifier, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints(modifier.typedLine(field)) {
+    val under = LocalSides.current?.takeIf { it.typed == field }?.under
     val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
     val big = isBigText
     val label: @Composable (Modifier) -> Unit = {
@@ -131,7 +136,7 @@ internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: (@Compos
                 stepper(Modifier.width(wide).alignByBaseline())
             }
         }
-        if (helps != null) Row(
+        if (under != null) under() else if (helps != null) Row(
             (if (big) Modifier.fillMaxWidth() else Modifier.width(wide)).padding(bottom = if (big) 8.dp else if (minHeight < 56.dp) 0.dp else 4.dp),
             Arrangement.spacedBy(HomeGrid.gap),
             content = helps
@@ -202,7 +207,21 @@ internal fun NumberField(
 ) {
     val scheme = MaterialTheme.colorScheme
     val shown = typing?.text ?: value
-    val text = rememberTextFieldState(shown)
+    val inUse = LocalFieldInUse.current
+    // Not saved by itself: the view model has the text, and one from before the phone was turned twice would come back.
+    val text = remember { TextFieldState(shown) }
+    // Which field the cursor was put back into. Until it is left, nothing else moves the cursor there.
+    var returnedTo by remember { mutableStateOf(field.takeIf(inUse::returnsTo)) }
+    var withoutKeyboard by remember { mutableStateOf(returnedTo != null && !inUse.keyboard) }
+    var focused by remember { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LifecycleResumeEffect(Unit) {
+        if (focus.has && !focused) {
+            withoutKeyboard = !inUse.keyboard
+            focus.requester.requestFocus()
+        }
+        onPauseOrDispose { }
+    }
     val input = inputOf(typing, wrong, focus.has)
     val changed = standing == Standing.CHANGED && input == Input.RESTING
     val number = when {
@@ -223,8 +242,18 @@ internal fun NumberField(
         if (text.text.toString() != wanted) text.write(wanted, select = focus.has)
     }
     // Not when only the field changes: "Total dose" can take the place of a correction nobody is in.
-    LaunchedEffect(focus.has) { if (!focus.has) onLeave(here) }
+    LaunchedEffect(focus.has) { if (!focus.has && !inUse.returnsTo(here)) onLeave(here) }
+    LaunchedEffect(Unit) {
+        if (returnedTo != null) {
+            val selection = inUse.selection
+            focus.requester.requestFocus()
+            text.edit { this.selection = selection.coerceIn(0, length) }
+        }
+        snapshotFlow { text.selection }.collect { if (focus.has) inUse.selection = it }
+    }
     LaunchedEffect(field, focus.has) {
+        if (focus.has) inUse.onFocus(field, true)
+        if (returnedTo == field) return@LaunchedEffect
         if (focus.has) {
             // The tap that gave the focus sets the cursor after it.
             delay(SELECT_AFTER_MS)
@@ -236,11 +265,24 @@ internal fun NumberField(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .focusRequester(focus.requester)
-            .onFocusChanged { focus.has = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                // A screen that is turned or left loses the focus too, but nobody left the field.
+                if (focused || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !focus.has) {
+                    if (focus.has && !focused) {
+                        withoutKeyboard = false
+                        returnedTo = null
+                    }
+                    focus.has = focused
+                    inUse.onFocus(here, focused)
+                }
+            }
             .semantics { contentDescription = spoken },
         inputTransformation = remember(field, decimals) {
             InputTransformation {
                 val before = originalText.toString()
+                // Only the cursor has moved, by a key or the keyboard.
+                if (asCharSequence().toString() == before) return@InputTransformation
                 val accepted = accept(field, before, asCharSequence().toString())
                 if (accepted == before) revertAllChanges()
                 else {
@@ -250,7 +292,7 @@ internal fun NumberField(
             }
         },
         textStyle = style.copy(fontWeight = weight, color = number),
-        keyboardOptions = KeyboardOptions(keyboardType = if (decimals == 0) KeyboardType.Number else KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(keyboardType = if (decimals == 0) KeyboardType.Number else KeyboardType.Decimal, imeAction = ImeAction.Done, showKeyboardOnFocus = !withoutKeyboard),
         lineLimits = TextFieldLineLimits.SingleLine,
         cursorBrush = SolidColor(if (wrong) scheme.error else scheme.primary),
         decorator = { inner ->

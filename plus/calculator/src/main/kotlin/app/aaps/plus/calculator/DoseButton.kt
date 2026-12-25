@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.R as CoreUiR
 import app.aaps.plus.home.isBigText
@@ -41,7 +42,7 @@ import app.aaps.plus.home.steady
 
 /** Says what will be given, or why nothing can be. While a dose is prepared it looks the same, but a tap does nothing. */
 @Composable
-internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Modifier) {
+internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Modifier, height: Dp = 56.dp) {
     val scheme = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val record = state.recordOnly
@@ -65,7 +66,7 @@ internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Mo
             disabledContainerColor = scheme.surfaceContainerHighest, disabledContentColor = scheme.onSurfaceVariant
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+        modifier = modifier.fillMaxWidth().heightIn(min = height)
     ) {
         Box(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
             if (word != null) Text(word, style = unitStyle)

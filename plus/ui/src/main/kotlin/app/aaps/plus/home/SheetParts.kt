@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,13 +54,14 @@ import app.aaps.core.ui.compose.stringResource as upstreamString
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SheetFrame(title: String, onDismiss: () -> Unit, headerAction: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+fun SheetFrame(title: String, onDismiss: () -> Unit, headerAction: @Composable RowScope.() -> Unit = {}, hasHandle: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = scheme.surfaceContainerLow,
-        contentColor = scheme.onSurface
+        contentColor = scheme.onSurface,
+        dragHandle = if (hasHandle) ({ BottomSheetDefaults.DragHandle() }) else null
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = HomeGrid.margin + HomeGrid.tilePadding, end = 4.dp, bottom = if (isBigText) 8.dp else 0.dp),

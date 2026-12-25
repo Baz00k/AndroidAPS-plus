@@ -31,6 +31,8 @@ data class CalculatorState(
     val target: TargetLine?,
     val carbsOnBoard: CountedLine,
     val insulinOnBoard: CountedLine,
+    /** Of trend and carbs on board: what counts otherwise than when the calculator was opened, also because it is not known. */
+    val unusual: Set<CountSwitch>,
     val percentage: Int,
 
     /** In minutes from now, negative for already eaten. */
@@ -181,6 +183,8 @@ sealed interface Notice {
     /** Not a warning, but what follows from an entry. */
     val quiet: Boolean get() = false
 
+    /** What the user had tapped was dropped before the OK, because the screen was turned or left. */
+    data class Dropped(val record: Boolean) : Notice
     data object NotDelivered : Notice
     data object AutomaticBolus : Notice
     data object InsulinNotCounted : Notice
