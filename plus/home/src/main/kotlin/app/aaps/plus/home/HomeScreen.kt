@@ -8,7 +8,6 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -19,7 +18,6 @@ import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.constraints.Objectives
 import app.aaps.core.interfaces.navigation.ElementType
 import app.aaps.core.interfaces.notifications.AapsNotification
-import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationHandle
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.plugin.ActivePlugin
@@ -31,7 +29,6 @@ import app.aaps.core.ui.compose.LocalDateUtil
 import app.aaps.core.ui.compose.LocalProfileUtil
 import app.aaps.core.ui.compose.LocalSnackbarHostState
 import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
-import app.aaps.core.ui.compose.isLandscape
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.compose.pump.PumpCommunicationStatus
@@ -48,7 +45,6 @@ import app.aaps.ui.compose.main.MainViewModel
 import app.aaps.ui.compose.maintenance.ImportSource
 import app.aaps.ui.compose.maintenance.MaintenanceDialogs
 import app.aaps.ui.compose.maintenance.MaintenanceViewModel
-import app.aaps.ui.compose.manageSheet.ManageSheetHost
 import app.aaps.ui.compose.manageSheet.ManageViewModel
 import app.aaps.ui.compose.overview.chips.ChipsViewModel
 import app.aaps.ui.compose.overview.graphs.GraphViewModel
@@ -64,7 +60,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource as homeString
 import app.aaps.ui.compose.main.OverviewScreen as UpstreamHome
 
-/** Takes upstream's parameters, so that the main activity calls either home. Phones in portrait get the new one. */
+/** Takes upstream's parameters, so that the main activity calls either home. Phones get the new one. */
 @Composable
 @Suppress("LongParameterList", "LongMethod")
 fun HomeScreen(
@@ -105,7 +101,7 @@ fun HomeScreen(
 ) {
     val navigate = onlyInFront({ it == NavigationRequest.Element(ElementType.BOLUS_WIZARD) }, onNavigate)
     val launch = onlyInFront({ it == QuickLaunchAction.Wizard }, onQuickLaunchActionClick)
-    if (config.AAPSCLIENT || isLandscape() || smallestScreenWidthDp() >= TABLET_MIN_SW_DP) {
+    if (keepsUpstreamHome(config.AAPSCLIENT, smallestScreenWidthDp())) {
         UpstreamHome(
             mainViewModel = mainViewModel,
             manageViewModel = manageViewModel,
@@ -175,14 +171,9 @@ fun HomeScreen(
 
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var sheet by remember { mutableStateOf<HomeSheet?>(null) }
-    // Only for the confirmation of a cancel and its alarm: More replaces the sheet itself.
-    ManageSheetHost(
-        manageViewModel = manageViewModel,
-        isSimpleMode = main.isSimpleMode,
-        onNavigate = navigate,
-        onActionsError = { comment, title -> uiInteraction.runAlarm(comment, title, AlarmSound.BOLUS_ERROR) }
-    )
+    val stay = metroViewModel<HomeStayViewModel>()
+    var sheet by stay::sheet
+    CancelQuestion(stay, manageViewModel)
 
     fun open(type: ElementType) = navigate(NavigationRequest.Element(type))
     fun open(plugin: PluginBase) = navigate(NavigationRequest.Plugin(plugin::class.simpleName.orEmpty()))
@@ -206,6 +197,7 @@ fun HomeScreen(
         hasAlerts = notifications.isNotEmpty(),
         hasToFix = toFix.isNotEmpty(),
         autoShow = autoShowNotificationSheet,
+        cameBack = { stay.cameBack },
         onAutoShown = onAutoShowConsumed
     )
     // Finishing them takes months and stops nothing, so they do not mark the bell.
@@ -410,6 +402,8 @@ fun HomeScreen(
         onOpenBatteryHelp = if (mainViewModel.showBatteryHelp) ({ mainViewModel.openBatteryHelp() }) else null
     )
 }
+
+internal fun keepsUpstreamHome(client: Boolean, smallestWidthDp: Int): Boolean = client || smallestWidthDp >= TABLET_MIN_SW_DP
 
 @Composable
 private fun PluginBase.label(): String = pluginDescription.pluginName?.let { stringResource(it) } ?: name

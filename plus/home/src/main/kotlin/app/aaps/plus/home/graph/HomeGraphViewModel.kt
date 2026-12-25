@@ -72,7 +72,8 @@ class HomeGraphViewModel(
     /** The picture last shown. Coming back to home draws it in the first frame. */
     var scene: GraphScene? = null
 
-    val storedRange: GraphRange get() = GraphRange.of(preferences.get(HomeIntKey.GraphHours))
+    /** Kept here, so that a turn of the phone leaves it where the user dragged it. */
+    val window = GraphWindow(GraphRange.of(preferences.get(HomeIntKey.GraphHours)))
 
     fun storeRange(range: GraphRange) = preferences.put(HomeIntKey.GraphHours, range.hours)
 
