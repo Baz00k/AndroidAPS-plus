@@ -21,8 +21,9 @@
   it on a turn, with the alarm of a cancel that fails meanwhile. Questions from upstream's `GlobalDialogHost`, such as
   the start of a scene, still close on a turn, without doing anything.
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
-- **A reading is old from 9 minutes,** or when upstream calls it outdated. `Glucose.Old` cannot carry a range, a trend
-  or a change, so an old reading cannot look current.
+- **A reading is old from 9 minutes,** or when upstream calls it outdated, or more than 5 minutes ahead of the clock:
+  then it says "Wrong time". `Glucose.Old` cannot carry a range, a trend or a change, so an old reading cannot look
+  current.
 - **The forecast over the tiles is one fixed figure:** the last value of the loop's forecast at most 3 h ahead,
   whatever the graph shows. It says for when, from its own time, and goes by the same points as the graph. Without a
   loop run that is current, or beside an old reading, it is "--". Below 40 mg/dL it only says "<40".

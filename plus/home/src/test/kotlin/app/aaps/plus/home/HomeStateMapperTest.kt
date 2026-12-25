@@ -11,6 +11,7 @@ import app.aaps.plus.home.graph.GraphData
 import app.aaps.plus.home.graph.GraphPoint
 import app.aaps.ui.compose.main.MainUiState
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 import java.util.Locale
 
@@ -60,6 +61,21 @@ internal class HomeStateMapperTest {
     @Test
     fun `a reading upstream calls outdated is old`() {
         assertThat(state(reading(ageMs = T.mins(8).msecs(), outdated = true)).glucose).isInstanceOf(Glucose.Old::class.java)
+    }
+
+    @Test
+    fun `a reading up to five minutes ahead of the clock is new, beyond that nobody knows its age`() {
+        val forecast = run(minutesAgo = 0, lasts = 90)
+        for (ahead in listOf(1, T.mins(5).msecs())) {
+            val home = state(reading(ageMs = -ahead), forecast = forecast)
+            assertThat(home.glucose).isEqualTo(Glucose.Current("62", GlucoseUnitLabel.MGDL, ageMinutes = 0, GlucoseRange.LOW, Trend.FALLING, change = "−8"))
+            assertThat(home.forecast).isEqualTo(Forecast("190", minutesAhead = 90))
+        }
+        for (ahead in listOf(T.mins(5).msecs() + 1, T.mins(9).msecs(), T.hours(3).msecs(), T.days(60).msecs())) {
+            val home = state(reading(ageMs = -ahead), forecast = forecast)
+            assertWithMessage("$ahead ms ahead").that(home.glucose).isEqualTo(Glucose.Old("62", GlucoseUnitLabel.MGDL, ageMinutes = null, hasCgmApp = true))
+            assertWithMessage("$ahead ms ahead").that(home.forecast).isNull()
+        }
     }
 
     @Test

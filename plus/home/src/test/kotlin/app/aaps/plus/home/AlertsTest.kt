@@ -48,6 +48,7 @@ internal class AlertsTest {
         val cannulaFirst = normalTherapy.copy(supplies = listOf(Supply(SupplyKind.CANNULA, level = SupplyLevel.CRITICAL, age = "5d"), empty))
         assertThat(exampleHome.copy(glucose = old).spelledOut(NotificationId.BG_READINGS_MISSED)).isFalse()
         assertThat(exampleHome.spelledOut(NotificationId.BG_READINGS_MISSED)).isTrue()
+        assertThat(exampleHome.copy(glucose = old.copy(ageMinutes = null)).spelledOut(NotificationId.BG_READINGS_MISSED)).isTrue()
         assertThat(exampleHome.copy(therapy = pumpSuspended).spelledOut(NotificationId.PUMP_SUSPENDED)).isFalse()
         assertThat(exampleHome.spelledOut(NotificationId.PUMP_SUSPENDED)).isTrue()
         assertThat(exampleHome.copy(therapy = lowReservoir).spelledOut(NotificationId.EQUIL_ALARM_INSULIN)).isFalse()
