@@ -1,5 +1,6 @@
 package app.aaps.plus.calculator
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -7,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,27 +58,33 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
             closeAt = asked.closeAt
         )
     }
-    val callbacks = remember(viewModel, onNavigateBack) {
-        CalculatorCallbacks(
-            onClose = onNavigateBack,
-            onType = viewModel::onType,
-            typed = viewModel::typed,
-            onLeave = viewModel::onLeave,
-            onStep = viewModel::onStep,
-            onAddCarbs = viewModel::onAddCarbs,
-            onTypeTotal = viewModel::onTypeTotal,
-            onBackToSuggested = viewModel::onBackToSuggested,
-            onSwitch = viewModel::onSwitch,
-            onDose = viewModel::onDose,
-            onCarbTime = viewModel::onCarbTime,
-            onReminder = viewModel::onReminder,
-            onPercentage = viewModel::onPercentage,
-            onMeal = viewModel::onMeal,
-            onProfile = viewModel::onProfile,
-            onNote = viewModel::onNote,
-            onSettingsClosed = viewModel::onSettingsClosed,
-            onLaidOut = viewModel::onLaidOut
-        )
-    }
+    val callbacks = remember(viewModel, lifecycle, onNavigateBack) { viewModel.callbacks(lifecycle, onNavigateBack) }
+    // Only then, or the gesture would lose its look at home.
+    BackHandler(phase != DoseFlow.Phase.Open, callbacks.onClose)
     CalculatorContent(state, callbacks) { PreferenceSheetContent(wizardSettings, Modifier.padding(bottom = 24.dp)) }
 }
+
+internal fun CalculatorViewModel.callbacks(lifecycle: Lifecycle, onNavigateBack: () -> Unit) = CalculatorCallbacks(
+    onClose = {
+        giveUp()
+        onNavigateBack()
+    },
+    onType = ::onType,
+    typed = ::typed,
+    onLeave = ::onLeave,
+    onStep = ::onStep,
+    onAddCarbs = ::onAddCarbs,
+    onTypeTotal = ::onTypeTotal,
+    onBackToSuggested = ::onBackToSuggested,
+    onSwitch = ::onSwitch,
+    // Not while it goes out: a confirmation would stand over home.
+    onDose = { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) onDose(it) },
+    onCarbTime = ::onCarbTime,
+    onReminder = ::onReminder,
+    onPercentage = ::onPercentage,
+    onMeal = ::onMeal,
+    onProfile = ::onProfile,
+    onNote = ::onNote,
+    onSettingsClosed = ::onSettingsClosed,
+    onLaidOut = ::onLaidOut
+)

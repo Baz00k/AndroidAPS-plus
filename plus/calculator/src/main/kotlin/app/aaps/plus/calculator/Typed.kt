@@ -3,6 +3,7 @@ package app.aaps.plus.calculator
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -12,7 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +23,7 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.first
 
 /** Where one window is typed in. Turning the phone makes every field anew, and puts the cursor back by this. */
 @Stable
@@ -69,6 +73,32 @@ internal fun FieldInUse.KeepField(arrangement: Any, isIn: (TypedField) -> Boolea
 @OptIn(ExperimentalLayoutApi::class)
 internal val isKeyboardOpen: Boolean
     @Composable get() = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
+
+/** Returns when the keyboard has come to rest where it will stand. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun rememberKeyboardRest(): suspend () -> Unit {
+    val now = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    val density = LocalDensity.current
+    return remember(now, target, density) { { snapshotFlow { now.getBottom(density) == target.getBottom(density) }.first { it } } }
+}
+
+/** The keyboard moves the dose button: its ✓ lies where the button lands. */
+@Composable
+internal fun OnKeyboardMoved(moved: () -> Unit) {
+    val open = isKeyboardOpen
+    val before = remember { booleanArrayOf(open) }
+    val rest = rememberKeyboardRest()
+    val tell by rememberUpdatedState(moved)
+    LaunchedEffect(open) {
+        if (before[0] == open) return@LaunchedEffect
+        before[0] = open
+        tell()
+        rest()
+        tell()
+    }
+}
 
 /** Turning closes the keyboard too, which is not what the user did. */
 @Composable

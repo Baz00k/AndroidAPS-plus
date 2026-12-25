@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -215,8 +217,21 @@ private fun PercentageSheet(state: CalculatorState, callbacks: CalculatorCallbac
     val said: @Composable (Modifier) -> Unit = {
         if (limit != null) Text(if (limit.value.isEmpty()) limit.text() else stringResource(R.string.calculator_percentage_range, LEAST_PERCENTAGE, MOST_PERCENTAGE), style = labelStyle, color = MaterialTheme.colorScheme.error, modifier = it)
     }
-    // Under the field it would lie behind the keyboard.
-    CalculatorSheet(stringResource(R.string.calculator_percentage_name), close, { if (low) said(Modifier) }) { PercentageChoice(state, callbacks, close) { if (!low) said(Modifier.align(Alignment.CenterHorizontally)) } }
+    CalculatorSheet(stringResource(R.string.calculator_percentage_name), close, {
+        // Under the field it would lie behind the keyboard.
+        if (low && limit != null) said(Modifier) else DoseInTitle(state.takeIf { limit == null })
+    }) { PercentageChoice(state, callbacks, close) { if (!low) said(Modifier.align(Alignment.CenterHorizontally)) } }
+}
+
+/** The sheet covers the button. Null while no dose follows from what is typed. */
+@Composable
+private fun DoseInTitle(state: CalculatorState?) {
+    val spoken = state?.takeIf { it.dose != null }?.let { spokenDose(it) }
+    val units = state?.dose?.let { "${unitsText(it, state.decimals)} ${stringResource(R.string.calculator_unit_insulin)}" } ?: stringResource(R.string.calculator_unknown)
+    Text(units, style = nameStyle, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp).semantics {
+        liveRegion = LiveRegionMode.Polite
+        if (spoken != null) contentDescription = spoken
+    })
 }
 
 @Composable

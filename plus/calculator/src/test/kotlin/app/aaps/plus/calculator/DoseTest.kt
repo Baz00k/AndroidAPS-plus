@@ -9,6 +9,9 @@ import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.ui.CoreUiStrings
 import com.google.common.collect.Range
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -473,4 +476,40 @@ internal class DoseTest : CalculatorTestBase() {
         insulinFromBolusIOB = 0.0, insulinFromBasalIOB = 0.0, includeBolusIOB = true, includeBasalIOB = true, percentageCorrection = 100, cob = 0.0, tempTargetLabel = null,
         ic = 10.0, sens = 50.0
     )
+
+    @Test
+    fun `the way out gives up the dose when it is pressed, and nothing is asked for on the way`() {
+        openWithMeal()
+        val screen = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        screen.lifecycle.currentState = Lifecycle.State.RESUMED
+        var closed = 0
+        val callbacks = sut.callbacks(screen.lifecycle) { closed++ }
+        callbacks.onDose(state)
+        pass(DoseFlow.DOUBLE_TAP_MS - 40)
+        callbacks.onClose()
+        assertThat(closed).isEqualTo(1)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+
+        // The screen still goes out.
+        screen.lifecycle.currentState = Lifecycle.State.STARTED
+        callbacks.onDose(state)
+        settle()
+        assertThat(confirmations).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
+    fun `a tap right after the keyboard has moved the button does nothing, and one before it counts`() {
+        openWithMeal()
+        sut.onLaidOut()
+        tap()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        settle()
+        tap()
+        sut.onLaidOut()
+        settle()
+        assertThat(confirmations).hasSize(1)
+    }
 }

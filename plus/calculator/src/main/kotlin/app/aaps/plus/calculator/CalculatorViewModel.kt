@@ -213,6 +213,11 @@ class CalculatorViewModel(
 
     fun onHidden() {
         shown.value = false
+        giveUp()
+    }
+
+    /** Also when the way out is pressed: the screen stays for a moment, in which a confirmation could come up and stand over home. */
+    fun giveUp() {
         doseFlow.abandon()?.let { dropped.value = it }
     }
 
@@ -243,7 +248,9 @@ class CalculatorViewModel(
 
     private fun take(field: TypedField, text: String) {
         val number = numberOf(text)
-        val limit = flawOf(field, text, decimalsFor(field), wizard.uiState.value.unitOf(field)) ?: number?.let { limitFor(field, it) }
+        val flaw = flawOf(field, text, decimalsFor(field), wizard.uiState.value.unitOf(field))
+        // Of a number with too many decimals the range is the more important.
+        val limit = if (flaw == null || flaw.kind == Limit.Kind.DECIMALS) number?.let { limitFor(field, it) } ?: flaw else flaw
         val usable = number?.takeIf { limit == null }
         entry.update {
             val typed = it.copy(typing = it.typing + (field to Typing(text, limit, revision = it.typing[field]?.revision ?: 0)))
@@ -258,9 +265,9 @@ class CalculatorViewModel(
             }
         }
         when (field) {
-            // One that is refused changes nothing: the last good one is still there when it is gone.
-            TypedField.CARBS      -> if (limit == null) wizard.updateCarbs(number?.toInt() ?: 0)
-            TypedField.CARB_TIME  -> if (limit == null) wizard.updateCarbTime(number?.toInt() ?: 0)
+            // Of one that is refused nothing is left: the last good one can be a digit on the way to it, as the 6 of 60.
+            TypedField.CARBS      -> wizard.updateCarbs(usable?.toInt() ?: 0)
+            TypedField.CARB_TIME  -> wizard.updateCarbTime(usable?.toInt() ?: 0)
 
             TypedField.PERCENTAGE -> {
                 val before = percentageBefore ?: wizard.uiState.value.percentage.also { percentageBefore = it }
@@ -277,9 +284,9 @@ class CalculatorViewModel(
         TypedField.GLUCOSE                                            -> if (wizard.uiState.value.isMgdl) 0 else 1
     }
 
-    private fun within(most: Double, number: Double, unit: LimitUnit): Limit? = when {
-        number > most  -> Limit(plainText(most), unit)
-        number < -most -> Limit("$MINUS${plainText(most)}", unit, Limit.Kind.AT_LEAST)
+    private fun within(most: Double, text: String, number: Double, unit: LimitUnit): Limit? = when {
+        number > most  -> Limit(text, unit)
+        number < -most -> Limit("$MINUS$text", unit, Limit.Kind.AT_LEAST)
         else           -> null
     }
 
@@ -289,8 +296,8 @@ class CalculatorViewModel(
         fun glucose(value: Double, kind: Limit.Kind) = Limit(glucoseText(value, state.units), state.unitOf(field), kind)
         return when (field) {
             TypedField.CARBS      -> Limit("${state.maxCarbs}", LimitUnit.GRAMS).takeIf { number > state.maxCarbs }
-            TypedField.CORRECTION -> within(state.maxBolus, number, LimitUnit.INSULIN)
-            TypedField.CARB_TIME  -> within(MOST_CARB_TIME.toDouble(), number, LimitUnit.MINUTES)
+            TypedField.CORRECTION -> within(state.maxBolus, mostUnitsText(state.maxBolus, decimalsFor(field)), number, LimitUnit.INSULIN)
+            TypedField.CARB_TIME  -> within(MOST_CARB_TIME.toDouble(), "$MOST_CARB_TIME", number, LimitUnit.MINUTES)
             TypedField.DOSE       -> null
 
             TypedField.PERCENTAGE -> when {
@@ -327,7 +334,9 @@ class CalculatorViewModel(
         val choices = wizard.uiState.value
         val state = state.value ?: return@change
         val step = facts.value?.step ?: return@change
-        val refused = entry.value.typing[field]?.takeIf { it.limit != null }?.let { numberOf(it.text) }
+        val typing = entry.value.typing[field]
+        if (if (steps < 0) !typing.canLess else !typing.canMore) return@change
+        val refused = typing?.takeIf { it.limit != null }?.let { numberOf(it.text) ?: return@change }
         when (field) {
             TypedField.CARBS      -> setCarbs((refused?.toInt() ?: choices.carbs) + steps)
 
@@ -401,7 +410,7 @@ class CalculatorViewModel(
         }
     }
 
-    fun onAddCarbs(grams: Int) = change { setCarbs(wizard.uiState.value.carbs + grams) }
+    fun onAddCarbs(grams: Int) = change { if (!entry.value.typing[TypedField.CARBS].isRefused) setCarbs(wizard.uiState.value.carbs + grams) }
 
     /** The field shows the new value again and not what was typed. */
     private fun setCarbs(grams: Int) {

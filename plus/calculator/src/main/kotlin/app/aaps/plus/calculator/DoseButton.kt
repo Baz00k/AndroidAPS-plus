@@ -98,7 +98,7 @@ private fun RowScope.Amounts(state: CalculatorState) {
     val amounts = buildList {
         if (dose > 0) add(unitsText(dose, state.decimals) to insulin)
         if (state.carbsNow > 0) add("${state.carbsNow}" to grams)
-        if (isEmpty()) add("0" to insulin)
+        if (isEmpty()) add(unitsText(0.0, state.decimals) to insulin)
     }
     amounts.forEachIndexed { index, (number, unit) ->
         if (index > 0) Text("·", style = doseStyle, modifier = Modifier.padding(horizontal = if (isBigText) 6.dp else 12.dp).alignByBaseline())
@@ -114,7 +114,7 @@ private fun RowScope.Amounts(state: CalculatorState) {
 }
 
 @Composable
-private fun spokenDose(state: CalculatorState): String {
+internal fun spokenDose(state: CalculatorState): String {
     val dose = state.dose ?: 0.0
     val units = unitsText(dose, state.decimals)
     val text = when {
