@@ -86,6 +86,8 @@ import app.aaps.core.ui.compose.stringResource as upstreamString
 class CalculatorCallbacks(
     val onClose: () -> Unit = {},
     val onType: (TypedField, String) -> Unit = { _, _ -> },
+    /** What is being typed at this moment. The state on the screen comes later. */
+    val typed: (TypedField) -> Typing? = { null },
     val onLeave: (TypedField) -> Unit = {},
     /** Up or down by one step. */
     val onStep: (TypedField, Int) -> Unit = { _, _ -> },

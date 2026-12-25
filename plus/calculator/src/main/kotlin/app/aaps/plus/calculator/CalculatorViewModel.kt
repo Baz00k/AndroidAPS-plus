@@ -237,6 +237,8 @@ class CalculatorViewModel(
         action()
     }
 
+    fun typed(field: TypedField): Typing? = entry.value.typing[field]
+
     fun onType(field: TypedField, text: String) = change { take(field, text) }
 
     private fun take(field: TypedField, text: String) {

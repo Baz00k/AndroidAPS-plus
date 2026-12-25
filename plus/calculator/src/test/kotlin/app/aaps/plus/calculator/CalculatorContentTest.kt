@@ -1,12 +1,14 @@
 package app.aaps.plus.calculator
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -16,6 +18,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -26,6 +30,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.CarbsType
@@ -52,12 +57,19 @@ class CalculatorContentTest {
 
     private var laidOut = 0
 
+    /** What the view model has already, while the screen may still be behind. */
+    private var now: Map<TypedField, Typing> = emptyMap()
+    private var slow: ((CalculatorState) -> Unit)? = null
+
     /** Keeps what is typed, as the view model does. */
     private val callbacks = CalculatorCallbacks(
         onType = { field, text ->
             typed += field to text
-            state = state.copy(typing = state.typing + (field to Typing(text)))
+            now = (if (slow != null) now else state.typing) + (field to Typing(text))
+            val next = state.copy(typing = now)
+            slow?.invoke(next) ?: run { state = next }
         },
+        typed = { (if (slow != null) now else state.typing)[it] },
         onLeave = left::add,
         onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
         onDose = given::add,
@@ -472,5 +484,55 @@ class CalculatorContentTest {
         show()
         compose.waitForIdle()
         assertThat(laidOut).isEqualTo(1)
+    }
+
+    @Test
+    fun `a field never falls behind what was typed, however late the screen follows`() {
+        val screen = mutableListOf<CalculatorState>()
+        slow = screen::add
+        show()
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        for (digit in listOf("6", "0")) field("Carbs").performTextInput(digit)
+        assertThat(typed.last().second).isEqualTo("60")
+        for (late in screen.toList()) {
+            state = late
+            compose.waitForIdle()
+            field("Carbs").assertTextEquals("60")
+        }
+        field("Carbs").performTextInput("5")
+        assertThat(typed.last().second).isEqualTo("605")
+    }
+
+    @Test
+    fun `digits typed at once after the tap are not selected and replaced`() {
+        show()
+        compose.mainClock.autoAdvance = false
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        field("Carbs").performTextReplacement("6")
+        compose.mainClock.advanceTimeBy(500)
+        compose.mainClock.autoAdvance = true
+        field("Carbs").performTextInput("0")
+        assertThat(typed.last().second).isEqualTo("60")
+    }
+
+    @Test
+    fun `the number is selected for the next digit without handles that hide what stands below`() {
+        val handles = SemanticsMatcher("a handle") { node -> node.config.any { it.key.name == "SelectionHandleInfo" } }
+        // The edge of the field runs through the picture in the same color.
+        fun drawn() = compose.onAllNodes(handles)[0].captureToImage().toPixelMap().let { map -> (0 until map.width).sumOf { x -> (0 until map.height).count { y -> map[x, y] == lightColorScheme().primary } } } > 200
+        show()
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        assertThat(field("Carbs").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]).isEqualTo(TextRange(0, 2))
+        assertThat(drawn()).isFalse()
+
+        field("Carbs").performTextInputSelection(TextRange(1))
+        compose.waitForIdle()
+        field("Carbs").performTextInputSelection(TextRange(0, 2))
+        compose.waitForIdle()
+        assertThat(drawn()).isTrue()
     }
 }

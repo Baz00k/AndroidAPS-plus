@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
@@ -39,6 +41,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -249,11 +252,21 @@ internal fun NumberField(
     val here by rememberUpdatedState(field)
     val onType by rememberUpdatedState(callbacks.onType)
     val onLeave by rememberUpdatedState(callbacks.onLeave)
+    val typed by rememberUpdatedState(callbacks.typed)
+    // By the calculator, not by the user, whose selection has handles.
+    var selected by remember { mutableStateOf(false) }
+    var keys by remember { mutableIntStateOf(0) }
 
     // The field is the one source while it is typed in. Only what something else changed is written into it.
     LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing?.edited != true) shown else null) {
-        val wanted = if (focus.has && typing == null && numberOf(shown) == 0.0) "" else shown
-        if (text.text.toString() != wanted) text.write(wanted, select = focus.has)
+        // This runs after the frame, and by then more can be typed than the frame has.
+        val newest = typed(field)?.takeIf { it.edited }?.text
+        if (newest == null && focus.has && typing?.edited == true) return@LaunchedEffect
+        val wanted = newest ?: if (focus.has && typing == null && numberOf(shown) == 0.0) "" else shown
+        if (text.text.toString() != wanted) {
+            selected = focus.has
+            text.write(wanted, select = focus.has)
+        }
     }
     // Not when only the field changes: "Total dose" can take the place of a correction nobody is in.
     LaunchedEffect(focus.has) { if (!focus.has && !inUse.returnsTo(here)) onLeave(here) }
@@ -263,18 +276,27 @@ internal fun NumberField(
             focus.requester.requestFocus()
             text.edit { this.selection = selection.coerceIn(0, length) }
         }
-        snapshotFlow { text.selection }.collect { if (focus.has) inUse.selection = it }
+        snapshotFlow { text.selection }.collect {
+            if (focus.has) inUse.selection = it
+            if (it != TextRange(0, text.text.length)) selected = false
+        }
     }
     LaunchedEffect(field, focus.has) {
         if (focus.has) inUse.onFocus(field, true)
         if (returnedTo == field) return@LaunchedEffect
         if (focus.has) {
             // The tap that gave the focus sets the cursor after it.
+            val before = keys
             delay(SELECT_AFTER_MS)
-            text.edit { selection = TextRange(0, length) }
+            if (keys == before) {
+                selected = true
+                text.edit { selection = TextRange(0, length) }
+            }
         } else text.edit { selection = TextRange(length) }
     }
-    BasicTextField(
+    // Its handles would hide what stands under the field, and Compose cannot leave them out.
+    val colors = LocalTextSelectionColors.current
+    CompositionLocalProvider(LocalTextSelectionColors provides if (selected) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
         state = text,
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -301,6 +323,7 @@ internal fun NumberField(
                 if (accepted == before) revertAllChanges()
                 else {
                     if (accepted != asCharSequence().toString()) replace(0, length, accepted)
+                    keys++
                     onType(field, accepted)
                 }
             }
@@ -327,7 +350,7 @@ internal fun NumberField(
                 }
             }
         }
-    )
+    ) }
 }
 
 /** With [select] the next digit starts anew: after "+10" it would go on behind the new sum. */

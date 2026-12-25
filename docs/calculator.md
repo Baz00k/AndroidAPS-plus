@@ -35,6 +35,8 @@
 - **So is a reading more than 5 minutes ahead of the clock,** as in upstream's loop: after the clock was set back it
   would stay the newest and seem new however old it gets. Its trend does not count either.
 - **An unknown value is "--", never 0.** It cannot be switched on, and is sent to the executor as not counted.
+- **A field shows what counts.** The state on the screen comes later than the keys, so a field asks the view model for
+  what is typed at that moment before it writes anything into itself. An older text would replace a newer one.
 - **An empty field counts its placeholder:** no carbs, no correction, the current reading, the suggested dose.
 - **A number that cannot be used gives no dose.** It stays in its field in red and the button says why. No key is
   dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. "−", "." and more
@@ -65,9 +67,10 @@
   what is entered, right what is counted and what comes of it. One `Layout` in `Sideways.kt` measures the dose first,
   then the notice, and gives the rest what is left. Typing glucose moves its whole pane to the left and no field out
   of its place in the tree, or it would lose the focus.
-- **A keyboard sideways leaves 97 dp in the smallest window** (Gboard with the gesture bar, 800x360; 122 dp at
-  915x412). So in windows lower than 480 dp the status bar is hidden, and nothing is laid out by it, because a sheet,
-  a dialog or a swipe can bring it back for a moment. The dose is 48 dp high in windows lower than 400 dp.
+- **A keyboard sideways leaves 84 dp in the smallest window** (Gboard with the gesture bar, 800x360; its height varies
+  by 13 dp, and 122 dp are left at 915x412). So in windows lower than 480 dp the status bar is hidden, and nothing is
+  laid out by it, because a sheet, a dialog or a swipe can bring it back for a moment. The dose is 48 dp high in
+  windows lower than 400 dp.
 - **What changes the dose and is out of sight is said in brief** above the notice (`toTell()`), but only what is not
   at its usual value. Beside the keyboard it takes the place of the help buttons when it does not fit there, and stays
   there until another field is typed in. Room is given up in this order: help buttons, brief, typed field. Never the

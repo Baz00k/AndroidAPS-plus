@@ -39,7 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Gboard's number keyboard is 235 dp high in the smaller window and 261 dp in the larger, with the gesture bar. */
+/** Gboard's number keyboard is up to 248 dp high in the smaller window and 261 dp in the larger, with the gesture bar. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xhdpi")
@@ -79,7 +79,7 @@ class SidewaysTest {
     private val dose get() = compose.onNode(hasContentDescription("Give", substring = true) or hasContentDescription("Record only", substring = true))
     private fun notice(text: String) = compose.onNodeWithText(text.replace(' ', '\u00a0'), substring = true)
 
-    private fun type(name: String, keyboard: Int = 235) {
+    private fun type(name: String, keyboard: Int = 248) {
         field(name).performScrollTo().performClick()
         compose.mainClock.advanceTimeBy(200)
         insets(keyboard = keyboard)
@@ -129,7 +129,7 @@ class SidewaysTest {
         for ((name, own) in listOf("Carbs" to "", "Correction" to "Correction +0.50 U", "Eat" to "", "Glucose" to "Glucose 61 mg/dL")) {
             insets()
             type(name)
-            val room = (360 - 235).dp
+            val room = (360 - 248).dp
             field(name).assertIsFocused().assertWhole(name, room)
             dose.assertWhole("$name: dose", room)
             for (warning in listOf("Automatic bolus running", "Insulin on board not counted", "Cut from 11.00 U", "19 g more carbs")) notice(warning).assertWhole("$name: $warning", room)
@@ -148,7 +148,7 @@ class SidewaysTest {
         show(scale)
         insets()
         type("Carbs")
-        val room = (360 - 235).dp
+        val room = (360 - 248).dp
         field("Carbs").assertWhole("field", room)
         dose.assertWhole("dose", room)
         notice("19 g more carbs").assertWhole("warning", room)
@@ -222,7 +222,7 @@ class SidewaysTest {
         show()
         insets()
         type("lucose, ")
-        field("lucose, ").assertIsFocused().assertWhole("glucose", 125.dp)
+        field("lucose, ").assertIsFocused().assertWhole("glucose", 112.dp)
         assertThat(field("lucose, ").getUnclippedBoundsInRoot().right).isLessThan(MIDDLE)
         assertThat(compose.onNodeWithText("Glucose").assertIsDisplayed().getUnclippedBoundsInRoot().right).isLessThan(field("lucose, ").getUnclippedBoundsInRoot().left)
         insets()
@@ -236,11 +236,11 @@ class SidewaysTest {
         state = state.copy(notices = listOf(Notice.InsulinNotCounted, Notice.CutFrom(11.0), Notice.CarbsNeeded(19, alone = false)))
         show()
         insets()
-        type("Carbs", keyboard = 235)
+        type("Carbs", keyboard = 248)
         compose.onNodeWithContentDescription("Show the sum").assertDoesNotExist()
-        dose.assertWhole("dose", 125.dp)
+        dose.assertWhole("dose", 112.dp)
         assertThat(dose.getUnclippedBoundsInRoot().let { it.bottom - it.top }).isAtLeast(48.dp)
-        notice("19 g more carbs").assertWhole("warning", 125.dp)
+        notice("19 g more carbs").assertWhole("warning", 112.dp)
     }
 
     @Test

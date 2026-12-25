@@ -60,6 +60,7 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
         CalculatorCallbacks(
             onClose = onNavigateBack,
             onType = viewModel::onType,
+            typed = viewModel::typed,
             onLeave = viewModel::onLeave,
             onStep = viewModel::onStep,
             onAddCarbs = viewModel::onAddCarbs,
