@@ -561,6 +561,14 @@ class CalculatorViewModel(
         }
     }
 
+    fun onAdvisorAnswered(asked: DoseFlow.Phase.AskingAdvisor, correctsNow: Boolean) = doseFlow.advisorAnswered(asked, correctsNow)
+
+    fun onAdvisorCancelled(asked: DoseFlow.Phase.AskingAdvisor) = doseFlow.advisorCancelled(asked)
+
+    fun onConfirmed(asked: DoseFlow.Phase.Confirming) = doseFlow.confirmed(asked)
+
+    fun onCancelled(asked: DoseFlow.Phase.Confirming) = doseFlow.cancelled(asked)
+
     fun onRecordConfirmed(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.record(asked)
 
     fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.recordCancelled(asked)

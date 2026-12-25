@@ -18,7 +18,6 @@ import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.clientcontrol.failText
-import app.aaps.core.ui.compose.icons.IcCalculator
 import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,11 +59,16 @@ class DoseFlow(
         data object Open : Phase
         class Preparing internal constructor(internal val record: Boolean) : Phase
 
-        /** One of upstream's dialogs stands over the screen. */
-        class Confirming(internal val id: Long) : Phase
+        /** Glucose is high: whether to correct now and eat later. */
+        class AskingAdvisor internal constructor(internal val pending: Pending) : Phase
 
         /** The bolus advisor has its answer, and the confirmation is about to come. Nothing stands over the screen. */
-        class Answered(internal val id: Long) : Phase
+        class Answered internal constructor(internal val pending: Pending) : Phase
+        class Confirming internal constructor(internal val pending: Pending, internal val asAdvisor: Boolean) : Phase {
+
+            val lines: List<ConfirmationLine> get() = if (asAdvisor) pending.prepared.advisorLines else pending.prepared.lines
+            val closeAt: TimeMark get() = pending.closeAt
+        }
         class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val closeAt: TimeMark, internal val asker: Asker, internal val write: suspend () -> Unit) : Phase
 
         /** The user said OK. The dose or record is looked at again, then given or written, or refused aloud, also when the screen is left. */
@@ -166,63 +170,55 @@ class DoseFlow(
         Round.isMoreThanRounding(dose, given, bolusStep.takeIf { it > 0 } ?: LEAST_STEP) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams ||
             eCarbsDelayMinutes != inputs.eCarbsDelayMinutes || eCarbsDurationHours != inputs.eCarbsDurationHours || carbTimeMinutes != inputs.carbTime
 
-    private class Pending(val prepared: ActionProgress.Prepared, val label: String, val closeAt: TimeMark, val asker: Asker) {
+    /** A dose the master has prepared. */
+    internal class Pending(val prepared: ActionProgress.Prepared, val label: String, val closeAt: TimeMark, val asker: Asker) {
 
         val id: Long get() = prepared.id
         var isAnswered = false
     }
 
     private fun confirm(tap: Phase.Preparing, pending: Pending) {
-        val confirming = Phase.Confirming(pending.id)
-        if (!_phase.compareAndSet(tap, confirming)) return executor.discard(pending.id)
-        if (pending.prepared.advisorApplies) rxBus.send(
-            EventShowDialog.YesNoCancel(
-                title = rh.gs(CoreUiStrings.bolus_advisor), message = rh.gs(CoreUiStrings.bolus_advisor_message),
-                onYes = { onAdvisorAnswered(confirming, pending, asAdvisor = true) },
-                onNo = { onAdvisorAnswered(confirming, pending, asAdvisor = false) },
-                onCancel = { onCancelled(confirming, pending) }
-            )
-        )
-        else askForOk(confirming, pending, asAdvisor = false)
+        val asked = if (pending.prepared.advisorApplies) _phase.compareAndSet(tap, Phase.AskingAdvisor(pending)) else askForOk(tap, pending, asAdvisor = false)
+        if (!asked) executor.discard(pending.id)
     }
 
     /** OK of the confirmation comes to lie under the finger that said "Yes", as after the dose button. */
-    private fun onAdvisorAnswered(question: Phase.Confirming, pending: Pending, asAdvisor: Boolean) {
-        val answered = Phase.Answered(pending.id)
-        if (!_phase.compareAndSet(question, answered)) return
+    fun advisorAnswered(asked: Phase.AskingAdvisor, asAdvisor: Boolean) {
+        val answered = Phase.Answered(asked.pending)
+        if (!_phase.compareAndSet(asked, answered)) return
         onMain {
             delay(DOUBLE_TAP_MS)
-            val confirming = Phase.Confirming(pending.id)
-            if (_phase.compareAndSet(answered, confirming)) askForOk(confirming, pending, asAdvisor)
+            askForOk(answered, asked.pending, asAdvisor)
         }
     }
 
-    /** Upstream's `showWizardBolusConfirmation()`, which cannot wait between its two dialogs. */
-    private fun askForOk(confirming: Phase.Confirming, pending: Pending, asAdvisor: Boolean) {
-        if (pending.closeAt.hasPassedNow()) {
-            onCancelled(confirming, pending)
-            return tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
+    fun advisorCancelled(asked: Phase.AskingAdvisor) = cancelled(asked, asked.pending)
+
+    /** As upstream's `showWizardBolusConfirmation()`: one that is over is told and never shown. */
+    private fun askForOk(before: Phase, pending: Pending, asAdvisor: Boolean): Boolean {
+        val isOver = pending.closeAt.hasPassedNow()
+        if (!_phase.compareAndSet(before, if (isOver) Phase.Open else Phase.Confirming(pending, asAdvisor))) return false
+        if (isOver) {
+            executor.discard(pending.id)
+            pending.asker.onRanOut()
+            tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
         }
-        val lines = if (asAdvisor) pending.prepared.advisorLines else pending.prepared.lines
-        rxBus.send(
-            EventShowDialog.OkCancel(
-                title = rh.gs(CoreUiStrings.boluswizard), message = "", confirmationLines = lines, icon = IcCalculator, closeAt = pending.closeAt,
-                onOk = { onOk(confirming, pending, asAdvisor) },
-                onCancel = { onCancelled(confirming, pending) }
-            )
-        )
+        return true
     }
 
-    /** The dialog host calls this also when nobody has answered in time. */
-    private fun onCancelled(confirming: Phase.Confirming, pending: Pending) {
-        if (_phase.compareAndSet(confirming, Phase.Open) && pending.closeAt.hasPassedNow()) pending.asker.onRanOut()
+    /** The dialog calls this also when nobody has answered in time. */
+    fun cancelled(asked: Phase.Confirming) = cancelled(asked, asked.pending)
+
+    private fun cancelled(asked: Phase, pending: Pending) {
+        if (_phase.compareAndSet(asked, Phase.Open) && pending.closeAt.hasPassedNow()) pending.asker.onRanOut()
         executor.discard(pending.id)
     }
 
-    private fun onOk(confirming: Phase.Confirming, pending: Pending, asAdvisor: Boolean) {
+    fun confirmed(asked: Phase.Confirming) {
+        val pending = asked.pending
         if (pending.isAnswered) return
         pending.isAnswered = true
-        if (_phase.compareAndSet(confirming, Phase.Giving())) end(pending.closeAt, pending.asker, drop = { executor.discard(pending.id) }) { give(pending, asAdvisor) }
+        if (_phase.compareAndSet(asked, Phase.Giving())) end(pending.closeAt, pending.asker, drop = { executor.discard(pending.id) }) { give(pending, asked.asAdvisor) }
         // The screen was turned or left under the finger.
         else tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
     }
@@ -334,14 +330,18 @@ class DoseFlow(
     private suspend fun <T> away(block: suspend () -> T): T = withContext(appScope.coroutineContext.minusKey(Job)) { block() }
 
     /**
-     * The screen was left, turned or stopped. Upstream's dialog host drops an open confirmation then without a word, so nobody
-     * else would free the button and the prepared dose. The answer is what to tell the user.
+     * The screen was left, turned or stopped. No question may outlive that. The answer is what to tell the user.
      */
     fun abandon(): Notice.Dropped? {
         lastOther = null
         val phase = _phase.value
         if (phase == Phase.Confirmed || phase is Phase.Giving || !_phase.compareAndSet(phase, Phase.Open)) return null
-        ((phase as? Phase.Confirming)?.id ?: (phase as? Phase.Answered)?.id)?.let(executor::discard)
+        when (phase) {
+            is Phase.AskingAdvisor -> phase.pending
+            is Phase.Answered      -> phase.pending
+            is Phase.Confirming    -> phase.pending
+            else                   -> null
+        }?.let { executor.discard(it.id) }
         return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord || phase is Phase.Preparing && phase.record)
     }
 

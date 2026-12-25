@@ -36,7 +36,6 @@ import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.queue.CommandQueue
-import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.keys.BooleanKey
@@ -44,7 +43,6 @@ import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.UnitDoubleKey
-import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.runningMode.RunningModeGuard
@@ -74,6 +72,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
+import kotlin.time.TimeMark
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -112,19 +111,12 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     protected var isBesideMain = false
         private set
     private val scope = CoroutineScope(BesideMain())
-
-    /** What `DoseFlow` does between a step and its dialog. */
-    protected var whileAsking: () -> Unit = {}
-    private val asking by lazy {
-        object : TextResolver by baseText {
-            override fun gs(ref: TextRef): String {
-                whileAsking()
-                return baseText.gs(ref)
-            }
-        }
-    }
     protected val executor = FakeExecutor(::master)
-    protected val dialogs = mutableListOf<EventShowDialog>()
+    /** Upstream's, over any screen, and those of the calculator, each from when it came up. */
+    protected val dialogs = mutableListOf<Any>()
+
+    protected class AdvisorQuestion(val onYes: () -> Unit, val onNo: () -> Unit, val onCancel: () -> Unit)
+    protected class Confirmation(val confirmationLines: List<ConfirmationLine>, val closeAt: TimeMark, val onOk: () -> Unit, val onCancel: () -> Unit)
     protected val smb = MutableStateFlow(false)
     protected val targets = MutableSharedFlow<List<TT>>(extraBufferCapacity = 1)
     protected val boluses = MutableSharedFlow<List<BS>>(extraBufferCapacity = 1)
@@ -298,13 +290,19 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, runningModeGuard, automation, rxBus, asking, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
+            DoseFlow(executor, runningModeGuard, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
             FactsReader(
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, constraintsChecker, preferences, dateUtil
             ),
             Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
             persistenceLayer, rxBus, preferences, rh
         )
+        sut.viewModelScope.launch {
+            sut.phase.collect {
+                if (it is DoseFlow.Phase.AskingAdvisor) dialogs += AdvisorQuestion({ sut.onAdvisorAnswered(it, true) }, { sut.onAdvisorAnswered(it, false) }, { sut.onAdvisorCancelled(it) })
+                if (it is DoseFlow.Phase.Confirming) dialogs += Confirmation(it.lines, it.closeAt, { sut.onConfirmed(it) }, { sut.onCancelled(it) })
+            }
+        }
         sut.onShown()
     }
 
@@ -333,8 +331,8 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         dispatcher.scheduler.runCurrent()
     }
 
-    protected val confirmations get() = dialogs.filterIsInstance<EventShowDialog.OkCancel>()
-    protected val advisorQuestions get() = dialogs.filterIsInstance<EventShowDialog.YesNoCancel>()
+    protected val confirmations get() = dialogs.filterIsInstance<Confirmation>()
+    protected val advisorQuestions get() = dialogs.filterIsInstance<AdvisorQuestion>()
 
     /** On the screen, or on the one that comes after it. */
     protected val messages get() = sut.told.value + dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }

@@ -113,9 +113,9 @@ internal fun calculatorState(
     return if (outcome == null || noResult != null) state else state.copy(receipt = receipt(state, outcome.sum, outcome.parts, facts.carbsOnBoard, wizard.units))
 }
 
-/** Upstream reads the limits once, at opening. One raised since then waits for the next opening, as upstream's entries keep to the old one. */
+/** Upstream reads the limits once, at opening. More carbs than then wait for the next opening, as upstream's view model keeps to its limit. */
 internal fun WizardDialogUiState.within(facts: Facts?): WizardDialogUiState =
-    if (facts == null) this else copy(maxCarbs = minOf(maxCarbs, facts.maxCarbs), maxBolus = minOf(maxBolus, facts.maxBolus))
+    if (facts == null) this else copy(maxCarbs = minOf(maxCarbs, facts.maxCarbs), maxBolus = facts.maxBolus)
 
 /** On two lines of two. No warning gives way to another one, only what informs, and [Notice.Suggested] last. */
 private const val MOST_NOTICES = 4

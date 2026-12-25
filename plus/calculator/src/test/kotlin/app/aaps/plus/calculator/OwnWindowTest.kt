@@ -6,16 +6,23 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.aaps.core.data.ui.ConfirmationLine
+import app.aaps.core.data.ui.ConfirmationRole
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TestTimeSource
 
 /** One calculator can come in while another still goes out. */
 @RunWith(RobolectricTestRunner::class)
@@ -73,6 +80,22 @@ class OwnWindowTest {
         process = "two"
         restoring.emulateSavedInstanceStateRestore()
         compose.runOnIdle { assertThat(isFromAnother).isTrue() }
+    }
+
+    @Test
+    fun `the confirmation closes by itself after its time, once`() {
+        var cancelled = 0
+        var given = 0
+        val clock = TestTimeSource()
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Confirmation(listOf(ConfirmationLine(ConfirmationRole.BOLUS, "Bolus: 4.10 U")), clock.markNow() + 2.minutes, onOk = { given++ }, onCancel = { cancelled++ }) }
+        compose.mainClock.advanceTimeBy(119_000)
+        compose.onNodeWithText("Bolus: 4.10 U").assertIsDisplayed()
+        assertThat(cancelled).isEqualTo(0)
+        compose.onNodeWithText("OK").performClick()
+        assertThat(given).isEqualTo(1)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertThat(cancelled).isEqualTo(1)
     }
 
     @Test

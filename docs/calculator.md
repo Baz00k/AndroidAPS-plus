@@ -12,18 +12,19 @@
   tap and a record go by one and the same. Every 5 seconds, after each change of the records and at the tap the facts
   are read and the dose is calculated again, also when the facts are equal: upstream goes by more than they hold, like
   the sensitivity of the hour.
-- **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase
-  it belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving,
-  turning or stopping the screen drops the prepared dose: upstream's dialog host drops the open confirmation without a
-  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap, and so it does when a
-  question ran out. ✕ and Back drop it when they are pressed, as the screen stays for a moment in which a confirmation
-  would come up over home.
+- **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase it
+  belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving, turning
+  or stopping the screen drops the prepared dose and its question. The calculator then says "Not confirmed, nothing
+  given" until the next entry or tap, and so it does when a question ran out. ✕ and Back drop it when they are pressed,
+  as the screen stays for a moment in which a confirmation would come up over home.
 - **`DoseFlow` runs on the main thread,** as the screen does, so between a step and its dialog nobody can leave. Only
   the executor and what writes a record run in the app's own scope, which the closed screen does not end. The tests
   give that scope a dispatcher of its own.
-- **It calls the executor itself,** and sends the dialogs of `showWizardBolusConfirmation()` itself. Upstream's
-  `deliverManualWizard()` ignores what `commit` answers, so a refusal after the confirmation would look like a given
-  dose.
+- **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
+  after the confirmation would look like a given dose.
+- **`CalculatorScreen` shows every question itself,** as the phase says, in upstream's dialogs. Upstream's own way is an
+  event for `GlobalDialogHost`. That one shows one dialog after the other, and its bus drops the oldest event: behind an
+  alarm the confirmation could come late or never, and the calculator would wait for it.
 - **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped
   when it, or under a total the suggestion, is smaller by a pump step or more, and when it cannot be read or given any
   more, also when it would now only be recorded. When it would be more, what was confirmed is given.
@@ -74,9 +75,9 @@
 - **Under a total the suggestion is part of what the user saw.** When it moves by a pump step by itself, as after a
   bolus from elsewhere, "Suggested" is highlighted and a tap waits as for a changed dose. That goes by the suggestion
   below 0 too, where only the missing carbs show it.
-- **The limits are facts too.** One lowered from elsewhere counts at once, in the fields, the dose and the receipt. One
-  that is raised waits for the next opening, as upstream's entries keep to the old one. − and + end at the last step of
-  the pump within the limit.
+- **The limits are facts too.** One lowered from elsewhere counts at once, in the fields, the dose and the receipt. So
+  does a raised one for insulin. More carbs wait for the next opening, as upstream's view model keeps to its limit. −
+  and + end at the last step of the pump within the limit.
 - **Numbers have the decimals of the pump's step,** three for 0.025 U. The step is a fact like the others, as it can
   come late and change with the insulin. A total beside the step is refused, not rounded.
 - **No notice hides a warning.** More than two take a second line. "Carbs needed" goes by the dose without the

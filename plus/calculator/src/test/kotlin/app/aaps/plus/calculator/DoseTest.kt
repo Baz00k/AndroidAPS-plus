@@ -102,8 +102,8 @@ internal class DoseTest : CalculatorTestBase() {
         tap()
         settle()
         // Upstream's dialog host calls the same when nobody has answered until closeAt.
-        assertThat(confirmations.single().closeAt!!.elapsedNow()).isAtLeast(-SmbPause.MAX_DURATION)
-        answer { confirmations.single().onCancel!!() }
+        assertThat(confirmations.single().closeAt.elapsedNow()).isAtLeast(-SmbPause.MAX_DURATION)
+        answer { confirmations.single().onCancel() }
         settle()
 
         assertThat(executor.discarded).containsExactly(1L)
@@ -279,7 +279,7 @@ internal class DoseTest : CalculatorTestBase() {
         }
         tap()
         settle()
-        answer { dialogs.filterIsInstance<EventShowDialog.YesNoCancel>().single().onYes() }
+        answer { advisorQuestions.single().onYes() }
         settle()
         assertThat(confirmations.single().confirmationLines).containsExactly(line("correction"))
         answer { confirmations.single().onOk() }
@@ -303,7 +303,7 @@ internal class DoseTest : CalculatorTestBase() {
         for (yes in listOf(true, false)) {
             dialogs.clear()
             askAdvisor()
-            answer { advisorQuestions.single().run { if (yes) onYes() else onNo!!() } }
+            answer { advisorQuestions.single().run { if (yes) onYes() else onNo() } }
             pass(DoseFlow.DOUBLE_TAP_MS - 1)
             assertThat(confirmations).isEmpty()
             assertThat(state.isLocked).isTrue()
@@ -353,12 +353,12 @@ internal class DoseTest : CalculatorTestBase() {
         openWithMeal()
         tap()
         settle()
-        answer { confirmations.single().onCancel!!() }
+        answer { confirmations.single().onCancel() }
         assertThat(state.notices).isEmpty()
 
         tap()
         pass(SmbPause.MAX_DURATION.inWholeMilliseconds)
-        answer { confirmations.last().onCancel!!() }
+        answer { confirmations.last().onCancel() }
         assertThat(state.notices).containsExactly(Notice.Dropped(record = false))
         assertThat(executor.discarded).containsExactly(1L, 2L)
     }
@@ -579,6 +579,29 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `a limit for insulin that is raised while the calculator is open counts everywhere, one for carbs does not yet`() {
+        limits(units = 5.0, grams = 60)
+        open()
+        sut.onAddCarbs(60)
+        sut.onType(TypedField.CORRECTION, "2")
+        settle()
+        assertThat(state.dose).isWithin(0.001).of(5.0)
+        limits(units = 7.0, grams = 100)
+        pass(6_000)
+        assertThat(state.dose).isWithin(0.001).of(7.0)
+        assertThat(state.receipt!!.lines.single { it.part == ReceiptPart.LIMIT }.detail).isEqualTo("7.00")
+        assertThat(state.maxCarbs).isEqualTo(60)
+
+        sut.onTypeTotal()
+        sut.onType(TypedField.DOSE, "7")
+        sut.onLeave(TypedField.DOSE)
+        settle()
+        sut.onStep(TypedField.DOSE, -1)
+        settle()
+        assertThat(state.dose).isWithin(0.001).of(6.95)
+    }
+
+    @Test
     fun `plus ends at what the pump can give of the limit`() {
         limits(units = 5.026, grams = 100)
         open()
@@ -619,7 +642,7 @@ internal class DoseTest : CalculatorTestBase() {
 
     @Test
     fun `whatever comes between the OK and the commit, there is one dose or one refusal`() {
-        val between = listOf<() -> Unit>({ answer { confirmations.single().onOk() } }, { answer { confirmations.single().onCancel!!() } }, { sut.onHidden(); sut.onShown() }, { sut.giveUp() }, { tap() }, { close() })
+        val between = listOf<() -> Unit>({ answer { confirmations.single().onOk() } }, { answer { confirmations.single().onCancel() } }, { sut.onHidden(); sut.onShown() }, { sut.giveUp() }, { tap() }, { close() })
         for (drops in listOf(false, true)) for (what in between) {
             dialogs.clear()
             executor.asked.clear()
@@ -925,9 +948,8 @@ internal class DoseTest : CalculatorTestBase() {
         val read = mutableListOf<Boolean>()
         whileReading = { read += isBesideMain }
         whileCalculating = { read += isBesideMain }
-        whileAsking = { read += isBesideMain }
         askAdvisor()
-        answer { advisorQuestions.single().onNo!!() }
+        answer { advisorQuestions.single().onNo() }
         settle()
         val ofExecutor = mutableListOf<Boolean>()
         executor.beforeCommitAnswers = { ofExecutor += isBesideMain }
@@ -945,26 +967,20 @@ internal class DoseTest : CalculatorTestBase() {
     }
 
     @Test
-    fun `no dialog comes up after the way out was pressed`() {
+    fun `the way out works beside every question and takes it along, and none goes to the bus`() {
         for (advisor in listOf(false, true)) {
             dialogs.clear()
-            whileAsking = {}
-            if (advisor) askAdvisor() else openWithMeal()
-            var left = false
-            // Another thread is where the main thread can come in between.
-            whileAsking = {
-                if (isBesideMain && sut.phase.value is DoseFlow.Phase.Confirming) {
-                    left = true
-                    sut.giveUp()
-                }
-            }
-            if (advisor) answer { advisorQuestions.single().onYes() } else tap()
-            settle()
-            if (left) assertThat(confirmations).isEmpty() else assertThat(confirmations).hasSize(1)
-
+            executor.asked.clear()
+            executor.discarded.clear()
+            if (advisor) askAdvisor() else askToGive()
             val (closed, callbacks) = closing()
             callbacks.onClose()
-            assertThat(closed()).isEqualTo(if (left) 1 else 0)
+            settle()
+
+            assertThat(closed()).isEqualTo(1)
+            assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+            assertThat(executor.discarded).containsExactly(1L)
+            assertThat(dialogs.filterIsInstance<EventShowDialog>()).isEmpty()
         }
     }
 
