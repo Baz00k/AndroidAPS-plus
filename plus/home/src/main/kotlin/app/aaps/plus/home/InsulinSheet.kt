@@ -7,7 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,7 +30,7 @@ internal fun InsulinSheet(parts: InsulinParts?, bolus: AutomaticBolus?, onStop: 
 /** The end of [bolus] is told only to someone who saw it run here. */
 @Composable
 internal fun InsulinDetails(parts: InsulinParts?, bolus: AutomaticBolus?, onStop: () -> Unit) {
-    var sawItRun by remember { mutableStateOf(false) }
+    var sawItRun by rememberSaveable { mutableStateOf(false) }
     val ended = bolus is AutomaticBolus.Ended
     if (bolus != null && !ended) SideEffect { sawItRun = true }
     if (bolus != null && (!ended || sawItRun)) {

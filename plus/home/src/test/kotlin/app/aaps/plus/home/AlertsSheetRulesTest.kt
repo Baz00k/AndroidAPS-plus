@@ -22,7 +22,7 @@ class AlertsSheetRulesTest {
     private var hasToFix by mutableStateOf(true)
     private var autoShow by mutableStateOf(false)
 
-    private fun show() = compose.setContent { AlertsSheetRules(sheet, { sheet = it }, hasAlerts, hasToFix, autoShow) { autoShow = false } }
+    private fun show() = compose.setContent { AlertsSheetRules(sheet, { sheet = it }, hasAlerts, hasToFix, autoShow, cameBack = { true }) { autoShow = false } }
 
     @Test
     fun `the alerts stay open while something is left in them`() {

@@ -7,11 +7,12 @@ internal enum class HomeSheet { MORE, CUSTOMIZE, INSULIN_ON_BOARD, LOOP, SUPPLIE
 
 /** When the alerts sheet opens and closes by itself. */
 @Composable
-internal fun AlertsSheetRules(sheet: HomeSheet?, onSheet: (HomeSheet?) -> Unit, hasAlerts: Boolean, hasToFix: Boolean, autoShow: Boolean, onAutoShown: () -> Unit) {
+@Suppress("LongParameterList")
+internal fun AlertsSheetRules(sheet: HomeSheet?, onSheet: (HomeSheet?) -> Unit, hasAlerts: Boolean, hasToFix: Boolean, autoShow: Boolean, cameBack: () -> Boolean, onAutoShown: () -> Unit) {
     LaunchedEffect(autoShow) {
         if (autoShow) {
             // The open sheet may hold the Stop of a running bolus.
-            if (hasAlerts && sheet == null) onSheet(HomeSheet.ALERTS)
+            if (hasAlerts && sheet == null && cameBack()) onSheet(HomeSheet.ALERTS)
             onAutoShown()
         }
     }

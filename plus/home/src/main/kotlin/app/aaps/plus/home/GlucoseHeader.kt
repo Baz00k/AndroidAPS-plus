@@ -45,9 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** Glucose stands over the first column of tiles, the forecast over the second one, built like a tile. Their figures share one baseline. */
+/**
+ * Glucose stands over the first column of tiles, the forecast over the second one, built like a tile. Their figures share one
+ * baseline. [tight] is for big text beside a graph, where both have less than the width of a phone.
+ */
 @Composable
-internal fun GlucoseHeader(glucose: Glucose, forecast: Forecast?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
+internal fun GlucoseHeader(glucose: Glucose, forecast: Forecast?, onOpen: (HomeDestination) -> Unit, modifier: Modifier = Modifier, tight: Boolean = false) = BoxWithConstraints(modifier.fillMaxWidth()) {
     val narrow = maxWidth < NARROW
     // A long number moves the forecast aside rather than losing its change.
     val column = if (isBigText) 0.dp else (maxWidth - HomeGrid.gap) / 2
@@ -63,10 +66,10 @@ internal fun GlucoseHeader(glucose: Glucose, forecast: Forecast?, onOpen: (HomeD
                     .clearAndSetSemantics { contentDescription = description },
                 horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)
             ) {
-                Number(glucose, if (narrow) 58 else 64, Modifier.alignBy(LastBaseline))
+                Number(glucose, if (narrow || tight) 58 else 64, Modifier.alignBy(LastBaseline))
                 if (glucose is Glucose.Current) Movement(glucose, Modifier.alignBy(LastBaseline))
             }
-            if (!forecastBelow) ForecastFigure(forecast, glucose.unit, Modifier.weight(1f).alignBy(LastBaseline).padding(start = HomeGrid.tilePadding))
+            if (!forecastBelow) ForecastFigure(forecast, glucose.unit, if (tight) 0.52f else 0.6f, Modifier.weight(1f).alignBy(LastBaseline).padding(start = HomeGrid.tilePadding))
         }
         // The line of the number leaves room under its digits.
         Details(glucose, this@BoxWithConstraints.maxWidth - HomeGrid.tilePadding * 2, onOpen, Modifier.offset(y = (-9).dp).padding(horizontal = HomeGrid.tilePadding))
@@ -112,7 +115,7 @@ private fun Movement(glucose: Glucose.Current, modifier: Modifier) = Column(modi
 }
 
 @Composable
-private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, modifier: Modifier) {
+private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, smallest: Float, modifier: Modifier) {
     val spoken = spokenForecast(forecast, unit)
     val label = headerLabel
     Column(modifier.clearAndSetSemantics { contentDescription = spoken }) {
@@ -121,7 +124,7 @@ private fun ForecastFigure(forecast: Forecast?, unit: GlucoseUnitLabel, modifier
             style = label,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = label.fontSize * 0.6f, maxFontSize = label.fontSize, stepSize = 0.5.sp)
+            autoSize = TextAutoSize.StepBased(minFontSize = label.fontSize * smallest, maxFontSize = label.fontSize, stepSize = 0.5.sp)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) { ForecastValue(forecast) }
     }

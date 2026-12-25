@@ -4,10 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,7 +71,7 @@ internal fun HomeOverlay(mainViewModel: MainViewModel) {
 @Composable
 internal fun HomeSearch(search: SearchUiState, searchViewModel: SearchViewModel, onResultClick: (SearchIndexEntry) -> Unit) {
     Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.safeDrawingPadding()) {
             M3SearchBar(
                 query = search.query,
                 isActive = true,

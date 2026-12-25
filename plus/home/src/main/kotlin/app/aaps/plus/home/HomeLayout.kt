@@ -31,6 +31,12 @@ internal object HomeGrid {
     val iconScale: Float @Composable @ReadOnlyComposable get() = 1 + (LocalDensity.current.fontScale - 1).coerceAtLeast(0f) * 0.4f
 }
 
+/**
+ * Whether the values and the graph stand beside each other in a window of this size without the bars and the camera. It has
+ * to be low or very wide: in a tall one of middle width the graph has more room under the values.
+ */
+internal fun isTwoColumns(width: Dp, height: Dp): Boolean = width >= 580.dp && (height < 480.dp || width >= 840.dp)
+
 /** From this text size on, a tile takes the whole width. */
 private const val BIG_TEXT_SCALE = 1.6f
 

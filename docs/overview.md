@@ -1,6 +1,6 @@
 # Overview screen
 
-`:plus:home` is the AAPS+ home for phones held upright. Tablets, landscape and AAPSClient keep upstream's home.
+`:plus:home` is the AAPS+ home for phones, upright and on their side. Tablets and AAPSClient keep upstream's home.
 
 - **One seam.** `ComposeMainActivity` imports `HomeScreen` under the name of upstream's `OverviewScreen`, whose
   parameters it takes. `HomeScreen` decides which of the two homes shows. Upstream's overview code stays intact.
@@ -9,6 +9,17 @@
   [rebasing.md](rebasing.md) says what to compare when upstream changes.
 - **One state, one mapper.** `homeState()` turns upstream's flows into `HomeState`, and `HomeContent` draws that and
   nothing else. Put a display rule in the mapper, where a plain unit test reaches it.
+- **The window's size chooses the arrangement, not the way the phone is held.** `isTwoColumns()` puts the values beside
+  the graph in a low or very wide window. There the plot takes the height, and the first lane shares it only while the
+  plot keeps 150 dp: people turn a phone to read the glucose curve.
+- **What a tile that is out of sight would warn of is said at the top.** Beside the graph that also holds for a loop that
+  does not run as it should, because fewer tiles are in sight there than upright.
+- **Turning the phone makes the activity anew.** What is open on home therefore lives in `HomeStayViewModel` and not in a
+  `remember`, and "the user left" means a stop without `isChangingConfigurations`. Upstream asks to open the alerts on
+  every resume, so also after a turn: `cameBack` keeps them closed then.
+- **Home asks its own question to cancel a temporary basal or an extended bolus.** Upstream's `ManageSheetHost` forgets
+  it on a turn, with the alarm of a cancel that fails meanwhile. Questions from upstream's `GlobalDialogHost`, such as
+  the start of a scene, still close on a turn, without doing anything.
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
 - **A reading is old from 9 minutes,** or when upstream calls it outdated. `Glucose.Old` cannot carry a range, a trend
   or a change, so an old reading cannot look current.
