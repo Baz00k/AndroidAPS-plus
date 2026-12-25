@@ -103,6 +103,8 @@ fun HomeScreen(
     autoShowNotificationSheet: Boolean,
     onAutoShowConsumed: () -> Unit
 ) {
+    val navigate = onlyInFront({ it == NavigationRequest.Element(ElementType.BOLUS_WIZARD) }, onNavigate)
+    val launch = onlyInFront({ it == QuickLaunchAction.Wizard }, onQuickLaunchActionClick)
     if (config.AAPSCLIENT || isLandscape() || smallestScreenWidthDp() >= TABLET_MIN_SW_DP) {
         UpstreamHome(
             mainViewModel = mainViewModel,
@@ -128,10 +130,10 @@ fun HomeScreen(
             commandQueue = commandQueue,
             pumpCommunicationStatus = pumpCommunicationStatus,
             appName = appName,
-            onNavigate = onNavigate,
+            onNavigate = navigate,
             onSearchResultClick = onSearchResultClick,
             onNotificationActionClick = onNotificationActionClick,
-            onQuickLaunchActionClick = onQuickLaunchActionClick,
+            onQuickLaunchActionClick = launch,
             onImportSettingsNavigate = onImportSettingsNavigate,
             onDirectoryClick = onDirectoryClick,
             onLaunchBrowser = onLaunchBrowser,
@@ -178,12 +180,12 @@ fun HomeScreen(
     ManageSheetHost(
         manageViewModel = manageViewModel,
         isSimpleMode = main.isSimpleMode,
-        onNavigate = onNavigate,
+        onNavigate = navigate,
         onActionsError = { comment, title -> uiInteraction.runAlarm(comment, title, AlarmSound.BOLUS_ERROR) }
     )
 
-    fun open(type: ElementType) = onNavigate(NavigationRequest.Element(type))
-    fun open(plugin: PluginBase) = onNavigate(NavigationRequest.Plugin(plugin::class.simpleName.orEmpty()))
+    fun open(type: ElementType) = navigate(NavigationRequest.Element(type))
+    fun open(plugin: PluginBase) = navigate(NavigationRequest.Plugin(plugin::class.simpleName.orEmpty()))
 
     val sourcePlugin = (activePlugin.activeBgSource as? PluginBase)?.takeIf { it.hasComposeContent() }
     val toFix = buildList {
@@ -283,7 +285,7 @@ fun HomeScreen(
     }
 
     fun use(target: EntryTarget) = when (target) {
-        is EntryTarget.Launch           -> onQuickLaunchActionClick(target.action)
+        is EntryTarget.Launch           -> launch(target.action)
         is EntryTarget.PumpAction       -> manageViewModel.executeCustomAction(target.type)
         EntryTarget.CancelTempBasal     -> manageViewModel.cancelTempBasal()
         EntryTarget.CancelExtendedBolus -> manageViewModel.cancelExtendedBolus()
@@ -314,7 +316,7 @@ fun HomeScreen(
                     scope.launch {
                         drawer.close()
                         mainViewModel.closeDrawer()
-                        onNavigate(request)
+                        navigate(request)
                     }
                 },
                 isTreatmentsEnabled = main.isProfileLoaded,

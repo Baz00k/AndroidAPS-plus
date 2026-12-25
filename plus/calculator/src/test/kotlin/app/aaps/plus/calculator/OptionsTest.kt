@@ -7,10 +7,12 @@ import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.profile.ProfileStore
 import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -20,6 +22,7 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
 
 /** The options that change the dose, the carbs or what is recorded. The stored profile has other ratios than the running one. */
@@ -320,5 +323,228 @@ internal class OptionsTest : CalculatorTestBase() {
             .containsExactly(Triple(48.0, 20L, 0L), Triple(21.0, 80L, 3L))
         assertThat(carbs.allValues.map { it.notes }.toSet()).containsExactly("Pizza at the lake")
         verify(eatReminder).start(T.mins(20).msecs())
+    }
+
+    @Test
+    fun `the suggestion gives way last`() {
+        pumpRefuses("Pump disconnected")
+        open()
+        sut.onAddCarbs(60)
+        sut.onMeal(CarbsType.PIZZA)
+        sut.onSwitch(CountSwitch.INSULIN_ON_BOARD, false)
+        sut.onType(TypedField.DOSE, "3")
+        settle()
+        assertThat(state.notices.map { it::class }).containsExactly(Notice.NotDelivered::class, Notice.WhyNotDelivered::class, Notice.InsulinNotCounted::class, Notice.Suggested::class).inOrder()
+    }
+
+    @Test
+    fun `a refused text changes nothing behind its field`() {
+        open()
+        sut.onAddCarbs(60)
+        for (text in listOf("4.5", "250", ".")) {
+            sut.onType(TypedField.CARBS, text)
+            settle()
+            assertWithMessage(text).that(state.carbs).isEqualTo(60)
+            assertWithMessage(text).that(state.canGive).isFalse()
+        }
+        sut.onAddCarbs(10)
+        settle()
+        assertThat(state.carbs).isEqualTo(70)
+        for (text in listOf("65", "1.5", "+")) {
+            sut.onType(TypedField.CARB_TIME, text)
+            settle()
+            assertWithMessage(text).that(state.carbTime).isEqualTo(0)
+            assertWithMessage(text).that(state.reminder).isFalse()
+        }
+        sut.onType(TypedField.CARB_TIME, "")
+        sut.onType(TypedField.CARBS, "250")
+        sut.onStep(TypedField.CARBS, -1)
+        settle()
+        assertThat(state.carbs).isEqualTo(100)
+        sut.onType(TypedField.CARBS, "")
+        settle()
+        assertThat(state.carbs).isEqualTo(0)
+    }
+
+    @Test
+    fun `the usual percentage is the setting as it is now`() {
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(80)
+        open()
+        for ((own, setting) in listOf(70 to 70, 80 to 60, null to 80)) {
+            own?.let(sut::onPercentage)
+            settle()
+            whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(setting)
+            sut.onSettingsClosed()
+            settle()
+            assertThat(state.percentage).isEqualTo(setting)
+            assertThat(state.usualPercentage).isEqualTo(setting)
+        }
+        sut.onPercentage(50)
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.percentage).isEqualTo(50)
+        assertThat(state.usualPercentage).isEqualTo(80)
+    }
+
+    @Test
+    fun `a tap waits for the settings that were just closed`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        val slow = CompletableDeferred<Unit>()
+        atOpening = { slow.await() }
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(50)
+        sut.onSettingsClosed()
+        pass(0)
+        tap()
+        pass(100)
+        slow.complete(Unit)
+        settle()
+
+        assertThat(state.dose!!).isWithin(1e-9).of(3.0)
+        assertThat(executor.asked).isEmpty()
+        tap()
+        assertThat(executor.asked.single().percentage).isEqualTo(50)
+    }
+
+    @Test
+    fun `closing the settings drops a dose on its way`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        sut.onSettingsClosed()
+        settle()
+        assertThat(confirmations).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
+    fun `the user is told when a turned phone or another app closed the confirmation`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).isEmpty()
+
+        for (untilConfirmed in listOf(false, true)) {
+            tap()
+            if (untilConfirmed) settle()
+            sut.onHidden()
+            sut.onHidden()
+            sut.onShown()
+            settle()
+            assertThat(state.notices).containsExactly(Notice.Dropped(record = false))
+            assertThat(state.canGive).isTrue()
+        }
+        sut.onAddCarbs(5)
+        settle()
+        assertThat(state.notices).isEmpty()
+
+        pumpRefuses("Pump disconnected")
+        pass(6_000)
+        tap()
+        settle()
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).contains(Notice.Dropped(record = true))
+        tap()
+        settle()
+        assertThat(state.notices).doesNotContain(Notice.Dropped(record = true))
+    }
+
+    @Test
+    fun `a record on its way was not recorded when the phone is turned`() {
+        pumpRefuses("Pump disconnected")
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        pass(DoseFlow.DOUBLE_TAP_MS - 100)
+        assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Preparing::class.java)
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        assertThat(state.notices).contains(Notice.Dropped(record = true))
+        assertThat(state.notices).doesNotContain(Notice.Dropped(record = false))
+    }
+
+    @Test
+    fun `a dose that changed by itself stays marked when everything stands elsewhere`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onHidden()
+        pass(0)
+        onBoard(bolus = 2.0, carbs = 0.0)
+        sut.onShown()
+        for (move in listOf(sut::onLaidOut, sut::onShown)) {
+            pass(100)
+            assertThat(state.highlighted).isTrue()
+            move()
+            pass(0)
+            assertThat(state.highlighted).isTrue()
+        }
+        pass(DoseFlow.DOUBLE_TAP_MS)
+        assertThat(state.highlighted).isFalse()
+    }
+
+    @Test
+    fun `what the settings count is the usual, not what the switches stored`() {
+        val stored = mutableMapOf(BooleanNonKey.WizardIncludeTrend to true, BooleanNonKey.WizardIncludeCob to true)
+        for (key in stored.keys) {
+            whenever(preferences.get(key)).thenAnswer { stored[key] }
+            whenever(preferences.put(eq(key), any())).thenAnswer { stored[key] = it.getArgument(1) }
+        }
+        open()
+        sut.onSwitch(CountSwitch.TREND, false)
+        settle()
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.TREND)
+
+        stored[BooleanNonKey.WizardIncludeTrend] = true
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.unusual).isEmpty()
+
+        stored.keys.forEach { stored[it] = false }
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.trend.on).isFalse()
+        assertThat(state.unusual).isEmpty()
+        sut.onSwitch(CountSwitch.CARBS_ON_BOARD, true)
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD)
+    }
+
+    @Test
+    fun `what counts otherwise than at opening is known`() {
+        whenever(preferences.get(BooleanNonKey.WizardIncludeCob)).thenReturn(false)
+        open()
+        assertThat(state.unusual).isEmpty()
+        sut.onSwitch(CountSwitch.CARBS_ON_BOARD, true)
+        settle()
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD)
+        trend(null)
+        pass(6_000)
+        assertThat(state.unusual).containsExactly(CountSwitch.CARBS_ON_BOARD, CountSwitch.TREND)
+    }
+
+    @Test
+    fun `the button waits once more when everything stands in its new place`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        sut.onLaidOut()
+        pass(CalculatorViewModel.SETTLE_MS - 1)
+        tap()
+        assertThat(executor.asked).isEmpty()
+        pass(1)
+        tap()
+        assertThat(executor.asked).hasSize(1)
     }
 }

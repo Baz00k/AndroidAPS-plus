@@ -16,7 +16,9 @@ internal data class Entry(
     /** Whether carbs on board come back with insulin on board: upstream turns both off, but only one on. */
     val countsCarbsOnBoardAgain: Boolean = false,
     /** What upstream took from the settings. Null until then. */
-    val usualPercentage: Int? = null
+    val usualPercentage: Int? = null,
+    val usualTrend: Boolean = true,
+    val usualCarbsOnBoard: Boolean = true
 )
 
 /** In units. */

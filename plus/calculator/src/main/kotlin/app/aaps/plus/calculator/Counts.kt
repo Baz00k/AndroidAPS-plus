@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -22,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.plus.home.GlucoseRange
 import app.aaps.plus.home.GlucoseUnitLabel
@@ -52,6 +57,7 @@ import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.nameStyle
+import kotlin.math.max
 
 private val COUNT_HEIGHT = 52.dp
 
@@ -59,23 +65,34 @@ private val COUNT_HEIGHT = 52.dp
 private const val AGING_MINUTES = 5
 
 @Composable
-internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks) = LineCard {
+internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp = COUNT_HEIGHT) = LineCard { BoxWithConstraints {
+    // A name, its units and the switch need that much beside each other.
+    val narrow = isBigText || maxWidth < 225.dp * LocalDensity.current.fontScale
+    Column { CountLines(state, callbacks, height, narrow) }
+} }
+
+@Composable
+private fun CountLines(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp, narrow: Boolean) {
     val focus = rememberFieldFocus()
     val fits = state.glucose is CalculatorGlucose.Current || state.glucose is CalculatorGlucose.Typed && state.glucose.hasCurrentReading
     // A reading that comes or turns old must not take the field away from under the fingers.
     var inLine by remember { mutableStateOf(fits) }
     if (!focus.has) inLine = fits
-    if (inLine) GlucoseInLine(state, callbacks, focus) else GlucoseOpened(state, callbacks, focus)
-    CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, CountSwitch.TREND, callbacks)
-    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, state.decimals, CountSwitch.TARGET, callbacks, enabled = state.glucoseLine.on)
-    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, state.decimals, CountSwitch.CARBS_ON_BOARD, callbacks)
-    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, state.decimals, CountSwitch.INSULIN_ON_BOARD, callbacks)
+    val sides = LocalSides.current
+    Column(Modifier.at(Spot.GLUCOSE).typedLine(TypedField.GLUCOSE)) {
+        Restrained(sides?.typed == TypedField.GLUCOSE) { if (inLine) GlucoseInLine(state, callbacks, focus, height) else GlucoseOpened(state, callbacks, focus, height) }
+        if (sides?.typed == TypedField.GLUCOSE) sides.under?.invoke()
+    }
+    CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, Spot.TREND, CountSwitch.TREND, callbacks, height, narrow)
+    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, state.decimals, Spot.TARGET, CountSwitch.TARGET, callbacks, height, narrow, enabled = state.glucoseLine.on)
+    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, state.decimals, Spot.CARBS_ON_BOARD, CountSwitch.CARBS_ON_BOARD, callbacks, height, narrow)
+    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, state.decimals, Spot.INSULIN_ON_BOARD, CountSwitch.INSULIN_ON_BOARD, callbacks, height, narrow)
 }
 
 @Composable
-private fun CountLine(name: String, line: CountedLine, decimals: Int, which: CountSwitch, callbacks: CalculatorCallbacks, enabled: Boolean = true) =
-    Row(Modifier.fillMaxWidth().heightIn(min = COUNT_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
-        if (isBigText) Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+private fun CountLine(name: String, line: CountedLine, decimals: Int, spot: Spot, which: CountSwitch, callbacks: CalculatorCallbacks, height: Dp, narrow: Boolean, enabled: Boolean = true) =
+    Row(Modifier.at(spot).fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
+        if (narrow) Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(name, style = nameStyle)
             CountUnits(line, decimals)
         } else {
@@ -86,8 +103,9 @@ private fun CountLine(name: String, line: CountedLine, decimals: Int, which: Cou
     }
 
 /** A line that is off keeps its units, struck: they are what the dose lacks. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CountUnits(line: CountedLine, decimals: Int, modifier: Modifier = Modifier) = Row(modifier.clearAndSetSemantics { }) {
+private fun CountUnits(line: CountedLine, decimals: Int, modifier: Modifier = Modifier) = FlowRow(modifier.clearAndSetSemantics { }) {
     if (line.units == null) Text(stringResource(R.string.calculator_unknown), style = nameStyle, color = quietInk)
     else {
         val struck = if (line.on) null else TextDecoration.LineThrough
@@ -115,16 +133,20 @@ private fun LineSwitch(name: String, line: CountedLine, decimals: Int, which: Co
     )
 }
 
-/** The value begins where the steppers begin. It gives way to long units, then has a line of its own, as always with large text. */
+/**
+ * The value begins where the steppers begin. It gives way to long units, then has a line of its own, as always with large text.
+ * Whatever does not fit beside something else stands under it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus) {
+private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, height: Dp) {
     val big = isBigText
     val name = stringResource(R.string.calculator_glucose)
     val unit = stringResource(state.unit.label)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val room = maxWidth
         Layout(content = {
-            Row {
+            FlowRow {
                 Text(name, style = nameStyle, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
                 val age = (state.glucose as? CalculatorGlucose.Current)?.ageMinutes ?: 0
                 if (age >= AGING_MINUTES) Text(stringResource(R.string.calculator_minutes, age), style = labelStyle, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 8.dp).alignByBaseline())
@@ -139,37 +161,51 @@ private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks
             CountUnits(state.glucoseLine, state.decimals)
             LineSwitch(name, state.glucoseLine, state.decimals, CountSwitch.GLUCOSE, callbacks)
         }) { children, constraints ->
-            val loose = Constraints(maxWidth = constraints.maxWidth)
-            val label = children[0].measure(loose)
-            val text = children[2].measure(Constraints())
-            val units = children[3].measure(loose)
-            val switch = children[4].measure(loose)
+            val whole = constraints.maxWidth
             val gap = 8.dp.roundToPx()
+            val switch = children[4].measure(Constraints(maxWidth = whole))
+            val besideSwitch = Constraints(maxWidth = max(0, whole - switch.width - gap))
+            val label = children[0].measure(besideSwitch)
+            val text = children[2].measure(Constraints())
+            val units = children[3].measure(besideSwitch)
+            val least = minOf(text.width + 20.dp.roundToPx(), whole)
+            fun field(width: Int) = children[1].measure(Constraints.fixedWidth(width))
             if (big) {
-                val room = constraints.maxWidth - switch.width - gap - units.width - gap
-                val field = children[1].measure(Constraints.fixedWidth(minOf(text.width + 24.dp.roundToPx(), room)))
                 val pad = 6.dp.roundToPx()
-                val height = pad + label.height + field.height + pad
-                return@Layout layout(constraints.maxWidth, height) {
-                    label.placeRelative(0, pad)
-                    field.placeRelative(0, pad + label.height)
-                    units.placeRelative(field.width + gap, pad + label.height + field.baseline() - units.baseline())
-                    switch.placeRelative(constraints.maxWidth - switch.width, (height - switch.height) / 2)
+                val room = besideSwitch.maxWidth - units.width - gap
+                if (least <= room) {
+                    val field = field(minOf(text.width + 24.dp.roundToPx(), room))
+                    val height = pad + label.height + field.height + pad
+                    return@Layout layout(whole, height) {
+                        label.placeRelative(0, pad)
+                        field.placeRelative(0, pad + label.height)
+                        units.placeRelative(field.width + gap, pad + label.height + field.baseline() - units.baseline())
+                        switch.placeRelative(whole - switch.width, (height - switch.height) / 2)
+                    }
+                }
+                val field = field(least)
+                val line = max(label.height, switch.height)
+                return@Layout layout(whole, pad + line + field.height + units.height + pad) {
+                    label.placeRelative(0, pad + (line - label.height) / 2)
+                    switch.placeRelative(whole - switch.width, pad + (line - switch.height) / 2)
+                    field.placeRelative(0, pad + line)
+                    units.placeRelative(0, pad + line + field.height)
                 }
             }
-            val unitsStart = constraints.maxWidth - switch.width - 12.dp.roundToPx() - units.width
-            val wanted = constraints.maxWidth - stepperWidth(room, fontScale).roundToPx()
+            val unitsStart = whole - switch.width - 12.dp.roundToPx() - units.width
+            val wanted = whole - stepperWidth(room, fontScale).roundToPx()
             val end = unitsStart - gap
-            val least = text.width + 20.dp.roundToPx()
             val own = end - least < label.width + gap
-            val start = if (own) wanted else minOf(maxOf(wanted, label.width + gap), end - least)
-            val field = children[1].measure(Constraints.fixedWidth(if (own) constraints.maxWidth - start else end - start))
-            val line = maxOf(COUNT_HEIGHT.roundToPx(), label.height)
+            val start = if (own) minOf(wanted, whole - least) else minOf(maxOf(wanted, label.width + gap), end - least)
+            val field = field(if (own) whole - start else end - start)
+            val line = maxOf(height.roundToPx(), label.height)
             val base = (line - label.height) / 2 + label.baseline()
-            layout(constraints.maxWidth, if (own) line + field.height + 4.dp.roundToPx() else line) {
+            val under = unitsStart < label.width + gap
+            val space = 4.dp.roundToPx()
+            layout(whole, line + (if (own) field.height + space else 0) + if (under) units.height + space else 0) {
                 label.placeRelative(0, base - label.baseline())
-                switch.placeRelative(constraints.maxWidth - switch.width, (line - switch.height) / 2)
-                units.placeRelative(unitsStart, base - units.baseline())
+                switch.placeRelative(whole - switch.width, (line - switch.height) / 2)
+                if (under) units.placeRelative(whole - units.width, line + field.height + space) else units.placeRelative(unitsStart, base - units.baseline())
                 field.placeRelative(start, if (own) line else base - field.baseline())
             }
         }
@@ -182,17 +218,17 @@ private fun Placeable.baseline(): Int = this[FirstBaseline]
 private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, unit: String) {
     val typing = state.typing[TypedField.GLUCOSE]
     val range = state.glucose.range
-    val mark = when (range) {
-        GlucoseRange.LOW      -> HomeIcons.TriangleDown to stringResource(R.string.calculator_a11y_low)
+    val spokenRange = when (range) {
+        GlucoseRange.LOW      -> stringResource(R.string.calculator_a11y_low)
         GlucoseRange.IN_RANGE -> null
-        GlucoseRange.HIGH     -> HomeIcons.TriangleUp to stringResource(R.string.calculator_a11y_high)
+        GlucoseRange.HIGH     -> stringResource(R.string.calculator_a11y_high)
     }
     NumberField(
         field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit,
-        spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), mark?.second).joinToString(", "),
+        spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), spokenRange).joinToString(", "),
         typing = typing, wrong = typing?.isWrong == true, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
         callbacks = callbacks, decimals = state.unit.decimals, focus = focus, ink = range.color, ask = ask(unit).takeIf { state.glucose.value.isEmpty() },
-        mark = mark?.first?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
+        mark = range.icon?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
     )
 }
 
@@ -204,7 +240,7 @@ private fun ask(unit: String): String = stringResource(R.string.calculator_enter
 
 private val GlucoseUnitLabel.decimals: Int get() = if (this == GlucoseUnitLabel.MGDL) 0 else 1
 
-private val CalculatorGlucose.value: String
+internal val CalculatorGlucose.value: String
     get() = when (this) {
         is CalculatorGlucose.Current -> value
         is CalculatorGlucose.Typed   -> value
@@ -213,7 +249,7 @@ private val CalculatorGlucose.value: String
         CalculatorGlucose.None       -> ""
     }
 
-private val CalculatorGlucose.range: GlucoseRange
+internal val CalculatorGlucose.range: GlucoseRange
     get() = when (this) {
         is CalculatorGlucose.Current -> range
         is CalculatorGlucose.Typed   -> range
@@ -221,16 +257,23 @@ private val CalculatorGlucose.range: GlucoseRange
         CalculatorGlucose.None       -> GlucoseRange.IN_RANGE
     }
 
-private val GlucoseRange.color: Color?
+internal val GlucoseRange.color: Color?
     @Composable get() = when (this) {
         GlucoseRange.LOW      -> homeColors.low
         GlucoseRange.IN_RANGE -> null
         GlucoseRange.HIGH     -> homeColors.high
     }
 
+internal val GlucoseRange.icon: ImageVector?
+    get() = when (this) {
+        GlucoseRange.LOW      -> HomeIcons.TriangleDown
+        GlucoseRange.IN_RANGE -> null
+        GlucoseRange.HIGH     -> HomeIcons.TriangleUp
+    }
+
 /** Without a current reading the field is open by itself, and stays so after a value was typed. */
 @Composable
-private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus) {
+private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks, focus: FieldFocus, height: Dp) {
     val name = stringResource(R.string.calculator_glucose)
     val old = state.glucose as? CalculatorGlucose.Old
     val before: @Composable () -> Unit = {
@@ -243,7 +286,9 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         }
     }
     val hasValue = state.glucose is CalculatorGlucose.Typed
-    Row(Modifier.fillMaxWidth().heightIn(min = COUNT_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+    val sides = LocalSides.current
+    val beside = sides?.typed == TypedField.GLUCOSE
+    if (!beside) Row(Modifier.fillMaxWidth().heightIn(min = height), verticalAlignment = Alignment.CenterVertically) {
         if (isBigText) Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
             Text(name, style = nameStyle)
             before()
@@ -259,12 +304,17 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         val unit = stringResource(state.unit.label)
         val typing = state.typing[TypedField.GLUCOSE]
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
-        Stepper(
+        val widest = widestField(TypedField.GLUCOSE, unit, state.unit.decimals, ask = ask(unit))
+        val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
+        val own = needsOwnLine(wide, widest, if (nothing) 0.dp else fieldWidth(typing.textOr(state.glucose.value), unit), left = !focus.has)
+        val close = beside && (sides?.isBig == true || own)
+        if (beside) Text(name, style = nameStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.CenterStart).widthIn(max = (maxWidth - 8.dp - if (close) maxOf(wide, widest) else wide).coerceAtLeast(0.dp)))
+        CompositionLocalProvider(LocalHasSteps provides (!own || !close && maxWidth >= widest + STEPS_WIDTH)) { Stepper(
             field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,
             standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.isWrong == true) && typing.canLess, canMore = (hasValue || typing?.isWrong == true) && typing.canMore,
-            modifier = if (isBigText) Modifier.fillMaxWidth() else Modifier.width(stepperWidth(maxWidth, LocalDensity.current.fontScale)),
+            modifier = if (close) Modifier.width(maxOf(wide, widest)) else if (own) Modifier.fillMaxWidth() else Modifier.width(wide),
             decimals = state.unit.decimals, focus = focus, ask = ask(unit).takeIf { nothing }, hasSteps = !nothing
-        )
+        ) }
     }
 }
 

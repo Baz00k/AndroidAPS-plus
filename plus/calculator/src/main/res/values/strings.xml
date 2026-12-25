@@ -71,6 +71,8 @@
     <string name="calculator_no_number">Not a number</string>
     <string name="calculator_unfinished">Enter a number</string>
     <string name="calculator_record_only">Record only</string>
+    <string name="calculator_dropped">Not confirmed, nothing given</string>
+    <string name="calculator_dropped_record">Not confirmed, nothing recorded</string>
     <string name="calculator_not_delivered">Not delivered</string>
     <string name="calculator_pump_not_ready">Pump not ready</string>
     <string name="calculator_automatic_bolus">Automatic bolus running</string>

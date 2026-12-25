@@ -3,13 +3,18 @@ package app.aaps.plus.calculator
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.coerceIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.BreakfastDining
@@ -71,7 +76,7 @@ internal enum class CalculatorSheet { SUM, SETTINGS, PERCENTAGE, MEAL, PROFILE, 
 
 private enum class TileLook { USUAL, CHANGED, URGENT }
 
-private class OptionTile(val icon: ImageVector, val text: String, val look: TileLook, val spoken: String, val sheet: CalculatorSheet)
+private class OptionTile(val spot: Spot?, val icon: ImageVector, val text: String, val look: TileLook, val spoken: String, val sheet: CalculatorSheet, val enabled: Boolean = true)
 
 /** What is not there leaves no gap. */
 @Composable
@@ -81,27 +86,28 @@ internal fun OptionTiles(state: CalculatorState, height: Dp, open: (CalculatorSh
     val noProfile = stringResource(R.string.calculator_no_profile)
     val tiles = listOfNotNull(
         OptionTile(
-            Icons.Outlined.Tune, stringResource(R.string.calculator_percentage, state.percentage), look(state.percentage != state.usualPercentage),
+            Spot.PERCENTAGE, Icons.Outlined.Tune, stringResource(R.string.calculator_percentage, state.percentage), look(state.percentage != state.usualPercentage),
             stringResource(R.string.calculator_a11y_percentage, state.percentage), CalculatorSheet.PERCENTAGE
         ),
-        OptionTile(state.meal.icon, meal, look(state.meal != CarbsType.BREAD), stringResource(R.string.calculator_a11y_meal, meal), CalculatorSheet.MEAL),
+        OptionTile(Spot.MEAL, state.meal.icon, meal, look(state.meal != CarbsType.BREAD), stringResource(R.string.calculator_a11y_meal, meal), CalculatorSheet.MEAL),
         state.profiles?.let {
             val name = state.profile?.name ?: noProfile
             OptionTile(
-                Icons.Outlined.Person, name, if (state.profile == null) TileLook.URGENT else look(!state.profile.isRunning),
-                stringResource(R.string.calculator_a11y_profile, name), CalculatorSheet.PROFILE
+                Spot.PROFILE, Icons.Outlined.Person, name, if (state.profile == null) TileLook.URGENT else look(!state.profile.isRunning),
+                stringResource(R.string.calculator_a11y_profile, name), CalculatorSheet.PROFILE,
+                enabled = it.isNotEmpty()
             )
         },
         state.note?.let {
             OptionTile(
-                Icons.Outlined.Edit, it.ifEmpty { stringResource(R.string.calculator_note) }, look(it.isNotEmpty()),
+                null, Icons.Outlined.Edit, it.ifEmpty { stringResource(R.string.calculator_note) }, look(it.isNotEmpty()),
                 if (it.isEmpty()) stringResource(R.string.calculator_a11y_add_note) else stringResource(R.string.calculator_a11y_note, it), CalculatorSheet.NOTE
             )
         }
     )
     Column(verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
         for (row in tiles.chunked(if (isBigText) 1 else 2)) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
-            for (tile in row) OptionButton(tile, Modifier.weight(1f).heightIn(min = height)) { open(tile.sheet) }
+            for (tile in row) OptionButton(tile, Modifier.weight(1f).heightIn(min = height).let { if (tile.spot == null) it else it.at(tile.spot) }) { open(tile.sheet) }
         }
     }
 }
@@ -115,11 +121,12 @@ private fun OptionButton(tile: OptionTile, modifier: Modifier, onClick: () -> Un
         TileLook.URGENT  -> homeColors.act to homeColors.onAct
     }
     val quiet = if (tile.look == TileLook.USUAL) scheme.onSurfaceVariant else ink
-    val isChoice = tile.sheet != CalculatorSheet.NOTE
+    val isChoice = tile.sheet != CalculatorSheet.NOTE && tile.enabled
     FilledTonalButton(
         onClick = onClick,
+        enabled = tile.enabled,
         shape = MaterialTheme.shapes.large,
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color, contentColor = ink),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color, contentColor = ink, disabledContainerColor = color, disabledContentColor = ink),
         contentPadding = PaddingValues(start = HomeGrid.tilePadding, end = if (isChoice) 4.dp else HomeGrid.tilePadding, top = 4.dp, bottom = 4.dp),
         modifier = modifier
     ) {
@@ -134,6 +141,14 @@ private fun OptionButton(tile: OptionTile, modifier: Modifier, onClick: () -> Un
     }
 }
 
+/** What it shows can be gone when the calculator comes back. */
+internal fun CalculatorSheet.hasContents(state: CalculatorState): Boolean = when (this) {
+    CalculatorSheet.SUM                                                        -> state.receipt != null
+    CalculatorSheet.PROFILE                                                    -> !state.profiles.isNullOrEmpty()
+    CalculatorSheet.NOTE                                                       -> state.note != null
+    CalculatorSheet.SETTINGS, CalculatorSheet.PERCENTAGE, CalculatorSheet.MEAL -> true
+}
+
 @Composable
 internal fun CalculatorSheets(sheet: CalculatorSheet, state: CalculatorState, callbacks: CalculatorCallbacks, settings: @Composable () -> Unit, close: () -> Unit) {
     when (sheet) {
@@ -143,7 +158,7 @@ internal fun CalculatorSheets(sheet: CalculatorSheet, state: CalculatorState, ca
             close()
         }
 
-        CalculatorSheet.MEAL       -> SheetFrame(stringResource(R.string.calculator_meal), close) {
+        CalculatorSheet.MEAL       -> CalculatorSheet(stringResource(R.string.calculator_meal), close) {
             SheetGroup {
                 for (meal in CarbsType.entries) Choice(meal.icon, stringResource(meal.label), split(meal, state.carbs, state.carbTime), meal == state.meal) {
                     callbacks.onMeal(meal)
@@ -152,7 +167,7 @@ internal fun CalculatorSheets(sheet: CalculatorSheet, state: CalculatorState, ca
             }
         }
 
-        CalculatorSheet.PROFILE    -> SheetFrame(stringResource(R.string.calculator_profile), close) {
+        CalculatorSheet.PROFILE    -> CalculatorSheet(stringResource(R.string.calculator_profile), close) {
             SheetGroup {
                 for (option in state.profiles.orEmpty()) Choice(
                     Icons.Outlined.Person, option.name, stringResource(if (option.isRunning) R.string.calculator_profile_running else R.string.calculator_profile_stored), option.index == state.profile?.index
@@ -171,13 +186,41 @@ internal fun CalculatorSheets(sheet: CalculatorSheet, state: CalculatorState, ca
     }
 }
 
+@Composable
+internal fun CalculatorSheet(title: String, close: () -> Unit, headerAction: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) = SheetFrame(title, close, headerAction, hasHandle = !isLow) {
+    InSheet()
+    content()
+}
+
+/** A sheet is a window of its own. */
+@Composable
+private fun InSheet() {
+    KeepKeyboard(LocalFieldInUse.current)
+    NoPushingUp()
+    if (isLow) NoStatusBar()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsSheet(settings: @Composable () -> Unit, close: () -> Unit) =
-    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) { settings() }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
+        InSheet()
+        settings()
+    }
 
 @Composable
-private fun PercentageSheet(state: CalculatorState, callbacks: CalculatorCallbacks, close: () -> Unit) = SheetFrame(stringResource(R.string.calculator_percentage_name), close) {
+private fun PercentageSheet(state: CalculatorState, callbacks: CalculatorCallbacks, close: () -> Unit) {
+    val low = isLow
+    val limit = state.typing[TypedField.PERCENTAGE]?.limit
+    val said: @Composable (Modifier) -> Unit = {
+        if (limit != null) Text(if (limit.value.isEmpty()) limit.text() else stringResource(R.string.calculator_percentage_range, LEAST_PERCENTAGE, MOST_PERCENTAGE), style = labelStyle, color = MaterialTheme.colorScheme.error, modifier = it)
+    }
+    // Under the field it would lie behind the keyboard.
+    CalculatorSheet(stringResource(R.string.calculator_percentage_name), close, { if (low) said(Modifier) }) { PercentageChoice(state, callbacks, close) { if (!low) said(Modifier.align(Alignment.CenterHorizontally)) } }
+}
+
+@Composable
+private fun PercentageChoice(state: CalculatorState, callbacks: CalculatorCallbacks, close: () -> Unit, flaw: @Composable ColumnScope.() -> Unit) {
     val name = stringResource(R.string.calculator_percentage_name)
     val typing = state.typing[TypedField.PERCENTAGE]
     val limit = typing?.limit
@@ -185,10 +228,10 @@ private fun PercentageSheet(state: CalculatorState, callbacks: CalculatorCallbac
     Column(verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
         Stepper(
             field = TypedField.PERCENTAGE, value = "${state.percentage}", unit = stringResource(R.string.calculator_unit_percent), name = name, spokenUnit = stringResource(R.string.calculator_unit_percent),
-            typing = typing, wrong = wrong, standing = Standing.SET, callbacks = callbacks, canLess = typing.canLess && state.percentage > LEAST_PERCENTAGE, canMore = typing.canMore && state.percentage < MOST_PERCENTAGE,
+            typing = typing, wrong = wrong, standing = Standing.SET, callbacks = callbacks, canLess = typing.canLess && (typing.isRefused || state.percentage > LEAST_PERCENTAGE), canMore = typing.canMore && (typing.isRefused || state.percentage < MOST_PERCENTAGE),
             modifier = Modifier.fillMaxWidth(), style = figureStyle, minHeight = 48.dp
         )
-        if (limit != null) Text(if (limit.value.isEmpty()) limit.text() else stringResource(R.string.calculator_percentage_range, LEAST_PERCENTAGE, MOST_PERCENTAGE), style = labelStyle, color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.CenterHorizontally))
+        flaw()
         Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
             for (percent in listOf(50, 80, 100, 120, 150)) HelpButton("$percent", stringResource(R.string.calculator_a11y_percent, percent), Modifier.weight(1f)) {
                 callbacks.onPercentage(percent)
@@ -199,16 +242,19 @@ private fun PercentageSheet(state: CalculatorState, callbacks: CalculatorCallbac
 }
 
 @Composable
-private fun NoteSheet(note: String, onNote: (String) -> Unit, close: () -> Unit) = SheetFrame(stringResource(R.string.calculator_note), close) {
+private fun NoteSheet(note: String, onNote: (String) -> Unit, close: () -> Unit) = CalculatorSheet(stringResource(R.string.calculator_note), close) {
     val name = stringResource(R.string.calculator_note)
     val scheme = MaterialTheme.colorScheme
-    val text = rememberTextFieldState(note)
+    val inUse = LocalFieldInUse.current
+    val text = remember { TextFieldState(note, if (inUse.restored) inUse.selection.coerceIn(0, note.length) else TextRange(note.length)) }
+    val withKeyboard = remember { !inUse.restored || inUse.keyboard }
     val tell by rememberUpdatedState(onNote)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(text) { snapshotFlow { text.text.toString() }.drop(1).collect { tell(it) } }
+    LaunchedEffect(text) { snapshotFlow { text.selection }.collect { inUse.selection = it } }
     OutlinedTextField(
-        text, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = name }, textStyle = nameStyle, shape = MaterialTheme.shapes.large,
+        text, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = name }, textStyle = nameStyle, shape = MaterialTheme.shapes.large, keyboardOptions = KeyboardOptions(showKeyboardOnFocus = withKeyboard),
         colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = scheme.surfaceContainerLowest, focusedContainerColor = scheme.surfaceContainerLowest, unfocusedBorderColor = quietEdge)
     )
 }
@@ -239,14 +285,14 @@ internal fun CarbsLater.span(): String {
     return if (from <= 0) stringResource(R.string.calculator_span_from_now, time(to)) else stringResource(R.string.calculator_span, time(from), time(to))
 }
 
-private val CarbsType.label: Int
+internal val CarbsType.label: Int
     get() = when (this) {
         CarbsType.BREAD -> R.string.calculator_bread
         CarbsType.CAKE  -> R.string.calculator_cake
         CarbsType.PIZZA -> R.string.calculator_pizza
     }
 
-private val CarbsType.icon: ImageVector
+internal val CarbsType.icon: ImageVector
     get() = when (this) {
         CarbsType.BREAD -> Icons.Outlined.BreakfastDining
         CarbsType.CAKE  -> Icons.Outlined.Cake

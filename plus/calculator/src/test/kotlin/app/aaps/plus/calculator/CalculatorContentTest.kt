@@ -1,22 +1,29 @@
 package app.aaps.plus.calculator
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,10 +31,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.CarbsType
 import app.aaps.plus.home.GlucoseRange
-import app.aaps.plus.home.GlucoseUnitLabel
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -46,37 +55,38 @@ class CalculatorContentTest {
     private val typed = mutableListOf<Pair<TypedField, String>>()
     private val left = mutableListOf<TypedField>()
     private val given = mutableListOf<CalculatorState>()
-    private var state by mutableStateOf(
-        CalculatorState(
-            unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, total = null, decimals = 2, maxBolus = 10.0, typing = emptyMap(),
-            glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
-            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, usualPercentage = 100, carbsNow = 45, carbsLater = null, carbTime = 0, reminder = false, meal = CarbsType.BREAD,
-            profile = ProfileOption(0, "Everyday"), profiles = listOf(ProfileOption(0, "Everyday"), ProfileOption(2, "Weekend")), note = "", receipt = null, dose = 4.1, suggested = 4.1,
-            noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false, suggestedHighlighted = false
-        )
-    )
+    private var state by mutableStateOf(exampleState)
+
+    private var laidOut = 0
+
+    /** What the view model has already, while the screen may still be behind. */
+    private var now: Map<TypedField, Typing> = emptyMap()
+    private var slow: ((CalculatorState) -> Unit)? = null
 
     /** Keeps what is typed, as the view model does. */
+    private val callbacks = CalculatorCallbacks(
+        onType = { field, text ->
+            typed += field to text
+            now = (if (slow != null) now else state.typing) + (field to Typing(text))
+            val next = state.copy(typing = now)
+            slow?.invoke(next) ?: run { state = next }
+        },
+        typed = { (if (slow != null) now else state.typing)[it] },
+        onLeave = left::add,
+        onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
+        onDose = given::add,
+        onCarbTime = { state = state.copy(carbTime = it, reminder = it > 0) },
+        onPercentage = { state = state.copy(percentage = it) },
+        onMeal = { state = state.copy(meal = it) },
+        onProfile = { state = state.copy(profile = it) },
+        onNote = { state = state.copy(note = it) },
+        onLaidOut = { laidOut++ }
+    )
+
     private fun show(fontScale: Float = 1f) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             MaterialTheme {
-                CalculatorContent(
-                    state,
-                    CalculatorCallbacks(
-                        onType = { field, text ->
-                            typed += field to text
-                            state = state.copy(typing = state.typing + (field to Typing(text)))
-                        },
-                        onLeave = left::add,
-                        onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
-                        onDose = given::add,
-                        onCarbTime = { state = state.copy(carbTime = it, reminder = it > 0) },
-                        onPercentage = { state = state.copy(percentage = it) },
-                        onMeal = { state = state.copy(meal = it) },
-                        onProfile = { state = state.copy(profile = it) },
-                        onNote = { state = state.copy(note = it) }
-                    )
-                )
+                CalculatorContent(state, callbacks)
             }
         }
     }
@@ -317,7 +327,8 @@ class CalculatorContentTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Remind me to eat").assertIsOn()
         typed.clear()
-        typeInto("Eat", "-15")
+        for (character in "-15") field("Eat").performTextInput("$character")
+        compose.waitForIdle()
         assertThat(typed.last()).isEqualTo(TypedField.CARB_TIME to "${MINUS}15")
     }
 
@@ -403,5 +414,146 @@ class CalculatorContentTest {
         state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("80.5", Limit("", LimitUnit.PERCENT, Limit.Kind.WHOLE))))
         compose.waitForIdle()
         compose.onNodeWithText("Whole % only").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a refused number can be stepped back also when what counts instead is at the other end`() {
+        for ((field, name) in listOf(TypedField.CARBS to "Carbs", TypedField.CARB_TIME to "Eat")) {
+            val limit = Limit("60", LimitUnit.GRAMS)
+            state = state.copy(carbs = 0, carbTime = -60, typing = mapOf(field to Typing("650", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+            if (field == TypedField.CARBS) show()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Less, $name").assertIsEnabled()
+            compose.onNodeWithContentDescription("More, $name").assertIsNotEnabled()
+        }
+        state = state.copy(typing = emptyMap(), percentage = 10)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Percentage, 10 %").performClick()
+        state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("250", Limit("200", LimitUnit.PERCENT))))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Less, Percentage").assertIsEnabled()
+        compose.onNodeWithContentDescription("More, Percentage").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `without any profile its tile opens nothing`() {
+        state = state.copy(profile = null, profiles = emptyList(), dose = null, noResult = NoResult.NoProfile, canGive = false)
+        show()
+        compose.onNodeWithContentDescription("Profile, No profile").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+    }
+
+    @Test
+    fun `what is typed comes back as it stood, with its cursor, and nobody has left it`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        typeInto("Correction", "125")
+        field("Correction").performTextInputSelection(TextRange(1))
+        compose.waitForIdle()
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Correction").assertIsFocused().assertTextEquals("+125").performTextInput(".")
+        assertThat(typed.last()).isEqualTo(TypedField.CORRECTION to "+.125")
+        assertThat(left).doesNotContain(TypedField.CORRECTION)
+    }
+
+    @Test
+    fun `a sheet whose contents are gone closes and stays closed`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        val full = state
+        for ((tile, gone) in listOf("Profile, Everyday" to full.copy(profiles = emptyList()), "Add a note" to full.copy(note = null))) {
+            compose.onNodeWithContentDescription(tile).performScrollTo().performClick()
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(2)
+            state = gone
+            turning.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(1)
+            state = full
+            compose.waitForIdle()
+            compose.onAllNodes(isRoot()).assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun `a total that was not edited yet and an open sheet are still there after turning`() {
+        val turning = StateRestorationTester(compose)
+        turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }
+        field("Correction").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithContentDescription("Total dose").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Total dose").assertIsFocused()
+        assertThat(left).doesNotContain(TypedField.DOSE)
+
+        compose.onNodeWithContentDescription("Percentage, 100 %").performScrollTo().performClick()
+        typeInto("Percentage", "8")
+        left.clear()
+        turning.emulateSavedInstanceStateRestore()
+        compose.mainClock.advanceTimeBy(200)
+        field("Percentage").assertIsFocused().assertTextEquals("8")
+        assertThat(left).doesNotContain(TypedField.PERCENTAGE)
+    }
+
+    @Test
+    fun `the button is told to wait once everything stands`() {
+        show()
+        compose.waitForIdle()
+        assertThat(laidOut).isEqualTo(1)
+    }
+
+    @Test
+    fun `a field never falls behind what was typed, however late the screen follows`() {
+        val screen = mutableListOf<CalculatorState>()
+        slow = screen::add
+        show()
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        for (digit in listOf("6", "0")) field("Carbs").performTextInput(digit)
+        assertThat(typed.last().second).isEqualTo("60")
+        for (late in screen.toList()) {
+            state = late
+            compose.waitForIdle()
+            field("Carbs").assertTextEquals("60")
+        }
+        field("Carbs").performTextInput("5")
+        assertThat(typed.last().second).isEqualTo("605")
+    }
+
+    @Test
+    fun `digits typed at once after the tap are not selected and replaced`() {
+        show()
+        compose.mainClock.autoAdvance = false
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        field("Carbs").performTextReplacement("6")
+        compose.mainClock.advanceTimeBy(500)
+        compose.mainClock.autoAdvance = true
+        field("Carbs").performTextInput("0")
+        assertThat(typed.last().second).isEqualTo("60")
+    }
+
+    @Test
+    fun `the number is selected for the next digit without handles that hide what stands below`() {
+        val handles = SemanticsMatcher("a handle") { node -> node.config.any { it.key.name == "SelectionHandleInfo" } }
+        // The edge of the field runs through the picture in the same color.
+        fun drawn() = compose.onAllNodes(handles)[0].captureToImage().toPixelMap().let { map -> (0 until map.width).sumOf { x -> (0 until map.height).count { y -> map[x, y] == lightColorScheme().primary } } } > 200
+        show()
+        field("Carbs").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        assertThat(field("Carbs").fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]).isEqualTo(TextRange(0, 2))
+        assertThat(drawn()).isFalse()
+
+        field("Carbs").performTextInputSelection(TextRange(1))
+        compose.waitForIdle()
+        field("Carbs").performTextInputSelection(TextRange(0, 2))
+        compose.waitForIdle()
+        assertThat(drawn()).isTrue()
     }
 }

@@ -54,7 +54,8 @@ internal data class Sum(
 /** The lines of the screen, then what the screen leaves out. Every printed figure is rounded, and [ReceiptPart.ROUNDING] takes what that and the pump's step leave. */
 internal fun receipt(state: CalculatorState, sum: Sum, parts: Parts, carbsOnBoard: Double?, units: GlucoseUnit): Receipt {
     val scale = 10.0.pow(state.decimals)
-    fun Double.rounded() = (this * scale).roundToInt()
+    // As the screen prints it, or a line would differ there by its last digit.
+    fun Double.rounded() = ((numberOf(signedUnitsText(this, state.decimals)) ?: 0.0) * scale).roundToInt()
     val suggestedUncut = parts.suggestedUncut
     val lines = mutableListOf<ReceiptLine>()
     var printed = 0

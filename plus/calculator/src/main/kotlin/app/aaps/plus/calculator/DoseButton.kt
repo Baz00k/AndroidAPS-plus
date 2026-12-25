@@ -2,8 +2,11 @@ package app.aaps.plus.calculator
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -32,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.aaps.core.ui.R as CoreUiR
 import app.aaps.plus.home.isBigText
@@ -40,8 +44,9 @@ import app.aaps.plus.home.nameStyle
 import app.aaps.plus.home.steady
 
 /** Says what will be given, or why nothing can be. While a dose is prepared it looks the same, but a tap does nothing. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Modifier) {
+internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Modifier, height: Dp = 56.dp) {
     val scheme = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val record = state.recordOnly
@@ -65,16 +70,17 @@ internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Mo
             disabledContainerColor = scheme.surfaceContainerHighest, disabledContentColor = scheme.onSurfaceVariant
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
+        modifier = modifier.fillMaxWidth().heightIn(min = height)
     ) {
         Box(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, contentAlignment = Alignment.Center) {
             if (word != null) Text(word, style = unitStyle)
             else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val recordOnly = stringResource(R.string.calculator_record_only)
                 if (record && isBigText) Text(recordOnly, style = unitStyle)
-                Row {
+                // What does not fit beside "Record only" stands under it.
+                FlowRow(horizontalArrangement = Arrangement.Center) {
                     if (record && !isBigText) Text(recordOnly, style = unitStyle, maxLines = 1, softWrap = false, modifier = Modifier.padding(end = 8.dp).alignByBaseline())
-                    Amounts(state)
+                    FlowRow(Modifier.alignByBaseline(), Arrangement.Center) { Amounts(state) }
                 }
             }
             if (state.preparing) CircularProgressIndicator(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).size(20.dp), color = LocalContentColor.current, strokeWidth = 2.dp, trackColor = Color.Transparent)

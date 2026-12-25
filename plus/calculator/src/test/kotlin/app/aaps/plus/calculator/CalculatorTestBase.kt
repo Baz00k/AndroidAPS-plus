@@ -258,7 +258,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
             ),
             Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
-            persistenceLayer, rxBus
+            persistenceLayer, rxBus, preferences
         )
         sut.onShown()
     }

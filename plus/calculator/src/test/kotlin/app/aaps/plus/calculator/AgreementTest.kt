@@ -1,6 +1,7 @@
 package app.aaps.plus.calculator
 
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.model.BCR
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.time.T
@@ -19,8 +20,11 @@ import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 /** The button, the fields, what is checked and what is sent say the same. ISF 50 mg/dL, IC 10 g, target 90 to 110, steps of 0.05 U, at most 10 U. */
@@ -839,7 +843,7 @@ internal class AgreementTest : CalculatorTestBase() {
     }
 
     @Test
-    fun `a record under a total is written although the suggestion moved while it was asked`() {
+    fun `a record under a total is written although the suggestion moved while it was asked, with the calculation that was confirmed`() {
         pumpRefuses("Pump disconnected")
         openWithMeal()
         typeTotal("4")
@@ -850,6 +854,38 @@ internal class AgreementTest : CalculatorTestBase() {
         settle()
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Confirmed)
         assertThat(messages).isEmpty()
+        val record = argumentCaptor<BCR>()
+        runBlocking { verify(persistenceLayer).insertOrUpdateBolusCalculatorResult(record.capture()) }
+        assertThat(record.firstValue.bolusIOB).isWithin(1e-9).of(0.0)
+        assertThat(record.firstValue.otherCorrection).isWithin(1e-9).of(-2.0)
+    }
+
+    @Test
+    fun `a record under a total is refused when another entry changed while it was asked`() {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        typeTotal("4")
+        tap()
+        pass(DoseFlow.DOUBLE_TAP_MS)
+        upstream.updateNotes("Soup")
+        sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
+        settle()
+        assertThat(messages).containsExactly(CHANGED)
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+    }
+
+    @Test
+    fun `a total that was left keeps its digits when the pump's step has fewer`() {
+        pumpStep(0.005)
+        openWithMealOf(10)
+        typeTotal("1.005")
+        sut.onLeave(TypedField.DOSE)
+        settle()
+        assertThat(state.dose!!).isWithin(1e-9).of(1.005)
+        pumpStep(0.05)
+        pass(6_000)
+        assertThat(state.canGive).isFalse()
+        assertThat(total()).isEqualTo(Typing("1.005", Limit("2", LimitUnit.INSULIN, Limit.Kind.DECIMALS)))
     }
 
     @Test

@@ -18,20 +18,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.aaps.plus.home.HomeGrid
-import app.aaps.plus.home.SheetFrame
 import app.aaps.plus.home.SheetGroup
 import app.aaps.plus.home.SheetItem
 import app.aaps.plus.home.homeColors
+import app.aaps.plus.home.isBigText
+import androidx.compose.ui.semantics.isTraversalGroup
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.nameStyle
 import kotlin.math.pow
 
 @Composable
-internal fun ReceiptSheet(state: CalculatorState, receipt: Receipt, close: () -> Unit) = SheetFrame(stringResource(R.string.calculator_sum), close) {
+internal fun ReceiptSheet(state: CalculatorState, receipt: Receipt, close: () -> Unit) = CalculatorSheet(stringResource(R.string.calculator_sum), close) {
     val glucoseUnit = stringResource(state.unit.label)
     val grams = stringResource(R.string.calculator_unit_carbs)
-    SheetGroup {
-        SheetItem { Column(Modifier.padding(vertical = 8.dp)) { for (line in receipt.lines) SumLine(line, state.decimals, state.glucose, glucoseUnit) } }
+    val sum: @Composable (List<ReceiptLine>) -> Unit = { lines ->
+        SheetItem { Column(Modifier.padding(vertical = 8.dp)) { for (line in lines) SumLine(line, state.decimals, state.glucose, glucoseUnit) } }
+    }
+    val facts: @Composable () -> Unit = {
         SheetItem {
             Column(Modifier.padding(vertical = 8.dp)) {
                 FactLine(stringResource(if (receipt.targetIsTemporary) R.string.calculator_sum_temporary_target else R.string.calculator_sum_target), "${receipt.target} $glucoseUnit")
@@ -40,6 +43,19 @@ internal fun ReceiptSheet(state: CalculatorState, receipt: Receipt, close: () ->
                 receipt.carbsLater?.let { FactLine(stringResource(R.string.calculator_sum_later), "${it.grams} $grams ${it.span()}") }
             }
         }
+    }
+    if (isSideways && !isBigText) Row(horizontalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
+        val (first, second) = receipt.lines.partition { it.part <= ReceiptPart.SUBTOTAL }
+        Column(Modifier.weight(1f).semantics { isTraversalGroup = true }) { SheetGroup { sum(first) } }
+        Column(Modifier.weight(1f).semantics { isTraversalGroup = true }) {
+            SheetGroup {
+                sum(second)
+                facts()
+            }
+        }
+    } else SheetGroup {
+        sum(receipt.lines)
+        facts()
     }
 }
 

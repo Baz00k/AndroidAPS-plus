@@ -47,9 +47,9 @@ class DoseFlow(
 
         /** Only now a tap counts. */
         data object Open : Phase
-        class Preparing : Phase
+        class Preparing internal constructor(internal val record: Boolean) : Phase
         class Confirming(val id: Long) : Phase
-        class ConfirmingRecord(val lines: List<ConfirmationLine>, val offer: Offer) : Phase {
+        class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val offer: Offer, internal val preview: Preview) : Phase {
 
             /** As long as the other confirmation. */
             val closeAt: TimeMark = TimeSource.Monotonic.markNow() + SmbPause.MAX_DURATION
@@ -65,8 +65,8 @@ class DoseFlow(
     private val _phase = MutableStateFlow<Phase>(Phase.Open)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
 
-    /** Takes the button for one tap. Null while another one has it. */
-    fun begin(): Phase.Preparing? = Phase.Preparing().takeIf { _phase.compareAndSet(Phase.Open, it) }
+    /** Takes the button for one tap, for a dose or only its [record]. Null while another one has it. */
+    fun begin(record: Boolean): Phase.Preparing? = Phase.Preparing(record).takeIf { _phase.compareAndSet(Phase.Open, it) }
 
     fun holds(tap: Phase.Preparing): Boolean = _phase.value == tap
 
@@ -165,8 +165,8 @@ class DoseFlow(
         } else tell(if (result is ActionProgress.Rejected) result.text() else texts.gs(R.string.calculator_unclear))
     }
 
-    fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer) {
-        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer))
+    internal fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer, preview: Preview) {
+        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer, preview))
     }
 
     /** [check] reads everything again and hands back what writes the record, or null when that is no longer what was [asked]. */
@@ -201,13 +201,14 @@ class DoseFlow(
 
     /**
      * The screen was left, turned or stopped. Upstream's dialog host drops an open confirmation then without a word, so nobody
-     * else would free the button and the prepared dose.
+     * else would free the button and the prepared dose. The answer is what to tell the user.
      */
-    fun abandon() {
+    fun abandon(): Notice.Dropped? {
         lastOther = null
         val phase = _phase.value
-        if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return
+        if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return null
         if (phase is Phase.Confirming) executor.discard(phase.id)
+        return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord || phase is Phase.Preparing && phase.record)
     }
 
     fun tell(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))

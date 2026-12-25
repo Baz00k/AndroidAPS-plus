@@ -15,7 +15,7 @@
 - **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase
   it belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving,
   turning or stopping the screen drops the prepared dose: upstream's dialog host drops the open confirmation without a
-  word.
+  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap.
 - **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
   after the confirmation would look like a given dose. The rest of that function is repeated in `DoseFlow`.
 - **After OK a failure is never "not given".** When `commit` breaks off or has no certain answer, the user is told
@@ -28,16 +28,21 @@
   is then held against the button: one that is a pump step or more away is dropped and everything is read again. The
   same difference a second time in a row, in dose and carbs, is confirmed with its true amounts, or there would be no
   way on. Only a difference that was shown counts for that, and leaving the screen forgets it.
-- **The record is checked the same way** at its OK, by then up to two minutes later.
+- **The record is checked the same way** at its OK, by then up to two minutes later. The exception is a suggestion that
+  moved under a typed total: what was injected stays true, so it is written, with the calculation that was confirmed.
 - **A reading is old from 9 minutes by the clock.** It does not count then, is struck, and its field asks for a value.
   A typed value counts until it is cleared; a new reading does not replace it.
 - **So is a reading more than 5 minutes ahead of the clock,** as in upstream's loop: after the clock was set back it
   would stay the newest and seem new however old it gets. Its trend does not count either.
 - **An unknown value is "--", never 0.** It cannot be switched on, and is sent to the executor as not counted.
+- **A field shows what counts.** The state on the screen comes later than the keys, so a field asks the view model for
+  what is typed at that moment before it writes anything into itself. An older text would replace a newer one.
 - **An empty field counts its placeholder:** no carbs, no correction, the current reading, the suggested dose.
 - **A number that cannot be used gives no dose.** It stays in its field in red and the button says why. No key is
   dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. "−", "." and more
-  decimals than the field shows are no numbers and never become 0. Only a calculated dose is cut.
+  decimals than the field shows are no numbers and never become 0. Only a calculated dose is cut. A refused number
+  changes nothing behind its field: "+10" goes on from the last good one.
+- **A tap waits for the settings** that were just closed. `refreshAfterSettings()` hands back its job for that.
 - **"Total dose" gives exactly the number in the field, or nothing.** It stays the dose until the user changes or clears
   it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
   Each preview works out the correction it takes from the unrounded dose without one. A total of 0 never takes a
@@ -58,3 +63,27 @@
   one is offered a second time only when it runs otherwise than it is stored.
 - **The receipt adds up as printed.** It rounds every line to the decimals of the pump's step, and "Rounding" takes what
   that and the step leave. `ReceiptTest` adds the column up in some 1,600 states.
+- **Sideways it stands in two columns,** by the size of the window as home does (`isTwoColumns` in `:plus:ui`): left
+  what is entered, right what is counted and what comes of it. One `Layout` in `Sideways.kt` measures the dose first,
+  then the notice, and gives the rest what is left. Typing glucose moves its whole pane to the left and no field out
+  of its place in the tree, or it would lose the focus. The pane that has no place meanwhile is not composed: Compose
+  crashes when something in it changed before it is placed again.
+- **A keyboard sideways leaves 84 dp in the smallest window** (Gboard with the gesture bar, 800x360; its height varies
+  by 13 dp, and 122 dp are left at 915x412). So in windows lower than 480 dp the status bar is hidden, and nothing is
+  laid out by it, because a sheet, a dialog or a swipe can bring it back for a moment. The dose is 48 dp high in
+  windows lower than 400 dp.
+- **What changes the dose and is out of sight is said in brief** above the notice (`toTell()`), but only what is not at
+  its usual value, which for trend and carbs on board is what the settings say. A glucose that is switched off is said
+  also while it is typed in, as its field looks the same. Beside the keyboard the brief takes the place of the help
+  buttons when it does not fit there, and stays there until another field is typed in. Room is given up in this order:
+  help buttons, brief, typed field. Never the notice or the dose.
+- **No value is cut.** What does not fit beside its neighbour stands under it, and − and + go before the longest value
+  of their field would be cut (`widestField()`). In windows narrower than 320 dp the text grows less.
+- **Turning makes the activity anew,** and a moved navigation bar can change the arrangement without that. Entries and
+  typed text are in the view models; `FieldInUse` keeps the field, its cursor and whether the keyboard was open. A focus
+  that goes while the screen is not resumed is no leaving of the field. The button waits 0.7 s after the first frame in
+  the new arrangement.
+- **The window does not move for the keyboard.** The activity asks for no mode, and Android then pushes the window up,
+  warnings first. `NoPushingUp` turns that off while the calculator is open and back on after it. Two calculators can
+  overlap, so what is asked of a window is counted: the first asks, the last gives back.
+- **A double tap on home opens one calculator.** `onlyInFront()` lets the button open it only while home is in front.

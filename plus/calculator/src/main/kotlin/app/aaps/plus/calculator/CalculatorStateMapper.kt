@@ -15,7 +15,8 @@ internal fun calculatorState(
     entry: Entry,
     preview: Preview,
     phase: DoseFlow.Phase = DoseFlow.Phase.Open,
-    highlighted: Highlight = Highlight()
+    highlighted: Highlight = Highlight(),
+    dropped: Notice.Dropped? = null
 ): CalculatorState {
     val facts = preview.question.facts
     val counted = preview.question.inputs
@@ -70,6 +71,7 @@ internal fun calculatorState(
         target = facts.targetText?.takeIf { glucoseCounts }?.let { TargetLine(it, line(counted.useTt, known?.target)) },
         carbsOnBoard = line(counted.useCob, known?.carbsOnBoard.takeIf { facts.carbsOnBoard != null }),
         insulinOnBoard = line(counted.useIob, known?.insulinOnBoard),
+        unusual = setOfNotNull(CountSwitch.TREND.takeIf { counted.useTrend != entry.usualTrend }, CountSwitch.CARBS_ON_BOARD.takeIf { counted.useCob != entry.usualCarbsOnBoard }),
         percentage = counted.percentage,
         carbTime = wizard.carbTime,
         reminder = wizard.alarmChecked,
@@ -85,6 +87,7 @@ internal fun calculatorState(
         noResult = noResult,
         recordOnly = recordOnly != null,
         notices = listOfNotNull(
+            dropped,
             Notice.NotDelivered.takeIf { recordOnly != null },
             recordOnly?.let(Notice::WhyNotDelivered),
             Notice.AutomaticBolus.takeIf { waits },
@@ -93,7 +96,7 @@ internal fun calculatorState(
             known?.missingCarbs?.takeIf { dose != null && it > 0 }?.let { Notice.CarbsNeeded(it, alone = carbsNow == 0) },
             later?.takeIf { noResult == null }?.let(Notice::MoreLater),
             suggested?.takeIf { total != null || noResult == null && !Round.isSame(correction, 0.0) }?.let(Notice::Suggested)
-        ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.take(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
+        ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.takeLast(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
         canGive = dose != null && (dose > 0 || carbsNow > 0) && !waits,
         preparing = phase is DoseFlow.Phase.Preparing,
         highlighted = highlighted.dose,
