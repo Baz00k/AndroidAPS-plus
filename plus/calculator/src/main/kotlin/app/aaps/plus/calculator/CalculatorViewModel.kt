@@ -16,6 +16,8 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.utils.Round
+import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.ui.compose.wizardDialog.WizardDialogUiState
 import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
 import app.aaps.ui.compose.wizardDialog.bgRange
@@ -40,11 +42,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -64,7 +64,8 @@ class CalculatorViewModel(
     private val factsReader: FactsReader,
     private val previewer: Previewer,
     private val persistenceLayer: PersistenceLayer,
-    private val rxBus: RxBus
+    private val rxBus: RxBus,
+    private val preferences: Preferences
 ) : ViewModel() {
 
     private val facts = MutableStateFlow<Facts?>(null)
@@ -79,11 +80,13 @@ class CalculatorViewModel(
     private var begun = 0
     private var newest = 0
 
-    /** The last percentage from this screen, to tell it from one that upstream took from the settings. */
-    private var ownPercentage: Int? = null
-
     /** From before the percentage was typed in, for as long as no usable one comes of it. */
     private var percentageBefore: Int? = null
+
+    private var storedPercentage = preferences.get(IntKey.OverviewBolusPercentage)
+
+    /** Runs until upstream has taken over what was changed in the settings. */
+    private var refreshing: Job? = null
 
     /** Runs while the dose may have changed under the user's finger. */
     private var settling: Job? = null
@@ -99,12 +102,7 @@ class CalculatorViewModel(
     init {
         viewModelScope.launch {
             val settings = wizard.uiState.first { it.initialized }
-            entry.update { it.copy(usualTrend = settings.useTrend, usualCarbsOnBoard = settings.useCOB) }
-        }
-        viewModelScope.launch {
-            wizard.uiState.filter { it.initialized }.map { it.percentage }.distinctUntilChanged().collect { percentage ->
-                if (percentage != ownPercentage) entry.update { it.copy(usualPercentage = percentage) }
-            }
+            entry.update { it.copy(usualPercentage = settings.percentage, usualTrend = settings.useTrend, usualCarbsOnBoard = settings.useCOB) }
         }
         viewModelScope.launch { shown.collectLatest { if (it) keepUpToDate() } }
         viewModelScope.launch {
@@ -169,6 +167,8 @@ class CalculatorViewModel(
     private fun readAnew(facts: Facts) {
         entry.update { if (it.correction is Correction.Added) it.copy(correction = Correction.Added(Round.roundTo(it.correction.units, 10.0.pow(-facts.decimals)))) else it }
         for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited }?.let { take(field, it.text) }
+        val total = (entry.value.correction as? Correction.Total)?.units?.let { plainText(it) } ?: return
+        if (TypedField.DOSE !in entry.value.typing && flawOf(TypedField.DOSE, total, facts.decimals, LimitUnit.INSULIN) != null) take(TypedField.DOSE, total)
     }
 
     /** Null until upstream's view model has read the settings and the reading was looked at. */
@@ -256,21 +256,17 @@ class CalculatorViewModel(
             }
         }
         when (field) {
-            TypedField.CARBS      -> wizard.updateCarbs((number ?: 0.0).toInt().coerceAtLeast(0))
-            TypedField.CARB_TIME  -> wizard.updateCarbTime((number ?: 0.0).toInt())
+            // One that is refused changes nothing: the last good one is still there when it is gone.
+            TypedField.CARBS      -> if (limit == null) wizard.updateCarbs(number?.toInt() ?: 0)
+            TypedField.CARB_TIME  -> if (limit == null) wizard.updateCarbTime(number?.toInt() ?: 0)
 
             TypedField.PERCENTAGE -> {
                 val before = percentageBefore ?: wizard.uiState.value.percentage.also { percentageBefore = it }
-                usePercentage(usable?.toInt() ?: before)
+                wizard.updatePercentage(usable?.toInt() ?: before)
             }
 
             else                  -> Unit
         }
-    }
-
-    private fun usePercentage(percentage: Int) {
-        ownPercentage = percentage
-        wizard.updatePercentage(percentage)
     }
 
     private fun decimalsFor(field: TypedField): Int = when (field) {
@@ -331,7 +327,7 @@ class CalculatorViewModel(
         val step = facts.value?.step ?: return@change
         val refused = entry.value.typing[field]?.takeIf { it.limit != null }?.let { numberOf(it.text) }
         when (field) {
-            TypedField.CARBS      -> setCarbs(choices.carbs + steps)
+            TypedField.CARBS      -> setCarbs((refused?.toInt() ?: choices.carbs) + steps)
 
             TypedField.CORRECTION -> {
                 val shown = refused ?: state.correction
@@ -373,7 +369,7 @@ class CalculatorViewModel(
     private fun setPercentage(percentage: Int) {
         percentageBefore = null
         entry.update { it.copy(typing = it.typing - TypedField.PERCENTAGE) }
-        usePercentage(percentage.coerceIn(PERCENTAGES))
+        wizard.updatePercentage(percentage.coerceIn(PERCENTAGES))
     }
 
     fun onMeal(meal: CarbsType) = change { wizard.updateCarbsType(meal) }
@@ -382,7 +378,17 @@ class CalculatorViewModel(
 
     fun onNote(note: String) = change { wizard.updateNotes(note) }
 
-    fun onSettingsClosed() = change { wizard.refreshAfterSettings() }
+    fun onSettingsClosed() = change {
+        val refresh = wizard.refreshAfterSettings()
+        refreshing = viewModelScope.launch {
+            refresh.join()
+            val stored = preferences.get(IntKey.OverviewBolusPercentage)
+            if (stored != storedPercentage) {
+                storedPercentage = stored
+                entry.update { it.copy(usualPercentage = wizard.uiState.value.percentage) }
+            }
+        }
+    }
 
     fun onAddCarbs(grams: Int) = change { setCarbs(wizard.uiState.value.carbs + grams) }
 
@@ -429,6 +435,7 @@ class CalculatorViewModel(
         dropped.value = null
         viewModelScope.launch {
             try {
+                refreshing?.join()
                 val now = lookAgain()
                 val state = now?.shownState()
                 val outcome = now?.outcome
@@ -442,7 +449,7 @@ class CalculatorViewModel(
 
                     state.recordOnly                                                         -> {
                         delay(DoseFlow.DOUBLE_TAP_MS)
-                        doseFlow.confirmRecord(tap, outcome.recordLines(), state.offer)
+                        doseFlow.confirmRecord(tap, outcome.recordLines(), state.offer, now)
                     }
 
                     else                                                                     -> doseFlow.prepare(tap, outcome.inputs, outcome.dose) {
@@ -462,7 +469,10 @@ class CalculatorViewModel(
     fun onRecordConfirmed(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.record(asked) {
         val now = lookAgain()
         val state = now?.shownState()
-        now?.outcome?.takeIf { state?.canGive == true && !state.offer.changesFrom(asked.offer).dose && it.recordLines() == asked.lines }?.let { it::record }
+        val holds = state?.canGive == true && !state.offer.changesFrom(asked.offer).dose && now.outcome?.recordLines() == asked.lines &&
+            now.question.inputs.copy(bg = 0.0) == asked.preview.question.inputs.copy(bg = 0.0)
+        // With the calculation that was confirmed: under a total a newer one can have another correction.
+        asked.preview.outcome?.takeIf { holds }?.let { it::record }
     }
 
     fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.recordCancelled(asked)

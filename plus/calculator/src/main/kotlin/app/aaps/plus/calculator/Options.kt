@@ -76,7 +76,7 @@ internal enum class CalculatorSheet { SUM, SETTINGS, PERCENTAGE, MEAL, PROFILE, 
 
 private enum class TileLook { USUAL, CHANGED, URGENT }
 
-private class OptionTile(val spot: Spot?, val icon: ImageVector, val text: String, val look: TileLook, val spoken: String, val sheet: CalculatorSheet)
+private class OptionTile(val spot: Spot?, val icon: ImageVector, val text: String, val look: TileLook, val spoken: String, val sheet: CalculatorSheet, val enabled: Boolean = true)
 
 /** What is not there leaves no gap. */
 @Composable
@@ -94,7 +94,8 @@ internal fun OptionTiles(state: CalculatorState, height: Dp, open: (CalculatorSh
             val name = state.profile?.name ?: noProfile
             OptionTile(
                 Spot.PROFILE, Icons.Outlined.Person, name, if (state.profile == null) TileLook.URGENT else look(!state.profile.isRunning),
-                stringResource(R.string.calculator_a11y_profile, name), CalculatorSheet.PROFILE
+                stringResource(R.string.calculator_a11y_profile, name), CalculatorSheet.PROFILE,
+                enabled = it.isNotEmpty()
             )
         },
         state.note?.let {
@@ -120,11 +121,12 @@ private fun OptionButton(tile: OptionTile, modifier: Modifier, onClick: () -> Un
         TileLook.URGENT  -> homeColors.act to homeColors.onAct
     }
     val quiet = if (tile.look == TileLook.USUAL) scheme.onSurfaceVariant else ink
-    val isChoice = tile.sheet != CalculatorSheet.NOTE
+    val isChoice = tile.sheet != CalculatorSheet.NOTE && tile.enabled
     FilledTonalButton(
         onClick = onClick,
+        enabled = tile.enabled,
         shape = MaterialTheme.shapes.large,
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color, contentColor = ink),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = color, contentColor = ink, disabledContainerColor = color, disabledContentColor = ink),
         contentPadding = PaddingValues(start = HomeGrid.tilePadding, end = if (isChoice) 4.dp else HomeGrid.tilePadding, top = 4.dp, bottom = 4.dp),
         modifier = modifier
     ) {
@@ -218,7 +220,7 @@ private fun PercentageChoice(state: CalculatorState, callbacks: CalculatorCallba
     Column(verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
         Stepper(
             field = TypedField.PERCENTAGE, value = "${state.percentage}", unit = stringResource(R.string.calculator_unit_percent), name = name, spokenUnit = stringResource(R.string.calculator_unit_percent),
-            typing = typing, wrong = wrong, standing = Standing.SET, callbacks = callbacks, canLess = typing.canLess && state.percentage > LEAST_PERCENTAGE, canMore = typing.canMore && state.percentage < MOST_PERCENTAGE,
+            typing = typing, wrong = wrong, standing = Standing.SET, callbacks = callbacks, canLess = typing.canLess && (typing.isRefused || state.percentage > LEAST_PERCENTAGE), canMore = typing.canMore && (typing.isRefused || state.percentage < MOST_PERCENTAGE),
             modifier = Modifier.fillMaxWidth(), style = figureStyle, minHeight = 48.dp
         )
         flaw()

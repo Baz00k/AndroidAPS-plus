@@ -5,9 +5,10 @@ import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.pump.defs.PumpDescription
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import org.junit.jupiter.api.Test
-import org.mockito.kotlin.whenever
 import kotlin.math.abs
+import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.whenever
 
 /** ISF 50 mg/dL, IC 10 g, target 90 to 110, steps of 0.05 U, at most 10 U. */
 internal class ReceiptTest : CalculatorTestBase() {
@@ -187,5 +188,19 @@ internal class ReceiptTest : CalculatorTestBase() {
         assertThat(lines.filterKeys { !it.isTotal }.values.sum()).isEqualTo(lines[ReceiptPart.DOSE])
         assertThat(lines[ReceiptPart.DOSE]!! / 1000.0).isWithin(1e-9).of(state.dose!!)
         assertThat(lines[ReceiptPart.CORRECTION]).isEqualTo(225)
+    }
+
+    @Test
+    fun `a line is rounded as on the screen`() {
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(40.0)
+        reading(115.0)
+        onBoard(bolus = 0.375, carbs = 0.0)
+        open()
+        // Exactly +0.125 and −0.375.
+        assertThat(signedUnitsText(state.glucoseLine.units!!)).isEqualTo("+0.12")
+        assertThat(units(ReceiptPart.GLUCOSE)).isEqualTo(12)
+        assertThat(signedUnitsText(state.insulinOnBoard.units!!)).isEqualTo("${MINUS}0.38")
+        assertThat(units(ReceiptPart.INSULIN_ON_BOARD)).isEqualTo(-38)
+        check("halves")
     }
 }

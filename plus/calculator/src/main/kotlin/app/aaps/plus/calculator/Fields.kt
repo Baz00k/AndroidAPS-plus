@@ -322,6 +322,9 @@ private fun TextFieldState.write(value: String, select: Boolean) = edit {
     selection = TextRange(if (select) 0 else length, length)
 }
 
+/** Whether a step leads back from a number that is refused, whatever counts instead of it. */
+internal val Typing?.isRefused: Boolean get() = this?.limit != null
+
 /** One step cannot lead back from the limit it is beyond. */
 internal val Typing?.canLess: Boolean get() = this?.limit?.kind != Limit.Kind.AT_LEAST
 internal val Typing?.canMore: Boolean get() = this?.limit?.kind != Limit.Kind.AT_MOST

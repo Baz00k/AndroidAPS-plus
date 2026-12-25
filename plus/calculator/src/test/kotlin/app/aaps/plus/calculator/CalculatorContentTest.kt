@@ -403,6 +403,33 @@ class CalculatorContentTest {
     }
 
     @Test
+    fun `a refused number can be stepped back also when what counts instead is at the other end`() {
+        for ((field, name) in listOf(TypedField.CARBS to "Carbs", TypedField.CARB_TIME to "Eat")) {
+            val limit = Limit("60", LimitUnit.GRAMS)
+            state = state.copy(carbs = 0, carbTime = -60, typing = mapOf(field to Typing("650", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+            if (field == TypedField.CARBS) show()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Less, $name").assertIsEnabled()
+            compose.onNodeWithContentDescription("More, $name").assertIsNotEnabled()
+        }
+        state = state.copy(typing = emptyMap(), percentage = 10)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Percentage, 10 %").performClick()
+        state = state.copy(typing = mapOf(TypedField.PERCENTAGE to Typing("250", Limit("200", LimitUnit.PERCENT))))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Less, Percentage").assertIsEnabled()
+        compose.onNodeWithContentDescription("More, Percentage").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `without any profile its tile opens nothing`() {
+        state = state.copy(profile = null, profiles = emptyList(), dose = null, noResult = NoResult.NoProfile, canGive = false)
+        show()
+        compose.onNodeWithContentDescription("Profile, No profile").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Close").assertIsDisplayed()
+    }
+
+    @Test
     fun `what is typed comes back as it stood, with its cursor, and nobody has left it`() {
         val turning = StateRestorationTester(compose)
         turning.setContent { MaterialTheme { CalculatorContent(state, callbacks) } }

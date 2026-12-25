@@ -12,6 +12,7 @@ import app.aaps.core.keys.IntKey
 import app.aaps.core.objects.profile.ProfileSealed
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -321,6 +322,100 @@ internal class OptionsTest : CalculatorTestBase() {
             .containsExactly(Triple(48.0, 20L, 0L), Triple(21.0, 80L, 3L))
         assertThat(carbs.allValues.map { it.notes }.toSet()).containsExactly("Pizza at the lake")
         verify(eatReminder).start(T.mins(20).msecs())
+    }
+
+    @Test
+    fun `the suggestion gives way last`() {
+        pumpRefuses("Pump disconnected")
+        open()
+        sut.onAddCarbs(60)
+        sut.onMeal(CarbsType.PIZZA)
+        sut.onSwitch(CountSwitch.INSULIN_ON_BOARD, false)
+        sut.onType(TypedField.DOSE, "3")
+        settle()
+        assertThat(state.notices.map { it::class }).containsExactly(Notice.NotDelivered::class, Notice.WhyNotDelivered::class, Notice.InsulinNotCounted::class, Notice.Suggested::class).inOrder()
+    }
+
+    @Test
+    fun `a refused text changes nothing behind its field`() {
+        open()
+        sut.onAddCarbs(60)
+        for (text in listOf("4.5", "250", ".")) {
+            sut.onType(TypedField.CARBS, text)
+            settle()
+            assertWithMessage(text).that(state.carbs).isEqualTo(60)
+            assertWithMessage(text).that(state.canGive).isFalse()
+        }
+        sut.onAddCarbs(10)
+        settle()
+        assertThat(state.carbs).isEqualTo(70)
+        for (text in listOf("65", "1.5", "+")) {
+            sut.onType(TypedField.CARB_TIME, text)
+            settle()
+            assertWithMessage(text).that(state.carbTime).isEqualTo(0)
+            assertWithMessage(text).that(state.reminder).isFalse()
+        }
+        sut.onType(TypedField.CARB_TIME, "")
+        sut.onType(TypedField.CARBS, "250")
+        sut.onStep(TypedField.CARBS, -1)
+        settle()
+        assertThat(state.carbs).isEqualTo(100)
+        sut.onType(TypedField.CARBS, "")
+        settle()
+        assertThat(state.carbs).isEqualTo(0)
+    }
+
+    @Test
+    fun `the usual percentage is the setting as it is now`() {
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(80)
+        open()
+        for ((own, setting) in listOf(70 to 70, 80 to 60, null to 80)) {
+            own?.let(sut::onPercentage)
+            settle()
+            whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(setting)
+            sut.onSettingsClosed()
+            settle()
+            assertThat(state.percentage).isEqualTo(setting)
+            assertThat(state.usualPercentage).isEqualTo(setting)
+        }
+        sut.onPercentage(50)
+        sut.onSettingsClosed()
+        settle()
+        assertThat(state.percentage).isEqualTo(50)
+        assertThat(state.usualPercentage).isEqualTo(80)
+    }
+
+    @Test
+    fun `a tap waits for the settings that were just closed`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        val slow = CompletableDeferred<Unit>()
+        atOpening = { slow.await() }
+        whenever(preferences.get(IntKey.OverviewBolusPercentage)).thenReturn(50)
+        sut.onSettingsClosed()
+        pass(0)
+        tap()
+        pass(100)
+        slow.complete(Unit)
+        settle()
+
+        assertThat(state.dose!!).isWithin(1e-9).of(3.0)
+        assertThat(executor.asked).isEmpty()
+        tap()
+        assertThat(executor.asked.single().percentage).isEqualTo(50)
+    }
+
+    @Test
+    fun `closing the settings drops a dose on its way`() {
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        sut.onSettingsClosed()
+        settle()
+        assertThat(confirmations).isEmpty()
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
     }
 
     @Test

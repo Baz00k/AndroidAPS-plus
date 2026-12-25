@@ -211,7 +211,7 @@ private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, he
             field = TypedField.CARBS, value = "${state.carbs}", unit = stringResource(R.string.calculator_unit_carbs), name = name,
             spokenUnit = stringResource(R.string.calculator_a11y_grams), typing = typing, wrong = tooMany,
             standing = if (state.carbs == 0) Standing.USUAL else Standing.SET, callbacks = callbacks, modifier = it, style = figureStyle, minHeight = 48.dp,
-            canLess = state.carbs > 0, canMore = typing.canMore && state.carbs < state.maxCarbs
+            canLess = typing.isRefused || state.carbs > 0, canMore = typing.canMore && (typing.isRefused || state.carbs < state.maxCarbs)
         )
     }
 }
@@ -250,8 +250,8 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
             unit = unit, name = name, spokenUnit = stringResource(R.string.calculator_a11y_units), typing = typing, wrong = wrong,
             standing = if (state.total != null || !whole && !none) Standing.CHANGED else if (whole) Standing.SET else Standing.USUAL,
             callbacks = callbacks, modifier = it, focus = focus, decimals = state.decimals,
-            canLess = typing.canLess && if (whole) dose != null && dose > 0 else state.correction > -state.maxBolus,
-            canMore = typing.canMore && if (whole) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
+            canLess = typing.canLess && if (typing.isRefused) true else if (whole) dose != null && dose > 0 else state.correction > -state.maxBolus,
+            canMore = typing.canMore && if (typing.isRefused) true else if (whole) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
         )
     }
 }
@@ -278,7 +278,7 @@ private fun EatLine(state: CalculatorState, callbacks: CalculatorCallbacks, heig
             field = TypedField.CARB_TIME, value = if (time == 0) "" else if (time < 0 && typed) "$MINUS${-time}" else "${abs(time)}",
             unit = stringResource(if (before && !typed) R.string.calculator_minutes_before else R.string.calculator_unit_minutes), name = name, spokenUnit = "",
             typing = typing, wrong = wrong, standing = if (time == 0) Standing.USUAL else Standing.CHANGED, callbacks = callbacks, modifier = it, focus = focus,
-            canLess = typing.canLess && time > -60, canMore = typing.canMore && time < 60, ask = now.takeIf { time == 0 && typing?.text.isNullOrEmpty() },
+            canLess = typing.canLess && (typing.isRefused || time > -60), canMore = typing.canMore && (typing.isRefused || time < 60), ask = now.takeIf { time == 0 && typing?.text.isNullOrEmpty() },
             spoken = "$name, " + when {
                 time == 0 -> now
                 time > 0  -> stringResource(R.string.calculator_a11y_in_minutes, time)

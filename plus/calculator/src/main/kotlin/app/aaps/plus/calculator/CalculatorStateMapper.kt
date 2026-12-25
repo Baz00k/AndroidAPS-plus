@@ -96,7 +96,7 @@ internal fun calculatorState(
             known?.missingCarbs?.takeIf { dose != null && it > 0 }?.let { Notice.CarbsNeeded(it, alone = carbsNow == 0) },
             later?.takeIf { noResult == null }?.let(Notice::MoreLater),
             suggested?.takeIf { total != null || noResult == null && !Round.isSame(correction, 0.0) }?.let(Notice::Suggested)
-        ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.take(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
+        ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.takeLast(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
         canGive = dose != null && (dose > 0 || carbsNow > 0) && !waits,
         preparing = phase is DoseFlow.Phase.Preparing,
         highlighted = highlighted.dose,

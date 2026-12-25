@@ -49,7 +49,7 @@ class DoseFlow(
         data object Open : Phase
         class Preparing : Phase
         class Confirming(val id: Long) : Phase
-        class ConfirmingRecord(val lines: List<ConfirmationLine>, val offer: Offer) : Phase {
+        class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val offer: Offer, internal val preview: Preview) : Phase {
 
             /** As long as the other confirmation. */
             val closeAt: TimeMark = TimeSource.Monotonic.markNow() + SmbPause.MAX_DURATION
@@ -165,8 +165,8 @@ class DoseFlow(
         } else tell(if (result is ActionProgress.Rejected) result.text() else texts.gs(R.string.calculator_unclear))
     }
 
-    fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer) {
-        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer))
+    internal fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer, preview: Preview) {
+        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer, preview))
     }
 
     /** [check] reads everything again and hands back what writes the record, or null when that is no longer what was [asked]. */
