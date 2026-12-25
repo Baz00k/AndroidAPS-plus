@@ -48,7 +48,8 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
             elementType = ElementType.BOLUS_WIZARD,
             lines = asked.lines,
             onConfirm = { viewModel.onRecordConfirmed(asked) },
-            onDismiss = { viewModel.onRecordCancelled(asked) }
+            onDismiss = { viewModel.onRecordCancelled(asked) },
+            closeAt = asked.closeAt
         )
     }
     val callbacks = remember(viewModel, onNavigateBack) {

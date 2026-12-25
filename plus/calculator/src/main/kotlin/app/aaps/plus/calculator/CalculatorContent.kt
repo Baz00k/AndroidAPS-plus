@@ -58,6 +58,7 @@ import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.largeText
 import app.aaps.plus.home.nameStyle
 import app.aaps.core.ui.compose.stringResource as upstreamString
+import kotlin.math.abs
 
 @Immutable
 class CalculatorCallbacks(
@@ -138,7 +139,7 @@ private fun EnterCard(state: CalculatorState, callbacks: CalculatorCallbacks) = 
 private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp) {
     val name = stringResource(R.string.calculator_carbs)
     val typing = state.typing[TypedField.CARBS]
-    val tooMany = typing?.overLimit != null || state.carbs > state.maxCarbs
+    val tooMany = typing?.limit != null || state.carbs > state.maxCarbs
     EnterLine(name, inputOf(typing, tooMany), height, helps = {
         for (grams in state.addButtons) HelpButton(
             text = if (grams < 0) "$MINUS${-grams}" else "+$grams",
@@ -164,12 +165,13 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     val typing = total ?: state.typing[TypedField.CORRECTION]
     val name = stringResource(if (total != null) R.string.calculator_total else R.string.calculator_correction)
     val unit = stringResource(R.string.calculator_unit_insulin)
-    val wrong = typing?.overLimit != null
+    val wrong = typing?.limit != null
     val focus = rememberFieldFocus()
-    val none = state.correction == 0.0
+    val none = abs(state.correction) < SHOWN_DIFFERENCE
+    val dose = total?.let { numberOf(it.text) } ?: state.suggested
     EnterLine(name, inputOf(typing, wrong, focus.has), height, helps = when {
         total != null         -> ({
-            val suggested = unitsText(state.suggested ?: 0.0)
+            val suggested = state.suggested?.let(::unitsText) ?: stringResource(R.string.calculator_unknown)
             HelpButton("$suggested $unit", stringResource(R.string.calculator_a11y_back_to, suggested), Modifier.weight(1f), Icons.AutoMirrored.Filled.Undo, enabled = state.suggested != null, onClick = callbacks.onBackToSuggested)
         })
 
@@ -177,11 +179,11 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
         else                  -> null
     }) {
         Stepper(
-            field = field, value = if (none) "0" else signedUnitsText(state.correction), unit = unit, name = name,
+            field = field, value = if (total != null) state.suggested?.let(::unitsText) ?: stringResource(R.string.calculator_unknown) else if (none) "0" else signedUnitsText(state.correction), unit = unit, name = name,
             spokenUnit = stringResource(R.string.calculator_a11y_units), typing = typing, wrong = wrong,
             standing = if (total != null) Standing.SET else if (none) Standing.USUAL else Standing.CHANGED, callbacks = callbacks, modifier = it, focus = focus,
-            canLess = if (total != null) (numberOf(total.text) ?: 0.0) > 0 else state.correction > -state.maxBolus,
-            canMore = if (total != null) !wrong && (numberOf(total.text) ?: 0.0) < state.maxBolus else state.correction < state.maxBolus
+            canLess = if (total != null) dose != null && dose > 0 else state.correction > -state.maxBolus,
+            canMore = if (total != null) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
         )
     }
 }

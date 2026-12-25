@@ -45,9 +45,9 @@ internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Mo
     val focus = LocalFocusManager.current
     val record = state.recordOnly
     val word = when (val reason = state.noResult) {
-        null                 -> null
-        NoResult.NoProfile   -> stringResource(R.string.calculator_no_profile)
-        is NoResult.TooMuch  -> stringResource(R.string.calculator_at_most, reason.limit.most, stringResource(reason.limit.unit.label))
+        null                   -> null
+        NoResult.NoProfile     -> stringResource(R.string.calculator_no_profile)
+        is NoResult.OutOfReach -> stringResource(reason.limit.kind.text, reason.limit.value, stringResource(reason.limit.unit.label))
     }
     val spoken = word ?: spokenDose(state)
     val unitStyle = nameStyle.copy(fontWeight = FontWeight.Medium, fontSize = largeText(16, 0.5f))
@@ -90,7 +90,7 @@ private fun RowScope.Amounts(state: CalculatorState) {
     val dose = state.dose ?: 0.0
     val amounts = buildList {
         if (dose > 0) add(unitsText(dose) to insulin)
-        if (state.carbs > 0) add("${state.carbs}" to grams)
+        if (state.carbsNow > 0) add("${state.carbsNow}" to grams)
         if (isEmpty()) add("0" to insulin)
     }
     amounts.forEachIndexed { index, (number, unit) ->
@@ -111,15 +111,22 @@ private fun spokenDose(state: CalculatorState): String {
     val dose = state.dose ?: 0.0
     val units = unitsText(dose)
     val text = when {
-        state.recordOnly && dose > 0 && state.carbs > 0 -> stringResource(R.string.calculator_a11y_record_both, units, state.carbs)
+        state.recordOnly && dose > 0 && state.carbsNow > 0 -> stringResource(R.string.calculator_a11y_record_both, units, state.carbsNow)
         state.recordOnly && dose > 0                    -> stringResource(R.string.calculator_a11y_record, units)
-        dose > 0 && state.carbs > 0                     -> stringResource(R.string.calculator_a11y_give_both, units, state.carbs)
+        dose > 0 && state.carbsNow > 0                     -> stringResource(R.string.calculator_a11y_give_both, units, state.carbsNow)
         dose > 0                                        -> stringResource(R.string.calculator_a11y_give, units)
-        state.carbs > 0                                 -> stringResource(R.string.calculator_a11y_carbs, state.carbs)
+        state.carbsNow > 0                                 -> stringResource(R.string.calculator_a11y_carbs, state.carbsNow)
         else                                            -> stringResource(R.string.calculator_a11y_nothing)
     }
     return if (state.preparing) "${stringResource(R.string.calculator_a11y_preparing)}, $text" else text
 }
+
+private val Limit.Kind.text: Int
+    get() = when (this) {
+        Limit.Kind.AT_MOST  -> R.string.calculator_at_most
+        Limit.Kind.AT_LEAST -> R.string.calculator_at_least
+        Limit.Kind.NEAREST  -> R.string.calculator_nearest
+    }
 
 private val LimitUnit.label: Int
     get() = when (this) {

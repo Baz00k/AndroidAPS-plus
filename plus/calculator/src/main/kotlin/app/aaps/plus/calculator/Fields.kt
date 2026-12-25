@@ -156,7 +156,7 @@ internal fun Stepper(
     if (hasSteps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
     NumberField(
         field, value, unit,
-        if (ask != null) stringResource(R.string.calculator_a11y_enter, spokenUnit) else stringResource(R.string.calculator_a11y_field, name, typing?.text ?: value, spokenUnit),
+        if (ask != null) stringResource(R.string.calculator_a11y_enter, spokenUnit) else stringResource(R.string.calculator_a11y_field, name, typing.textOr(value), spokenUnit),
         typing, wrong, standing, callbacks,
         Modifier.weight(1f), style, minHeight, decimals, focus, ask
     )
@@ -165,7 +165,8 @@ internal fun Stepper(
 
 /**
  * Material's outlined field in its round form. What is typed is told at once, in [TypingRule]'s form, so that a tap on the dose
- * never comes before the last digit. [ask] stands in an empty field, [mark] before the value.
+ * never comes before the last digit. An empty field counts [value], which stands in it as its placeholder, or [ask] when there is
+ * none. [mark] stands before the value.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -205,9 +206,12 @@ internal fun NumberField(
     val onLeave by rememberUpdatedState(callbacks.onLeave)
 
     // The field is the one source while it is typed in. Only what something else changed is written into it.
-    LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing == null) value else null) {
+    LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing?.edited != true) shown else null) {
         val wanted = if (focus.has && typing == null && numberOf(shown) == 0.0) "" else shown
-        if (text.text.toString() != wanted) text.write(wanted)
+        if (text.text.toString() != wanted) {
+            text.write(wanted, select = focus.has)
+            rule.startAnew()
+        }
     }
     LaunchedEffect(field, focus.has) {
         if (focus.has) {
@@ -216,7 +220,7 @@ internal fun NumberField(
             text.edit { selection = TextRange(0, length) }
         } else {
             text.edit { selection = TextRange(length) }
-            rule.left()
+            rule.startAnew()
             onLeave(field)
         }
     }
@@ -246,11 +250,12 @@ internal fun NumberField(
             Box(contentAlignment = Alignment.Center, propagateMinConstraints = true) {
                 Edge(if (changed) scheme.primaryContainer else scheme.surfaceContainerLowest, input, Modifier.matchParentSize())
                 Box(Modifier.heightIn(min = minHeight).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                    val asks = ask != null && text.text.isEmpty() && !focus.has
+                    val empty = text.text.isEmpty()
+                    val asks = ask != null && empty
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (asks) Text(ask, style = style, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
                         mark?.invoke()
-                        Box((if (asks) Modifier.size(0.dp) else Modifier.width(IntrinsicSize.Min)).alignByBaseline()) { inner() }
+                        Box((if (empty && !focus.has) Modifier.size(0.dp) else Modifier.width(IntrinsicSize.Min)).alignByBaseline()) { inner() }
+                        if (empty) Text(ask ?: value, style = style, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
                         if (!asks && unit.isNotEmpty()) Text(" $unit", style = labelStyle.copy(fontWeight = weight), color = if (changed || wrong) number else if (input == Input.TYPED) scheme.onSurface else quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().clearAndSetSemantics { })
                     }
                 }
@@ -259,10 +264,13 @@ internal fun NumberField(
     )
 }
 
-private fun TextFieldState.write(value: String) = edit {
+/** With [select] the next digit starts anew: after "+10" it would go on behind the new sum. */
+private fun TextFieldState.write(value: String, select: Boolean) = edit {
     replace(0, length, value)
-    selection = TextRange(length)
+    selection = TextRange(if (select) 0 else length, length)
 }
+
+internal fun Typing?.textOr(placeholder: String): String = this?.text?.ifEmpty { null } ?: placeholder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

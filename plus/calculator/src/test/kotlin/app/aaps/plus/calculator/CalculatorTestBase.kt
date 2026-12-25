@@ -20,8 +20,8 @@ import app.aaps.core.data.time.T
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
-import app.aaps.core.interfaces.InterfacesStrings
 import app.aaps.core.interfaces.alerts.EatReminder
+import app.aaps.core.interfaces.aps.APS
 import app.aaps.core.interfaces.aps.AutosensDataStore
 import app.aaps.core.interfaces.aps.GlucoseStatus
 import app.aaps.core.interfaces.aps.GlucoseStatusSMB
@@ -37,12 +37,14 @@ import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.rx.events.EventShowDialog
+import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.objects.constraints.ConstraintObject
+import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.objects.wizard.BolusWizard
 import app.aaps.shared.tests.TestBaseWithProfile
@@ -63,7 +65,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.Mock
 import org.mockito.kotlin.any
-import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.whenever
 
 /**
@@ -79,12 +80,13 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     @Mock lateinit var uel: UserEntryLogger
     @Mock lateinit var automation: Automation
     @Mock lateinit var eatReminder: EatReminder
+    @Mock lateinit var aps: APS
     @Mock lateinit var ads: AutosensDataStore
     @Mock lateinit var profile: EffectiveProfile
 
     protected val dispatcher = StandardTestDispatcher()
     private val scope = CoroutineScope(dispatcher)
-    protected val executor = FakeExecutor()
+    protected val executor = FakeExecutor(::master)
     protected val dialogs = mutableListOf<EventShowDialog>()
     protected val smb = MutableStateFlow(false)
     protected val targets = MutableSharedFlow<List<TT>>(extraBufferCapacity = 1)
@@ -122,6 +124,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(persistenceLayer.observeChanges(EPS::class)).thenReturn(MutableSharedFlow())
         whenever(persistenceLayer.observeChanges(RM::class)).thenReturn(MutableSharedFlow())
         whenever(iobCobCalculator.ads).thenReturn(ads)
+        whenever(activePlugin.activeAPS).thenReturn(aps)
         whenever(constraintsChecker.applyCarbsConstraints(any())).thenAnswer { ConstraintObject(minOf(100, it.getArgument<Constraint<Int>>(0).value()), aapsLogger) }
         whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer { ConstraintObject(minOf(10.0, it.getArgument<Constraint<Double>>(0).value()), aapsLogger) }
         whenever(constraintsChecker.getMaxBolusAllowed()).thenReturn(ConstraintObject(10.0, aapsLogger))
@@ -137,7 +140,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(commandQueue.smbBeingDelivered).thenReturn(smb)
         whenever(rh.gs(R.string.calculator_changed_meanwhile)).thenReturn(CHANGED)
         whenever(rh.gs(R.string.calculator_unclear)).thenReturn(UNCLEAR)
-        doReturn(baseText.gs(InterfacesStrings.bolus_recorded_only)).whenever(rh).gs(InterfacesStrings.bolus_recorded_only)
+        whenever(rh.gs(R.string.calculator_record_unclear)).thenReturn(RECORD_UNCLEAR)
         testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.05 }
         reading(110.0)
         trend(0.0)
@@ -192,29 +195,70 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
 
     protected fun pumpRefuses(why: String?) = runBlocking<Unit> { whenever(runningModeGuard.rejectionMessage(any())).thenReturn(why) }
 
-    protected fun open(route: Map<String, String> = emptyMap()) {
-        scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } }
-        val wizards = {
-            BolusWizard(
-                aapsLogger, baseText, preferences, profileFunction, profileUtil, constraintsChecker, iobCobCalculator, dateUtil, config, uel, automation, eatReminder,
-                glucoseStatusProvider, persistenceLayer, ch
-            )
+    /** What happens while the records are read, by upstream at opening and by us, and while a dose is calculated. */
+    protected var atOpening: suspend () -> Unit = {}
+    protected var whileReading: suspend () -> Unit = {}
+    protected var whileCalculating: suspend () -> Unit = {}
+
+    private inner class Records : PersistenceLayer by persistenceLayer {
+
+        override suspend fun getLastGlucoseValue(): GV? {
+            atOpening()
+            return persistenceLayer.getLastGlucoseValue()
         }
+
+        override suspend fun getTemporaryTargetActiveAt(timestamp: Long): TT? {
+            whileReading()
+            return persistenceLayer.getTemporaryTargetActiveAt(timestamp)
+        }
+
+        override suspend fun getLoopSensitivities(start: Long, end: Long): List<PersistenceLayer.LoopSensitivity> {
+            whileCalculating()
+            return persistenceLayer.getLoopSensitivities(start, end)
+        }
+    }
+
+    private val records by lazy { Records() }
+    private val wizards = {
+        BolusWizard(
+            aapsLogger, baseText, preferences, profileFunction, profileUtil, constraintsChecker, iobCobCalculator, dateUtil, config, uel, automation, eatReminder,
+            glucoseStatusProvider, records, ch
+        )
+    }
+
+    /** What the master works out from what it is asked, as `MasterActionExecutorImpl.prepareWizard()` does. */
+    protected suspend fun master(inputs: MasterActionExecutor.WizardInputs): EventData.WizardDetail {
+        val wizard = wizards().doCalc(
+            inputs.profileName?.let { ProfileSealed.Pure(profileRepository.profile.value!!.getSpecificProfile(it)!!, activePlugin) } ?: profile, "", persistenceLayer.getTemporaryTargetActiveAt(now), inputs.carbs, iobCobCalculator.getCobInfo("").displayCob?.takeIf { inputs.useCob } ?: 0.0, inputs.bg,
+            inputs.directCorrection, inputs.percentage, inputs.useBg, inputs.useCob, inputs.useIob, inputs.useIob, false, inputs.useTt, inputs.useTrend, inputs.alarm, inputs.notes, inputs.carbTime
+        )
+        val capped = wizard.calculatedTotalInsulin - wizard.insulinAfterConstraints >= 0.05
+        return wizard.buildWizardDetail().copy(
+            unclampedInsulin = if (capped) wizard.insulinAfterConstraints else wizard.unclampedCalculatedInsulin, eCarbsGrams = inputs.eCarbsGrams, bolusStep = 0.05
+        )
+    }
+
+    protected fun open(route: Map<String, String> = emptyMap()) {
+        start(route)
+        settle()
+    }
+
+    protected fun start(route: Map<String, String> = emptyMap()) {
+        scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } }
         upstream = WizardDialogViewModel(
-            SavedStateHandle(route), wizards, constraintsChecker, profileFunction, profileUtil, profileRepository, activePlugin, ch, iobCobCalculator, persistenceLayer,
+            SavedStateHandle(route), wizards, constraintsChecker, profileFunction, profileUtil, profileRepository, activePlugin, ch, iobCobCalculator, records,
             preferences, config, baseText, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, executor, rxBus, scope, commandQueue
         )
         sut = CalculatorViewModel(
             upstream,
             DoseFlow(executor, automation, rxBus, baseText, rh, scope),
             FactsReader(
-                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, persistenceLayer, runningModeGuard, activePlugin, preferences, dateUtil
+                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
             ),
-            PartsReader(wizards, profileFunction, persistenceLayer, dateUtil),
-            persistenceLayer, rxBus, rh
+            Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, aapsLogger),
+            persistenceLayer, rxBus
         )
         sut.onShown()
-        settle()
     }
 
     /** Lets everything that was started end, and the time run out in which the button waits for a changed dose. */
@@ -246,12 +290,12 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     protected val messages get() = dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
 
     /** Answers as the master does, or with what a test puts here. */
-    protected class FakeExecutor : WizardExecutor {
+    protected class FakeExecutor(master: suspend (MasterActionExecutor.WizardInputs) -> EventData.WizardDetail) : WizardExecutor {
 
         val asked = mutableListOf<MasterActionExecutor.WizardInputs>()
         val committed = mutableListOf<Long>()
         val discarded = mutableListOf<Long>()
-        var onPrepare: suspend (id: Long) -> ActionProgress = { ActionProgress.Prepared(it, listOf(ConfirmationLine(ConfirmationRole.BOLUS, "dose $it"))) }
+        var onPrepare: suspend (id: Long) -> ActionProgress = { ActionProgress.Prepared(it, listOf(ConfirmationLine(ConfirmationRole.BOLUS, "dose $it")), wizardDetail = master(asked.last())) }
         var onCommit: ActionProgress = ActionProgress.Applied
         var beforeCommitAnswers: () -> Unit = {}
 
@@ -279,5 +323,6 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
 
         const val CHANGED = "changed"
         const val UNCLEAR = "unclear"
+        const val RECORD_UNCLEAR = "record unclear"
     }
 }

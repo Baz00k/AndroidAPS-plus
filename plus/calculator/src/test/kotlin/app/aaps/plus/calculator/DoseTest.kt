@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.ui.CoreUiStrings
+import com.google.common.collect.Range
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +21,7 @@ import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
+import kotlin.time.Duration.Companion.minutes
 
 /** One tap, one dose, and every refusal is told. */
 internal class DoseTest : CalculatorTestBase() {
@@ -174,14 +176,21 @@ internal class DoseTest : CalculatorTestBase() {
 
     @Test
     fun `a commit without a certain answer is told as unclear`() {
+        for (unclear in listOf(ActionProgress.Unconfirmed(FailureReason.NoReply), ActionProgress.Sending)) {
+            messagesOfOkFor(unclear)
+        }
+    }
+
+    private fun messagesOfOkFor(result: ActionProgress) {
+        dialogs.clear()
         openWithMeal()
-        executor.onCommit = ActionProgress.Unconfirmed(FailureReason.NoReply)
+        executor.onCommit = result
         tap()
         settle()
-        answer { confirmations.single().onOk() }
+        answer { confirmations.last().onOk() }
         settle()
 
-        assertThat(messages).containsExactly(UNCLEAR)
+        assertThat(messages.toSet()).containsExactly(UNCLEAR)
     }
 
     @Test
@@ -367,14 +376,69 @@ internal class DoseTest : CalculatorTestBase() {
         tap()
         settle()
         onBoard(bolus = 2.0, carbs = 0.0)
-        boluses.tryEmit(emptyList())
+        refusedAtOk()
+    }
+
+    @Test
+    fun `nothing is recorded when the pump is back at the OK`() {
+        askToRecord()
+        pumpRefuses(null)
+        refusedAtOk()
+    }
+
+    @Test
+    fun `nothing is recorded when the profile is gone at the OK`() {
+        askToRecord()
+        runBlocking { whenever(profileFunction.getProfile()).thenReturn(null) }
+        refusedAtOk()
+    }
+
+    private fun askToRecord(): DoseFlow.Phase.ConfirmingRecord {
+        pumpRefuses("Pump disconnected")
+        openWithMeal()
+        tap()
         settle()
+        return sut.phase.value as DoseFlow.Phase.ConfirmingRecord
+    }
+
+    /** Before the next look, so only the OK itself can notice. */
+    private fun refusedAtOk() {
         sut.onRecordConfirmed(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
-        settle()
+        pass(0)
 
         assertThat(messages).containsExactly(CHANGED)
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
         runBlocking { verify(persistenceLayer, never()).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
+    }
+
+    @Test
+    fun `the question to record closes like the other one`() {
+        assertThat(askToRecord().closeAt.elapsedNow()).isIn(Range.closed(-SmbPause.MAX_DURATION, -SmbPause.MAX_DURATION + 1.minutes))
+    }
+
+    @Test
+    fun `a record that breaks off is told`() {
+        val asked = askToRecord()
+        runBlocking { whenever(persistenceLayer.insertOrUpdateBolus(any(), any(), any(), anyOrNull())).thenThrow(IllegalStateException("database closed")) }
+        sut.onRecordConfirmed(asked)
+        settle()
+
+        assertThat(messages).containsExactly(RECORD_UNCLEAR)
+    }
+
+    @Test
+    fun `an OK to record counts also when the phone is turned at once`() {
+        val asked = askToRecord()
+        val slow = CompletableDeferred<Unit>()
+        whileReading = { slow.await() }
+        sut.onRecordConfirmed(asked)
+        sut.onHidden()
+        assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Recording::class.java)
+        sut.onRecordConfirmed(asked)
+        slow.complete(Unit)
+        settle()
+
+        runBlocking { verify(persistenceLayer, times(1)).insertOrUpdateBolus(any(), any(), any(), anyOrNull()) }
     }
 
     @Test

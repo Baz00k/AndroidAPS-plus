@@ -2,6 +2,7 @@ package app.aaps.plus.calculator
 
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
@@ -18,8 +19,11 @@ import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import dev.zacsweers.metro.Inject
 
-/** What upstream's view model reads once at opening, or takes for 0 when it is not known. Glucose is in the user's unit. */
-internal data class Facts(
+/**
+ * What was read at one moment, glucose in the user's unit. Each reading is another one, even if all of it is the same: the records
+ * that upstream reads for itself, such as insulin on board, may have changed.
+ */
+internal class Facts(
     val now: Long,
     /** The newest one, however old. */
     val reading: Reading?,
@@ -28,16 +32,13 @@ internal data class Facts(
     /** In grams, null when not known. */
     val carbsOnBoard: Double?,
     val hasProfile: Boolean,
-    /** Of a running temporary target. */
-    val temporaryTarget: String?,
+    /** The temporary one, while it runs. */
+    val target: TT?,
+    val targetText: String?,
     val recordOnly: RecordOnly?
 ) {
 
     val freshReading: Reading? get() = reading?.takeUnless { it.isOld(now) }
-
-    /** Upstream's preview knows of none of these by itself. */
-    fun changesPreview(before: Facts): Boolean = trendKnown != before.trendKnown || carbsOnBoard != before.carbsOnBoard ||
-        hasProfile != before.hasProfile || temporaryTarget != before.temporaryTarget || T.msecs(now).mins() != T.msecs(before.now).mins()
 }
 
 internal data class Reading(val value: Double, val timestamp: Long) {
@@ -86,7 +87,8 @@ class FactsReader(
             trendKnown = glucoseStatusProvider.glucoseStatusData != null && reading?.isAhead(now) != true,
             carbsOnBoard = carbsOnBoard,
             hasProfile = hasProfile,
-            temporaryTarget = target?.let { profileUtil.toTargetRangeString(it.lowTarget, it.highTarget, GlucoseUnit.MGDL) },
+            target = target,
+            targetText = target?.let { profileUtil.toTargetRangeString(it.lowTarget, it.highTarget, GlucoseUnit.MGDL) },
             recordOnly = when {
                 !activePlugin.activePump.isInitialized() -> RecordOnly(reason = null)
                 refusal != null                          -> RecordOnly(refusal)

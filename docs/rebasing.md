@@ -33,10 +33,11 @@
    `:plus:calculator` leans on upstream in the same way:
    - `DoseFlow` still does all that `WizardDialogViewModel.deliverManualWizard()` does, and `toInputs()` sends the same
      inputs.
+   - `Previewer` still calls `BolusWizard.doCalc()` as `MasterActionExecutorImpl.prepareWizard()` does.
    - The host of `EventShowDialog` still drops an open dialog without `onCancel` when the screen is turned, and still
      calls it at `closeAt`.
-   - `WizardDialogViewModel` still forces "record only" in the cases of `FactsReader`, and `recordOnly()` still records
-     without delivering.
+   - `WizardDialogViewModel` still forces "record only" in the cases of `FactsReader`, and `recordOnly()` is still
+     only `BolusWizard.executeRecordOnly()`.
    - `bgRange`, the steps and what a switch turns off with it are unchanged.
    Then give a dose to the virtual pump from it.
 6. **Run CI on the branch.** Push it and run `gh workflow run "AAPS+ CI" --ref rebase/<new-tag>`. Fix a failure in the

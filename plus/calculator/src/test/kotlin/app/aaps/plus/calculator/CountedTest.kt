@@ -2,6 +2,7 @@ package app.aaps.plus.calculator
 
 import app.aaps.core.data.model.CarbsType
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.keys.IntKey
 import app.aaps.plus.home.GlucoseRange
@@ -13,9 +14,14 @@ import org.mockito.kotlin.whenever
 /** What counts, what is shown of it, and what is sent. ISF 50 mg/dL, IC 10 g, target 90 to 110, at most 10 U and 100 g. */
 internal class CountedTest : CalculatorTestBase() {
 
-    private fun inputs() = upstream.uiState.value.toInputs(facts)
-
-    private val facts = Facts(now = 0, reading = null, marks = 72.0..180.0, trendKnown = true, carbsOnBoard = 0.0, hasProfile = true, temporaryTarget = null, recordOnly = null)
+    /** What a tap sends now. The dose must be more than 0. */
+    private fun sent(): MasterActionExecutor.WizardInputs {
+        tap()
+        settle()
+        answer { confirmations.last().onCancel!!() }
+        settle()
+        return executor.asked.last()
+    }
 
     @Test
     fun `sends what upstream's own screen would send`() {
@@ -25,20 +31,23 @@ internal class CountedTest : CalculatorTestBase() {
         open(mapOf("carbs" to "40", "notes" to "Soup"))
         sut.onType(TypedField.CORRECTION, "+0.5")
         sut.onSwitch(CountSwitch.TREND, false)
+        upstream.updateDirectCorrection(0.5)
         upstream.updatePercentage(80)
         settle()
 
+        val sent = sent()
         upstream.deliverManualWizard()
         pass(0)
-        assertThat(executor.asked.single()).isEqualTo(inputs())
+        assertThat(executor.asked.last()).isEqualTo(sent)
 
         upstream.updateCarbTime(20)
         upstream.updateCarbsType(CarbsType.PIZZA)
-        settle()
         upstream.selectProfile(1)
+        settle()
+        val changed = sent()
         upstream.deliverManualWizard()
         pass(0)
-        assertThat(executor.asked.last()).isEqualTo(inputs())
+        assertThat(executor.asked.last()).isEqualTo(changed)
         assertThat(executor.asked.last().eCarbsGrams).isEqualTo(14)
         assertThat(executor.asked.last().profileName).isNotNull()
     }
@@ -79,13 +88,12 @@ internal class CountedTest : CalculatorTestBase() {
         assertThat(state.glucose).isEqualTo(CalculatorGlucose.Old("200", 9))
         assertThat(state.glucoseLine.available).isFalse()
         assertThat(state.dose!!).isEqualTo(0.0)
-        assertThat(inputs().useBg).isFalse()
 
         reading(200.0)
         pass(6_000)
         assertThat(state.glucoseLine.on).isTrue()
-        assertThat(inputs().useTt).isTrue()
         assertThat(state.dose!!).isWithin(0.001).of(2.0)
+        assertThat(sent().useTt).isTrue()
     }
 
     @Test
@@ -163,8 +171,8 @@ internal class CountedTest : CalculatorTestBase() {
         pass(6_000)
 
         assertThat(state.glucose).isEqualTo(CalculatorGlucose.Current("160", 1, GlucoseRange.IN_RANGE))
-        assertThat(inputs().bg).isEqualTo(160.0)
         assertThat(state.dose!!).isWithin(0.001).of(1.0)
+        assertThat(sent().bg).isEqualTo(160.0)
     }
 
     @Test
@@ -246,6 +254,25 @@ internal class CountedTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `that the dose is cut is said beside anything else`() {
+        reading(210.0)
+        open()
+        sut.onAddCarbs(90)
+        sut.onSwitch(CountSwitch.INSULIN_ON_BOARD, false)
+        settle()
+        assertThat(state.notices).containsExactly(Notice.InsulinNotCounted, Notice.CutFrom(11.0)).inOrder()
+
+        smb.value = true
+        settle()
+        assertThat(state.notices).containsExactly(Notice.AutomaticBolus, Notice.CutFrom(11.0)).inOrder()
+
+        pumpRefuses("Pump disconnected")
+        pass(6_000)
+        assertThat(state.recordOnly).isTrue()
+        assertThat(state.notices).containsExactly(Notice.InsulinNotCounted, Notice.CutFrom(11.0)).inOrder()
+    }
+
+    @Test
     fun `a dose over the limit shows what will be given`() {
         reading(210.0)
         open()
@@ -265,7 +292,7 @@ internal class CountedTest : CalculatorTestBase() {
 
         assertThat(state.dose).isNull()
         assertThat(state.canGive).isFalse()
-        assertThat(state.noResult).isEqualTo(NoResult.TooMuch(OverLimit("100", LimitUnit.GRAMS)))
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("100", LimitUnit.GRAMS)))
         assertThat(state.typing.getValue(TypedField.CARBS).text).isEqualTo("120")
 
         sut.onType(TypedField.CARBS, "100")
@@ -279,7 +306,7 @@ internal class CountedTest : CalculatorTestBase() {
         open(mapOf("carbs" to "130"))
 
         assertThat(state.canGive).isFalse()
-        assertThat(state.noResult).isEqualTo(NoResult.TooMuch(OverLimit("100", LimitUnit.GRAMS)))
+        assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("100", LimitUnit.GRAMS)))
     }
 
     @Test
@@ -289,7 +316,7 @@ internal class CountedTest : CalculatorTestBase() {
             sut.onType(TypedField.CORRECTION, text)
             settle()
             assertThat(state.canGive).isFalse()
-            assertThat(state.noResult).isEqualTo(NoResult.TooMuch(OverLimit("10", LimitUnit.INSULIN)))
+            assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("10", LimitUnit.INSULIN)))
         }
         sut.onType(TypedField.CORRECTION, "+10")
         settle()
@@ -310,6 +337,15 @@ internal class CountedTest : CalculatorTestBase() {
         assertThat(state.notices).containsExactly(Notice.CarbsNeeded(11, alone = false))
         assertThat(state.dose).isEqualTo(0.0)
         assertThat(state.canGive).isTrue()
+    }
+
+    @Test
+    fun `a mark is compared before rounding, as home shows it`() {
+        units(GlucoseUnit.MMOL)
+        // 72 mg/dL is 3.9965 mmol/L.
+        reading(72.0)
+        open()
+        assertThat(state.glucose).isEqualTo(CalculatorGlucose.Current("4.0", 1, GlucoseRange.LOW))
     }
 
     @Test
@@ -445,11 +481,14 @@ internal class CountedTest : CalculatorTestBase() {
         sut.onLeave(TypedField.GLUCOSE)
         settle()
         assertThat(state.glucose).isEqualTo(CalculatorGlucose.Typed("3.9", GlucoseRange.LOW, hasCurrentReading = false))
-        assertThat(inputs().bg).isEqualTo(3.9)
+        assertThat(state.dose).isEqualTo(0.0)
+        sut.onAddCarbs(40)
+        settle()
+        assertThat(sent().bg).isEqualTo(3.9)
 
         sut.onStep(TypedField.GLUCOSE, 1)
         settle()
-        assertThat(inputs().bg).isEqualTo(4.0)
+        assertThat(sent().bg).isEqualTo(4.0)
 
         sut.onType(TypedField.GLUCOSE, "31")
         settle()

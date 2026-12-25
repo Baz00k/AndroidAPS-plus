@@ -11,6 +11,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasContentDescription
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import app.aaps.plus.home.GlucoseRange
@@ -44,7 +47,7 @@ class CalculatorContentTest {
         CalculatorState(
             unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, maxBolus = 10.0, typing = emptyMap(),
             glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
-            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, dose = 4.1, suggested = 4.1,
+            target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, dose = 4.1, carbsNow = 45, suggested = 4.1,
             noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false
         )
     )
@@ -123,8 +126,8 @@ class CalculatorContentTest {
 
     @Test
     fun `over the limit the button names the limit and gives nothing`() {
-        val limit = OverLimit("48", LimitUnit.GRAMS)
-        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("60", limit)), dose = null, noResult = NoResult.TooMuch(limit), canGive = false)
+        val limit = Limit("48", LimitUnit.GRAMS)
+        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("60", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
         show()
         compose.onNodeWithContentDescription("At most 48 g").assertIsNotEnabled().performClick()
         assertThat(given).isEmpty()
@@ -146,6 +149,57 @@ class CalculatorContentTest {
         compose.onNodeWithText("23 min ago").assertIsDisplayed()
         typeInto("lucose, ", "98")
         assertThat(typed.last()).isEqualTo(TypedField.GLUCOSE to "98")
+    }
+
+    @Test
+    fun `an emptied field says what counts instead`() {
+        show()
+        typeInto("lucose, ", "9")
+        field("lucose, ").performTextClearance()
+        compose.waitForIdle()
+        assertThat(typed.last()).isEqualTo(TypedField.GLUCOSE to "")
+        field("Glucose, 142").assertExists()
+
+        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("")), suggested = 7.25)
+        compose.waitForIdle()
+        compose.onNodeWithText("7.25", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a glucose being typed keeps its field when the reading turns old and when one comes`() {
+        show()
+        typeInto("lucose, ", "1")
+        for (glucose in listOf(CalculatorGlucose.Old("142", ageMinutes = 9), CalculatorGlucose.Current("150", ageMinutes = 0, GlucoseRange.IN_RANGE))) {
+            state = state.copy(glucose = glucose)
+            compose.waitForIdle()
+            field("lucose, ").assertIsFocused().assertTextContains("1")
+        }
+        state = state.copy(glucose = CalculatorGlucose.Old("142", ageMinutes = 9), typing = emptyMap())
+        compose.waitForIdle()
+        field("lucose, ").assertIsFocused()
+    }
+
+    @Test
+    fun `a total not edited yet follows the dose, and the next digit replaces it`() {
+        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)))
+        show()
+        field("Total dose").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("6.10", edited = false)))
+        compose.waitForIdle()
+        field("Total dose").assertTextEquals("6.10")
+        field("Total dose").performTextInput("3")
+        compose.waitForIdle()
+        assertThat(typed.last()).isEqualTo(TypedField.DOSE to "3")
+    }
+
+    @Test
+    fun `an unknown suggestion is not 0, and a total too low names the least`() {
+        val limit = Limit("5.00", LimitUnit.INSULIN, Limit.Kind.AT_LEAST)
+        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("3", limit)), dose = null, suggested = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+        show()
+        compose.onNodeWithContentDescription("At least 5.00 U").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Back to the suggested -- units").assertIsNotEnabled()
     }
 
     @Test

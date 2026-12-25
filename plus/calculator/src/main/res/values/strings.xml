@@ -22,6 +22,8 @@
 
     <string name="calculator_no_profile">No profile</string>
     <string name="calculator_at_most">At most %1$s %2$s</string>
+    <string name="calculator_at_least">At least %1$s %2$s</string>
+    <string name="calculator_nearest">Nearest: %1$s %2$s</string>
     <string name="calculator_record_only">Record only</string>
     <string name="calculator_not_delivered">Not delivered</string>
     <string name="calculator_pump_not_ready">Pump not ready</string>
@@ -33,6 +35,7 @@
     <string name="calculator_suggested">Suggested %1$s U</string>
     <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
     <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
+    <string name="calculator_record_unclear">AAPS cannot tell whether the dose was recorded. Look at the treatments before you record it again.</string>
 
     <string name="calculator_a11y_field">%1$s, %2$s %3$s</string>
     <string name="calculator_a11y_less">Less, %1$s</string>

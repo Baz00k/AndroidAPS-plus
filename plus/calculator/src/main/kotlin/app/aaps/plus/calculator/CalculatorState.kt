@@ -8,7 +8,7 @@ import app.aaps.plus.home.GlucoseUnitLabel
 @Immutable
 data class CalculatorState(
     val unit: GlucoseUnitLabel,
-    /** In grams. */
+    /** In grams, as entered. */
     val carbs: Int,
     val maxCarbs: Int,
     /** In grams, from the settings. Can be negative. */
@@ -30,6 +30,8 @@ data class CalculatorState(
 
     /** In units: what will be given, after the limit. Null when there is no result. */
     val dose: Double?,
+    /** In grams: what will be recorded with [dose]. Both come from one calculation. */
+    val carbsNow: Int,
     /** The dose without the correction. */
     val suggested: Double?,
     val noResult: NoResult?,
@@ -41,18 +43,36 @@ data class CalculatorState(
     val preparing: Boolean,
     /** The dose has just changed without the user. */
     val highlighted: Boolean
-)
+) {
+
+    val offer: Offer
+        get() = Offer(
+            dose, carbsNow, recordOnly,
+            mapOf(
+                CountSwitch.GLUCOSE to glucoseLine, CountSwitch.TREND to trend, CountSwitch.TARGET to target?.line,
+                CountSwitch.CARBS_ON_BOARD to carbsOnBoard, CountSwitch.INSULIN_ON_BOARD to insulinOnBoard
+            ).filterValues { it?.on == true }.keys
+        )
+}
+
+/** What a tap agrees to. */
+@Immutable
+data class Offer(val dose: Double?, val carbs: Int, val recordOnly: Boolean, val counted: Set<CountSwitch>)
 
 /**
  * [text] need not be a number yet. A new [revision] means that it was changed by something other than typing. Until it is
  * [edited], it only repeats the value and counts for nothing.
  */
 @Immutable
-data class Typing(val text: String, val overLimit: OverLimit? = null, val revision: Int = 0, val edited: Boolean = true)
+data class Typing(val text: String, val limit: Limit? = null, val revision: Int = 0, val edited: Boolean = true)
 
-/** [most] is written with [unit]. */
+/** Why a number cannot be used. [value] is written with [unit]. */
 @Immutable
-data class OverLimit(val most: String, val unit: LimitUnit)
+data class Limit(val value: String, val unit: LimitUnit, val kind: Kind = Kind.AT_MOST) {
+
+    /** [NEAREST] lies on the pump's step. */
+    enum class Kind { AT_MOST, AT_LEAST, NEAREST }
+}
 
 enum class LimitUnit { GRAMS, INSULIN, MGDL, MMOL }
 
@@ -92,7 +112,7 @@ sealed interface NoResult {
 
     data object NoProfile : NoResult
 
-    data class TooMuch(val limit: OverLimit) : NoResult
+    data class OutOfReach(val limit: Limit) : NoResult
 }
 
 /** [reason] is upstream's text, null when the pump is not ready. */
