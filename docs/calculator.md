@@ -23,7 +23,7 @@
   dose.
 - **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped
   when it, or under a total the suggestion, is smaller by a pump step or more, and when it cannot be read or given any
-  more. When it would be more, what was confirmed is given.
+  more, also when it would now only be recorded. When it would be more, what was confirmed is given.
 - **An OK ends in one dose or one refusal.** From OK to the commit the phase is `Giving`, which only that one coroutine
   ends: a second OK, turning, leaving, ✕ and Back do nothing in it. A look that takes 10 s or outlasts the prepared
   dose is a refusal.
@@ -99,6 +99,11 @@
   also while it is typed in, as its field looks the same. Beside the keyboard the brief takes the place of the help
   buttons when it does not fit there, and stays there until another field is typed in. Room is given up in this order:
   help buttons, brief, typed field. Never the notice or the dose.
+- **Upright the brief comes only when something would be out of sight without it.** It takes room itself and would
+  otherwise stay for a line that only it hides (`Lines.told()`). `Lines` in `CalculatorContent.kt` measures the dose
+  first, then the notice, and leaves the typed field its height before the brief gets any. A user who scrolls beside
+  the keyboard is not taken back to the typed field when the brief changes, or the two would push each other without
+  end. In windows lower than 840 dp the notice grows less with the text while something is typed.
 - **No value is cut.** What does not fit beside its neighbour stands under it, and − and + go before the longest value
   of their field would be cut (`widestField()`). In windows narrower than 320 dp the text grows less.
 - **Turning makes the activity anew,** and a moved navigation bar can change the arrangement without that. Entries and

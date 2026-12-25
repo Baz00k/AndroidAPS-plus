@@ -145,6 +145,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(rh.gs(R.string.calculator_less_now)).thenReturn(LESS)
         whenever(rh.gs(R.string.calculator_less_suggested_now)).thenReturn(LESS_SUGGESTED)
         whenever(rh.gs(R.string.calculator_no_dose_now)).thenReturn(NO_DOSE)
+        whenever(rh.gs(R.string.calculator_pump_not_ready)).thenReturn(NOT_READY)
         whenever(rh.gs(R.string.calculator_automatic_bolus)).thenReturn(AUTOMATIC)
         whenever(rh.gs(R.string.calculator_unclear)).thenReturn(UNCLEAR)
         whenever(rh.gs(R.string.calculator_record_unclear)).thenReturn(RECORD_UNCLEAR)
@@ -338,6 +339,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         const val LESS = "less"
         const val LESS_SUGGESTED = "less suggested"
         const val NO_DOSE = "no dose"
+        const val NOT_READY = "pump not ready"
         const val AUTOMATIC = "automatic bolus"
 
         fun notGiven(why: String) = "nothing given: $why"

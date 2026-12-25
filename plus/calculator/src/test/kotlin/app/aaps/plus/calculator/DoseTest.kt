@@ -10,6 +10,7 @@ import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.FailureReason
+import app.aaps.core.interfaces.pump.PumpWithConcentration
 import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
@@ -493,6 +494,20 @@ internal class DoseTest : CalculatorTestBase() {
             runBlocking { whenever(profileFunction.getProfile()).thenReturn(profile) }
             whileReading = {}
         }
+    }
+
+    @Test
+    fun `a pump that is not ready any more at the OK gets no dose`() {
+        askToGive()
+        val away = object : PumpWithConcentration by testPumpPlugin {
+            override fun isInitialized() = false
+        }
+        whenever(activePlugin.activePump).thenReturn(away)
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertRefused(NOT_READY)
+        assertThat(state.recordOnly).isTrue()
     }
 
     @Test

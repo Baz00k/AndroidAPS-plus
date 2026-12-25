@@ -347,6 +347,7 @@ internal fun NumberField(
     CompositionLocalProvider(LocalTextSelectionColors provides if (selected || text.selection.collapsed) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
         state = text,
         modifier = modifier
+            .typedField(field)
             .minimumInteractiveComponentSize()
             .focusRequester(focus.requester)
             .onFocusChanged {

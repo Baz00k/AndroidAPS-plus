@@ -108,35 +108,66 @@ internal val LocalSides = compositionLocalOf<Sides?> { null }
 /** Tells whether it can be read where it stands. */
 @Composable
 internal fun Modifier.at(spot: Spot): Modifier {
+    LocalLines.current?.let { lines -> return onGloballyPositioned { lines.place(spot, it) } }
     val sides = LocalSides.current ?: return this
     return onGloballyPositioned { sides.hidden[spot] = it.boundsInWindow().height < it.size.height * MOST_OF_A_LINE }
 }
 
-/** Where the typed line stands in [content], which scrolls. */
+/** Where the lines stand in [content], which scrolls, when everything stands under each other. */
 @Stable
-internal class TypedLine {
+internal class Lines {
 
     var content: LayoutCoordinates? = null
-    var top by mutableIntStateOf(0)
-    var bottom by mutableIntStateOf(0)
 
-    fun place(line: LayoutCoordinates) {
-        top = content?.localPositionOf(line, Offset.Zero)?.y?.toInt() ?: return
-        bottom = top + line.size.height
+    /** Of the typed line with its help, and of the field in it. */
+    var typed by mutableStateOf(IntRange.EMPTY)
+    var field by mutableStateOf(IntRange.EMPTY)
+    private val spots = mutableStateMapOf<Spot, IntRange>()
+
+    /** The height that what is told takes from the lines. */
+    var brief by mutableIntStateOf(0)
+
+    fun rangeOf(line: LayoutCoordinates): IntRange? = content?.takeIf { it.isAttached }?.localPositionOf(line, Offset.Zero)?.y?.toInt()?.let { it..it + line.size.height }
+
+    fun place(spot: Spot, line: LayoutCoordinates) {
+        spots[spot] = rangeOf(line) ?: return
+    }
+
+    /**
+     * Nothing is told while nothing would be out of sight without it: what is told takes room itself, and would otherwise stay
+     * for a line that it hides alone. [fade] covers the last line while more follows.
+     */
+    fun told(state: CalculatorState, scroll: ScrollState, fade: Int): List<Spot> {
+        val height = scroll.viewportSize + scroll.maxValue
+        val without = scroll.viewportSize + brief
+        val alone = hidden(minOf(scroll.value, max(0, height - without)), without, height, fade)
+        return if (state.toTell(alone).isEmpty()) emptyList() else state.toTell(alone + hidden(scroll.value, scroll.viewportSize, height, fade))
+    }
+
+    private fun hidden(top: Int, room: Int, height: Int, fade: Int): Set<Spot> {
+        val bottom = top + room - if (height > top + room) fade else 0
+        return spots.filterValues { minOf(it.last, bottom) - maxOf(it.first, top) < (it.last - it.first) * MOST_OF_A_LINE }.keys
     }
 }
 
-internal val LocalTypedLine = compositionLocalOf<TypedLine?> { null }
+internal val LocalLines = compositionLocalOf<Lines?> { null }
 
 /** Comes to the top while [field] is typed in, or into view where everything stands under each other. */
 @Composable
 internal fun Modifier.typedLine(field: TypedField): Modifier {
     val sides = LocalSides.current
     if (sides == null) {
-        val typed = LocalTypedLine.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
-        return onPlaced(typed::place)
+        val lines = LocalLines.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
+        return onPlaced { line -> lines.rangeOf(line)?.let { lines.typed = it } }
     }
     return if (sides.typed == field) onPlaced { line -> sides.content?.let { sides.typedTop = it.localPositionOf(line, Offset.Zero).y.toInt() } } else this
+}
+
+/** The field itself, for where not all of its line has room. */
+@Composable
+internal fun Modifier.typedField(field: TypedField): Modifier {
+    val lines = LocalLines.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
+    return onPlaced { line -> lines.rangeOf(line)?.let { lines.field = it } }
 }
 
 /** A phone on its side has width and no height: what the user enters stands left, what is counted and what comes of it right. */

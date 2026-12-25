@@ -4,6 +4,7 @@ import android.view.View
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -13,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -115,6 +117,8 @@ class SidewaysTest {
 
     /** Not the line or tile of the same name. */
     private fun told(text: String) = compose.onNode(hasText(text) and SemanticsMatcher("no control") { SemanticsActions.OnClick !in it.config && it.config.isMergingSemanticsOfDescendants })
+
+    private val briefly = SemanticsMatcher("told") { SemanticsActions.OnClick !in it.config && it.config.isMergingSemanticsOfDescendants }
 
     @Test
     fun `entries stand left, what is counted and the dose right`() {
@@ -320,6 +324,105 @@ class SidewaysTest {
             results.any { !it.layoutInput.softWrap && it.multiParagraph.maxIntrinsicWidth > it.size.width + 1 }
         }.map { it.config.getOrNull(SemanticsProperties.Text) }
         assertThat(cut).isEmpty()
+    }
+
+    private fun showScaled(scale: () -> Float) = compose.setContent {
+        view = LocalView.current
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale())) { MaterialTheme { CalculatorContent(state, callbacks) } }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port")
+    fun `upright beside the keyboard what is out of sight is said, and nothing moves the dose`() {
+        show()
+        insets()
+        type("Carbs", keyboard = 330)
+        val before = dose.getUnclippedBoundsInRoot()
+        compose.onAllNodes(briefly).assertCountEquals(0)
+
+        state = state.copy(percentage = 200, meal = CarbsType.PIZZA, target = TargetLine("144", CountedLine(-0.88, on = true)))
+        compose.waitForIdle()
+        for (cause in listOf("Dose 200 %", "Pizza")) {
+            told(cause).assertIsDisplayed()
+            assertThat(told(cause).getUnclippedBoundsInRoot().bottom).isAtMost(before.top)
+        }
+        assertThat(dose.getUnclippedBoundsInRoot()).isEqualTo(before)
+
+        insets()
+        compose.onAllNodes(briefly).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port")
+    fun `upright what is told does not stay for a line that it hides alone`() {
+        state = exampleState.copy(percentage = 200, meal = CarbsType.PIZZA, profile = ProfileOption(2, "Weekend"), target = TargetLine("144", CountedLine(-0.88, on = true)))
+        var scale by mutableStateOf(1f)
+        compose.setContent {
+            view = LocalView.current
+            key(scale) { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) { MaterialTheme { CalculatorContent(state, callbacks) } } }
+        }
+        fun told() = compose.onAllNodes(briefly).fetchSemanticsNodes().size
+        val before = mutableListOf<Int>()
+        for (step in 0..12) {
+            scale = 1f + step * 0.05f
+            insets()
+            before += told()
+            type("Carbs", keyboard = 330)
+            assertWithMessage("$scale, beside the keyboard").that(told()).isAtLeast(1)
+            insets()
+            assertWithMessage("$scale, after it").that(told()).isEqualTo(before.last())
+        }
+        assertThat(before.first()).isEqualTo(0)
+        assertThat(before.last()).isGreaterThan(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port")
+    fun `upright nothing of the crowd is out of sight in silence, and field, warnings and dose are whole`() = crowdedUpright(411, 914, 330)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port")
+    fun `upright on a small phone too`() = crowdedUpright(360, 640, 260)
+
+    private fun crowdedUpright(width: Int, height: Int, keyboard: Int) {
+        var scale by mutableStateOf(1f)
+        showScaled { scale }
+        for (warnings in listOf(crowded.notices, crowded.notices.take(1))) for (next in listOf(1f, 1.3f, 2f)) for (ime in listOf(0, keyboard)) {
+            val case = "$width x $height, ${warnings.size} warnings, text $next, keyboard $ime"
+            state = crowded.copy(notices = warnings, percentage = 200)
+            scale = next
+            insets()
+            if (ime > 0) type("Carbs", keyboard = ime)
+            compose.mainClock.advanceTimeBy(1000)
+            compose.waitForIdle()
+            val end = (height - maxOf(ime, 24)).dp
+            dose.assertWhole("$case: dose", end)
+            if (ime > 0) {
+                val field = field("Carbs").getUnclippedBoundsInRoot()
+                assertWithMessage("$case: field").that(field.top).isAtLeast(56.dp)
+                val below = compose.onAllNodes(briefly).fetchSemanticsNodes().minOf { it.positionInRoot.y }.let { with(compose.density) { it.toDp() } }
+                assertWithMessage("$case: field").that(field.bottom).isAtMost(below)
+            }
+            val lowest = compose.onAllNodes(hasText("Automatic\u00a0bolus", substring = true) or hasText("Automatic bolus", substring = true)).fetchSemanticsNodes()
+            assertWithMessage("$case: warnings").that(lowest).isNotEmpty()
+            val shown = compose.onAllNodes(briefly).fetchSemanticsNodes().size
+            if (ime > 0 && next < 2f) assertWithMessage(case).that(shown).isAtLeast(3)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port")
+    fun `upright a scroll beside the keyboard is not taken back when what is told changes`() {
+        state = crowded.copy(notices = emptyList())
+        show()
+        insets()
+        type("Carbs", keyboard = 330)
+        compose.onNodeWithContentDescription("Meal type, Pizza").performScrollTo()
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Meal type, Pizza").assertIsDisplayed()
+        told("Pizza").assertDoesNotExist()
+        told("Correction +0.50 U").assertIsDisplayed()
     }
 
     /** It can uncover the very line that it tells of. */

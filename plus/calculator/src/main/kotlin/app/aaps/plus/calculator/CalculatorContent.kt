@@ -1,5 +1,6 @@
 package app.aaps.plus.calculator
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -36,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import app.aaps.plus.home.smaller
@@ -87,9 +91,12 @@ import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.largeText
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 import app.aaps.core.ui.compose.stringResource as upstreamString
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 @Immutable
 class CalculatorCallbacks(
@@ -165,18 +172,56 @@ private fun Upright(state: CalculatorState?, callbacks: CalculatorCallbacks, ope
     sides.under = if (state != null && sides.typed == TypedField.GLUCOSE && state.glucoseLine.units != null && !state.glucoseLine.on) ({ InBrief(state, listOf(Spot.GLUCOSE)) }) else null
     Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         if (!besideKeyboard) Bar(callbacks, canShowSum = state?.receipt != null, open)
-        if (state != null) {
-            val tight = state.notices.isNotEmpty() && state.typing.isNotEmpty()
-            CompositionLocalProvider(LocalSides provides if (low) sides else null) { Entries(state, callbacks, open, fade = if (besideKeyboard) 0.dp else if (tight) 12.dp else 28.dp, Modifier.weight(1f)) }
-            Column(Modifier.bottomBarSafeArea().padding(horizontal = HomeGrid.margin).padding(bottom = if (besideKeyboard) 4.dp else 8.dp)) {
-                Box(if (low) Modifier.weight(1f, fill = false).fading(rememberScrollState()) else Modifier) {
-                    Restrained(low) { NoticeLine(state.notices, state.decimals, state.suggestedHighlighted, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp, fits = low) }
-                }
-                RestrainedDose(besideKeyboard, state.recordOnly) { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = if (state.notices.isEmpty()) 8.dp else 0.dp), if (low) lowDoseHeight else 56.dp) }
+        if (state != null) CompositionLocalProvider(LocalSides provides if (low) sides else null) { Lines(state, callbacks, open, low, besideKeyboard) }
+    }
+}
+
+/** The dose is measured first, then the notice. What is told in brief leaves the typed field its room, and the lines take the rest. */
+@Composable
+private fun ColumnScope.Lines(state: CalculatorState, callbacks: CalculatorCallbacks, open: (CalculatorSheet) -> Unit, low: Boolean, besideKeyboard: Boolean) {
+    val tight = state.notices.isNotEmpty() && state.typing.isNotEmpty()
+    val fade = if (besideKeyboard) 0.dp else if (tight) 12.dp else 28.dp
+    val scroll = rememberScrollState()
+    val lines = remember { Lines() }
+    val covered = with(LocalDensity.current) { fade.roundToPx() }
+    val spots by remember(state, scroll, lines, covered) { derivedStateOf { lines.told(state, scroll, covered / 2) } }
+    val isTyping = isKeyboardOpen && LocalFieldInUse.current.field != null
+    // With large text four warnings would leave the typed field no room.
+    val cramped = low || isShortScreen && isTyping
+    Layout(contents = listOf(
+        { CompositionLocalProvider(LocalLines provides lines) { Entries(state, callbacks, open, fade, scroll, Modifier) } },
+        { if (spots.isNotEmpty()) Box(Modifier.fading(rememberScrollState())) { Restrained { InBrief(state, spots, Modifier.padding(horizontal = HomeGrid.tilePadding, vertical = 4.dp)) } } },
+        {
+            Box(if (low) Modifier.fading(rememberScrollState()) else Modifier) {
+                Restrained(cramped) { NoticeLine(state.notices, state.decimals, state.suggestedHighlighted, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp, fits = cramped) }
             }
+        },
+        { RestrainedDose(besideKeyboard, state.recordOnly) { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = if (state.notices.isEmpty()) 8.dp else 0.dp), if (low) lowDoseHeight else 56.dp) } }
+    ), Modifier.weight(1f).bottomBarSafeArea().padding(bottom = if (besideKeyboard) 4.dp else 8.dp)) { (entries, briefs, notices, doses), constraints ->
+        val margin = HomeGrid.margin.roundToPx()
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        fun below(most: Int) = Constraints(minWidth = 0, maxWidth = max(0, width - 2 * margin), maxHeight = max(0, most))
+        val dose = doses.single().measure(below(height))
+        val notice = notices.single().measure(below(height - dose.height))
+        val room = max(0, height - dose.height - notice.height)
+        val field = if (low) LOW_LINE.roundToPx() else lines.field.run { last - first } + covered
+        // Less than a line of it says nothing.
+        val forBrief = (if (isTyping) room - field else room / 2).takeIf { it >= BRIEF_LINE.roundToPx() } ?: 0
+        val brief = briefs.singleOrNull()?.measure(below(forBrief))
+        lines.brief = brief?.height ?: 0
+        val rest = entries.single().measure(Constraints.fixed(width, room - lines.brief))
+        layout(width, height) {
+            rest.placeRelative(0, 0)
+            brief?.placeRelative(margin, rest.height)
+            notice.placeRelative(margin, room)
+            dose.placeRelative(margin, height - dose.height)
         }
     }
 }
+
+private val LOW_LINE = 50.dp
+private val BRIEF_LINE = 20.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -191,24 +236,37 @@ private fun Bar(callbacks: CalculatorCallbacks, canShowSum: Boolean, open: (Calc
 )
 
 @Composable
-private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open: (CalculatorSheet) -> Unit, fade: Dp, modifier: Modifier) {
-    val scroll = rememberScrollState()
+private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open: (CalculatorSheet) -> Unit, fade: Dp, scroll: ScrollState, modifier: Modifier) {
     val page = MaterialTheme.colorScheme.surface
     val sides = LocalSides.current
     val typed = sides?.typed
-    val line = with(LocalDensity.current) { 50.dp.roundToPx() }
+    val line = with(LocalDensity.current) { LOW_LINE.roundToPx() }
     // Where not even one line fits, its middle.
     if (typed != null) LaunchedEffect(typed, sides.typedTop, scroll.viewportSize) { scroll.scrollTo(sides.typedTop + max(0, line - scroll.viewportSize) / 2) }
-    val inSight = remember { TypedLine() }
+    val lines = LocalLines.current ?: return
     if (sides == null && isKeyboardOpen && LocalFieldInUse.current.field != null) {
         val rest = rememberKeyboardRest()
         val under = with(LocalDensity.current) { fade.roundToPx() }
-        LaunchedEffect(inSight.top, inSight.bottom, scroll.viewportSize, under) {
+        val line = lines.typed
+        val field = lines.field
+        // Where it was left. Somewhere else the user has scrolled, and what is then told in brief must not take them back.
+        val left = remember(line, field, scroll.viewportSize + lines.brief, under) { intArrayOf(NOWHERE) }
+        LaunchedEffect(left, scroll.viewportSize) {
             rest()
-            if (inSight.bottom > 0) scroll.animateScrollTo(scroll.value.coerceIn(minOf(inSight.top, max(0, inSight.bottom + under - scroll.viewportSize)), inSight.top))
+            if (line.isEmpty() || left[0] != NOWHERE && left[0] != scroll.value) return@LaunchedEffect
+            left[0] = NOWHERE
+            fun showing(range: IntRange) = max(0, range.last + under - scroll.viewportSize)
+            val top = max(line.first, minOf(field.first, showing(field)))
+            try {
+                scroll.animateScrollTo(scroll.value.coerceIn(minOf(top, showing(line)), top))
+                left[0] = scroll.value
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                left[0] = INTERRUPTED
+            }
         }
     }
-    CompositionLocalProvider(LocalTypedLine provides inSight) { Column(
+    Column(
         modifier.drawWithContent {
             drawContent()
             val height = fade.toPx()
@@ -216,15 +274,18 @@ private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open
                 drawRect(Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.5f to page, startY = size.height - height, endY = size.height), Offset(0f, size.height - height))
         }.locked(state.isLocked).verticalScroll(scroll).clearFocusOnTap(LocalFocusManager.current).onPlaced {
             sides?.content = it
-            inSight.content = it
+            lines.content = it
         }.padding(horizontal = HomeGrid.margin),
         verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 8.dp else 16.dp)
     ) {
         EnterCard(state, callbacks, if (isShortScreen) 52.dp else 56.dp)
         CountsCard(state, callbacks)
         OptionTiles(state, if (isShortScreen) 48.dp else 56.dp, open)
-    } }
+    }
 }
+
+private const val NOWHERE = -1
+private const val INTERRUPTED = -2
 
 /** Takes no touch: the second tap of a double tap in a dialog falls on what lies under it. */
 internal fun Modifier.locked(isLocked: Boolean): Modifier = if (!isLocked) this else pointerInput(Unit) {
