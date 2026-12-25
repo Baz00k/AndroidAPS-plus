@@ -89,7 +89,7 @@ internal fun receipt(state: CalculatorState, sum: Sum, parts: Parts, carbsOnBoar
     if (sum.correction.rounded() != 0) {
         if (suggestedUncut > 0) {
             roundTo(suggestedUncut)
-            total(if (suggestedUncut > state.maxBolus) ReceiptPart.SUBTOTAL else ReceiptPart.SUGGESTED, printed)
+            total(ReceiptPart.SUGGESTED, printed)
         }
         // Beside a total it is what the total leaves, whose own rounding says nothing more.
         part(ReceiptPart.CORRECTION, if (state.total != null) sum.uncut.rounded() - printed else sum.correction.rounded())

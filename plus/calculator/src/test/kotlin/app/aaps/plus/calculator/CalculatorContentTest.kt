@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import app.aaps.core.data.model.CarbsType
@@ -185,6 +188,32 @@ class CalculatorContentTest {
     }
 
     @Test
+    fun `one gram is spoken as one`() {
+        state = state.copy(carbs = 1, carbsNow = 1, addButtons = listOf(1, -1))
+        show()
+        for (spoken in listOf("Carbs, 1 gram", "Add 1 gram", "Take off 1 gram", "Give 4.10 units, record 1 gram")) compose.onNodeWithContentDescription(spoken).assertExists()
+        state = state.copy(recordOnly = true)
+        compose.onNodeWithContentDescription("Record only, not delivered, 4.10 units and 1 gram").assertExists()
+        state = state.copy(recordOnly = false, dose = 0.0)
+        compose.onNodeWithContentDescription("Record 1 gram").assertExists()
+    }
+
+    @Test
+    fun `while the dose is on its way the second tap of a double tap changes nothing`() {
+        var added = 0
+        state = state.copy(isLocked = true)
+        compose.setContent { CalculatorContent(state, CalculatorCallbacks(onAddCarbs = { added += it })) }
+        compose.onNodeWithContentDescription("Add 10 grams").performTouchInput { click() }
+        compose.waitForIdle()
+        assertThat(added).isEqualTo(0)
+        state = state.copy(isLocked = false)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Add 10 grams").performTouchInput { click() }
+        compose.waitForIdle()
+        assertThat(added).isEqualTo(10)
+    }
+
+    @Test
     fun `an emptied field says what counts instead`() {
         show()
         typeInto("lucose, ", "9")
@@ -193,9 +222,10 @@ class CalculatorContentTest {
         assertThat(typed.last()).isEqualTo(TypedField.GLUCOSE to "")
         field("Glucose, 142").assertExists()
 
-        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("")), suggested = 7.25)
+        state = state.copy(typing = mapOf(TypedField.DOSE to Typing("")), suggested = 7.25, dose = 7.25)
         compose.waitForIdle()
-        compose.onNodeWithText("7.25", useUnmergedTree = true).assertIsDisplayed()
+        // The field and the button.
+        compose.onAllNodesWithText("7.25", useUnmergedTree = true).assertCountEquals(2)
     }
 
     @Test

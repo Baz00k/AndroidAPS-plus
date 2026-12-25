@@ -15,22 +15,36 @@
 - **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase
   it belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving,
   turning or stopping the screen drops the prepared dose: upstream's dialog host drops the open confirmation without a
-  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap. ✕ and Back
-  drop it when they are pressed, as the screen stays for a moment in which a confirmation would come up over home.
-- **It calls the executor itself.** Upstream's `deliverManualWizard()` ignores what `commit` answers, so a refusal
-  after the confirmation would look like a given dose. The rest of that function is repeated in `DoseFlow`.
-- **After OK a failure is never "not given".** When `commit` breaks off or has no certain answer, the user is told
-  that AAPS cannot tell and to look at the pump.
+  word. The calculator then says "Not confirmed, nothing given" until the next entry or tap, and so it does when a
+  question ran out. ✕ and Back drop it when they are pressed, as the screen stays for a moment in which a confirmation
+  would come up over home.
+- **It calls the executor itself,** and sends the dialogs of `showWizardBolusConfirmation()` itself. Upstream's
+  `deliverManualWizard()` ignores what `commit` answers, so a refusal after the confirmation would look like a given
+  dose.
+- **At OK everything is read again,** for the entries of the tap, by then up to two minutes later. The dose is dropped
+  when it, or under a total the suggestion, is smaller by a pump step or more, and when it cannot be read or given any
+  more. When it would be more, what was confirmed is given.
+- **An OK ends in one dose or one refusal.** From OK to the commit the phase is `Giving`, which only that one coroutine
+  ends: a second OK, turning, leaving, ✕ and Back do nothing in it. A look that takes 10 s or outlasts the prepared
+  dose is a refusal.
+- **A refusal says first that nothing was given and nothing recorded,** where that is certain: before the commit, and
+  when the running mode refused it or the prepared dose had expired. Of what the queue or the pump answers at once,
+  and when `commit` breaks off, the user is told that AAPS cannot tell and to look at the pump.
+- **What `DoseFlow` tells waits for the screen.** Upstream's bus loses a dialog that is sent while the phone is turned,
+  locked or on its home screen, so the calculator shows its messages itself and closes after the last one. Only when
+  the screen is gone for good do they go to the bus.
 - **The confirmation waits 0.7 s after the tap.** With the keyboard open its OK appears under the finger, and the
-  second tap of a double tap would give the dose unread. For the same time the button ignores taps after the dose
-  changed by itself, and after the keyboard moved the button: its ✓ lies where the button lands.
+  second tap of a double tap would give the dose unread. It waits as long after the bolus advisor's question, whose
+  "Yes" lies there too, and meanwhile the entries take no touch. A refusal waits after OK.
+  For the same time the button ignores taps after the dose changed by itself, and after the keyboard moved the button:
+  its ✓ lies where the button lands.
 - **What the user saw counts.** The tap waits for the preview of that moment. When it has another dose, other carbs or
   other counted lines than the screen had, nothing is prepared and the new state is shown first. The master's answer
   is then held against the button: one that is a pump step or more away is dropped and everything is read again. The
   same difference a second time in a row, in dose and carbs, is confirmed with its true amounts, or there would be no
   way on. Only a difference that was shown counts for that, and leaving the screen forgets it.
-- **The record is checked the same way** at its OK, by then up to two minutes later. The exception is a suggestion that
-  moved under a typed total: what was injected stays true, so it is written, with the calculation that was confirmed.
+- **The record is checked at its OK** against all that the user saw. The exception is a suggestion that moved
+  under a typed total: what was injected stays true, so it is written, with the calculation that was confirmed.
 - **A reading is old from 9 minutes by the clock.** It does not count then, is struck, and its field asks for a value.
   A typed value counts until it is cleared; a new reading does not replace it.
 - **So is a reading more than 5 minutes ahead of the clock,** as in upstream's loop: after the clock was set back it
@@ -51,6 +65,7 @@
   it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
   Each preview works out the correction it takes from the unrounded dose without one. A total of 0 never takes a
   correction above 0: that would cancel insulin on board and give insulin with the next carbs.
+- **"Suggested" is the dose before the limit cuts it,** or it would hide by how much.
 - **Under a total the suggestion is part of what the user saw.** When it moves by a pump step by itself, as after a
   bolus from elsewhere, "Suggested" is highlighted and a tap waits as for a changed dose.
 - **Numbers have the decimals of the pump's step,** three for 0.025 U. The step is a fact like the others, as it can
@@ -92,4 +107,6 @@
 - **The window does not move for the keyboard.** The activity asks for no mode, and Android then pushes the window up,
   warnings first. `NoPushingUp` turns that off while the calculator is open and back on after it. Two calculators can
   overlap, so what is asked of a window is counted: the first asks, the last gives back.
+- **A calculator that outlived its process closes itself.** Android restores the screen after it killed AAPS, but the
+  PIN is asked for only on the way in. The saved state holds a token of the process; turning keeps it.
 - **A double tap on home opens one calculator.** `onlyInFront()` lets the button open it only while home is in front.

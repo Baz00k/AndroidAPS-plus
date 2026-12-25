@@ -82,6 +82,10 @@
     <string name="calculator_carbs_needed">%1$d g carbs needed</string>
     <string name="calculator_more_later">%1$d g later, %2$s</string>
     <string name="calculator_suggested">Suggested %1$s U</string>
+    <string name="calculator_not_given">Nothing was given and nothing was recorded.\n%1$s</string>
+    <string name="calculator_less_now">The dose is smaller now. Check it and tap again.</string>
+    <string name="calculator_less_suggested_now">The suggested dose is smaller now. Check the total and tap again.</string>
+    <string name="calculator_no_dose_now">There is no dose to give any more.</string>
     <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
     <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
     <string name="calculator_record_unclear">AAPS cannot tell whether the dose was recorded. Look at the treatments before you record it again.</string>
@@ -89,10 +93,19 @@
     <string name="calculator_a11y_field">%1$s, %2$s %3$s</string>
     <string name="calculator_a11y_less">Less, %1$s</string>
     <string name="calculator_a11y_more">More, %1$s</string>
-    <string name="calculator_a11y_grams">grams</string>
+    <plurals name="calculator_a11y_grams">
+        <item quantity="one">gram</item>
+        <item quantity="other">grams</item>
+    </plurals>
     <string name="calculator_a11y_units">units</string>
-    <string name="calculator_a11y_add">Add %1$d grams</string>
-    <string name="calculator_a11y_take_off">Take off %1$d grams</string>
+    <plurals name="calculator_a11y_add">
+        <item quantity="one">Add %1$d gram</item>
+        <item quantity="other">Add %1$d grams</item>
+    </plurals>
+    <plurals name="calculator_a11y_take_off">
+        <item quantity="one">Take off %1$d gram</item>
+        <item quantity="other">Take off %1$d grams</item>
+    </plurals>
     <string name="calculator_a11y_back_to">Back to the suggested %1$s units</string>
     <string name="calculator_a11y_enter">Enter glucose, %1$s</string>
     <string name="calculator_a11y_old_value">Old value %1$s</string>
@@ -101,10 +114,19 @@
     <string name="calculator_a11y_unknown">%1$s unknown</string>
     <string name="calculator_a11y_low">Low</string>
     <string name="calculator_a11y_high">High</string>
-    <string name="calculator_a11y_give_both">Give %1$s units, record %2$d grams</string>
+    <plurals name="calculator_a11y_give_both">
+        <item quantity="one">Give %1$s units, record %2$d gram</item>
+        <item quantity="other">Give %1$s units, record %2$d grams</item>
+    </plurals>
     <string name="calculator_a11y_give">Give %1$s units</string>
-    <string name="calculator_a11y_carbs">Record %1$d grams</string>
-    <string name="calculator_a11y_record_both">Record only, not delivered, %1$s units and %2$d grams</string>
+    <plurals name="calculator_a11y_carbs">
+        <item quantity="one">Record %1$d gram</item>
+        <item quantity="other">Record %1$d grams</item>
+    </plurals>
+    <plurals name="calculator_a11y_record_both">
+        <item quantity="one">Record only, not delivered, %1$s units and %2$d gram</item>
+        <item quantity="other">Record only, not delivered, %1$s units and %2$d grams</item>
+    </plurals>
     <string name="calculator_a11y_record">Record only, not delivered, %1$s units</string>
     <string name="calculator_a11y_nothing">Nothing to give</string>
     <string name="calculator_a11y_sum">Show the sum</string>

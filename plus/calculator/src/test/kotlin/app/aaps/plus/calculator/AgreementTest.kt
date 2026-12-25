@@ -288,7 +288,7 @@ internal class AgreementTest : CalculatorTestBase() {
         whileCalculating = { error("database closed") }
         tap()
 
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_internal)))
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
     }
 

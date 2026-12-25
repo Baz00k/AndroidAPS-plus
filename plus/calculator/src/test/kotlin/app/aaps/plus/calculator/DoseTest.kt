@@ -1,5 +1,10 @@
 package app.aaps.plus.calculator
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
@@ -9,12 +14,11 @@ import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.ui.CoreUiStrings
 import com.google.common.collect.Range
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -115,7 +119,7 @@ internal class DoseTest : CalculatorTestBase() {
         tap()
         settle()
 
-        assertThat(messages).containsExactly("Pump disconnected")
+        assertThat(messages).containsExactly(notGiven("Pump disconnected"))
         assertThat(confirmations).isEmpty()
         tap()
         assertThat(executor.asked).hasSize(2)
@@ -128,7 +132,7 @@ internal class DoseTest : CalculatorTestBase() {
         tap()
         settle()
 
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_internal)))
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
     }
 
@@ -139,7 +143,7 @@ internal class DoseTest : CalculatorTestBase() {
         tap()
         settle()
 
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_internal)))
         assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
     }
 
@@ -153,7 +157,7 @@ internal class DoseTest : CalculatorTestBase() {
         answer { confirmations.single().onOk() }
         settle()
 
-        assertThat(messages).containsExactly("Pump disconnected")
+        assertThat(messages).containsExactly(notGiven("Pump disconnected"))
         verify(automation, never()).removeAutomationEventBolusReminder()
         verify(automation, never()).removeAutomationEventEatReminder()
     }
@@ -202,7 +206,7 @@ internal class DoseTest : CalculatorTestBase() {
         whenever(iobCobCalculator.ads).thenThrow(IllegalStateException("database closed"))
         tap()
 
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_internal)))
         assertThat(executor.asked).isEmpty()
         doReturn(ads).whenever(iobCobCalculator).ads
         settle()
@@ -219,7 +223,7 @@ internal class DoseTest : CalculatorTestBase() {
         answer { confirmations.single().onOk() }
         settle()
 
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
     }
 
     @Test
@@ -254,6 +258,286 @@ internal class DoseTest : CalculatorTestBase() {
         verify(automation, never()).removeAutomationEventEatReminder()
     }
 
+    private fun askAdvisor() {
+        openWithMeal()
+        executor.onPrepare = { ActionProgress.Prepared(it, listOf(line("all")), advisorApplies = true, advisorLines = listOf(line("correction")), wizardDetail = detail(insulin = 6.0, carbs = 60)) }
+        tap()
+        settle()
+        assertThat(advisorQuestions).hasSize(1)
+    }
+
+    @Test
+    fun `after the advisor's question the confirmation waits until a double tap is over`() {
+        for (yes in listOf(true, false)) {
+            dialogs.clear()
+            askAdvisor()
+            answer { advisorQuestions.single().run { if (yes) onYes() else onNo!!() } }
+            pass(DoseFlow.DOUBLE_TAP_MS - 1)
+            assertThat(confirmations).isEmpty()
+            assertThat(state.isLocked).isTrue()
+            pass(1)
+
+            assertThat(confirmations.single().confirmationLines).containsExactly(line(if (yes) "correction" else "all"))
+            assertThat(state.isLocked).isFalse()
+        }
+    }
+
+    @Test
+    fun `what comes between the advisor's answer and the confirmation drops the dose aloud`() {
+        val between = listOf<() -> Unit>({ sut.onHidden(); sut.onShown() }, { sut.giveUp() }, { sut.onAddCarbs(5) })
+        for (what in between) {
+            dialogs.clear()
+            executor.asked.clear()
+            executor.discarded.clear()
+            askAdvisor()
+            answer { advisorQuestions.single().onYes() }
+            pass(300)
+            what()
+            settle()
+
+            assertThat(confirmations).isEmpty()
+            assertThat(executor.discarded).containsExactly(1L)
+            assertThat(state.notices).contains(Notice.Dropped(record = false))
+            assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        }
+        assertThat(executor.committed).isEmpty()
+    }
+
+    @Test
+    fun `an advisor's question answered too late gives nothing and says so`() {
+        askAdvisor()
+        pass(SmbPause.MAX_DURATION.inWholeMilliseconds)
+        answer { advisorQuestions.single().onYes() }
+        settle()
+
+        assertThat(confirmations).isEmpty()
+        assertThat(executor.discarded).containsExactly(1L)
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
+        assertThat(state.notices).contains(Notice.Dropped(record = false))
+    }
+
+    @Test
+    fun `a confirmation that ran out says so, and an own cancel says nothing`() {
+        openWithMeal()
+        tap()
+        settle()
+        answer { confirmations.single().onCancel!!() }
+        assertThat(state.notices).isEmpty()
+
+        tap()
+        pass(SmbPause.MAX_DURATION.inWholeMilliseconds)
+        answer { confirmations.last().onCancel!!() }
+        assertThat(state.notices).containsExactly(Notice.Dropped(record = false))
+        assertThat(executor.discarded).containsExactly(1L, 2L)
+    }
+
+    @Test
+    fun `a question to record that ran out says so, and an own cancel says nothing`() {
+        askToRecord()
+        sut.onRecordCancelled(sut.phase.value as DoseFlow.Phase.ConfirmingRecord)
+        pass(0)
+        assertThat(state.notices).doesNotContain(Notice.Dropped(record = true))
+
+        tap()
+        settle()
+        val asked = sut.phase.value as DoseFlow.Phase.ConfirmingRecord
+        pass(SmbPause.MAX_DURATION.inWholeMilliseconds)
+        sut.onRecordCancelled(asked)
+        pass(0)
+        assertThat(state.notices).contains(Notice.Dropped(record = true))
+    }
+
+    private fun askToGive() {
+        openWithMeal()
+        tap()
+        settle()
+        assertThat(confirmations).hasSize(1)
+    }
+
+    private fun assertRefused(why: String) {
+        assertThat(executor.committed).isEmpty()
+        assertThat(executor.discarded).containsExactly(1L)
+        assertThat(messages).containsExactly(notGiven(why))
+        assertThat(sut.phase.value).isEqualTo(DoseFlow.Phase.Open)
+        assertThat(state.carbs).isEqualTo(60)
+    }
+
+    @Test
+    fun `a bolus from elsewhere before the OK drops the dose, and the new one is shown lit`() {
+        askToGive()
+        onBoard(bolus = 2.0, carbs = 0.0)
+        answer { confirmations.single().onOk() }
+        // Or the second tap of a double tap would close it unread.
+        pass(DoseFlow.DOUBLE_TAP_MS - 1)
+        assertThat(messages).isEmpty()
+        pass(1)
+
+        assertRefused(LESS)
+        assertThat(state.dose).isWithin(0.001).of(4.0)
+        assertThat(state.highlighted).isTrue()
+        pass(CalculatorViewModel.SETTLE_MS)
+        assertThat(state.highlighted).isFalse()
+        sut.onRead()
+        pass(0)
+        assertThat(messages).isEmpty()
+        assertThat(state.highlighted).isTrue()
+    }
+
+    @Test
+    fun `less by a step of the pump is refused, and by a rounding it is given`() {
+        askToGive()
+        onBoard(bolus = 0.02, carbs = 0.0)
+        answer { confirmations.single().onOk() }
+        settle()
+        assertThat(executor.committed).containsExactly(1L)
+
+        dialogs.clear()
+        executor.asked.clear()
+        executor.committed.clear()
+        onBoard(bolus = 0.0, carbs = 0.0)
+        askToGive()
+        onBoard(bolus = 0.05, carbs = 0.0)
+        answer { confirmations.single().onOk() }
+        settle()
+        assertRefused(LESS)
+    }
+
+    @Test
+    fun `when it would be more by now the confirmed dose is given`() {
+        onBoard(bolus = 2.0, carbs = 0.0)
+        open()
+        sut.onAddCarbs(60)
+        settle()
+        tap()
+        settle()
+        onBoard(bolus = 0.0, carbs = 0.0)
+        answer { confirmations.single().onOk() }
+        settle()
+
+        assertThat(executor.committed).containsExactly(1L)
+        assertThat(messages).isEmpty()
+    }
+
+    @Test
+    fun `under a typed total a smaller suggestion drops the dose, also from below 0`() {
+        for (before in listOf(0.0, 8.0)) {
+            dialogs.clear()
+            executor.asked.clear()
+            executor.discarded.clear()
+            onBoard(bolus = before, carbs = 0.0)
+            open()
+            sut.onAddCarbs(60)
+            sut.onTypeTotal()
+            sut.onType(TypedField.DOSE, "3")
+            settle()
+            tap()
+            settle()
+            onBoard(bolus = before + 2.0, carbs = 0.0)
+            answer { confirmations.single().onOk() }
+            settle()
+
+            assertRefused(LESS_SUGGESTED)
+            assertThat(state.dose).isWithin(0.001).of(3.0)
+        }
+    }
+
+    @Test
+    fun `at the OK nothing is given when the dose cannot be worked out or delivered any more`() {
+        val changes = listOf<Pair<String, () -> Unit>>(
+            "Pump disconnected" to { pumpRefuses("Pump disconnected") },
+            AUTOMATIC to { smb.value = true },
+            NO_DOSE to { runBlocking { whenever(profileFunction.getProfile()).thenReturn(null) } },
+            baseText.gs(CoreUiStrings.clientcontrol_fail_internal) to { whileReading = { error("database closed") } }
+        )
+        for ((why, change) in changes) {
+            dialogs.clear()
+            executor.asked.clear()
+            executor.discarded.clear()
+            askToGive()
+            change()
+            pass(0)
+            answer { confirmations.single().onOk() }
+            settle()
+            assertRefused(why)
+
+            pumpRefuses(null)
+            smb.value = false
+            runBlocking { whenever(profileFunction.getProfile()).thenReturn(profile) }
+            whileReading = {}
+        }
+    }
+
+    @Test
+    fun `whatever comes between the OK and the commit, there is one dose or one refusal`() {
+        val between = listOf<() -> Unit>({ answer { confirmations.single().onOk() } }, { answer { confirmations.single().onCancel!!() } }, { sut.onHidden(); sut.onShown() }, { sut.giveUp() }, { tap() }, { close() })
+        for (drops in listOf(false, true)) for (what in between) {
+            dialogs.clear()
+            executor.asked.clear()
+            executor.discarded.clear()
+            executor.committed.clear()
+            onBoard(bolus = 0.0, carbs = 0.0)
+            askToGive()
+            val slow = CompletableDeferred<Unit>()
+            whileReading = { slow.await() }
+            answer { confirmations.single().onOk() }
+            assertThat(state.isLocked).isTrue()
+            if (drops) onBoard(bolus = 2.0, carbs = 0.0)
+            what()
+            pass(0)
+            assertThat(sut.phase.value).isInstanceOf(DoseFlow.Phase.Giving::class.java)
+            assertThat(executor.committed).isEmpty()
+            slow.complete(Unit)
+            whileReading = {}
+            settle()
+            answer { confirmations.single().onOk() }
+            settle()
+
+            assertThat(executor.committed).hasSize(if (drops) 0 else 1)
+            assertThat(messages).hasSize(if (drops) 1 else 0)
+            if (sut.viewModelScope.isActive) sut.onRead()
+            assertThat(sut.told.value).isEmpty()
+        }
+    }
+
+    /** As when it is left for good. What it has to tell then goes to the screen that comes. */
+    private fun close() = ViewModelStore().run {
+        put("calculator", sut)
+        clear()
+    }
+
+    @Test
+    fun `a look at the OK that does not end gives nothing`() {
+        askToGive()
+        whileReading = { awaitCancellation() }
+        answer { confirmations.single().onOk() }
+        pass(9_000)
+        assertThat(messages).isEmpty()
+        whileReading = {}
+        pass(2_000)
+
+        assertRefused(baseText.gs(CoreUiStrings.clientcontrol_fail_internal))
+    }
+
+    @Test
+    fun `an OK whose look outlasts the prepared dose gives nothing`() {
+        askToGive()
+        pass(SmbPause.MAX_DURATION.inWholeMilliseconds - 3_000)
+        whileReading = { awaitCancellation() }
+        answer { confirmations.single().onOk() }
+        pass(3_000)
+        whileReading = {}
+        settle()
+
+        assertRefused(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+    }
+
+    @Test
+    fun `a failure of the pump or the queue at once is unclear, never nothing`() {
+        for (why in listOf(baseText.gs(CoreUiStrings.treatmentdeliveryerror) + "\nOccluded", baseText.gs(CoreUiStrings.bolus_cancelled_no_insulin, "Import"), null))
+            messagesOfOkFor(ActionProgress.Rejected(FailureReason.ExecutionFailed, why))
+        messagesOfOkFor(ActionProgress.Rejected(FailureReason.NotReachable))
+    }
+
     @Test
     fun `turning the phone during the confirmation drops the dose and frees the button`() {
         openWithMeal()
@@ -267,7 +551,7 @@ internal class DoseTest : CalculatorTestBase() {
         answer { confirmations.single().onOk() }
         settle()
         assertThat(executor.committed).isEmpty()
-        assertThat(messages).containsExactly(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+        assertThat(messages).containsExactly(notGiven(baseText.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
 
         tap()
         settle()

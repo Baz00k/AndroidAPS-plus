@@ -100,7 +100,8 @@ internal fun calculatorState(
             suggested?.takeIf { total != null || noResult == null && !Round.isSame(correction, 0.0) }?.let(Notice::Suggested)
         ).let { all -> all.filter { !it.quiet } + all.filter { it.quiet }.takeLast(maxOf(0, MOST_NOTICES - all.count { !it.quiet })) },
         canGive = dose != null && (dose > 0 || carbsNow > 0) && !waits,
-        preparing = phase is DoseFlow.Phase.Preparing,
+        preparing = phase is DoseFlow.Phase.Preparing || phase is DoseFlow.Phase.Answered || phase is DoseFlow.Phase.Giving,
+        isLocked = phase is DoseFlow.Phase.Answered || phase is DoseFlow.Phase.Giving,
         highlighted = highlighted.dose,
         suggestedHighlighted = highlighted.suggested,
         receipt = null

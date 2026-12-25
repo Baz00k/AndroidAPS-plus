@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -16,9 +17,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.navigation.ElementType
+import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.LocalMetroViewModelFactory
 import app.aaps.core.ui.compose.TABLET_MIN_SW_DP
 import app.aaps.core.ui.compose.dialogs.ElementConfirmationDialog
+import app.aaps.core.ui.compose.dialogs.OkDialog
 import app.aaps.core.ui.compose.metroViewModel
 import app.aaps.core.ui.compose.platformMetroViewModelFactory
 import app.aaps.core.ui.compose.preference.PreferenceSheetContent
@@ -26,6 +29,8 @@ import app.aaps.core.ui.compose.preference.PreferenceSubScreenDef
 import app.aaps.core.ui.compose.smallestScreenWidthDp
 import app.aaps.ui.compose.wizardDialog.WizardDialogScreen
 import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
+import java.util.UUID
+import app.aaps.core.ui.compose.stringResource as upstreamString
 
 /** The calculator on phones. Tablets and AAPSClient get upstream's. */
 @Composable
@@ -34,21 +39,27 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
         WizardDialogScreen(wizardSettingsDef = wizardSettings, onNavigateBack = onNavigateBack)
         return
     }
+    if (isFromAnotherProcess()) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // Navigation ignores a way back before the screen is resumed.
+        LaunchedEffect(Unit) { lifecycle.withResumed(onNavigateBack) }
+        return
+    }
     val wizard = metroViewModel<WizardDialogViewModel>()
     val factory = LocalMetroViewModelFactory.current ?: platformMetroViewModelFactory()
     val viewModel = viewModel { factory.createManuallyAssistedFactory(CalculatorViewModel.Factory::class)().create(wizard) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val phase by viewModel.phase.collectAsStateWithLifecycle()
+    val told by viewModel.told.collectAsStateWithLifecycle()
 
     LifecycleStartEffect(viewModel) {
         viewModel.onShown()
         onStopOrDispose { viewModel.onHidden() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(phase == DoseFlow.Phase.Confirmed) {
-        // Navigation ignores a way back before the screen is resumed.
-        if (phase == DoseFlow.Phase.Confirmed) lifecycle.withResumed(onNavigateBack)
-    }
+    val isDone = phase == DoseFlow.Phase.Confirmed && told.isEmpty()
+    LaunchedEffect(isDone) { if (isDone) lifecycle.withResumed(onNavigateBack) }
+    told.firstOrNull()?.let { OkDialog(title = upstreamString(CoreUiStrings.boluswizard), message = it, onDismiss = viewModel::onRead) }
     (phase as? DoseFlow.Phase.ConfirmingRecord)?.let { asked ->
         ElementConfirmationDialog(
             elementType = ElementType.BOLUS_WIZARD,
@@ -64,10 +75,22 @@ fun CalculatorScreen(config: Config, wizardSettings: PreferenceSubScreenDef, onN
     CalculatorContent(state, callbacks) { PreferenceSheetContent(wizardSettings, Modifier.padding(bottom = 24.dp)) }
 }
 
+/**
+ * Whether the screen was restored after the process was killed. Whoever comes back then has not been asked for the PIN,
+ * which stands before every way in.
+ */
+@Composable
+internal fun isFromAnotherProcess(process: String = PROCESS): Boolean = rememberSaveable { process } != process
+
+private val PROCESS = UUID.randomUUID().toString()
+
 internal fun CalculatorViewModel.callbacks(lifecycle: Lifecycle, onNavigateBack: () -> Unit) = CalculatorCallbacks(
+    // A dose that is just being given closes the screen itself, and a refusal is told on it.
     onClose = {
-        giveUp()
-        onNavigateBack()
+        if (phase.value !is DoseFlow.Phase.Giving) {
+            giveUp()
+            onNavigateBack()
+        }
     },
     onType = ::onType,
     typed = ::typed,

@@ -199,7 +199,7 @@ private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: 
         {
             RestrainedDose(typed != null, state.recordOnly) { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = 4.dp, bottom = if (veryLow) 4.dp else 8.dp), lowDoseHeight) }
         }
-    ), Modifier.fillMaxSize()) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
+    ), Modifier.fillMaxSize().locked(state.isLocked)) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
         val gap = (if (veryLow) 8.dp else 12.dp).roundToPx()
         val width = max(0, constraints.maxWidth - gap) / 2
         val height = constraints.maxHeight

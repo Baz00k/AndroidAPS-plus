@@ -344,7 +344,7 @@ internal fun NumberField(
     }
     // Its handles would hide what stands under the field, and Compose cannot leave them out.
     val colors = LocalTextSelectionColors.current
-    CompositionLocalProvider(LocalTextSelectionColors provides if (selected) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
+    CompositionLocalProvider(LocalTextSelectionColors provides if (selected || text.selection.collapsed) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
         state = text,
         modifier = modifier
             .minimumInteractiveComponentSize()

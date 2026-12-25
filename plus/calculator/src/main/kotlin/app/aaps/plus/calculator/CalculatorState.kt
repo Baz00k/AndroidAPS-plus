@@ -55,7 +55,7 @@ data class CalculatorState(
     val carbsNow: Int,
     /** What the meal type leaves for later. It changes nothing in [dose]. */
     val carbsLater: CarbsLater?,
-    /** The dose without the correction. */
+    /** The dose without the correction, before any limit cuts it. */
     val suggested: Double?,
     val noResult: NoResult?,
     val recordOnly: Boolean,
@@ -64,6 +64,8 @@ data class CalculatorState(
     /** Whether a tap on the button would do something, were nothing under way. */
     val canGive: Boolean,
     val preparing: Boolean,
+    /** The user has answered for these very entries. */
+    val isLocked: Boolean,
     /** The dose has just changed without the user. */
     val highlighted: Boolean,
     /** So has the suggested one, while a [total] stands beside it. */

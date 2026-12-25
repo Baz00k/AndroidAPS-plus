@@ -12,6 +12,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
@@ -65,7 +66,8 @@ class CalculatorViewModel(
     private val previewer: Previewer,
     private val persistenceLayer: PersistenceLayer,
     private val rxBus: RxBus,
-    private val preferences: Preferences
+    private val preferences: Preferences,
+    private val rh: ResourceHelper
 ) : ViewModel() {
 
     private val facts = MutableStateFlow<Facts?>(null)
@@ -92,6 +94,10 @@ class CalculatorViewModel(
     private var settling: Job? = null
 
     val phase: StateFlow<DoseFlow.Phase> = doseFlow.phase
+    val told: StateFlow<List<String>> = doseFlow.told
+
+    /** Behind the message the changed dose would light up unseen. */
+    @Volatile private var lightsAfterReading = false
 
     /** Null until everything was read and calculated once. */
     val state: StateFlow<CalculatorState?> =
@@ -176,9 +182,10 @@ class CalculatorViewModel(
         val facts = facts.value ?: return null
         val choices = wizard.uiState.value
         if (!choices.initialized && facts.hasProfile) return null
-        val entry = entry.value
-        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
+        return question(choices, entry.value, facts)
     }
+
+    private fun question(choices: WizardDialogUiState, entry: Entry, facts: Facts) = Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
 
     /** The preview for the entries and facts at its end, however often they change on the way. [anew]: also when it is known for the same ones. */
     private suspend fun caughtUp(anew: Boolean): Preview? {
@@ -225,6 +232,13 @@ class CalculatorViewModel(
 
     override fun onCleared() {
         doseFlow.abandon()
+        doseFlow.onGone()
+    }
+
+    fun onRead() {
+        doseFlow.onRead()
+        if (lightsAfterReading) settle(Highlight(dose = true))
+        lightsAfterReading = false
     }
 
     private fun settle(highlight: Highlight = Highlight()) {
@@ -237,8 +251,7 @@ class CalculatorViewModel(
     }
 
     private inline fun change(action: () -> Unit) {
-        doseFlow.dropPreparing()
-        dropped.value = null
+        dropped.value = doseFlow.dropPreparing()
         action()
     }
 
@@ -472,17 +485,54 @@ class CalculatorViewModel(
                         doseFlow.confirmRecord(tap, outcome.recordLines(), state.offer, now)
                     }
 
-                    else                                                                     -> doseFlow.prepare(tap, outcome.inputs, outcome.dose) {
-                        viewModelScope.launch {
-                            settle(Highlight(dose = true))
-                            orElse(Unit) { lookAgain() }
-                        }.join()
-                    }
+                    else                                                                     -> doseFlow.prepare(tap, outcome.inputs, outcome.dose, Asker(wizard.uiState.value, entry.value, now))
                 }
             } catch (_: Exception) {
                 ensureActive()
                 if (doseFlow.release(tap)) doseFlow.tellFailure()
             }
+        }
+    }
+
+    /** The entries of a tap and what came of them. The screen can be gone when it is asked again. */
+    private inner class Asker(private val choices: WizardDialogUiState, private val entries: Entry, private val before: Preview) : DoseFlow.Asker {
+
+        override suspend fun onOtherDose() = viewModelScope.launch { showChange() }.join()
+
+        /** More than was confirmed does not matter: that is what is given. */
+        override suspend fun refusal(): String? {
+            readFacts()
+            val facts = facts.value ?: return rh.gs(R.string.calculator_no_dose_now)
+            val now = previewer.read(question(choices, entries, facts))
+            val state = calculatorState(choices.copy(smbBeingDelivered = wizard.uiState.value.smbBeingDelivered), entries, now)
+            fun isLess(amount: (Outcome) -> Double): Boolean {
+                val was = before.outcome?.let(amount) ?: return true
+                val isNow = now.outcome?.let(amount) ?: return true
+                return isNow < was && Round.isMoreThanRounding(was, isNow, facts.step.takeIf { it > 0 } ?: DoseFlow.LEAST_STEP)
+            }
+            return when {
+                facts.recordOnly != null                                            -> facts.recordOnly.reason ?: rh.gs(R.string.calculator_pump_not_ready)
+                Notice.AutomaticBolus in state.notices                              -> rh.gs(R.string.calculator_automatic_bolus)
+                !state.canGive                                                      -> rh.gs(R.string.calculator_no_dose_now)
+                isLess { it.dose }                                                  -> rh.gs(R.string.calculator_less_now)
+                // The total itself never moves. Below 0 the suggestion can still fall.
+                state.total != null && isLess { it.parts.suggestedUncut }           -> rh.gs(R.string.calculator_less_suggested_now)
+                else                                                                -> null
+            }
+        }
+
+        override fun onRefused() {
+            lightsAfterReading = true
+            viewModelScope.launch { showChange() }
+        }
+
+        override fun onRanOut() {
+            dropped.value = Notice.Dropped(record = false)
+        }
+
+        private suspend fun showChange() {
+            settle(Highlight(dose = true))
+            orElse(Unit) { lookAgain() }
         }
     }
 
@@ -495,7 +545,9 @@ class CalculatorViewModel(
         asked.preview.outcome?.takeIf { holds }?.let { it::record }
     }
 
-    fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.recordCancelled(asked)
+    fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) {
+        if (doseFlow.recordCancelled(asked)) dropped.value = Notice.Dropped(record = true)
+    }
 
     @ContributesIntoMap(AppScope::class, binding = binding<ManualViewModelAssistedFactory>())
     @ManualViewModelAssistedFactoryKey(Factory::class)

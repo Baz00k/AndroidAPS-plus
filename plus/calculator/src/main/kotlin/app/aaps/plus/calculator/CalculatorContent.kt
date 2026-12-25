@@ -47,11 +47,14 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -211,7 +214,7 @@ private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open
             val height = fade.toPx()
             if (height > 0 && scroll.maxValue - scroll.value > 4.dp.toPx())
                 drawRect(Brush.verticalGradient(0f to page.copy(alpha = 0f), 0.5f to page, startY = size.height - height, endY = size.height), Offset(0f, size.height - height))
-        }.verticalScroll(scroll).clearFocusOnTap(LocalFocusManager.current).onPlaced {
+        }.locked(state.isLocked).verticalScroll(scroll).clearFocusOnTap(LocalFocusManager.current).onPlaced {
             sides?.content = it
             inSight.content = it
         }.padding(horizontal = HomeGrid.margin),
@@ -221,6 +224,11 @@ private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open
         CountsCard(state, callbacks)
         OptionTiles(state, if (isShortScreen) 48.dp else 56.dp, open)
     } }
+}
+
+/** Takes no touch: the second tap of a double tap in a dialog falls on what lies under it. */
+internal fun Modifier.locked(isLocked: Boolean): Modifier = if (!isLocked) this else pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
 @Composable
@@ -247,14 +255,14 @@ private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, he
     EnterLine(TypedField.CARBS, name, inputOf(typing, tooMany), height, widestField(TypedField.CARBS, unit, style = figureStyle), fieldWidth(typing.textOr("${state.carbs}"), unit, figureStyle), helps = {
         for (grams in state.addButtons) HelpButton(
             text = if (grams < 0) "$MINUS${-grams}" else "+$grams",
-            spoken = if (grams < 0) stringResource(R.string.calculator_a11y_take_off, -grams) else stringResource(R.string.calculator_a11y_add, grams),
+            spoken = if (grams < 0) pluralStringResource(R.plurals.calculator_a11y_take_off, -grams, -grams) else pluralStringResource(R.plurals.calculator_a11y_add, grams, grams),
             enabled = !typing.isRefused && if (grams < 0) state.carbs > 0 else state.carbs < state.maxCarbs,
             modifier = Modifier.weight(1f)
         ) { callbacks.onAddCarbs(grams) }
     }) {
         Stepper(
             field = TypedField.CARBS, value = "${state.carbs}", unit = unit, name = name,
-            spokenUnit = stringResource(R.string.calculator_a11y_grams), typing = typing, wrong = tooMany,
+            spokenUnit = pluralStringResource(R.plurals.calculator_a11y_grams, numberOf(typing.textOr("${state.carbs}"))?.toInt() ?: 0), typing = typing, wrong = tooMany,
             standing = if (state.carbs == 0) Standing.USUAL else Standing.SET, callbacks = callbacks, modifier = it, style = figureStyle, minHeight = 48.dp,
             canLess = typing.canLess && (typing.isRefused || state.carbs > 0), canMore = typing.canMore && (typing.isRefused || state.carbs < state.maxCarbs)
         )
@@ -276,7 +284,8 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     val dose = state.total ?: state.dose ?: state.suggested
     val value = when {
         state.total != null -> unitsText(state.total, state.decimals)
-        whole               -> suggested
+        // An empty field counts what stands in it.
+        whole               -> state.dose?.let { unitsText(it, state.decimals) } ?: suggested
         none                -> "0"
         else                -> signedUnitsText(state.correction, state.decimals)
     }

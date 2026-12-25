@@ -34,7 +34,6 @@ internal data class Facts(
     val insulinOnBoard: Double,
     /** In grams, null when not known. */
     val carbsOnBoard: Double?,
-    /** Whether one runs. */
     /** The pump's step in units. It can come late, and change with the insulin. */
     val step: Double,
     val hasProfile: Boolean,

@@ -65,6 +65,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.Mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
 
 /**
@@ -140,6 +141,11 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement3)).thenReturn(-10)
         whenever(commandQueue.smbBeingDelivered).thenReturn(smb)
         whenever(rh.gs(R.string.calculator_changed_meanwhile)).thenReturn(CHANGED)
+        whenever(rh.gs(eq(R.string.calculator_not_given), any<String>())).thenAnswer { notGiven(it.getArgument(1)) }
+        whenever(rh.gs(R.string.calculator_less_now)).thenReturn(LESS)
+        whenever(rh.gs(R.string.calculator_less_suggested_now)).thenReturn(LESS_SUGGESTED)
+        whenever(rh.gs(R.string.calculator_no_dose_now)).thenReturn(NO_DOSE)
+        whenever(rh.gs(R.string.calculator_automatic_bolus)).thenReturn(AUTOMATIC)
         whenever(rh.gs(R.string.calculator_unclear)).thenReturn(UNCLEAR)
         whenever(rh.gs(R.string.calculator_record_unclear)).thenReturn(RECORD_UNCLEAR)
         testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.05 }
@@ -164,6 +170,8 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(preferences.get(UnitDoubleKey.OverviewLowMark)).thenReturn(if (mgdl) 72.0 else 4.0)
         whenever(preferences.get(UnitDoubleKey.OverviewHighMark)).thenReturn(if (mgdl) 180.0 else 10.0)
     }
+
+    private val dialogHost by lazy { scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } } }
 
     /** Null: there is none. */
     protected fun reading(mgdl: Double?, ageMinutes: Long = 1) {
@@ -246,19 +254,19 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     }
 
     protected fun start(route: Map<String, String> = emptyMap()) {
-        scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } }
+        dialogHost
         upstream = WizardDialogViewModel(
             SavedStateHandle(route), wizards, constraintsChecker, profileFunction, profileUtil, profileRepository, activePlugin, ch, iobCobCalculator, records,
             preferences, config, baseText, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, executor, rxBus, scope, commandQueue
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, automation, rxBus, baseText, rh, scope),
+            DoseFlow(executor, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
             FactsReader(
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
             ),
             Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
-            persistenceLayer, rxBus, preferences
+            persistenceLayer, rxBus, preferences, rh
         )
         sut.onShown()
     }
@@ -289,7 +297,10 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     }
 
     protected val confirmations get() = dialogs.filterIsInstance<EventShowDialog.OkCancel>()
-    protected val messages get() = dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
+    protected val advisorQuestions get() = dialogs.filterIsInstance<EventShowDialog.YesNoCancel>()
+
+    /** On the screen, or on the one that comes after it. */
+    protected val messages get() = sut.told.value + dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
 
     /** Answers as the master does, or with what a test puts here. */
     protected class FakeExecutor(master: suspend (MasterActionExecutor.WizardInputs) -> EventData.WizardDetail) : WizardExecutor {
@@ -324,6 +335,12 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     protected companion object {
 
         const val CHANGED = "changed"
+        const val LESS = "less"
+        const val LESS_SUGGESTED = "less suggested"
+        const val NO_DOSE = "no dose"
+        const val AUTOMATIC = "automatic bolus"
+
+        fun notGiven(why: String) = "nothing given: $why"
         const val UNCLEAR = "unclear"
         const val RECORD_UNCLEAR = "record unclear"
     }
