@@ -14,6 +14,7 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
 import app.aaps.core.interfaces.utils.Round
+import app.aaps.ui.compose.wizardDialog.WizardDialogUiState
 import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
 import app.aaps.ui.compose.wizardDialog.bgRange
 import app.aaps.ui.compose.wizardDialog.bgStep
@@ -45,7 +46,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.math.abs
 
 /**
  * Keeps one [Preview] for the entries and facts of the moment, which the button, a tap and a record all go by. Upstream's
@@ -68,6 +68,10 @@ class CalculatorViewModel(
     private val shown = MutableStateFlow(false)
     private val reading = Mutex()
 
+    /** Calculations are numbered as they begin. [newest] is the one in [preview]. */
+    private var begun = 0
+    private var newest = 0
+
     /** Runs while the dose may have changed under the user's finger. */
     private var settling: Job? = null
 
@@ -82,16 +86,17 @@ class CalculatorViewModel(
     init {
         viewModelScope.launch { shown.collectLatest { if (it) keepUpToDate() } }
         viewModelScope.launch {
-            combine(wizard.uiState, entry, facts) { _, _, _ -> question() }.filterNotNull().distinctUntilChanged().collectLatest { orElse(Unit) { caughtUp() } }
+            combine(wizard.uiState, entry) { _, _ -> question() }.filterNotNull().distinctUntilChanged().collectLatest { orElse(Unit) { caughtUp(anew = false) } }
         }
         viewModelScope.launch {
             var before: Preview? = null
             preview.filterNotNull().collect { now ->
                 val last = before
                 before = now
-                // The user changes entries, never facts.
+                // With the same facts another question comes from the user, and another answer to the same one from upstream.
+                val byItself = last != null && (now.question.facts != last.question.facts || now.question == last.question)
                 if (last == null) settle(highlight = false)
-                else if (now.question.facts !== last.question.facts && now.offer != last.offer) settle(highlight = true)
+                else if (byItself && now.offer != last.offer) settle(highlight = true)
             }
         }
     }
@@ -119,7 +124,7 @@ class CalculatorViewModel(
             }
         }
         // Whichever comes last, everything is read again after it.
-        merge(clock, changes).conflate().collect { orElse(Unit) { readFacts() } }
+        merge(clock, changes).conflate().collect { orElse(Unit) { lookAgain() } }
     }
 
     /** The next look tries again, and a tap says it when nothing can be read. */
@@ -139,21 +144,30 @@ class CalculatorViewModel(
         val choices = wizard.uiState.value
         if (!choices.initialized && facts.hasProfile) return null
         val entry = entry.value
-        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
+        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, decimalsOf(choices.bolusStep), facts)
     }
 
-    /** The preview for the entries and facts at its end, however often they change on the way. */
-    private suspend fun caughtUp(): Preview? {
+    /** The preview for the entries and facts at its end, however often they change on the way. [anew]: also when it is known for the same ones. */
+    private suspend fun caughtUp(anew: Boolean): Preview? {
         while (true) {
             val question = question() ?: return null
-            val answer = preview.value?.takeIf { it.question == question } ?: previewer.read(question)
-            if (question == question()) return answer.also { preview.value = it }
+            if (!anew) preview.value?.takeIf { it.question == question }?.let { return it }
+            val turn = ++begun
+            val answer = previewer.read(question)
+            if (question != question()) continue
+            // One that began earlier may end later, with what was true before.
+            if (turn > newest) {
+                newest = turn
+                preview.value = answer
+            }
+            return answer
         }
     }
 
+    /** Always calculates: upstream also goes by what [Facts] does not hold, like the sensitivity of the hour. */
     private suspend fun lookAgain(): Preview? {
         readFacts()
-        return caughtUp()
+        return caughtUp(anew = true)
     }
 
     fun onShown() {
@@ -185,7 +199,7 @@ class CalculatorViewModel(
 
     fun onType(field: TypedField, text: String) = change {
         val number = numberOf(text)
-        val limit = number?.let { limitFor(field, it) }
+        val limit = number?.let { flawOf(text, decimalsFor(field), wizard.uiState.value.unitOf(field)) ?: limitFor(field, it) }
         val usable = number?.takeIf { limit == null }
         entry.update {
             val typed = it.copy(typing = it.typing + (field to Typing(text, limit, revision = it.typing[field]?.revision ?: 0)))
@@ -196,17 +210,28 @@ class CalculatorViewModel(
                 TypedField.GLUCOSE    -> typed.copy(typedGlucose = usable, countsGlucose = it.countsGlucose || usable != null)
             }
         }
-        if (field == TypedField.CARBS) wizard.updateCarbs((number ?: 0.0).toInt())
+        if (field == TypedField.CARBS) wizard.updateCarbs((number ?: 0.0).toInt().coerceAtLeast(0))
+    }
+
+    private fun decimalsFor(field: TypedField): Int = when (field) {
+        TypedField.CARBS                       -> 0
+        TypedField.CORRECTION, TypedField.DOSE -> decimalsOf(wizard.uiState.value.bolusStep)
+        TypedField.GLUCOSE                     -> if (wizard.uiState.value.isMgdl) 0 else 1
     }
 
     /** What can be reached with "Total dose" follows from the calculation. */
     private fun limitFor(field: TypedField, number: Double): Limit? {
         val state = wizard.uiState.value
-        fun glucose(value: Double, kind: Limit.Kind) = Limit(glucoseText(value, state.units), if (state.isMgdl) LimitUnit.MGDL else LimitUnit.MMOL, kind)
+        fun glucose(value: Double, kind: Limit.Kind) = Limit(glucoseText(value, state.units), state.unitOf(field), kind)
         return when (field) {
             TypedField.CARBS      -> Limit("${state.maxCarbs}", LimitUnit.GRAMS).takeIf { number > state.maxCarbs }
-            TypedField.CORRECTION -> Limit(plainText(state.maxBolus), LimitUnit.INSULIN).takeIf { abs(number) > state.maxBolus }
-            TypedField.DOSE       -> null
+            TypedField.CORRECTION -> when {
+                number > state.maxBolus  -> Limit(plainText(state.maxBolus), LimitUnit.INSULIN)
+                number < -state.maxBolus -> Limit("$MINUS${plainText(state.maxBolus)}", LimitUnit.INSULIN, Limit.Kind.AT_LEAST)
+                else                     -> null
+            }
+
+            TypedField.DOSE       -> Limit("0", LimitUnit.INSULIN, Limit.Kind.AT_LEAST).takeIf { number < 0 }
             TypedField.GLUCOSE    -> when {
                 number < state.bgStep               -> glucose(state.bgStep, Limit.Kind.AT_LEAST)
                 number > state.bgRange.endInclusive -> glucose(state.bgRange.endInclusive, Limit.Kind.AT_MOST)
@@ -217,41 +242,30 @@ class CalculatorViewModel(
 
     /** A number that cannot be used stays in sight and keeps the dose away until it is changed. */
     fun onLeave(field: TypedField) {
-        val left = entry.value
-        if (field != TypedField.DOSE || left.correction !is Correction.Total) {
-            if (left.typing[field]?.limit == null) entry.update { it.copy(typing = it.typing - field) }
-            return
-        }
-        val question = question() ?: return
-        val known = preview.value?.takeIf { it.question == question }
-        if (known != null) keepAsCorrection(known) else viewModelScope.launch { orElse(Unit) { keepAsCorrection(previewer.read(question)) } }
-    }
-
-    /** From here on the total moves again with whatever changes, by the correction it stood for when its field was left. */
-    private fun keepAsCorrection(left: Preview) {
-        val correction = left.outcome?.inputs?.directCorrection?.takeIf { left.missed == null } ?: return
-        entry.update { if (it.correction == left.question.total?.let(Correction::Total)) it.copy(typing = it.typing - TypedField.DOSE, correction = Correction.Added(correction)) else it }
+        entry.update { if (it.typing[field]?.limit == null) it.copy(typing = it.typing - field) else it }
     }
 
     fun onStep(field: TypedField, steps: Int) = change {
         val choices = wizard.uiState.value
         val state = state.value ?: return@change
+        val refused = entry.value.typing[field]?.takeIf { it.limit != null }?.let { numberOf(it.text) }
         when (field) {
             TypedField.CARBS      -> setCarbs(choices.carbs + steps)
 
             TypedField.CORRECTION -> {
-                val next = Round.roundTo(state.correction + steps * choices.bolusStep, choices.bolusStep).coerceIn(-choices.maxBolus, choices.maxBolus)
+                val shown = refused ?: state.correction
+                val next = Round.roundTo(shown + steps * choices.bolusStep, choices.bolusStep).coerceIn(-choices.maxBolus, choices.maxBolus)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Added(next)) }
             }
 
             TypedField.DOSE       -> {
-                val total = state.typing[field]?.let { numberOf(it.text) } ?: state.suggested ?: return@change
+                val total = refused ?: (entry.value.correction as? Correction.Total)?.units ?: state.dose ?: state.suggested ?: return@change
                 val next = Round.roundTo(total + steps * choices.bolusStep, choices.bolusStep).coerceIn(0.0, choices.maxBolus)
-                entry.update { it.copy(typing = it.typing + (field to Typing(unitsText(next), revision = (it.typing[field]?.revision ?: 0) + 1)), correction = Correction.Total(next)) }
+                entry.update { it.copy(typing = it.typing - field, correction = Correction.Total(next)) }
             }
 
             TypedField.GLUCOSE    -> {
-                val shown = entry.value.typedGlucose ?: facts.value?.freshReading?.value ?: return@change
+                val shown = refused ?: entry.value.typedGlucose ?: facts.value?.freshReading?.value ?: return@change
                 val next = Round.roundTo(shown + steps * choices.bgStep, choices.bgStep).coerceIn(choices.bgStep, choices.bgRange.endInclusive)
                 entry.update { it.copy(typing = it.typing - field, typedGlucose = next, countsGlucose = true) }
             }
@@ -269,6 +283,12 @@ class CalculatorViewModel(
     /** Starts at the dose on the button, or at the suggested one when the correction was too large for any. */
     fun onTypeTotal() = change {
         entry.update { it.copy(typing = it.typing - TypedField.CORRECTION + (TypedField.DOSE to Typing("", edited = false))) }
+    }
+
+    private fun WizardDialogUiState.unitOf(field: TypedField): LimitUnit = when (field) {
+        TypedField.CARBS                       -> LimitUnit.GRAMS
+        TypedField.CORRECTION, TypedField.DOSE -> LimitUnit.INSULIN
+        TypedField.GLUCOSE                     -> if (isMgdl) LimitUnit.MGDL else LimitUnit.MMOL
     }
 
     fun onBackToSuggested() = change { entry.update { it.copy(typing = it.typing - TypedField.DOSE, correction = Correction.None) } }

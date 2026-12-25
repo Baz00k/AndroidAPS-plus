@@ -95,9 +95,10 @@ class DoseFlow(
                 null
             }
             doubleTap.join()
-            val other = (answer as? ActionProgress.Prepared)?.wizardDetail?.takeIf { it.differsFrom(inputs, dose) }?.let { Difference(inputs, dose, it.given) }
+            val other = (answer as? ActionProgress.Prepared)?.wizardDetail?.takeIf { it.differsFrom(inputs, dose) }?.let { Difference(inputs, dose, it.given, it.carbs, it.eCarbsGrams) }
             val before = lastOther
-            lastOther = other
+            // What a given up tap found was never shown.
+            if (holds(tap)) lastOther = other
             when {
                 answer !is ActionProgress.Prepared  -> if (release(tap)) (answer as? ActionProgress.Rejected)?.let { tell(it.text()) } ?: tellFailure()
 
@@ -112,7 +113,7 @@ class DoseFlow(
         }
     }
 
-    private data class Difference(val inputs: MasterActionExecutor.WizardInputs, val asked: Double, val given: Double)
+    private data class Difference(val inputs: MasterActionExecutor.WizardInputs, val asked: Double, val given: Double, val carbs: Int, val carbsLater: Int)
 
     @Volatile private var lastOther: Difference? = null
 
@@ -120,7 +121,7 @@ class DoseFlow(
     private val EventData.WizardDetail.given: Double get() = unclampedInsulin.coerceAtLeast(0.0)
 
     private fun EventData.WizardDetail.differsFrom(inputs: MasterActionExecutor.WizardInputs, dose: Double): Boolean =
-        Round.isMoreThanRounding(dose, given, maxOf(bolusStep, SHOWN_DIFFERENCE)) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams
+        Round.isMoreThanRounding(dose, given, maxOf(bolusStep, LEAST_STEP)) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams
 
     private fun confirm(tap: Phase.Preparing, prepared: ActionProgress.Prepared, label: String, closeAt: TimeSource.Monotonic.ValueTimeMark) {
         val confirming = Phase.Confirming(prepared.id)
@@ -193,6 +194,7 @@ class DoseFlow(
      * else would free the button and the prepared dose.
      */
     fun abandon() {
+        lastOther = null
         val phase = _phase.value
         if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return
         if (phase is Phase.Confirming) executor.discard(phase.id)
@@ -212,5 +214,8 @@ class DoseFlow(
          * until the second tap of a double tap is over, or that one would give the dose unread.
          */
         const val DOUBLE_TAP_MS = 700L
+
+        /** In units, for a master that does not tell its own. */
+        private const val LEAST_STEP = 0.001
     }
 }

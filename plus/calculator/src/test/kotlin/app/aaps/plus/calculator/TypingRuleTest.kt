@@ -7,54 +7,60 @@ import java.util.Locale
 
 internal class TypingRuleTest {
 
-    private fun TypingRule.type(keys: String, into: String = ""): String = keys.fold(into) { text, key -> accept(text, text + key) }
+    private fun type(field: TypedField, keys: String, decimals: Int = 0): String = keys.fold("") { text, key -> accept(field, decimals, text, text + key) }
 
     @Test
-    fun `a refused point never joins the digits around it`() {
-        val carbs = TypingRule(TypedField.CARBS, decimals = 0)
+    fun `no key for numbers is dropped in silence in a field of whole ones`() {
+        for (field in listOf(TypedField.CARBS, TypedField.GLUCOSE)) for (keys in listOf("4.5", ".5", "8,6", "4 5", "1.2.3")) {
+            assertThat(type(field, keys)).isEqualTo(keys)
+            assertThat(flawOf(keys, decimals = 0, LimitUnit.GRAMS)).isEqualTo(Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE))
+        }
+        assertThat(type(TypedField.CARBS, "-4")).isEqualTo("\u22124")
+        assertThat(type(TypedField.CARBS, "4-5")).isEqualTo("4\u22125")
+        assertThat(type(TypedField.GLUCOSE, "1800")).isEqualTo("1800")
+        assertThat(flawOf("60", decimals = 0, LimitUnit.GRAMS)).isNull()
+        assertThat(flawOf("60 ", decimals = 0, LimitUnit.GRAMS)).isNull()
+    }
 
-        assertThat(carbs.type("1.5")).isEqualTo("1")
-        assertThat(carbs.accept("1", "")).isEmpty()
-        assertThat(carbs.type("60")).isEqualTo("60")
-        assertThat(TypingRule(TypedField.GLUCOSE, decimals = 0).type("8,6")).isEqualTo("8")
+    @Test
+    fun `nor in one with decimals, and what is no number is said`() {
+        for (keys in listOf("1.2.3", "1 2", "1..")) {
+            assertThat(type(TypedField.DOSE, keys, decimals = 2)).isEqualTo(keys)
+            assertThat(flawOf(keys, decimals = 2, LimitUnit.INSULIN)).isEqualTo(Limit("", LimitUnit.INSULIN, Limit.Kind.NO_NUMBER))
+        }
+        for (text in listOf("1.25", "+1,2", "\u22120.5", ".", "+")) assertThat(flawOf(text, decimals = 2, LimitUnit.INSULIN)).isNull()
+        assertThat(type(TypedField.DOSE, "1.0255", decimals = 3)).isEqualTo("1.025")
+        // More than the field shows later would count unseen.
+        assertThat(type(TypedField.GLUCOSE, "5.55", decimals = 1)).isEqualTo("5.5")
+        assertThat(accept(TypedField.GLUCOSE, 1, "10.1", "5.55")).isEqualTo("10.1")
+    }
+
+    @Test
+    fun `any key can be deleted again`() {
+        for (keys in listOf("4.5", "1-234567", "1.2.3456")) {
+            var text = type(TypedField.CARBS, keys)
+            while (text.isNotEmpty()) {
+                val less = text.dropLast(1)
+                assertThat(accept(TypedField.CARBS, 0, text, less)).isEqualTo(less)
+                text = less
+            }
+        }
+        assertThat(accept(TypedField.CARBS, 0, "1\u2212234567", "1234567")).isEqualTo("1234567")
     }
 
     @Test
     fun `pasted text that is not a number is refused whole`() {
-        val carbs = TypingRule(TypedField.CARBS, decimals = 0)
-
-        assertThat(carbs.accept("", "1.5")).isEmpty()
-        assertThat(carbs.accept("20", "60 g")).isEqualTo("20")
-        assertThat(carbs.accept("20", "75")).isEqualTo("75")
+        assertThat(accept(TypedField.CARBS, 0, "20", "60 g")).isEqualTo("20")
+        assertThat(accept(TypedField.CARBS, 0, "20", "75")).isEqualTo("75")
+        assertThat(accept(TypedField.CARBS, 0, "4.", "60")).isEqualTo("60")
     }
 
     @Test
     fun `a correction has its sign from the first digit`() {
-        val correction = TypingRule(TypedField.CORRECTION, decimals = 2)
-
-        assertThat(correction.type("1.25")).isEqualTo("+1.25")
-        assertThat(correction.type("-0,5")).isEqualTo("\u22120,5")
+        assertThat(type(TypedField.CORRECTION, "1.25", decimals = 2)).isEqualTo("+1.25")
+        assertThat(type(TypedField.CORRECTION, "-0,5", decimals = 2)).isEqualTo("\u22120,5")
         assertThat(numberOf("\u22120,5")).isEqualTo(-0.5)
-    }
-
-    @Test
-    fun `a point before the first digit never makes it a whole number`() {
-        for (point in listOf(".5", ",5")) assertThat(TypingRule(TypedField.CARBS, decimals = 0).type(point)).isEmpty()
-        assertThat(numberOf(TypingRule(TypedField.CORRECTION, decimals = 2).type(".5"))).isEqualTo(0.5)
-    }
-
-    @Test
-    fun `after a refused point a pasted number and one from a button go on`() {
-        val pasted = TypingRule(TypedField.CARBS, decimals = 0)
-        assertThat(pasted.type("4.")).isEqualTo("4")
-        assertThat(pasted.accept("4", "60")).isEqualTo("60")
-        assertThat(pasted.type("4.")).isEqualTo("4")
-        assertThat(pasted.accept("4", "455")).isEqualTo("4")
-
-        val button = TypingRule(TypedField.CARBS, decimals = 0)
-        button.type(".")
-        button.startAnew()
-        assertThat(button.type("5")).isEqualTo("5")
+        assertThat(type(TypedField.CORRECTION, ".5", decimals = 2)).isEqualTo("+.5")
     }
 
     @Test
@@ -71,7 +77,7 @@ internal class TypingRuleTest {
         } finally {
             Locale.setDefault(before)
         }
-        assertThat(TypingRule(TypedField.CORRECTION, decimals = 2).type("\u0661\u066b\u0665")).isEqualTo("+1.5")
+        assertThat(type(TypedField.CORRECTION, "\u0661\u066b\u0665", decimals = 2)).isEqualTo("+1.5")
     }
 
     @Test

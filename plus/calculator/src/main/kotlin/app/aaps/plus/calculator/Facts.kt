@@ -14,21 +14,21 @@ import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.keys.UnitDoubleKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.objects.extensions.round
 import app.aaps.core.objects.extensions.valueToUnits
 import app.aaps.core.objects.runningMode.PumpCommandGate
 import app.aaps.core.objects.runningMode.RunningModeGuard
 import dev.zacsweers.metro.Inject
 
-/**
- * What was read at one moment, glucose in the user's unit. Each reading is another one, even if all of it is the same: the records
- * that upstream reads for itself, such as insulin on board, may have changed.
- */
-internal class Facts(
-    val now: Long,
+/** What was read at one look, glucose in the user's unit. Equal ones change nothing, however many records came in between. */
+internal data class Facts(
     /** The newest one, however old. */
     val reading: Reading?,
     val marks: ClosedFloatingPointRange<Double>,
-    val trendKnown: Boolean,
+    /** In mg/dL in 5 minutes, null when not known. */
+    val trend: Double?,
+    /** In units. Upstream reads it by itself with each calculation. Here it only tells when it has changed. */
+    val insulinOnBoard: Double,
     /** In grams, null when not known. */
     val carbsOnBoard: Double?,
     val hasProfile: Boolean,
@@ -38,23 +38,24 @@ internal class Facts(
     val recordOnly: RecordOnly?
 ) {
 
-    val freshReading: Reading? get() = reading?.takeUnless { it.isOld(now) }
+    val freshReading: Reading? get() = reading?.takeUnless { it.isOld }
 }
 
-internal data class Reading(val value: Double, val timestamp: Long) {
+/** [ageMinutes] is null when its time lies ahead, so nobody knows how old it is. */
+internal data class Reading(val value: Double, val ageMinutes: Int?) {
 
-    fun ageMinutes(now: Long): Int = T.msecs((now - timestamp).coerceAtLeast(0)).mins().toInt()
-    fun isOld(now: Long): Boolean = ageMinutes(now) >= Constants.OLD_BG_MINUTES || isAhead(now)
+    val isOld: Boolean get() = ageMinutes == null || ageMinutes >= Constants.OLD_BG_MINUTES
 
-    /**
-     * After the clock was set back, this one stays the newest however old it gets. Upstream's loop refuses it from the same limit
-     * on, although `actualBg()` takes it for current.
-     */
-    fun isAhead(now: Long): Boolean = timestamp - now > T.mins(MOST_AHEAD_MINUTES).msecs()
+    companion object {
 
-    private companion object {
+        /**
+         * After the clock was set back, a reading from before stays the newest however old it gets. Upstream's loop refuses it from the
+         * same limit on, although `actualBg()` takes it for current.
+         */
+        fun at(timestamp: Long, value: Double, now: Long) =
+            Reading(value, if (timestamp - now > T.mins(MOST_AHEAD_MINUTES).msecs()) null else T.msecs((now - timestamp).coerceAtLeast(0)).mins().toInt())
 
-        const val MOST_AHEAD_MINUTES = 5L
+        private const val MOST_AHEAD_MINUTES = 5L
     }
 }
 
@@ -75,16 +76,16 @@ class FactsReader(
     internal suspend fun read(): Facts {
         val now = dateUtil.now()
         val units = profileFunction.getUnits()
-        val reading = iobCobCalculator.ads.lastBg()?.let { Reading(it.valueToUnits(units), it.timestamp) }
+        val reading = iobCobCalculator.ads.lastBg()?.let { Reading.at(it.timestamp, it.valueToUnits(units), now) }
         val target = persistenceLayer.getTemporaryTargetActiveAt(now)
         val refusal = runningModeGuard.rejectionMessage(PumpCommandGate.CommandKind.BOLUS)
         val carbsOnBoard = iobCobCalculator.getCobInfo("Calculator").displayCob
         val hasProfile = profileFunction.getProfile() != null && profileRepository.profile.value != null
         return Facts(
-            now = now,
             reading = reading,
             marks = preferences.get(UnitDoubleKey.OverviewLowMark)..preferences.get(UnitDoubleKey.OverviewHighMark),
-            trendKnown = glucoseStatusProvider.glucoseStatusData != null && reading?.isAhead(now) != true,
+            trend = glucoseStatusProvider.glucoseStatusData?.shortAvgDelta.takeUnless { reading != null && reading.ageMinutes == null },
+            insulinOnBoard = iobCobCalculator.calculateIobFromBolus().round().iob + iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob,
             carbsOnBoard = carbsOnBoard,
             hasProfile = hasProfile,
             target = target,

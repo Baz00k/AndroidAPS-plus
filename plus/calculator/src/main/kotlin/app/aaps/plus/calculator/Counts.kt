@@ -66,43 +66,43 @@ internal fun CountsCard(state: CalculatorState, callbacks: CalculatorCallbacks) 
     var inLine by remember { mutableStateOf(fits) }
     if (!focus.has) inLine = fits
     if (inLine) GlucoseInLine(state, callbacks, focus) else GlucoseOpened(state, callbacks, focus)
-    CountLine(stringResource(R.string.calculator_trend), state.trend, CountSwitch.TREND, callbacks)
-    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, CountSwitch.TARGET, callbacks, enabled = state.glucoseLine.on)
-    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, CountSwitch.CARBS_ON_BOARD, callbacks)
-    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, CountSwitch.INSULIN_ON_BOARD, callbacks)
+    CountLine(stringResource(R.string.calculator_trend), state.trend, state.decimals, CountSwitch.TREND, callbacks)
+    if (state.target != null) CountLine(stringResource(R.string.calculator_target, state.target.value), state.target.line, state.decimals, CountSwitch.TARGET, callbacks, enabled = state.glucoseLine.on)
+    CountLine(stringResource(R.string.calculator_carbs_on_board), state.carbsOnBoard, state.decimals, CountSwitch.CARBS_ON_BOARD, callbacks)
+    CountLine(stringResource(R.string.calculator_insulin_on_board), state.insulinOnBoard, state.decimals, CountSwitch.INSULIN_ON_BOARD, callbacks)
 }
 
 @Composable
-private fun CountLine(name: String, line: CountedLine, which: CountSwitch, callbacks: CalculatorCallbacks, enabled: Boolean = true) =
+private fun CountLine(name: String, line: CountedLine, decimals: Int, which: CountSwitch, callbacks: CalculatorCallbacks, enabled: Boolean = true) =
     Row(Modifier.fillMaxWidth().heightIn(min = COUNT_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
         if (isBigText) Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(name, style = nameStyle)
-            CountUnits(line)
+            CountUnits(line, decimals)
         } else {
             Text(name, style = nameStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            CountUnits(line)
+            CountUnits(line, decimals)
         }
-        LineSwitch(name, line, which, callbacks, Modifier.padding(start = 12.dp), enabled)
+        LineSwitch(name, line, decimals, which, callbacks, Modifier.padding(start = 12.dp), enabled)
     }
 
 /** A line that is off keeps its units, struck: they are what the dose lacks. */
 @Composable
-private fun CountUnits(line: CountedLine, modifier: Modifier = Modifier) = Row(modifier.clearAndSetSemantics { }) {
+private fun CountUnits(line: CountedLine, decimals: Int, modifier: Modifier = Modifier) = Row(modifier.clearAndSetSemantics { }) {
     if (line.units == null) Text(stringResource(R.string.calculator_unknown), style = nameStyle, color = quietInk)
     else {
         val struck = if (line.on) null else TextDecoration.LineThrough
         val number = if (line.on) MaterialTheme.colorScheme.onSurface else homeColors.old
-        Text(signedUnitsText(line.units), style = nameStyle.copy(textDecoration = struck), color = number, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
+        Text(signedUnitsText(line.units, decimals), style = nameStyle.copy(textDecoration = struck), color = number, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
         Text(" " + stringResource(R.string.calculator_unit_insulin), style = labelStyle.copy(textDecoration = struck), color = if (line.on) quietInk else number, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
     }
 }
 
 @Composable
-private fun LineSwitch(name: String, line: CountedLine, which: CountSwitch, callbacks: CalculatorCallbacks, modifier: Modifier = Modifier, enabled: Boolean = true) {
+private fun LineSwitch(name: String, line: CountedLine, decimals: Int, which: CountSwitch, callbacks: CalculatorCallbacks, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val spoken = when {
         line.units == null -> stringResource(R.string.calculator_a11y_unknown, name)
-        line.on            -> stringResource(R.string.calculator_a11y_counted, name, signedUnitsText(line.units))
+        line.on            -> stringResource(R.string.calculator_a11y_counted, name, signedUnitsText(line.units, decimals))
         else               -> stringResource(R.string.calculator_a11y_not_counted, name)
     }
     Switch(
@@ -136,8 +136,8 @@ private fun GlucoseInLine(state: CalculatorState, callbacks: CalculatorCallbacks
                 if (state.glucose.range != GlucoseRange.IN_RANGE) Box(Modifier.size(14.dp * HomeGrid.iconScale))
                 Text(" $unit", style = labelStyle, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
             }
-            CountUnits(state.glucoseLine)
-            LineSwitch(name, state.glucoseLine, CountSwitch.GLUCOSE, callbacks)
+            CountUnits(state.glucoseLine, state.decimals)
+            LineSwitch(name, state.glucoseLine, state.decimals, CountSwitch.GLUCOSE, callbacks)
         }) { children, constraints ->
             val loose = Constraints(maxWidth = constraints.maxWidth)
             val label = children[0].measure(loose)
@@ -247,13 +247,13 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         if (isBigText) Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
             Text(name, style = nameStyle)
             before()
-            if (hasValue) CountUnits(state.glucoseLine)
+            if (hasValue) CountUnits(state.glucoseLine, state.decimals)
         } else {
             Text(name, style = nameStyle, modifier = Modifier.padding(end = 12.dp))
             Box(Modifier.weight(1f)) { before() }
-            if (hasValue) CountUnits(state.glucoseLine)
+            if (hasValue) CountUnits(state.glucoseLine, state.decimals)
         }
-        LineSwitch(name, state.glucoseLine, CountSwitch.GLUCOSE, callbacks, Modifier.padding(start = 12.dp))
+        LineSwitch(name, state.glucoseLine, state.decimals, CountSwitch.GLUCOSE, callbacks, Modifier.padding(start = 12.dp))
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.CenterEnd) {
         val unit = stringResource(state.unit.label)
@@ -261,7 +261,7 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
         Stepper(
             field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.limit != null,
-            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = hasValue, canMore = hasValue,
+            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.limit != null) && typing.canLess, canMore = (hasValue || typing?.limit != null) && typing.canMore,
             modifier = if (isBigText) Modifier.fillMaxWidth() else Modifier.width(stepperWidth(maxWidth, LocalDensity.current.fontScale)),
             decimals = state.unit.decimals, focus = focus, ask = ask(unit).takeIf { nothing }, hasSteps = !nothing
         )

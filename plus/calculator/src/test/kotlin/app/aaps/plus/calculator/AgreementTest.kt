@@ -1,16 +1,25 @@
 package app.aaps.plus.calculator
 
+import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.FailureReason
+import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
+import app.aaps.core.interfaces.rx.weardata.EventData
+import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.keys.IntKey
+import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.plus.home.GlucoseRange
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
 
 /** The button, the fields, what is checked and what is sent say the same. ISF 50 mg/dL, IC 10 g, target 90 to 110, steps of 0.05 U, at most 10 U. */
@@ -396,7 +405,7 @@ internal class AgreementTest : CalculatorTestBase() {
         assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("5.00", LimitUnit.INSULIN, Limit.Kind.AT_LEAST)))
         sut.onLeave(TypedField.DOSE)
         settle()
-        assertThat(total().text).isEqualTo("3")
+        assertThat(total()).isEqualTo(Typing("3.00", Limit("5.00", LimitUnit.INSULIN, Limit.Kind.AT_LEAST)))
         assertThat(state.canGive).isFalse()
 
         sut.onType(TypedField.DOSE, "5")
@@ -467,7 +476,7 @@ internal class AgreementTest : CalculatorTestBase() {
     fun `0 is no glucose and gives nothing instead of the reading`() {
         reading(250.0)
         open()
-        for (text in listOf("0", ".")) {
+        for (text in listOf("0", "00")) {
             sut.onType(TypedField.GLUCOSE, text)
             settle()
             assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("1", LimitUnit.MGDL, Limit.Kind.AT_LEAST)))
@@ -491,5 +500,282 @@ internal class AgreementTest : CalculatorTestBase() {
         settle()
         assertThat(state.glucoseLine).isEqualTo(CountedLine.Unknown)
         assertThat(state.dose).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `a total stays the dose after its field was left, whatever changes then`() {
+        openWithMeal()
+        typeTotal("4")
+        sut.onLeave(TypedField.DOSE)
+        settle()
+        assertThat(state.typing).isEmpty()
+        assertThat(state.total).isEqualTo(4.0)
+        assertThat(state.notices).containsExactly(Notice.Suggested(6.0))
+
+        sut.onAddCarbs(20)
+        settle()
+        assertThat(state.notices).containsExactly(Notice.Suggested(8.0))
+        reading(210.0)
+        onBoard(bolus = 1.0, carbs = 0.0)
+        pass(6_000)
+        assertThat(state.notices).containsExactly(Notice.Suggested(9.0))
+        assertThat(state.dose!!).isWithin(1e-9).of(4.0)
+        tap()
+        assertThat(executor.asked.single().directCorrection).isWithin(1e-9).of(4.0 - 9.0)
+
+        sut.onBackToSuggested()
+        settle()
+        assertThat(state.total).isNull()
+        assertThat(state.dose!!).isWithin(1e-9).of(9.0)
+        assertThat(state.notices).isEmpty()
+    }
+
+    @Test
+    fun `a total of 0 never makes up for the insulin on board`() {
+        onBoard(bolus = 4.0, carbs = 0.0)
+        open()
+        typeTotal("0")
+        assertThat(state.notices).containsExactly(Notice.CarbsNeeded(40, alone = true), Notice.Suggested(0.0)).inOrder()
+        sut.onLeave(TypedField.DOSE)
+        sut.onAddCarbs(30)
+        settle()
+        assertThat(state.dose).isEqualTo(0.0)
+        assertThat(state.notices).containsExactly(Notice.CarbsNeeded(10, alone = false), Notice.Suggested(0.0)).inOrder()
+        tap()
+        assertThat(executor.asked.single().directCorrection).isEqualTo(0.0)
+
+        sut.onAddCarbs(50)
+        settle()
+        tap()
+        assertThat(executor.asked.last().directCorrection).isWithin(1e-9).of(-4.0)
+        assertThat(state.dose).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `one step up and down again from 0 is a total of 0 too`() {
+        onBoard(bolus = 4.0, carbs = 0.0)
+        open()
+        sut.onTypeTotal()
+        settle()
+        sut.onStep(TypedField.DOSE, 1)
+        settle()
+        assertThat(state.dose).isEqualTo(0.05)
+        sut.onStep(TypedField.DOSE, -1)
+        sut.onAddCarbs(20)
+        settle()
+        tap()
+        assertThat(executor.asked.single().directCorrection).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `a correction does not hide missing carbs`() {
+        onBoard(bolus = 4.0, carbs = 0.0)
+        open()
+        sut.onType(TypedField.CORRECTION, "+5")
+        settle()
+        assertThat(state.dose!!).isWithin(1e-9).of(1.0)
+        assertThat(state.notices).containsExactly(Notice.CarbsNeeded(40, alone = true), Notice.Suggested(0.0)).inOrder()
+    }
+
+    private fun pumpStep(step: Double) {
+        testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = step }
+        whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer {
+            ConstraintObject(Round.floorTo(minOf(10.0, it.getArgument<Constraint<Double>>(0).value()), step), aapsLogger)
+        }
+    }
+
+    @Test
+    fun `with small steps a total is taken when it is on the step, and every number shows it`() {
+        for ((step, decimals) in listOf(0.05 to 2, 0.025 to 3, 0.005 to 3, 0.0125 to 4)) {
+            pumpStep(step)
+            open()
+            sut.onAddCarbs(10)
+            sut.onTypeTotal()
+            for (cents in 1..200) {
+                val typed = cents / 100.0
+                sut.onType(TypedField.DOSE, unitsText(typed))
+                pass(0)
+                val limit = (state.noResult as? NoResult.OutOfReach)?.limit
+                if (Round.isSame(Round.roundTo(typed, step), typed)) assertWithMessage("$typed of $step").that(state.dose!!).isWithin(1e-9).of(typed)
+                else {
+                    assertWithMessage("$typed of $step").that(state.canGive).isFalse()
+                    assertThat(limit!!.kind).isEqualTo(Limit.Kind.NEAREST)
+                    assertThat(numberOf(limit.value)!!).isWithin(1e-9).of(Round.roundTo(typed, step))
+                }
+            }
+            assertThat(state.decimals).isEqualTo(decimals)
+            sut.viewModelScope.cancel()
+            upstream.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `less and more go by the smallest step`() {
+        pumpStep(0.005)
+        openWithMealOf(10)
+        sut.onTypeTotal()
+        settle()
+        repeat(5) {
+            sut.onStep(TypedField.DOSE, 1)
+            pass(0)
+        }
+        assertThat(state.dose!!).isWithin(1e-9).of(1.025)
+        assertThat(state.total!!).isWithin(1e-9).of(1.025)
+        sut.onStep(TypedField.DOSE, -1)
+        pass(0)
+        assertThat(state.dose!!).isWithin(1e-9).of(1.02)
+    }
+
+    @Test
+    fun `a number that is no whole one stays in sight and gives nothing`() {
+        for (text in listOf("4.5", ".5", "\u22124", "4 5", "4\u22125")) {
+            openWithMealOf(0)
+            sut.onType(TypedField.CARBS, text)
+            sut.onLeave(TypedField.CARBS)
+            settle()
+            assertThat(state.typing.getValue(TypedField.CARBS).text).isEqualTo(text)
+            assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE)))
+            assertThat(state.canGive).isFalse()
+
+            sut.onType(TypedField.CARBS, "")
+            sut.onType(TypedField.GLUCOSE, text)
+            settle()
+            assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("", LimitUnit.MGDL, Limit.Kind.WHOLE)))
+            assertThat(state.canGive).isFalse()
+            sut.viewModelScope.cancel()
+            upstream.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `steps go on from the number that was refused`() {
+        openWithMeal()
+        sut.onType(TypedField.CORRECTION, "\u221215")
+        settle()
+        sut.onStep(TypedField.CORRECTION, 1)
+        settle()
+        assertThat(state.correction).isEqualTo(-10.0)
+
+        typeTotal("30")
+        sut.onStep(TypedField.DOSE, -1)
+        settle()
+        assertThat(state.total).isEqualTo(10.0)
+    }
+
+    @Test
+    fun `an entry during the clock's look is no change by itself`() {
+        openWithMeal()
+        val slow = CompletableDeferred<Unit>()
+        whileCalculating = { slow.await() }
+        pass(5_000)
+        whileCalculating = {}
+        sut.onAddCarbs(10)
+        slow.complete(Unit)
+        pass(0)
+        assertThat(state.dose!!).isWithin(0.001).of(7.0)
+        assertThat(state.highlighted).isFalse()
+        tap()
+        assertThat(executor.asked).hasSize(1)
+    }
+
+    @Test
+    fun `records that change no fact do not hold a tap back`() {
+        openWithMeal()
+        whileCalculating = {
+            boluses.tryEmit(emptyList())
+            delay(10)
+        }
+        tap()
+        pass(1_000)
+        assertThat(executor.asked).hasSize(1)
+        whileCalculating = {}
+    }
+
+    @Test
+    fun `a sensitivity that changes with the hour is seen although no fact did`() {
+        reading(210.0)
+        open()
+        assertThat(state.dose!!).isWithin(0.001).of(2.0)
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(100.0)
+        changesBeforeTheTap(dose = 1.0) {}
+
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(50.0)
+        rxBus.send(EventAutosensCalculationFinished(true))
+        pass(0)
+        assertThat(state.dose!!).isWithin(0.001).of(2.0)
+        assertThat(state.highlighted).isTrue()
+    }
+
+    @Test
+    fun `a calculation that ends late does not bring back what was before`() {
+        reading(210.0)
+        open()
+        val slow = CompletableDeferred<Unit>()
+        var first = true
+        whileCalculating = {
+            if (first) {
+                first = false
+                slow.await()
+                // It goes by what it read when it began.
+                whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(50.0)
+            }
+        }
+        pass(5_000)
+        whenever(profile.getIsfMgdlTimeFromMidnight(any())).thenReturn(100.0)
+        tap()
+        val shown = state.dose
+        slow.complete(Unit)
+        pass(0)
+        assertThat(shown!!).isWithin(0.001).of(1.0)
+        assertThat(state.dose).isEqualTo(shown)
+    }
+
+    /** Also until the button takes a tap again after another dose was shown. */
+    private fun tapAndWait() {
+        tap()
+        pass(2_000)
+    }
+
+    private fun masterAnswers(vararg answers: (EventData.WizardDetail) -> EventData.WizardDetail) {
+        val asMaster = executor.onPrepare
+        executor.onPrepare = { id -> (asMaster(id) as ActionProgress.Prepared).let { it.copy(wizardDetail = answers[minOf(id.toInt(), answers.size) - 1](it.wizardDetail!!)) } }
+    }
+
+    @Test
+    fun `what a tap found that was given up is new to the next one`() {
+        openWithMeal()
+        val slow = CompletableDeferred<Unit>()
+        masterAnswers({ it.copy(unclampedInsulin = 9.0) })
+        val answers = executor.onPrepare
+        executor.onPrepare = { slow.await(); answers(it) }
+        tap()
+        sut.onHidden()
+        slow.complete(Unit)
+        settle()
+        sut.onShown()
+        settle()
+        tapAndWait()
+        assertThat(confirmations).isEmpty()
+
+        // Seen, but from a screen that is gone.
+        sut.onHidden()
+        sut.onShown()
+        settle()
+        tapAndWait()
+        assertThat(confirmations).isEmpty()
+        tapAndWait()
+        assertThat(confirmations).hasSize(1)
+    }
+
+    @Test
+    fun `other carbs from the master than the last time are another difference`() {
+        openWithMeal()
+        masterAnswers({ it.copy(carbs = 50) }, { it.copy(carbs = 30) }, { it.copy(carbs = 30, eCarbsGrams = 20) }, { it.copy(carbs = 30, eCarbsGrams = 20) })
+        repeat(3) {
+            tapAndWait()
+            assertThat(confirmations).isEmpty()
+        }
+        tapAndWait()
+        assertThat(confirmations).hasSize(1)
     }
 }

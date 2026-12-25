@@ -42,10 +42,11 @@ class CalculatorContentTest {
     @get:Rule val compose = createComposeRule()
 
     private val typed = mutableListOf<Pair<TypedField, String>>()
+    private val left = mutableListOf<TypedField>()
     private val given = mutableListOf<CalculatorState>()
     private var state by mutableStateOf(
         CalculatorState(
-            unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, maxBolus = 10.0, typing = emptyMap(),
+            unit = GlucoseUnitLabel.MGDL, carbs = 45, maxCarbs = 100, addButtons = listOf(5, 10, -10), correction = 0.0, total = null, decimals = 2, maxBolus = 10.0, typing = emptyMap(),
             glucose = CalculatorGlucose.Current("142", ageMinutes = 2, GlucoseRange.IN_RANGE), glucoseLine = CountedLine(0.6, on = true), trend = CountedLine(0.2, on = true),
             target = null, carbsOnBoard = CountedLine(0.0, on = true), insulinOnBoard = CountedLine(-1.2, on = true), percentage = 100, dose = 4.1, carbsNow = 45, suggested = 4.1,
             noResult = null, recordOnly = false, notices = emptyList(), canGive = true, preparing = false, highlighted = false
@@ -63,6 +64,8 @@ class CalculatorContentTest {
                             typed += field to text
                             state = state.copy(typing = state.typing + (field to Typing(text)))
                         },
+                        onLeave = left::add,
+                        onTypeTotal = { state = state.copy(typing = mapOf(TypedField.DOSE to Typing("4.10", edited = false)), dose = 4.1, noResult = null) },
                         onDose = given::add
                     )
                 )
@@ -87,10 +90,11 @@ class CalculatorContentTest {
     }
 
     @Test
-    fun `a point typed for carbs never makes them ten times as many`() {
+    fun `a point typed for carbs stays in sight`() {
         show()
         typeInto("Carbs", "4.5")
-        assertThat(typed.last()).isEqualTo(TypedField.CARBS to "4")
+        assertThat(typed.last()).isEqualTo(TypedField.CARBS to "4.5")
+        field("Carbs").assertTextEquals("4.5")
     }
 
     @Test
@@ -207,5 +211,62 @@ class CalculatorContentTest {
         show(fontScale = 2f)
         compose.onNodeWithContentDescription("Insulin on board, −1.20 units").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Give 4.10 units, record 45 grams").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a total that is left keeps its name and number, and has its way back when it is tapped`() {
+        state = state.copy(total = 3.0, dose = 3.0, notices = listOf(Notice.Suggested(4.1)))
+        show()
+        field("Total dose, 3.00").assertTextEquals("3.00")
+        compose.onNodeWithText("Suggested\u00a04.10\u00a0U").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to the suggested 4.10 units").assertDoesNotExist()
+        field("Total dose, 3.00").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithContentDescription("Back to the suggested 4.10 units").assertIsEnabled()
+    }
+
+    @Test
+    fun `the total can take the place of a refused correction nobody is in`() {
+        val limit = Limit("10", LimitUnit.INSULIN)
+        state = state.copy(typing = mapOf(TypedField.CORRECTION to Typing("+15", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+        show()
+        compose.onNodeWithContentDescription("Total dose").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        compose.waitForIdle()
+        assertThat(left).doesNotContain(TypedField.DOSE)
+        field("Total dose").assertIsFocused()
+    }
+
+    @Test
+    fun `a step leads back from the limit but not further`() {
+        for ((kind, less, more) in listOf(Triple(Limit.Kind.AT_MOST, true, false), Triple(Limit.Kind.AT_LEAST, false, true), Triple(Limit.Kind.NEAREST, true, true))) {
+            val limit = Limit("5.00", LimitUnit.INSULIN, kind)
+            state = state.copy(total = 3.0, typing = mapOf(TypedField.DOSE to Typing("3", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+            if (kind == Limit.Kind.AT_MOST) show()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Less, Total dose").run { if (less) assertIsEnabled() else assertIsNotEnabled() }
+            compose.onNodeWithContentDescription("More, Total dose").run { if (more) assertIsEnabled() else assertIsNotEnabled() }
+        }
+    }
+
+    @Test
+    fun `more than two notices take a second line`() {
+        state = state.copy(notices = listOf(Notice.AutomaticBolus, Notice.InsulinNotCounted, Notice.CutFrom(11.0)))
+        show()
+        compose.onNodeWithText("Automatic\u00a0bolus\u00a0running · Insulin\u00a0on\u00a0board\u00a0not\u00a0counted\nCut\u00a0from\u00a011.00\u00a0U").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the button says why a number is refused, and shows all its digits`() {
+        val limit = Limit("", LimitUnit.GRAMS, Limit.Kind.WHOLE)
+        state = state.copy(typing = mapOf(TypedField.CARBS to Typing("4.5", limit)), dose = null, noResult = NoResult.OutOfReach(limit), canGive = false)
+        show()
+        compose.onNodeWithContentDescription("Whole grams only").assertIsNotEnabled()
+        state = state.copy(typing = emptyMap(), noResult = NoResult.OutOfReach(limit.copy(unit = LimitUnit.MGDL)))
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Whole mg/dL only").assertIsNotEnabled()
+        state = state.copy(noResult = null, dose = 1.025, decimals = 3, canGive = true)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Give 1.025 units, record 45 grams").assertIsEnabled()
     }
 }

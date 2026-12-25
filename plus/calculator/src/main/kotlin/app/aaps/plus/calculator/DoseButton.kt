@@ -47,7 +47,7 @@ internal fun DoseButton(state: CalculatorState, onDose: () -> Unit, modifier: Mo
     val word = when (val reason = state.noResult) {
         null                   -> null
         NoResult.NoProfile     -> stringResource(R.string.calculator_no_profile)
-        is NoResult.OutOfReach -> stringResource(reason.limit.kind.text, reason.limit.value, stringResource(reason.limit.unit.label))
+        is NoResult.OutOfReach -> reason.limit.text()
     }
     val spoken = word ?: spokenDose(state)
     val unitStyle = nameStyle.copy(fontWeight = FontWeight.Medium, fontSize = largeText(16, 0.5f))
@@ -89,7 +89,7 @@ private fun RowScope.Amounts(state: CalculatorState) {
     val grams = stringResource(R.string.calculator_unit_carbs)
     val dose = state.dose ?: 0.0
     val amounts = buildList {
-        if (dose > 0) add(unitsText(dose) to insulin)
+        if (dose > 0) add(unitsText(dose, state.decimals) to insulin)
         if (state.carbsNow > 0) add("${state.carbsNow}" to grams)
         if (isEmpty()) add("0" to insulin)
     }
@@ -109,7 +109,7 @@ private fun RowScope.Amounts(state: CalculatorState) {
 @Composable
 private fun spokenDose(state: CalculatorState): String {
     val dose = state.dose ?: 0.0
-    val units = unitsText(dose)
+    val units = unitsText(dose, state.decimals)
     val text = when {
         state.recordOnly && dose > 0 && state.carbsNow > 0 -> stringResource(R.string.calculator_a11y_record_both, units, state.carbsNow)
         state.recordOnly && dose > 0                    -> stringResource(R.string.calculator_a11y_record, units)
@@ -121,12 +121,14 @@ private fun spokenDose(state: CalculatorState): String {
     return if (state.preparing) "${stringResource(R.string.calculator_a11y_preparing)}, $text" else text
 }
 
-private val Limit.Kind.text: Int
-    get() = when (this) {
-        Limit.Kind.AT_MOST  -> R.string.calculator_at_most
-        Limit.Kind.AT_LEAST -> R.string.calculator_at_least
-        Limit.Kind.NEAREST  -> R.string.calculator_nearest
-    }
+@Composable
+private fun Limit.text(): String = when (kind) {
+    Limit.Kind.AT_MOST   -> stringResource(R.string.calculator_at_most, value, stringResource(unit.label))
+    Limit.Kind.AT_LEAST  -> stringResource(R.string.calculator_at_least, value, stringResource(unit.label))
+    Limit.Kind.NEAREST   -> stringResource(R.string.calculator_nearest, value, stringResource(unit.label))
+    Limit.Kind.WHOLE     -> if (unit == LimitUnit.GRAMS) stringResource(R.string.calculator_whole_grams) else stringResource(R.string.calculator_whole, stringResource(unit.label))
+    Limit.Kind.NO_NUMBER -> stringResource(R.string.calculator_no_number)
+}
 
 private val LimitUnit.label: Int
     get() = when (this) {

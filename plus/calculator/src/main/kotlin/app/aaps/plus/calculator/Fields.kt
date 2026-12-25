@@ -160,11 +160,11 @@ internal fun Stepper(
         typing, wrong, standing, callbacks,
         Modifier.weight(1f), style, minHeight, decimals, focus, ask
     )
-    if (hasSteps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore && !wrong) { callbacks.onStep(field, 1) }
+    if (hasSteps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore) { callbacks.onStep(field, 1) }
 }
 
 /**
- * Material's outlined field in its round form. What is typed is told at once, in [TypingRule]'s form, so that a tap on the dose
+ * Material's outlined field in its round form. What is typed is told at once, in [accept]'s form, so that a tap on the dose
  * never comes before the last digit. An empty field counts [value], which stands in it as its placeholder, or [ask] when there is
  * none. [mark] stands before the value.
  */
@@ -201,28 +201,23 @@ internal fun NumberField(
         else                                                 -> scheme.onSurface
     }
     val weight = if (standing == Standing.SET || standing == Standing.CHANGED || input != Input.RESTING) FontWeight.Medium else FontWeight.Normal
-    val rule = remember(field, decimals) { TypingRule(field, decimals) }
+    val here by rememberUpdatedState(field)
     val onType by rememberUpdatedState(callbacks.onType)
     val onLeave by rememberUpdatedState(callbacks.onLeave)
 
     // The field is the one source while it is typed in. Only what something else changed is written into it.
     LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing?.edited != true) shown else null) {
         val wanted = if (focus.has && typing == null && numberOf(shown) == 0.0) "" else shown
-        if (text.text.toString() != wanted) {
-            text.write(wanted, select = focus.has)
-            rule.startAnew()
-        }
+        if (text.text.toString() != wanted) text.write(wanted, select = focus.has)
     }
+    // Not when only the field changes: "Total dose" can take the place of a correction nobody is in.
+    LaunchedEffect(focus.has) { if (!focus.has) onLeave(here) }
     LaunchedEffect(field, focus.has) {
         if (focus.has) {
             // The tap that gave the focus sets the cursor after it.
             delay(SELECT_AFTER_MS)
             text.edit { selection = TextRange(0, length) }
-        } else {
-            text.edit { selection = TextRange(length) }
-            rule.startAnew()
-            onLeave(field)
-        }
+        } else text.edit { selection = TextRange(length) }
     }
     BasicTextField(
         state = text,
@@ -231,10 +226,10 @@ internal fun NumberField(
             .focusRequester(focus.requester)
             .onFocusChanged { focus.has = it.isFocused }
             .semantics { contentDescription = spoken },
-        inputTransformation = remember(rule, field) {
+        inputTransformation = remember(field, decimals) {
             InputTransformation {
                 val before = originalText.toString()
-                val accepted = rule.accept(before, asCharSequence().toString())
+                val accepted = accept(field, decimals, before, asCharSequence().toString())
                 if (accepted == before) revertAllChanges()
                 else {
                     if (accepted != asCharSequence().toString()) replace(0, length, accepted)
@@ -269,6 +264,10 @@ private fun TextFieldState.write(value: String, select: Boolean) = edit {
     replace(0, length, value)
     selection = TextRange(if (select) 0 else length, length)
 }
+
+/** One step cannot lead back from the limit it is beyond. */
+internal val Typing?.canLess: Boolean get() = this?.limit?.kind != Limit.Kind.AT_LEAST
+internal val Typing?.canMore: Boolean get() = this?.limit?.kind != Limit.Kind.AT_MOST
 
 internal fun Typing?.textOr(placeholder: String): String = this?.text?.ifEmpty { null } ?: placeholder
 

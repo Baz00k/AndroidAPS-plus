@@ -22,7 +22,7 @@ internal sealed interface Correction {
 
     data class Added(val units: Double) : Correction
 
-    /** The whole dose is typed, and the correction is what it differs from the suggested one, whatever that becomes. */
+    /** The whole dose, which stays whatever else changes. Each preview works out the correction it takes. */
     data class Total(val units: Double) : Correction
 
     companion object {
@@ -45,7 +45,7 @@ internal fun WizardDialogUiState.toInputs(entry: Entry, facts: Facts): WizardInp
         useCob = useCOB && facts.carbsOnBoard != null,
         useIob = useIOB,
         useTt = useBg && entry.countsTarget,
-        useTrend = useTrend && facts.trendKnown,
+        useTrend = useTrend && facts.trend != null,
         alarm = alarmChecked,
         notes = notes,
         eCarbsGrams = carbsType.eCarbs(carbs),

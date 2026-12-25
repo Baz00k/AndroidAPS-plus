@@ -15,6 +15,10 @@ data class CalculatorState(
     val addButtons: List<Int>,
     /** In units, signed. */
     val correction: Double,
+    /** The whole dose in units when the user has set it, which then takes the place of [correction]. */
+    val total: Double?,
+    /** How many decimals a dose needs for the pump's step. */
+    val decimals: Int,
     val maxBolus: Double,
     /** What stands in a field that is being typed in, or that holds a number which cannot be used. */
     val typing: Map<TypedField, Typing>,
@@ -36,7 +40,7 @@ data class CalculatorState(
     val suggested: Double?,
     val noResult: NoResult?,
     val recordOnly: Boolean,
-    /** The most urgent first, at most two. */
+    /** The most urgent first. */
     val notices: List<Notice>,
     /** Whether a tap on the button would do something, were nothing under way. */
     val canGive: Boolean,
@@ -70,8 +74,8 @@ data class Typing(val text: String, val limit: Limit? = null, val revision: Int 
 @Immutable
 data class Limit(val value: String, val unit: LimitUnit, val kind: Kind = Kind.AT_MOST) {
 
-    /** [NEAREST] lies on the pump's step. */
-    enum class Kind { AT_MOST, AT_LEAST, NEAREST }
+    /** [NEAREST] lies on the pump's step. With [WHOLE] and [NO_NUMBER] there is no value to name. */
+    enum class Kind { AT_MOST, AT_LEAST, NEAREST, WHOLE, NO_NUMBER }
 }
 
 enum class LimitUnit { GRAMS, INSULIN, MGDL, MMOL }

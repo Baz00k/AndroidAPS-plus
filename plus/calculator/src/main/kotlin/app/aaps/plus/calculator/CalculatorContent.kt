@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.bottomBarSafeArea
 import app.aaps.core.ui.compose.clearFocusOnTap
@@ -58,7 +59,6 @@ import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.largeText
 import app.aaps.plus.home.nameStyle
 import app.aaps.core.ui.compose.stringResource as upstreamString
-import kotlin.math.abs
 
 @Immutable
 class CalculatorCallbacks(
@@ -86,7 +86,7 @@ internal fun CalculatorContent(state: CalculatorState?, callbacks: CalculatorCal
             val tight = state.notices.isNotEmpty() && state.typing.isNotEmpty()
             Entries(state, callbacks, fade = if (tight) 12.dp else 28.dp, Modifier.weight(1f))
             Column(Modifier.bottomBarSafeArea().padding(horizontal = HomeGrid.margin).padding(bottom = 8.dp)) {
-                NoticeLine(state.notices, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp)
+                NoticeLine(state.notices, state.decimals, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp)
                 DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = if (state.notices.isEmpty()) 8.dp else 0.dp))
             }
         }
@@ -152,38 +152,47 @@ private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, he
             field = TypedField.CARBS, value = "${state.carbs}", unit = stringResource(R.string.calculator_unit_carbs), name = name,
             spokenUnit = stringResource(R.string.calculator_a11y_grams), typing = typing, wrong = tooMany,
             standing = if (state.carbs == 0) Standing.USUAL else Standing.SET, callbacks = callbacks, modifier = it, style = figureStyle, minHeight = 48.dp,
-            canLess = state.carbs > 0, canMore = state.carbs < state.maxCarbs
+            canLess = state.carbs > 0, canMore = typing.canMore && state.carbs < state.maxCarbs
         )
     }
 }
 
-/** While it is typed, the whole dose can be typed instead, in the same field. */
+/** The whole dose can be typed instead, in the same field, and then stays there. */
 @Composable
 private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp) {
-    val total = state.typing[TypedField.DOSE]
-    val field = if (total != null) TypedField.DOSE else TypedField.CORRECTION
-    val typing = total ?: state.typing[TypedField.CORRECTION]
-    val name = stringResource(if (total != null) R.string.calculator_total else R.string.calculator_correction)
+    val whole = state.total != null || TypedField.DOSE in state.typing
+    val field = if (whole) TypedField.DOSE else TypedField.CORRECTION
+    val typing = state.typing[field]
+    val name = stringResource(if (whole) R.string.calculator_total else R.string.calculator_correction)
     val unit = stringResource(R.string.calculator_unit_insulin)
     val wrong = typing?.limit != null
     val focus = rememberFieldFocus()
-    val none = abs(state.correction) < SHOWN_DIFFERENCE
-    val dose = total?.let { numberOf(it.text) } ?: state.suggested
+    val none = Round.isSame(state.correction, 0.0)
+    val suggested = state.suggested?.let { unitsText(it, state.decimals) } ?: stringResource(R.string.calculator_unknown)
+    val dose = state.total ?: state.dose ?: state.suggested
     EnterLine(name, inputOf(typing, wrong, focus.has), height, helps = when {
-        total != null         -> ({
-            val suggested = state.suggested?.let(::unitsText) ?: stringResource(R.string.calculator_unknown)
-            HelpButton("$suggested $unit", stringResource(R.string.calculator_a11y_back_to, suggested), Modifier.weight(1f), Icons.AutoMirrored.Filled.Undo, enabled = state.suggested != null, onClick = callbacks.onBackToSuggested)
+        !focus.has && !wrong && typing == null -> null
+        whole                                  -> ({ HelpButton("$suggested $unit", stringResource(R.string.calculator_a11y_back_to, suggested), Modifier.weight(1f), Icons.AutoMirrored.Filled.Undo, enabled = state.suggested != null, onClick = callbacks.onBackToSuggested) })
+        else                                   -> ({
+            HelpButton(stringResource(R.string.calculator_total), stringResource(R.string.calculator_total), Modifier.weight(1f), enabled = state.noResult !is NoResult.NoProfile) {
+                callbacks.onTypeTotal()
+                focus.requester.requestFocus()
+            }
         })
-
-        focus.has || wrong    -> ({ HelpButton(stringResource(R.string.calculator_total), stringResource(R.string.calculator_total), Modifier.weight(1f), enabled = state.noResult !is NoResult.NoProfile, onClick = callbacks.onTypeTotal) })
-        else                  -> null
     }) {
         Stepper(
-            field = field, value = if (total != null) state.suggested?.let(::unitsText) ?: stringResource(R.string.calculator_unknown) else if (none) "0" else signedUnitsText(state.correction), unit = unit, name = name,
-            spokenUnit = stringResource(R.string.calculator_a11y_units), typing = typing, wrong = wrong,
-            standing = if (total != null) Standing.SET else if (none) Standing.USUAL else Standing.CHANGED, callbacks = callbacks, modifier = it, focus = focus,
-            canLess = if (total != null) dose != null && dose > 0 else state.correction > -state.maxBolus,
-            canMore = if (total != null) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
+            field = field,
+            value = when {
+                state.total != null -> unitsText(state.total, state.decimals)
+                whole               -> suggested
+                none                -> "0"
+                else                -> signedUnitsText(state.correction, state.decimals)
+            },
+            unit = unit, name = name, spokenUnit = stringResource(R.string.calculator_a11y_units), typing = typing, wrong = wrong,
+            standing = if (state.total != null || !whole && !none) Standing.CHANGED else if (whole) Standing.SET else Standing.USUAL,
+            callbacks = callbacks, modifier = it, focus = focus, decimals = state.decimals,
+            canLess = typing.canLess && if (whole) dose != null && dose > 0 else state.correction > -state.maxBolus,
+            canMore = typing.canMore && if (whole) dose != null && dose < state.maxBolus else state.correction < state.maxBolus
         )
     }
 }
@@ -202,10 +211,10 @@ private fun Percentage(percentage: Int) = Surface(
     }
 }
 
-/** One line in the free space above the button. */
+/** In the free space above the button, two to a line. */
 @Composable
-private fun NoticeLine(notices: List<Notice>, height: Dp) {
-    val texts = notices.map { it.text() }
+private fun NoticeLine(notices: List<Notice>, decimals: Int, height: Dp) {
+    val texts = notices.map { it.text(decimals) }
     val warns = notices.any { !it.quiet }
     Row(
         Modifier.semantics { liveRegion = LiveRegionMode.Polite }.heightIn(min = if (notices.isEmpty()) 0.dp else height).padding(horizontal = HomeGrid.tilePadding),
@@ -213,8 +222,8 @@ private fun NoticeLine(notices: List<Notice>, height: Dp) {
     ) {
         if (warns) Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = homeColors.warning, modifier = Modifier.size(20.dp * HomeGrid.iconScale))
         if (texts.isNotEmpty()) Text(
-            // Broken between the two, not within one.
-            text = if (isBigText) texts.joinToString("\n") else texts.joinToString(" · ") { it.replace(' ', '\u00a0') },
+            // Broken between two, not within one.
+            text = if (isBigText) texts.joinToString("\n") else texts.chunked(2).joinToString("\n") { line -> line.joinToString(" · ") { it.replace(' ', '\u00a0') } },
             style = if (warns) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle,
             color = if (warns) Color.Unspecified else quietInk,
             modifier = Modifier.padding(vertical = 2.dp)
@@ -223,12 +232,12 @@ private fun NoticeLine(notices: List<Notice>, height: Dp) {
 }
 
 @Composable
-private fun Notice.text(): String = when (this) {
+private fun Notice.text(decimals: Int): String = when (this) {
     Notice.NotDelivered       -> stringResource(R.string.calculator_not_delivered)
     Notice.AutomaticBolus     -> stringResource(R.string.calculator_automatic_bolus)
     Notice.InsulinNotCounted  -> stringResource(R.string.calculator_insulin_not_counted)
-    is Notice.CutFrom         -> stringResource(R.string.calculator_cut_from, unitsText(units))
+    is Notice.CutFrom         -> stringResource(R.string.calculator_cut_from, unitsText(units, decimals))
     is Notice.CarbsNeeded     -> stringResource(if (alone) R.string.calculator_carbs_needed else R.string.calculator_more_carbs, grams)
     is Notice.WhyNotDelivered -> reason.reason ?: stringResource(R.string.calculator_pump_not_ready)
-    is Notice.Suggested       -> stringResource(R.string.calculator_suggested, unitsText(units))
+    is Notice.Suggested       -> stringResource(R.string.calculator_suggested, unitsText(units, decimals))
 }

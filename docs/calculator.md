@@ -9,8 +9,9 @@
   `Entry` holds the others. Its preview is not read: it comes later than the entries and does not say which of them it
   belongs to.
 - **One preview.** A `Preview` keeps a question (entries and facts) and its answer together. The button, the lines, a
-  tap and a record go by one and the same. The facts are read again every 5 seconds, after each change of the records,
-  and at the tap.
+  tap and a record go by one and the same. Every 5 seconds, after each change of the records and at the tap the facts
+  are read and the dose is calculated again, also when the facts are equal: upstream goes by more than they hold, like
+  the sensitivity of the hour.
 - **One tap, one dose.** `DoseFlow` holds the phase. Each step moves it on with a compare-and-set from the very phase
   it belongs to, so a second tap, a late answer and an old confirmation find another phase and do nothing. Leaving,
   turning or stopping the screen drops the prepared dose: upstream's dialog host drops the open confirmation without a
@@ -25,7 +26,8 @@
 - **What the user saw counts.** The tap waits for the preview of that moment. When it has another dose, other carbs or
   other counted lines than the screen had, nothing is prepared and the new state is shown first. The master's answer
   is then held against the button: one that is a pump step or more away is dropped and everything is read again. The
-  same difference a second time is confirmed with its true amounts, or there would be no way on.
+  same difference a second time in a row, in dose and carbs, is confirmed with its true amounts, or there would be no
+  way on. Only a difference that was shown counts for that, and leaving the screen forgets it.
 - **The record is checked the same way** at its OK, by then up to two minutes later.
 - **A reading is old from 9 minutes by the clock.** It does not count then, is struck, and its field asks for a value.
   A typed value counts until it is cleared; a new reading does not replace it.
@@ -33,11 +35,16 @@
   would stay the newest and seem new however old it gets. Its trend does not count either.
 - **An unknown value is "--", never 0.** It cannot be switched on, and is sent to the executor as not counted.
 - **An empty field counts its placeholder:** no carbs, no correction, the current reading, the suggested dose.
-- **A number out of reach gives no dose.** It stays in its field in red and the button names the limit. Only a
-  calculated dose is cut, and "Cut from" always has a place in the notice. A refused point never joins the digits
-  around it: "4.5" g stays 4, not 45, and ".5" is not 5.
-- **"Total dose" gives exactly the number in the field, or nothing.** The entry is the total, and each preview works
-  out the correction from the unrounded dose without one. Leaving the field turns it into that correction.
+- **A number that cannot be used gives no dose.** It stays in its field in red and the button says why. No key is
+  dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. Only a calculated
+  dose is cut.
+- **"Total dose" gives exactly the number in the field, or nothing.** It stays the dose until the user changes or clears
+  it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
+  Each preview works out the correction it takes from the unrounded dose without one. A total of 0 never takes a
+  correction above 0: that would cancel insulin on board and give insulin with the next carbs.
+- **Numbers have the decimals of the pump's step,** three for 0.025 U. A total beside the step is refused, not rounded.
+- **No notice hides a warning.** More than two take a second line. "Carbs needed" goes by the dose without the
+  correction or total: more insulin than suggested does not need fewer carbs.
 - **One state, one mapper.** `calculatorState()` makes `CalculatorState`, and `CalculatorContent` draws only that.
   Nothing may change the dose without standing there: the percentage of the settings has its own line when it is not
   100.

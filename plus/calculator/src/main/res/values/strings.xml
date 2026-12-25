@@ -24,6 +24,9 @@
     <string name="calculator_at_most">At most %1$s %2$s</string>
     <string name="calculator_at_least">At least %1$s %2$s</string>
     <string name="calculator_nearest">Nearest: %1$s %2$s</string>
+    <string name="calculator_whole_grams">Whole grams only</string>
+    <string name="calculator_whole">Whole %1$s only</string>
+    <string name="calculator_no_number">Not a number</string>
     <string name="calculator_record_only">Record only</string>
     <string name="calculator_not_delivered">Not delivered</string>
     <string name="calculator_pump_not_ready">Pump not ready</string>

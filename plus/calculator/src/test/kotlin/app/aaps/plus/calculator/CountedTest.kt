@@ -254,7 +254,7 @@ internal class CountedTest : CalculatorTestBase() {
     }
 
     @Test
-    fun `that the dose is cut is said beside anything else`() {
+    fun `no warning gives way to another one`() {
         reading(210.0)
         open()
         sut.onAddCarbs(90)
@@ -264,12 +264,25 @@ internal class CountedTest : CalculatorTestBase() {
 
         smb.value = true
         settle()
-        assertThat(state.notices).containsExactly(Notice.AutomaticBolus, Notice.CutFrom(11.0)).inOrder()
+        assertThat(state.notices).containsExactly(Notice.AutomaticBolus, Notice.InsulinNotCounted, Notice.CutFrom(11.0)).inOrder()
 
         pumpRefuses("Pump disconnected")
         pass(6_000)
-        assertThat(state.recordOnly).isTrue()
-        assertThat(state.notices).containsExactly(Notice.InsulinNotCounted, Notice.CutFrom(11.0)).inOrder()
+        val away = arrayOf(Notice.NotDelivered, Notice.WhyNotDelivered(RecordOnly("Pump disconnected")), Notice.InsulinNotCounted)
+        assertThat(state.notices).containsExactly(*away, Notice.CutFrom(11.0)).inOrder()
+
+        sut.onType(TypedField.CORRECTION, "\u22121")
+        settle()
+        assertThat(state.notices).containsExactly(*away, Notice.Suggested(10.0)).inOrder()
+        sut.onType(TypedField.CORRECTION, "+1")
+        settle()
+        assertThat(state.notices).containsExactly(*away, Notice.CutFrom(12.0)).inOrder()
+
+        reading(60.0)
+        sut.onType(TypedField.CORRECTION, "")
+        sut.onType(TypedField.CARBS, "3")
+        pass(6_000)
+        assertThat(state.notices).containsExactly(*away, Notice.CarbsNeeded(3, alone = false)).inOrder()
     }
 
     @Test
@@ -312,11 +325,11 @@ internal class CountedTest : CalculatorTestBase() {
     @Test
     fun `a correction over the limit gives no dose, on either side`() {
         open()
-        for (text in listOf("+10.5", "\u221245")) {
+        for ((text, limit) in listOf("+10.5" to Limit("10", LimitUnit.INSULIN), "\u221245" to Limit("\u221210", LimitUnit.INSULIN, Limit.Kind.AT_LEAST))) {
             sut.onType(TypedField.CORRECTION, text)
             settle()
             assertThat(state.canGive).isFalse()
-            assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(Limit("10", LimitUnit.INSULIN)))
+            assertThat(state.noResult).isEqualTo(NoResult.OutOfReach(limit))
         }
         sut.onType(TypedField.CORRECTION, "+10")
         settle()
@@ -346,34 +359,6 @@ internal class CountedTest : CalculatorTestBase() {
         reading(72.0)
         open()
         assertThat(state.glucose).isEqualTo(CalculatorGlucose.Current("4.0", 1, GlucoseRange.LOW))
-    }
-
-    @Test
-    fun `a typed total becomes the correction and stays the total while something else changes`() {
-        open()
-        sut.onAddCarbs(60)
-        settle()
-        sut.onTypeTotal()
-        settle()
-        assertThat(state.correction).isEqualTo(0.0)
-
-        sut.onType(TypedField.DOSE, "4")
-        settle()
-        assertThat(state.correction).isWithin(0.001).of(-2.0)
-        assertThat(state.dose!!).isWithin(0.001).of(4.0)
-
-        onBoard(bolus = 1.0, carbs = 0.0)
-        boluses.tryEmit(emptyList())
-        settle()
-        assertThat(state.dose!!).isWithin(0.001).of(4.0)
-        assertThat(state.suggested!!).isWithin(0.001).of(5.0)
-
-        sut.onLeave(TypedField.DOSE)
-        sut.onAddCarbs(10)
-        settle()
-        assertThat(state.correction).isWithin(0.001).of(-1.0)
-        assertThat(state.dose!!).isWithin(0.001).of(5.0)
-        assertThat(state.notices).containsExactly(Notice.Suggested(6.0))
     }
 
     @Test
@@ -414,7 +399,9 @@ internal class CountedTest : CalculatorTestBase() {
         settle()
 
         assertThat(state.dose!!).isWithin(0.001).of(2.0)
-        assertThat(state.correction).isWithin(0.001).of(5.0)
+        assertThat(state.notices).containsExactly(Notice.CarbsNeeded(30, alone = true), Notice.Suggested(0.0)).inOrder()
+        tap()
+        assertThat(executor.asked.single().directCorrection).isWithin(0.001).of(5.0)
     }
 
     @Test

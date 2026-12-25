@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
+import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
 import app.aaps.core.objects.wizard.BolusWizard
@@ -16,7 +17,7 @@ import dev.zacsweers.metro.Inject
 import kotlin.math.abs
 
 /** All that one [Preview] is worked out from. A typed [total] takes the place of the correction in [inputs]. */
-internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val facts: Facts)
+internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val decimals: Int, val facts: Facts)
 
 /** One question and its answer, which never part. [outcome] is null without a profile. */
 internal class Preview(val question: Question, val outcome: Outcome?) {
@@ -24,14 +25,14 @@ internal class Preview(val question: Question, val outcome: Outcome?) {
     /** Set when a typed total cannot be given as it stands. Then it is not given at all. */
     val missed: Limit? = question.total?.let { total ->
         val dose = outcome?.dose
-        if (dose == null || abs(dose - total) < SHOWN_DIFFERENCE) return@let null
-        val atLimit = abs(outcome.inputs.directCorrection) >= question.maxBolus || outcome.beforeLimit - dose > SHOWN_DIFFERENCE
+        if (dose == null || Round.isSame(dose, total)) return@let null
+        val atLimit = abs(outcome.inputs.directCorrection) >= question.maxBolus || !Round.isSame(outcome.beforeLimit, dose)
         val kind = when {
             !atLimit     -> Limit.Kind.NEAREST
             dose < total -> Limit.Kind.AT_MOST
             else         -> Limit.Kind.AT_LEAST
         }
-        Limit(unitsText(dose), LimitUnit.INSULIN, kind)
+        Limit(unitsText(dose, question.decimals), LimitUnit.INSULIN, kind)
     }
 }
 
@@ -42,7 +43,6 @@ internal class Outcome(val inputs: WizardInputs, val parts: Parts, private val w
     val dose: Double get() = wizard.insulinAfterConstraints
     val beforeLimit: Double get() = wizard.calculatedTotalInsulin
     val carbs: Int get() = wizard.carbs
-    val missingCarbs: Int get() = wizard.carbsEquivalent.toInt()
 
     fun recordLines(): List<ConfirmationLine> =
         wizard.buildConfirmationLines(advisor = false, eCarbsGrams = inputs.eCarbsGrams, eCarbsDelayMinutes = inputs.eCarbsDelayMinutes, eCarbsDurationHours = inputs.eCarbsDurationHours, forcedRecordOnly = true)
@@ -59,7 +59,9 @@ internal data class Parts(
     val carbsOnBoard: Double,
     val insulinOnBoard: Double,
     /** The dose without the correction. */
-    val suggested: Double
+    val suggested: Double,
+    /** In grams, also without it: who takes more insulin than suggested does not need fewer carbs. */
+    val missingCarbs: Int
 )
 
 /**
@@ -93,8 +95,12 @@ class Previewer(
         val suggested = calculate(plain)
         val corrected = when (val total = question.total) {
             null -> inputs
-            // From the unrounded dose, so that neither a rounding nor a little less insulin on board moves the total by a step.
-            else -> inputs.copy(directCorrection = (total - suggested.data.unrounded()).coerceIn(-question.maxBolus, question.maxBolus))
+            else -> {
+                // From the unrounded dose, so that neither a rounding nor a little less insulin on board moves the total by a step.
+                val missing = (total - suggested.data.unrounded()).coerceIn(-question.maxBolus, question.maxBolus)
+                // No insulin at all needs nothing to make up for the insulin on board.
+                inputs.copy(directCorrection = if (total == 0.0) minOf(missing, 0.0) else missing)
+            }
         }
         val parts = Parts(
             glucose = usualTarget.insulinFromBG,
@@ -102,7 +108,8 @@ class Previewer(
             trend = all.insulinFromTrend,
             carbsOnBoard = all.insulinFromCOB,
             insulinOnBoard = -(all.insulinFromBolusIOB + all.insulinFromBasalIOB),
-            suggested = suggested.insulinAfterConstraints
+            suggested = suggested.insulinAfterConstraints,
+            missingCarbs = suggested.carbsEquivalent.toInt()
         )
         return Preview(question, Outcome(corrected, parts, if (corrected == plain) suggested else calculate(corrected)))
     }
