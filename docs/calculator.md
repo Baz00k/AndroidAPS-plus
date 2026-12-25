@@ -36,15 +36,25 @@
 - **An unknown value is "--", never 0.** It cannot be switched on, and is sent to the executor as not counted.
 - **An empty field counts its placeholder:** no carbs, no correction, the current reading, the suggested dose.
 - **A number that cannot be used gives no dose.** It stays in its field in red and the button says why. No key is
-  dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. Only a calculated
-  dose is cut.
+  dropped in silence, because the digits around it would join: 4.5 g is "Whole grams only", not 45. "−", "." and more
+  decimals than the field shows are no numbers and never become 0. Only a calculated dose is cut.
 - **"Total dose" gives exactly the number in the field, or nothing.** It stays the dose until the user changes or clears
   it or goes back, whatever carbs, readings and insulin on board do then. "Suggested" shows what they would make of it.
   Each preview works out the correction it takes from the unrounded dose without one. A total of 0 never takes a
   correction above 0: that would cancel insulin on board and give insulin with the next carbs.
-- **Numbers have the decimals of the pump's step,** three for 0.025 U. A total beside the step is refused, not rounded.
+- **Under a total the suggestion is part of what the user saw.** When it moves by a pump step by itself, as after a
+  bolus from elsewhere, "Suggested" is highlighted and a tap waits as for a changed dose.
+- **Numbers have the decimals of the pump's step,** three for 0.025 U. The step is a fact like the others, as it can
+  come late and change with the insulin. A total beside the step is refused, not rounded.
 - **No notice hides a warning.** More than two take a second line. "Carbs needed" goes by the dose without the
   correction or total: more insulin than suggested does not need fewer carbs.
 - **One state, one mapper.** `calculatorState()` makes `CalculatorState`, and `CalculatorContent` draws only that.
-  Nothing may change the dose without standing there: the percentage of the settings has its own line when it is not
-  100.
+  Nothing may change the dose or the record without standing there: percentage, meal type, profile and note have tiles
+  that change color when they are not at their usual value. Simple mode hides the profile, and the notes setting hides
+  the note unless one came with a food.
+- **The meal type splits the carbs.** Only what is eaten now counts for the dose and stands on the button. What comes
+  later is in the notice, the receipt and the confirmation, and belongs to what a tap compares.
+- **Profiles are upstream's:** the running one with its percentage and time shift, the others as stored. The running
+  one is offered a second time only when it runs otherwise than it is stored.
+- **The receipt adds up as printed.** It rounds every line to the decimals of the pump's step, and "Rounding" takes what
+  that and the step leave. `ReceiptTest` adds the column up in some 1,600 states.

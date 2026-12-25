@@ -4,11 +4,13 @@ import app.aaps.core.data.model.BolusWizardData
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.interfaces.bolus.MasterActionExecutor.WizardInputs
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
+import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.profile.ProfileRepository
+import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.core.objects.profile.ProfileSealed
@@ -17,7 +19,7 @@ import dev.zacsweers.metro.Inject
 import kotlin.math.abs
 
 /** All that one [Preview] is worked out from. A typed [total] takes the place of the correction in [inputs]. */
-internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val decimals: Int, val facts: Facts)
+internal data class Question(val inputs: WizardInputs, val total: Double?, val maxBolus: Double, val facts: Facts)
 
 /** One question and its answer, which never part. [outcome] is null without a profile. */
 internal class Preview(val question: Question, val outcome: Outcome?) {
@@ -32,12 +34,12 @@ internal class Preview(val question: Question, val outcome: Outcome?) {
             dose < total -> Limit.Kind.AT_MOST
             else         -> Limit.Kind.AT_LEAST
         }
-        Limit(unitsText(dose, question.decimals), LimitUnit.INSULIN, kind)
+        Limit(unitsText(dose, question.facts.decimals), LimitUnit.INSULIN, kind)
     }
 }
 
 /** [inputs] are exactly what this was worked out from, so they are what may be sent. */
-internal class Outcome(val inputs: WizardInputs, val parts: Parts, private val wizard: BolusWizard) {
+internal class Outcome(val inputs: WizardInputs, val parts: Parts, val sum: Sum, private val wizard: BolusWizard) {
 
     /** In units: what will be given, after the limit. */
     val dose: Double get() = wizard.insulinAfterConstraints
@@ -61,7 +63,9 @@ internal data class Parts(
     /** The dose without the correction. */
     val suggested: Double,
     /** In grams, also without it: who takes more insulin than suggested does not need fewer carbs. */
-    val missingCarbs: Int
+    val missingCarbs: Int,
+    /** [suggested], but below 0 when carbs are missing, and not limited. */
+    val suggestedUncut: Double
 )
 
 /**
@@ -75,6 +79,8 @@ class Previewer(
     private val profileRepository: ProfileRepository,
     private val activePlugin: ActivePlugin,
     private val constraintsChecker: ConstraintsChecker,
+    private val profileUtil: ProfileUtil,
+    private val ch: ConcentrationHelper,
     private val aapsLogger: AAPSLogger
 ) {
 
@@ -109,9 +115,28 @@ class Previewer(
             carbsOnBoard = all.insulinFromCOB,
             insulinOnBoard = -(all.insulinFromBolusIOB + all.insulinFromBasalIOB),
             suggested = suggested.insulinAfterConstraints,
-            missingCarbs = suggested.carbsEquivalent.toInt()
+            missingCarbs = suggested.carbsEquivalent.toInt(),
+            suggestedUncut = suggested.unclampedCalculatedInsulin
         )
-        return Preview(question, Outcome(corrected, parts, if (corrected == plain) suggested else calculate(corrected)))
+        val whole = if (corrected == plain) suggested else calculate(corrected)
+        return Preview(question, Outcome(corrected, parts, sum(whole, corrected, question.facts, trend = all.trend), whole))
+    }
+
+    /** What upstream keeps to itself of a calculation is read from what it would record of it. */
+    private fun sum(wizard: BolusWizard, inputs: WizardInputs, facts: Facts, trend: Double): Sum {
+        val record = wizard.createBolusCalculatorResult()
+        return Sum(
+            carbs = wizard.insulinFromCarbs,
+            correction = inputs.directCorrection,
+            uncut = wizard.unclampedCalculatedInsulin,
+            dose = wizard.insulinAfterConstraints,
+            step = ch.bolusStep(wizard.calculatedTotalInsulin),
+            trend = profileUtil.fromMgdlToUnits(trend),
+            target = profileUtil.fromMgdlToUnits(record.targetBGLow)..profileUtil.fromMgdlToUnits(record.targetBGHigh),
+            targetIsTemporary = inputs.useTt && facts.target != null,
+            ic = wizard.ic,
+            isf = wizard.sens
+        )
     }
 
     private suspend fun calculate(inputs: WizardInputs, facts: Facts, profile: Profile, profileName: String): BolusWizard = bolusWizardProvider().doCalc(

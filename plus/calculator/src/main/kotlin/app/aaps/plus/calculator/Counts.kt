@@ -190,7 +190,7 @@ private fun GlucoseField(state: CalculatorState, callbacks: CalculatorCallbacks,
     NumberField(
         field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit,
         spoken = listOfNotNull(stringResource(R.string.calculator_a11y_field, stringResource(R.string.calculator_glucose), typing.textOr(state.glucose.value), unit), mark?.second).joinToString(", "),
-        typing = typing, wrong = typing?.limit != null, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
+        typing = typing, wrong = typing?.isWrong == true, standing = if (state.glucose is CalculatorGlucose.Typed) Standing.CHANGED else Standing.READ,
         callbacks = callbacks, decimals = state.unit.decimals, focus = focus, ink = range.color, ask = ask(unit).takeIf { state.glucose.value.isEmpty() },
         mark = mark?.first?.let { icon -> { RangeMark(icon, range.color ?: LocalContentColor.current) } }
     )
@@ -260,8 +260,8 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         val typing = state.typing[TypedField.GLUCOSE]
         val nothing = !hasValue && typing?.text.isNullOrEmpty()
         Stepper(
-            field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.limit != null,
-            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.limit != null) && typing.canLess, canMore = (hasValue || typing?.limit != null) && typing.canMore,
+            field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,
+            standing = if (hasValue) Standing.CHANGED else Standing.USUAL, callbacks = callbacks, canLess = (hasValue || typing?.isWrong == true) && typing.canLess, canMore = (hasValue || typing?.isWrong == true) && typing.canMore,
             modifier = if (isBigText) Modifier.fillMaxWidth() else Modifier.width(stepperWidth(maxWidth, LocalDensity.current.fontScale)),
             decimals = state.unit.decimals, focus = focus, ask = ask(unit).takeIf { nothing }, hasSteps = !nothing
         )
@@ -273,11 +273,13 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
 private fun Age(minutes: Int?) = Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface) {
     Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 2.dp, bottom = 2.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp * HomeGrid.iconScale))
-        val text = when {
-            minutes == null -> stringResource(R.string.calculator_wrong_time)
-            minutes < 60    -> stringResource(R.string.calculator_minutes_ago, minutes)
-            else            -> stringResource(R.string.calculator_hours_ago, minutes / 60)
-        }
-        Text(text, style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1)
+        Text(ageText(minutes), style = labelStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1)
     }
+}
+
+@Composable
+internal fun ageText(minutes: Int?): String = when {
+    minutes == null -> stringResource(R.string.calculator_wrong_time)
+    minutes < 60    -> stringResource(R.string.calculator_minutes_ago, minutes)
+    else            -> stringResource(R.string.calculator_hours_ago, minutes / 60)
 }

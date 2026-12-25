@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -122,12 +123,19 @@ private fun spokenDose(state: CalculatorState): String {
 }
 
 @Composable
-private fun Limit.text(): String = when (kind) {
+internal fun Limit.text(): String = when (kind) {
     Limit.Kind.AT_MOST   -> stringResource(R.string.calculator_at_most, value, stringResource(unit.label))
     Limit.Kind.AT_LEAST  -> stringResource(R.string.calculator_at_least, value, stringResource(unit.label))
     Limit.Kind.NEAREST   -> stringResource(R.string.calculator_nearest, value, stringResource(unit.label))
-    Limit.Kind.WHOLE     -> if (unit == LimitUnit.GRAMS) stringResource(R.string.calculator_whole_grams) else stringResource(R.string.calculator_whole, stringResource(unit.label))
+    Limit.Kind.WHOLE     -> when (unit) {
+        LimitUnit.GRAMS   -> stringResource(R.string.calculator_whole_grams)
+        LimitUnit.MINUTES -> stringResource(R.string.calculator_whole_minutes)
+        else              -> stringResource(R.string.calculator_whole, stringResource(unit.label))
+    }
+
+    Limit.Kind.DECIMALS  -> pluralStringResource(R.plurals.calculator_decimals, value.toInt(), value.toInt())
     Limit.Kind.NO_NUMBER -> stringResource(R.string.calculator_no_number)
+    Limit.Kind.UNFINISHED -> stringResource(R.string.calculator_unfinished)
 }
 
 private val LimitUnit.label: Int
@@ -135,5 +143,7 @@ private val LimitUnit.label: Int
         LimitUnit.GRAMS   -> R.string.calculator_unit_carbs
         LimitUnit.INSULIN -> R.string.calculator_unit_insulin
         LimitUnit.MGDL    -> CoreUiR.string.mgdl
+        LimitUnit.MINUTES -> R.string.calculator_unit_minutes
+        LimitUnit.PERCENT -> R.string.calculator_unit_percent
         LimitUnit.MMOL    -> CoreUiR.string.mmol
     }

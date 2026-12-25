@@ -124,6 +124,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(persistenceLayer.observeChanges(EPS::class)).thenReturn(MutableSharedFlow())
         whenever(persistenceLayer.observeChanges(RM::class)).thenReturn(MutableSharedFlow())
         whenever(iobCobCalculator.ads).thenReturn(ads)
+        whenever(profileFunction.getOriginalProfileName()).thenReturn("Everyday")
         whenever(activePlugin.activeAPS).thenReturn(aps)
         whenever(constraintsChecker.applyCarbsConstraints(any())).thenAnswer { ConstraintObject(minOf(100, it.getArgument<Constraint<Int>>(0).value()), aapsLogger) }
         whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer { ConstraintObject(minOf(10.0, it.getArgument<Constraint<Double>>(0).value()), aapsLogger) }
@@ -234,7 +235,8 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         )
         val capped = wizard.calculatedTotalInsulin - wizard.insulinAfterConstraints >= 0.05
         return wizard.buildWizardDetail().copy(
-            unclampedInsulin = if (capped) wizard.insulinAfterConstraints else wizard.unclampedCalculatedInsulin, eCarbsGrams = inputs.eCarbsGrams, bolusStep = 0.05
+            unclampedInsulin = if (capped) wizard.insulinAfterConstraints else wizard.unclampedCalculatedInsulin, eCarbsGrams = inputs.eCarbsGrams, eCarbsDelayMinutes = inputs.eCarbsDelayMinutes,
+            eCarbsDurationHours = inputs.eCarbsDurationHours, carbTimeMinutes = inputs.carbTime, bolusStep = 0.05
         )
     }
 
@@ -255,7 +257,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
             FactsReader(
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
             ),
-            Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, aapsLogger),
+            Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
             persistenceLayer, rxBus
         )
         sut.onShown()

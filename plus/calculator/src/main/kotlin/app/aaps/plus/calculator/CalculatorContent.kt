@@ -18,12 +18,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,6 +36,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -44,9 +53,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.aaps.core.data.model.CarbsType
 import app.aaps.core.interfaces.utils.Round
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.bottomBarSafeArea
@@ -57,7 +70,7 @@ import app.aaps.plus.home.homeColors
 import app.aaps.plus.home.isBigText
 import app.aaps.plus.home.labelStyle
 import app.aaps.plus.home.largeText
-import app.aaps.plus.home.nameStyle
+import kotlin.math.abs
 import app.aaps.core.ui.compose.stringResource as upstreamString
 
 @Immutable
@@ -71,38 +84,53 @@ class CalculatorCallbacks(
     val onTypeTotal: () -> Unit = {},
     val onBackToSuggested: () -> Unit = {},
     val onSwitch: (CountSwitch, Boolean) -> Unit = { _, _ -> },
-    val onDose: (CalculatorState) -> Unit = {}
+    val onDose: (CalculatorState) -> Unit = {},
+    /** In minutes from now. */
+    val onCarbTime: (Int) -> Unit = {},
+    val onReminder: (Boolean) -> Unit = {},
+    val onPercentage: (Int) -> Unit = {},
+    val onMeal: (CarbsType) -> Unit = {},
+    val onProfile: (ProfileOption) -> Unit = {},
+    val onNote: (String) -> Unit = {},
+    val onSettingsClosed: () -> Unit = {}
 )
 
 /** A short screen gives up space around the lines, so that glucose stays in sight above the keyboard. */
 private val isShortScreen: Boolean @Composable get() = LocalConfiguration.current.screenHeightDp < 840
 
-/** Null [state]: not read yet. */
+/** Null [state]: not read yet. [settings] is what the cog opens. */
 @Composable
-internal fun CalculatorContent(state: CalculatorState?, callbacks: CalculatorCallbacks) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+internal fun CalculatorContent(state: CalculatorState?, callbacks: CalculatorCallbacks, settings: @Composable () -> Unit = {}) = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    var sheet by rememberSaveable { mutableStateOf<CalculatorSheet?>(null) }
+    val open: (CalculatorSheet) -> Unit = { sheet = it }
     Column(Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-        Bar(callbacks)
+        Bar(callbacks, canShowSum = state?.receipt != null, open)
         if (state != null) {
             val tight = state.notices.isNotEmpty() && state.typing.isNotEmpty()
-            Entries(state, callbacks, fade = if (tight) 12.dp else 28.dp, Modifier.weight(1f))
+            Entries(state, callbacks, open, fade = if (tight) 12.dp else 28.dp, Modifier.weight(1f))
             Column(Modifier.bottomBarSafeArea().padding(horizontal = HomeGrid.margin).padding(bottom = 8.dp)) {
-                NoticeLine(state.notices, state.decimals, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp)
+                NoticeLine(state.notices, state.decimals, state.suggestedHighlighted, if (isShortScreen) 24.dp else if (tight) 28.dp else 36.dp)
                 DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = if (state.notices.isEmpty()) 8.dp else 0.dp))
             }
         }
     }
+    if (state != null) sheet?.let { CalculatorSheets(it, state, callbacks, settings) { sheet = null } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Bar(callbacks: CalculatorCallbacks) = TopAppBar(
+private fun Bar(callbacks: CalculatorCallbacks, canShowSum: Boolean, open: (CalculatorSheet) -> Unit) = TopAppBar(
     title = { Text(stringResource(R.string.calculator_title), style = figureStyle.copy(fontSize = largeText(22, 0.5f)), maxLines = 1, modifier = Modifier.semantics { heading() }) },
     navigationIcon = { IconButton(callbacks.onClose) { Icon(Icons.Filled.Close, contentDescription = upstreamString(CoreUiStrings.close)) } },
+    actions = {
+        IconButton({ open(CalculatorSheet.SUM) }, enabled = canShowSum) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
+        IconButton({ open(CalculatorSheet.SETTINGS) }) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
+    },
     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
 )
 
 @Composable
-private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, fade: Dp, modifier: Modifier) {
+private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, open: (CalculatorSheet) -> Unit, fade: Dp, modifier: Modifier) {
     val scroll = rememberScrollState()
     val page = MaterialTheme.colorScheme.surface
     Column(
@@ -116,7 +144,7 @@ private fun Entries(state: CalculatorState, callbacks: CalculatorCallbacks, fade
     ) {
         EnterCard(state, callbacks)
         CountsCard(state, callbacks)
-        if (state.percentage != 100) Percentage(state.percentage)
+        OptionTiles(state, if (isShortScreen) 48.dp else 56.dp, open)
     }
 }
 
@@ -133,13 +161,14 @@ private fun EnterCard(state: CalculatorState, callbacks: CalculatorCallbacks) = 
     val height = if (isShortScreen) 52.dp else 56.dp
     CarbsLine(state, callbacks, height)
     CorrectionLine(state, callbacks, height)
+    EatLine(state, callbacks, height)
 }
 
 @Composable
 private fun CarbsLine(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp) {
     val name = stringResource(R.string.calculator_carbs)
     val typing = state.typing[TypedField.CARBS]
-    val tooMany = typing?.limit != null || state.carbs > state.maxCarbs
+    val tooMany = typing?.isWrong == true || state.carbs > state.maxCarbs
     EnterLine(name, inputOf(typing, tooMany), height, helps = {
         for (grams in state.addButtons) HelpButton(
             text = if (grams < 0) "$MINUS${-grams}" else "+$grams",
@@ -165,7 +194,7 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     val typing = state.typing[field]
     val name = stringResource(if (whole) R.string.calculator_total else R.string.calculator_correction)
     val unit = stringResource(R.string.calculator_unit_insulin)
-    val wrong = typing?.limit != null
+    val wrong = typing?.isWrong == true
     val focus = rememberFieldFocus()
     val none = Round.isSame(state.correction, 0.0)
     val suggested = state.suggested?.let { unitsText(it, state.decimals) } ?: stringResource(R.string.calculator_unknown)
@@ -197,33 +226,69 @@ private fun CorrectionLine(state: CalculatorState, callbacks: CalculatorCallback
     }
 }
 
-/** Upstream starts with the percentage of the settings. It cannot be changed here yet, but it changes the dose. */
+/** Typed minutes are from now, with a minus for before. At rest that is said in words. */
 @Composable
-private fun Percentage(percentage: Int) = Surface(
-    shape = MaterialTheme.shapes.large,
-    color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    modifier = Modifier.fillMaxWidth()
-) {
-    Row(Modifier.heightIn(min = 48.dp).padding(horizontal = HomeGrid.tilePadding), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(24.dp * HomeGrid.iconScale))
-        Text(stringResource(R.string.calculator_percentage, percentage), style = nameStyle.copy(fontWeight = FontWeight.Medium))
+private fun EatLine(state: CalculatorState, callbacks: CalculatorCallbacks, height: Dp) {
+    val name = stringResource(R.string.calculator_eat)
+    val now = stringResource(R.string.calculator_now)
+    val time = state.carbTime
+    val typing = state.typing[TypedField.CARB_TIME]
+    val wrong = typing?.isWrong == true
+    val focus = rememberFieldFocus()
+    val typed = focus.has || typing != null
+    val before = if (typed) typing?.text?.startsWith(MINUS) ?: (time < 0) else time < 0
+    EnterLine(name, inputOf(typing, wrong, focus.has), height, mark = if (time > 0) ({ Bell(state.reminder, callbacks.onReminder) }) else null, helps = if (!focus.has && !wrong) null else ({
+        for (minutes in listOf(0, 15, 20, 30)) HelpButton(
+            text = if (minutes == 0) now else "$minutes",
+            spoken = if (minutes == 0) now else stringResource(R.string.calculator_a11y_in_minutes, minutes),
+            modifier = Modifier.weight(1f)
+        ) { callbacks.onCarbTime(minutes) }
+    })) {
+        Stepper(
+            field = TypedField.CARB_TIME, value = if (time == 0) "" else if (time < 0 && typed) "$MINUS${-time}" else "${abs(time)}",
+            unit = stringResource(if (before && !typed) R.string.calculator_minutes_before else R.string.calculator_unit_minutes), name = name, spokenUnit = "",
+            typing = typing, wrong = wrong, standing = if (time == 0) Standing.USUAL else Standing.CHANGED, callbacks = callbacks, modifier = it, focus = focus,
+            canLess = typing.canLess && time > -60, canMore = typing.canMore && time < 60, ask = now.takeIf { time == 0 && typing?.text.isNullOrEmpty() },
+            spoken = "$name, " + when {
+                time == 0 -> now
+                time > 0  -> stringResource(R.string.calculator_a11y_in_minutes, time)
+                else      -> stringResource(R.string.calculator_a11y_minutes_before, -time)
+            },
+            before = if (before) "" else stringResource(R.string.calculator_in), words = true
+        )
     }
+}
+
+@Composable
+private fun Bell(on: Boolean, onChange: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    IconToggleButton(
+        on, onChange,
+        colors = IconButtonDefaults.iconToggleButtonColors(containerColor = scheme.surfaceContainerHighest, contentColor = quietInk, checkedContainerColor = scheme.primaryContainer, checkedContentColor = scheme.onPrimaryContainer)
+    ) { Icon(if (on) Icons.Filled.Notifications else Icons.Outlined.NotificationsOff, contentDescription = stringResource(R.string.calculator_a11y_reminder)) }
 }
 
 /** In the free space above the button, two to a line. */
 @Composable
-private fun NoticeLine(notices: List<Notice>, decimals: Int, height: Dp) {
-    val texts = notices.map { it.text(decimals) }
+private fun NoticeLine(notices: List<Notice>, decimals: Int, lit: Boolean, height: Dp) {
+    val big = isBigText
+    val shine = SpanStyle(background = MaterialTheme.colorScheme.primaryContainer, color = MaterialTheme.colorScheme.onPrimaryContainer)
+    // Broken between two, not within one.
+    val texts = notices.map { notice -> notice.text(decimals).let { if (big) it else it.replace(' ', '\u00a0') } to (lit && notice is Notice.Suggested) }
+    val text = buildAnnotatedString {
+        texts.forEachIndexed { index, (text, lit) ->
+            if (index > 0) append(if (big || index % 2 == 0) "\n" else " · ")
+            if (lit) withStyle(shine) { append(text) } else append(text)
+        }
+    }
     val warns = notices.any { !it.quiet }
     Row(
         Modifier.semantics { liveRegion = LiveRegionMode.Polite }.heightIn(min = if (notices.isEmpty()) 0.dp else height).padding(horizontal = HomeGrid.tilePadding),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically
     ) {
         if (warns) Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = homeColors.warning, modifier = Modifier.size(20.dp * HomeGrid.iconScale))
-        if (texts.isNotEmpty()) Text(
-            // Broken between two, not within one.
-            text = if (isBigText) texts.joinToString("\n") else texts.chunked(2).joinToString("\n") { line -> line.joinToString(" · ") { it.replace(' ', '\u00a0') } },
+        if (notices.isNotEmpty()) Text(
+            text = text,
             style = if (warns) labelStyle.copy(fontWeight = FontWeight.Medium) else labelStyle,
             color = if (warns) Color.Unspecified else quietInk,
             modifier = Modifier.padding(vertical = 2.dp)
@@ -239,5 +304,6 @@ private fun Notice.text(decimals: Int): String = when (this) {
     is Notice.CutFrom         -> stringResource(R.string.calculator_cut_from, unitsText(units, decimals))
     is Notice.CarbsNeeded     -> stringResource(if (alone) R.string.calculator_carbs_needed else R.string.calculator_more_carbs, grams)
     is Notice.WhyNotDelivered -> reason.reason ?: stringResource(R.string.calculator_pump_not_ready)
+    is Notice.MoreLater       -> stringResource(R.string.calculator_more_later, carbs.grams, carbs.span())
     is Notice.Suggested       -> stringResource(R.string.calculator_suggested, unitsText(units, decimals))
 }

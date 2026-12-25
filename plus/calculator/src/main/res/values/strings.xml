@@ -4,6 +4,8 @@
     <string name="calculator_unknown">--</string>
     <string name="calculator_unit_carbs">g</string>
     <string name="calculator_unit_insulin">U</string>
+    <string name="calculator_unit_minutes">min</string>
+    <string name="calculator_unit_percent">%</string>
 
     <string name="calculator_carbs">Carbs</string>
     <string name="calculator_correction">Correction</string>
@@ -18,15 +20,56 @@
     <string name="calculator_target">Target %1$s</string>
     <string name="calculator_carbs_on_board">Carbs on board</string>
     <string name="calculator_insulin_on_board">Insulin on board</string>
+
+    <string name="calculator_eat">Eat</string>
+    <string name="calculator_now">Now</string>
+    <string name="calculator_in">in</string>
+    <string name="calculator_minutes_before">min ago</string>
     <string name="calculator_percentage">Dose %1$d %%</string>
+    <string name="calculator_percentage_name">Percentage</string>
+    <string name="calculator_percentage_range">%1$d to %2$d %%</string>
+    <string name="calculator_meal">Meal type</string>
+    <string name="calculator_bread">Bread</string>
+    <string name="calculator_cake">Cake</string>
+    <string name="calculator_pizza">Pizza</string>
+    <string name="calculator_split">%1$d %3$s now, %2$d %3$s %4$s</string>
+    <string name="calculator_span">in %1$s to %2$s h</string>
+    <string name="calculator_span_from_now">within %1$s h</string>
+    <string name="calculator_profile">Profile</string>
+    <string name="calculator_profile_running">Running now</string>
+    <string name="calculator_profile_stored">As stored</string>
+    <string name="calculator_note">Note</string>
+
+    <string name="calculator_sum">Sum</string>
+    <string name="calculator_sum_subtotal">Subtotal</string>
+    <string name="calculator_sum_rounding">Rounding</string>
+    <string name="calculator_sum_to">to %1$s U</string>
+    <string name="calculator_sum_suggested">Suggested</string>
+    <string name="calculator_sum_limit">Limit</string>
+    <string name="calculator_sum_below_zero">Below 0</string>
+    <string name="calculator_sum_missing">%1$s g carbs</string>
+    <string name="calculator_sum_dose">Dose</string>
+    <string name="calculator_sum_off">Off</string>
+    <string name="calculator_sum_trend">%1$s %2$s in 5 min</string>
+    <string name="calculator_sum_target">Target</string>
+    <string name="calculator_sum_temporary_target">Temporary target</string>
+    <string name="calculator_sum_covers">1 U covers</string>
+    <string name="calculator_sum_lowers">1 U lowers</string>
+    <string name="calculator_sum_later">Carbs later</string>
 
     <string name="calculator_no_profile">No profile</string>
     <string name="calculator_at_most">At most %1$s %2$s</string>
     <string name="calculator_at_least">At least %1$s %2$s</string>
     <string name="calculator_nearest">Nearest: %1$s %2$s</string>
     <string name="calculator_whole_grams">Whole grams only</string>
+    <string name="calculator_whole_minutes">Whole minutes only</string>
     <string name="calculator_whole">Whole %1$s only</string>
+    <plurals name="calculator_decimals">
+        <item quantity="one">At most %1$d decimal</item>
+        <item quantity="other">At most %1$d decimals</item>
+    </plurals>
     <string name="calculator_no_number">Not a number</string>
+    <string name="calculator_unfinished">Enter a number</string>
     <string name="calculator_record_only">Record only</string>
     <string name="calculator_not_delivered">Not delivered</string>
     <string name="calculator_pump_not_ready">Pump not ready</string>
@@ -35,6 +78,7 @@
     <string name="calculator_cut_from">Cut from %1$s U</string>
     <string name="calculator_more_carbs">%1$d g more carbs</string>
     <string name="calculator_carbs_needed">%1$d g carbs needed</string>
+    <string name="calculator_more_later">%1$d g more %2$s</string>
     <string name="calculator_suggested">Suggested %1$s U</string>
     <string name="calculator_unclear">AAPS cannot tell whether the dose was given. Look at the pump before you give insulin again.</string>
     <string name="calculator_changed_meanwhile">The dose has changed. Nothing was recorded. Check the dose and tap again.</string>
@@ -61,5 +105,15 @@
     <string name="calculator_a11y_record_both">Record only, not delivered, %1$s units and %2$d grams</string>
     <string name="calculator_a11y_record">Record only, not delivered, %1$s units</string>
     <string name="calculator_a11y_nothing">Nothing to give</string>
+    <string name="calculator_a11y_sum">Show the sum</string>
+    <string name="calculator_a11y_in_minutes">in %1$d minutes</string>
+    <string name="calculator_a11y_minutes_before">%1$d minutes ago</string>
+    <string name="calculator_a11y_reminder">Remind me to eat</string>
+    <string name="calculator_a11y_percent">%1$d percent</string>
+    <string name="calculator_a11y_percentage">Percentage, %1$d %%</string>
+    <string name="calculator_a11y_meal">Meal type, %1$s</string>
+    <string name="calculator_a11y_profile">Profile, %1$s</string>
+    <string name="calculator_a11y_note">Note, %1$s</string>
+    <string name="calculator_a11y_add_note">Add a note</string>
     <string name="calculator_a11y_preparing">Preparing</string>
 </resources>

@@ -79,6 +79,11 @@ internal val quietInk: Color
     @Composable @ReadOnlyComposable
     get() = MaterialTheme.colorScheme.onSurfaceVariant
 
+/** Between Material's two outlines: a field at rest is told by its fill, form and place too. */
+internal val quietEdge: Color
+    @Composable @ReadOnlyComposable
+    get() = MaterialTheme.colorScheme.run { lerp(outlineVariant, outline, 0.35f) }
+
 private val Input.color: Color?
     @Composable @ReadOnlyComposable get() = when (this) {
         Input.RESTING -> null
@@ -106,7 +111,7 @@ internal fun stepperWidth(room: Dp, fontScale: Float): Dp = minOf(240.dp, room -
 
 /** Name left and [stepper] right, both on one baseline. With large text the stepper has a line of its own. */
 @Composable
-internal fun EnterLine(name: String, input: Input, minHeight: Dp, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
+internal fun EnterLine(name: String, input: Input, minHeight: Dp, mark: (@Composable () -> Unit)? = null, helps: (@Composable RowScope.() -> Unit)?, stepper: @Composable (Modifier) -> Unit) = BoxWithConstraints {
     val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
     val big = isBigText
     val label: @Composable (Modifier) -> Unit = {
@@ -114,11 +119,15 @@ internal fun EnterLine(name: String, input: Input, minHeight: Dp, helps: (@Compo
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         if (big) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) { label(Modifier) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                label(Modifier.weight(1f))
+                mark?.invoke()
+            }
             stepper(Modifier.fillMaxWidth().padding(bottom = 8.dp))
         } else Box(Modifier.heightIn(min = minHeight), contentAlignment = Alignment.Center) {
             Row {
                 label(Modifier.weight(1f).alignByBaseline())
+                if (mark != null) Box(Modifier.align(Alignment.CenterVertically).padding(end = 4.dp)) { mark() }
                 stepper(Modifier.width(wide).alignByBaseline())
             }
         }
@@ -148,17 +157,18 @@ internal fun Stepper(
     modifier: Modifier = Modifier,
     style: TextStyle = nameStyle,
     minHeight: Dp = 40.dp,
-    decimals: Int = if (field == TypedField.CARBS) 0 else 2,
+    decimals: Int = if (field == TypedField.CORRECTION || field == TypedField.DOSE) 2 else 0,
     focus: FieldFocus = rememberFieldFocus(),
     ask: String? = null,
-    hasSteps: Boolean = true
+    hasSteps: Boolean = true,
+    spoken: String = if (ask != null) stringResource(R.string.calculator_a11y_enter, spokenUnit) else stringResource(R.string.calculator_a11y_field, name, typing.textOr(value), spokenUnit),
+    before: String = "",
+    words: Boolean = false
 ) = Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
     if (hasSteps) StepButton(Icons.Filled.Remove, stringResource(R.string.calculator_a11y_less, name), canLess) { callbacks.onStep(field, -1) }
     NumberField(
-        field, value, unit,
-        if (ask != null) stringResource(R.string.calculator_a11y_enter, spokenUnit) else stringResource(R.string.calculator_a11y_field, name, typing.textOr(value), spokenUnit),
-        typing, wrong, standing, callbacks,
-        Modifier.weight(1f), style, minHeight, decimals, focus, ask
+        field, value, unit, spoken, typing, wrong, standing, callbacks,
+        Modifier.weight(1f), style, minHeight, decimals, focus, ask, before = before, words = words
     )
     if (hasSteps) StepButton(Icons.Filled.Add, stringResource(R.string.calculator_a11y_more, name), canMore) { callbacks.onStep(field, 1) }
 }
@@ -166,7 +176,7 @@ internal fun Stepper(
 /**
  * Material's outlined field in its round form. What is typed is told at once, in [accept]'s form, so that a tap on the dose
  * never comes before the last digit. An empty field counts [value], which stands in it as its placeholder, or [ask] when there is
- * none. [mark] stands before the value.
+ * none. [mark] and [before] stand in front of the value. With [words] the unit is as large as the value.
  */
 @Composable
 @Suppress("LongParameterList")
@@ -186,7 +196,9 @@ internal fun NumberField(
     focus: FieldFocus = rememberFieldFocus(),
     ask: String? = null,
     ink: Color? = null,
-    mark: (@Composable () -> Unit)? = null
+    mark: (@Composable () -> Unit)? = null,
+    before: String = "",
+    words: Boolean = false
 ) {
     val scheme = MaterialTheme.colorScheme
     val shown = typing?.text ?: value
@@ -229,7 +241,7 @@ internal fun NumberField(
         inputTransformation = remember(field, decimals) {
             InputTransformation {
                 val before = originalText.toString()
-                val accepted = accept(field, decimals, before, asCharSequence().toString())
+                val accepted = accept(field, before, asCharSequence().toString())
                 if (accepted == before) revertAllChanges()
                 else {
                     if (accepted != asCharSequence().toString()) replace(0, length, accepted)
@@ -249,9 +261,12 @@ internal fun NumberField(
                     val asks = ask != null && empty
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         mark?.invoke()
+                        val unitStyle = (if (words) style else labelStyle).copy(fontWeight = weight)
+                        val unitInk = if (changed || wrong) number else if (input == Input.TYPED) scheme.onSurface else quietInk
+                        if (!asks && before.isNotEmpty()) Text("$before ", style = unitStyle, color = unitInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().clearAndSetSemantics { })
                         Box((if (empty && !focus.has) Modifier.size(0.dp) else Modifier.width(IntrinsicSize.Min)).alignByBaseline()) { inner() }
                         if (empty) Text(ask ?: value, style = style, color = quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline())
-                        if (!asks && unit.isNotEmpty()) Text(" $unit", style = labelStyle.copy(fontWeight = weight), color = if (changed || wrong) number else if (input == Input.TYPED) scheme.onSurface else quietInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().clearAndSetSemantics { })
+                        if (!asks && unit.isNotEmpty()) Text(" $unit", style = unitStyle, color = unitInk, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().clearAndSetSemantics { })
                     }
                 }
             }
@@ -281,8 +296,7 @@ private fun Edge(fill: Color, input: Input, modifier: Modifier) {
         isError = input == Input.WRONG,
         interactionSource = remember { MutableInteractionSource() },
         modifier = modifier,
-        // At rest between Material's two outlines: a field is told by its fill, form and place too.
-        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: lerp(scheme.outlineVariant, scheme.outline, 0.35f)),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = fill, errorContainerColor = fill, unfocusedBorderColor = ring ?: quietEdge),
         shape = CircleShape,
         unfocusedBorderThickness = if (ring == null) 1.dp else 2.dp
     )
