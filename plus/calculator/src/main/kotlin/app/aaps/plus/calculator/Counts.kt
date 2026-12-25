@@ -307,7 +307,7 @@ private fun GlucoseOpened(state: CalculatorState, callbacks: CalculatorCallbacks
         val widest = widestField(TypedField.GLUCOSE, unit, state.unit.decimals, ask = ask(unit))
         val wide = stepperWidth(maxWidth, LocalDensity.current.fontScale)
         val own = needsOwnLine(wide, widest, if (nothing) 0.dp else fieldWidth(typing.textOr(state.glucose.value), unit), left = !focus.has)
-        val close = beside && (sides?.isBig == true || own)
+        val close = beside && (sides.isBig || own)
         if (beside) Text(name, style = nameStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.CenterStart).widthIn(max = (maxWidth - 8.dp - if (close) maxOf(wide, widest) else wide).coerceAtLeast(0.dp)))
         CompositionLocalProvider(LocalHasSteps provides (!own || !close && maxWidth >= widest + STEPS_WIDTH)) { Stepper(
             field = TypedField.GLUCOSE, value = state.glucose.value, unit = unit, name = name, spokenUnit = unit, typing = typing, wrong = typing?.isWrong == true,

@@ -12,6 +12,7 @@ import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TT
 import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.interfaces.rx.events.EventInitializationChanged
@@ -65,7 +66,8 @@ class CalculatorViewModel(
     private val previewer: Previewer,
     private val persistenceLayer: PersistenceLayer,
     private val rxBus: RxBus,
-    private val preferences: Preferences
+    private val preferences: Preferences,
+    private val rh: ResourceHelper
 ) : ViewModel() {
 
     private val facts = MutableStateFlow<Facts?>(null)
@@ -92,6 +94,10 @@ class CalculatorViewModel(
     private var settling: Job? = null
 
     val phase: StateFlow<DoseFlow.Phase> = doseFlow.phase
+    val told: StateFlow<List<String>> = doseFlow.told
+
+    /** Behind the message the changed dose would light up unseen. */
+    private var lightsAfterReading = false
 
     /** Null until everything was read and calculated once. */
     val state: StateFlow<CalculatorState?> =
@@ -160,25 +166,27 @@ class CalculatorViewModel(
         val before = facts.value
         val now = factsReader.read()
         facts.value = now
-        if (before != null && before.step != now.step) readAnew(now)
+        if (before != null && (before.step != now.step || before.maxBolus != now.maxBolus)) readAnew(now)
     }
 
-    /** With another step of the pump, no correction may keep decimals that its field no longer shows. */
+    /** A changed limit can allow or refuse what is typed. With another step of the pump, no correction may keep decimals that its field no longer shows. */
     private fun readAnew(facts: Facts) {
         entry.update { if (it.correction is Correction.Added) it.copy(correction = Correction.Added(Round.roundTo(it.correction.units, 10.0.pow(-facts.decimals)))) else it }
-        for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited }?.let { take(field, it.text) }
+        for (field in listOf(TypedField.CORRECTION, TypedField.DOSE)) entry.value.typing[field]?.takeIf { it.edited && it.limit?.kind != Limit.Kind.NO_NUMBER }?.let { take(field, it.text) }
         val total = (entry.value.correction as? Correction.Total)?.units?.let { plainText(it) } ?: return
         if (TypedField.DOSE !in entry.value.typing && flawOf(TypedField.DOSE, total, facts.decimals, LimitUnit.INSULIN) != null) take(TypedField.DOSE, total)
     }
 
+    private val choices: WizardDialogUiState get() = wizard.uiState.value.within(facts.value)
+
     /** Null until upstream's view model has read the settings and the reading was looked at. */
     private fun question(): Question? {
         val facts = facts.value ?: return null
-        val choices = wizard.uiState.value
         if (!choices.initialized && facts.hasProfile) return null
-        val entry = entry.value
-        return Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
+        return question(choices, entry.value, facts)
     }
+
+    private fun question(choices: WizardDialogUiState, entry: Entry, facts: Facts) = Question(choices.toInputs(entry, facts), (entry.correction as? Correction.Total)?.units, choices.maxBolus, facts)
 
     /** The preview for the entries and facts at its end, however often they change on the way. [anew]: also when it is known for the same ones. */
     private suspend fun caughtUp(anew: Boolean): Preview? {
@@ -225,6 +233,13 @@ class CalculatorViewModel(
 
     override fun onCleared() {
         doseFlow.abandon()
+        doseFlow.onGone()
+    }
+
+    fun onRead() {
+        doseFlow.onRead()
+        if (lightsAfterReading) settle(Highlight(dose = true))
+        lightsAfterReading = false
     }
 
     private fun settle(highlight: Highlight = Highlight()) {
@@ -237,8 +252,7 @@ class CalculatorViewModel(
     }
 
     private inline fun change(action: () -> Unit) {
-        doseFlow.dropPreparing()
-        dropped.value = null
+        dropped.value = doseFlow.dropPreparing()
         action()
     }
 
@@ -253,7 +267,7 @@ class CalculatorViewModel(
         val limit = if (flaw == null || flaw.kind == Limit.Kind.DECIMALS) number?.let { limitFor(field, it) } ?: flaw else flaw
         val usable = number?.takeIf { limit == null }
         entry.update {
-            val typed = it.copy(typing = it.typing + (field to Typing(text, limit, revision = it.typing[field]?.revision ?: 0)))
+            val typed = it.copy(typing = it.typing + (field to Typing(text, limit)))
             when (field) {
                 TypedField.CARBS,
                 TypedField.CARB_TIME,
@@ -292,7 +306,7 @@ class CalculatorViewModel(
 
     /** What can be reached with "Total dose" follows from the calculation. */
     private fun limitFor(field: TypedField, number: Double): Limit? {
-        val state = wizard.uiState.value
+        val state = choices
         fun glucose(value: Double, kind: Limit.Kind) = Limit(glucoseText(value, state.units), state.unitOf(field), kind)
         return when (field) {
             TypedField.CARBS      -> Limit("${state.maxCarbs}", LimitUnit.GRAMS).takeIf { number > state.maxCarbs }
@@ -331,24 +345,25 @@ class CalculatorViewModel(
     }
 
     fun onStep(field: TypedField, steps: Int) = change {
-        val choices = wizard.uiState.value
+        val choices = choices
         val state = state.value ?: return@change
         val step = facts.value?.step ?: return@change
         val typing = entry.value.typing[field]
         if (if (steps < 0) !typing.canLess else !typing.canMore) return@change
+        if (step <= 0 && (field == TypedField.CORRECTION || field == TypedField.DOSE)) return@change
         val refused = typing?.takeIf { it.limit != null }?.let { numberOf(it.text) ?: return@change }
         when (field) {
             TypedField.CARBS      -> setCarbs((refused?.toInt() ?: choices.carbs) + steps)
 
             TypedField.CORRECTION -> {
                 val shown = refused ?: state.correction
-                val next = Round.roundTo(shown + steps * step, step).coerceIn(-choices.maxBolus, choices.maxBolus)
+                val next = nextStep(shown, steps, step).coerceIn(-state.mostUnits, state.mostUnits)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Added(next)) }
             }
 
             TypedField.DOSE       -> {
                 val total = refused ?: (entry.value.correction as? Correction.Total)?.units ?: state.dose ?: state.suggested ?: return@change
-                val next = Round.roundTo(total + steps * step, step).coerceIn(0.0, choices.maxBolus)
+                val next = nextStep(total, steps, step).coerceIn(0.0, state.mostUnits)
                 entry.update { it.copy(typing = it.typing - field, correction = Correction.Total(next)) }
             }
 
@@ -362,6 +377,9 @@ class CalculatorViewModel(
             }
         }
     }
+
+    /** From 5.12 on to 5.15 or back to 5.10 with a [step] of 0.05. */
+    private fun nextStep(value: Double, steps: Int, step: Double): Double = Round.roundTo((if (steps > 0) Round.floorTo(value, step) else Round.ceilTo(value, step)) + steps * step, step)
 
     /** From 7 on to 10 or back to 5. */
     private fun nextTick(value: Int, steps: Int): Int = if (steps > 0) (value.floorDiv(TICK) + steps) * TICK else -((-value).floorDiv(TICK) - steps) * TICK
@@ -415,7 +433,7 @@ class CalculatorViewModel(
     /** The field shows the new value again and not what was typed. */
     private fun setCarbs(grams: Int) {
         entry.update { it.copy(typing = it.typing - TypedField.CARBS) }
-        wizard.updateCarbs(grams)
+        wizard.updateCarbs(minOf(grams, choices.maxCarbs))
     }
 
     /** Starts at the dose on the button, or at the suggested one when the correction was too large for any. */
@@ -469,15 +487,11 @@ class CalculatorViewModel(
 
                     state.recordOnly                                                         -> {
                         delay(DoseFlow.DOUBLE_TAP_MS)
-                        doseFlow.confirmRecord(tap, outcome.recordLines(), state.offer, now)
+                        // With the calculation that was confirmed: under a total a newer one can have another correction.
+                        doseFlow.confirmRecord(tap, outcome.recordLines(), RecordAsker(choices, entry.value, now), outcome::record)
                     }
 
-                    else                                                                     -> doseFlow.prepare(tap, outcome.inputs, outcome.dose) {
-                        viewModelScope.launch {
-                            settle(Highlight(dose = true))
-                            orElse(Unit) { lookAgain() }
-                        }.join()
-                    }
+                    else                                                                     -> doseFlow.prepare(tap, outcome.inputs, outcome.dose, DoseAsker(choices, entry.value, now))
                 }
             } catch (_: Exception) {
                 ensureActive()
@@ -486,19 +500,84 @@ class CalculatorViewModel(
         }
     }
 
-    fun onRecordConfirmed(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.record(asked) {
-        val now = lookAgain()
-        val state = now?.shownState()
-        val holds = state?.canGive == true && !state.offer.changesFrom(asked.offer).dose && now.outcome?.recordLines() == asked.lines &&
-            now.question.inputs.copy(bg = 0.0) == asked.preview.question.inputs.copy(bg = 0.0)
-        // With the calculation that was confirmed: under a total a newer one can have another correction.
-        asked.preview.outcome?.takeIf { holds }?.let { it::record }
+    /** The entries of a tap. The screen can be gone when it is asked again. */
+    private abstract inner class Asker(private val choices: WizardDialogUiState, private val entries: Entry, private val record: Boolean) : DoseFlow.Asker {
+
+        override suspend fun onOtherDose() = viewModelScope.launch { showChange() }.join()
+
+        override suspend fun refusal(): String? {
+            readFacts()
+            val facts = facts.value ?: return rh.gs(R.string.calculator_no_dose_now)
+            val now = previewer.read(question(choices.within(facts), entries, facts))
+            return refusal(calculatorState(choices.copy(smbBeingDelivered = wizard.uiState.value.smbBeingDelivered), entries, now), now)
+        }
+
+        protected abstract fun refusal(state: CalculatorState, now: Preview): String?
+
+        override fun onRefused() {
+            lightsAfterReading = true
+            viewModelScope.launch { showChange() }
+        }
+
+        override fun onRanOut() {
+            dropped.value = Notice.Dropped(record)
+        }
+
+        private suspend fun showChange() {
+            settle(Highlight(dose = true))
+            orElse(Unit) { lookAgain() }
+        }
     }
+
+    private inner class DoseAsker(choices: WizardDialogUiState, entries: Entry, private val before: Preview) : Asker(choices, entries, record = false) {
+
+        /** More than was confirmed does not matter: that is what is given. */
+        override fun refusal(state: CalculatorState, now: Preview): String? {
+            val facts = now.question.facts
+            fun isLess(amount: (Outcome) -> Double): Boolean {
+                val was = before.outcome?.let(amount) ?: return true
+                val isNow = now.outcome?.let(amount) ?: return true
+                return isNow < was && Round.isMoreThanRounding(was, isNow, facts.step.takeIf { it > 0 } ?: DoseFlow.LEAST_STEP)
+            }
+            return when {
+                facts.recordOnly != null                                  -> facts.recordOnly.reason ?: rh.gs(R.string.calculator_pump_not_ready)
+                Notice.AutomaticBolus in state.notices                    -> rh.gs(R.string.calculator_automatic_bolus)
+                !state.canGive                                            -> rh.gs(R.string.calculator_no_dose_now)
+                isLess { it.dose }                                        -> rh.gs(R.string.calculator_less_now)
+                // The total itself never moves. Below 0 the suggestion can still fall.
+                state.total != null && isLess { it.parts.suggestedUncut } -> rh.gs(R.string.calculator_less_suggested_now)
+                else                                                      -> null
+            }
+        }
+    }
+
+    private inner class RecordAsker(choices: WizardDialogUiState, entries: Entry, private val before: Preview) : Asker(choices, entries, record = true) {
+
+        private val offer = calculatorState(choices, entries, before).offer
+
+        /** What was injected stays true when only the suggestion beside a total has moved. No entry may have changed since. */
+        override fun refusal(state: CalculatorState, now: Preview): String? {
+            val entered = question()
+            val holds = state.canGive && !state.offer.changesFrom(offer).dose && now.outcome?.recordLines() == before.outcome?.recordLines() &&
+                entered?.inputs?.copy(bg = 0.0) == before.question.inputs.copy(bg = 0.0) && entered.total == before.question.total
+            return if (holds) null else rh.gs(R.string.calculator_changed_meanwhile)
+        }
+    }
+
+    fun onAdvisorAnswered(asked: DoseFlow.Phase.AskingAdvisor, correctsNow: Boolean) = doseFlow.advisorAnswered(asked, correctsNow)
+
+    fun onAdvisorCancelled(asked: DoseFlow.Phase.AskingAdvisor) = doseFlow.advisorCancelled(asked)
+
+    fun onConfirmed(asked: DoseFlow.Phase.Confirming) = doseFlow.confirmed(asked)
+
+    fun onCancelled(asked: DoseFlow.Phase.Confirming) = doseFlow.cancelled(asked)
+
+    fun onRecordConfirmed(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.record(asked)
 
     fun onRecordCancelled(asked: DoseFlow.Phase.ConfirmingRecord) = doseFlow.recordCancelled(asked)
 
     @ContributesIntoMap(AppScope::class, binding = binding<ManualViewModelAssistedFactory>())
-    @ManualViewModelAssistedFactoryKey(Factory::class)
+    @ManualViewModelAssistedFactoryKey
     @AssistedFactory
     fun interface Factory : ManualViewModelAssistedFactory {
 

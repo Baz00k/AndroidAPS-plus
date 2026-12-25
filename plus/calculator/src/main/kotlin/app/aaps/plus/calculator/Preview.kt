@@ -60,11 +60,11 @@ internal data class Parts(
     val trend: Double,
     val carbsOnBoard: Double,
     val insulinOnBoard: Double,
-    /** The dose without the correction. */
+    /** The dose without the correction, before any limit cuts it. */
     val suggested: Double,
     /** In grams, also without it: who takes more insulin than suggested does not need fewer carbs. */
     val missingCarbs: Int,
-    /** [suggested], but below 0 when carbs are missing, and not limited. */
+    /** [suggested], but below 0 when carbs are missing. */
     val suggestedUncut: Double
 )
 
@@ -114,7 +114,7 @@ class Previewer(
             trend = all.insulinFromTrend,
             carbsOnBoard = all.insulinFromCOB,
             insulinOnBoard = -(all.insulinFromBolusIOB + all.insulinFromBasalIOB),
-            suggested = suggested.insulinAfterConstraints,
+            suggested = suggested.calculatedTotalInsulin,
             missingCarbs = suggested.carbsEquivalent.toInt(),
             suggestedUncut = suggested.unclampedCalculatedInsulin
         )

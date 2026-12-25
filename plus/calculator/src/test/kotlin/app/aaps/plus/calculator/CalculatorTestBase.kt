@@ -30,6 +30,7 @@ import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.bolus.WizardExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
+import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
@@ -49,9 +50,13 @@ import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.objects.wizard.BolusWizard
 import app.aaps.shared.tests.TestBaseWithProfile
 import app.aaps.ui.compose.wizardDialog.WizardDialogViewModel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -59,13 +64,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.mockito.Mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.whenever
+import kotlin.time.TimeMark
+import kotlin.coroutines.CoroutineContext
 
 /**
  * The calculator over upstream's real view model, arithmetic and dialogs. Only the executor, the pump, the records and the settings
@@ -85,9 +94,30 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     @Mock lateinit var profile: EffectiveProfile
 
     protected val dispatcher = StandardTestDispatcher()
-    private val scope = CoroutineScope(dispatcher)
+
+    /** The app's own scope runs beside the main thread. With one dispatcher for both, no test could see what they do to each other. */
+    @OptIn(InternalCoroutinesApi::class)
+    private inner class BesideMain(private val inner: TestDispatcher = StandardTestDispatcher(dispatcher.scheduler)) : CoroutineDispatcher(), Delay by inner {
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = inner.dispatch(context) {
+            isBesideMain = true
+            try {
+                block.run()
+            } finally {
+                isBesideMain = false
+            }
+        }
+    }
+
+    protected var isBesideMain = false
+        private set
+    private val scope = CoroutineScope(BesideMain())
     protected val executor = FakeExecutor(::master)
-    protected val dialogs = mutableListOf<EventShowDialog>()
+    /** Upstream's, over any screen, and those of the calculator, each from when it came up. */
+    protected val dialogs = mutableListOf<Any>()
+
+    protected class AdvisorQuestion(val onYes: () -> Unit, val onNo: () -> Unit, val onCancel: () -> Unit)
+    protected class Confirmation(val confirmationLines: List<ConfirmationLine>, val closeAt: TimeMark, val onOk: () -> Unit, val onCancel: () -> Unit)
     protected val smb = MutableStateFlow(false)
     protected val targets = MutableSharedFlow<List<TT>>(extraBufferCapacity = 1)
     protected val boluses = MutableSharedFlow<List<BS>>(extraBufferCapacity = 1)
@@ -140,6 +170,12 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(preferences.get(IntKey.OverviewCarbsButtonIncrement3)).thenReturn(-10)
         whenever(commandQueue.smbBeingDelivered).thenReturn(smb)
         whenever(rh.gs(R.string.calculator_changed_meanwhile)).thenReturn(CHANGED)
+        whenever(rh.gs(eq(R.string.calculator_not_given), any<String>())).thenAnswer { notGiven(it.getArgument(1)) }
+        whenever(rh.gs(R.string.calculator_less_now)).thenReturn(LESS)
+        whenever(rh.gs(R.string.calculator_less_suggested_now)).thenReturn(LESS_SUGGESTED)
+        whenever(rh.gs(R.string.calculator_no_dose_now)).thenReturn(NO_DOSE)
+        whenever(rh.gs(R.string.calculator_pump_not_ready)).thenReturn(NOT_READY)
+        whenever(rh.gs(R.string.calculator_automatic_bolus)).thenReturn(AUTOMATIC)
         whenever(rh.gs(R.string.calculator_unclear)).thenReturn(UNCLEAR)
         whenever(rh.gs(R.string.calculator_record_unclear)).thenReturn(RECORD_UNCLEAR)
         testPumpPlugin.pumpDescription = PumpDescription().also { it.bolusStep = 0.05 }
@@ -164,6 +200,8 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         whenever(preferences.get(UnitDoubleKey.OverviewLowMark)).thenReturn(if (mgdl) 72.0 else 4.0)
         whenever(preferences.get(UnitDoubleKey.OverviewHighMark)).thenReturn(if (mgdl) 180.0 else 10.0)
     }
+
+    private val dialogHost by lazy { scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } } }
 
     /** Null: there is none. */
     protected fun reading(mgdl: Double?, ageMinutes: Long = 1) {
@@ -246,20 +284,26 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     }
 
     protected fun start(route: Map<String, String> = emptyMap()) {
-        scope.launch { rxBus.toFlow(EventShowDialog::class).collect { dialogs += it } }
+        dialogHost
         upstream = WizardDialogViewModel(
             SavedStateHandle(route), wizards, constraintsChecker, profileFunction, profileUtil, profileRepository, activePlugin, ch, iobCobCalculator, records,
             preferences, config, baseText, dateUtil, decimalFormatter, aapsLogger, runningModeGuard, automation, executor, rxBus, scope, commandQueue
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, automation, rxBus, baseText, rh, scope),
+            DoseFlow(executor, runningModeGuard, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
             FactsReader(
-                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
+                iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, constraintsChecker, preferences, dateUtil
             ),
             Previewer(wizards, profileFunction, profileRepository, activePlugin, constraintsChecker, profileUtil, ch, aapsLogger),
-            persistenceLayer, rxBus, preferences
+            persistenceLayer, rxBus, preferences, rh
         )
+        sut.viewModelScope.launch {
+            sut.phase.collect {
+                if (it is DoseFlow.Phase.AskingAdvisor) dialogs += AdvisorQuestion({ sut.onAdvisorAnswered(it, true) }, { sut.onAdvisorAnswered(it, false) }, { sut.onAdvisorCancelled(it) })
+                if (it is DoseFlow.Phase.Confirming) dialogs += Confirmation(it.lines, it.closeAt, { sut.onConfirmed(it) }, { sut.onCancelled(it) })
+            }
+        }
         sut.onShown()
     }
 
@@ -284,12 +328,15 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
 
     /** What the user does in a dialog, as upstream's dialog host passes it on. */
     protected fun answer(what: suspend () -> Unit) {
-        scope.launch { what() }
+        CoroutineScope(dispatcher).launch { what() }
         dispatcher.scheduler.runCurrent()
     }
 
-    protected val confirmations get() = dialogs.filterIsInstance<EventShowDialog.OkCancel>()
-    protected val messages get() = dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
+    protected val confirmations get() = dialogs.filterIsInstance<Confirmation>()
+    protected val advisorQuestions get() = dialogs.filterIsInstance<AdvisorQuestion>()
+
+    /** On the screen, or on the one that comes after it. */
+    protected val messages get() = sut.told.value + dialogs.filterIsInstance<EventShowDialog.Ok>().map { it.message }
 
     /** Answers as the master does, or with what a test puts here. */
     protected class FakeExecutor(master: suspend (MasterActionExecutor.WizardInputs) -> EventData.WizardDetail) : WizardExecutor {
@@ -307,6 +354,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         }
 
         override suspend fun commit(bolusId: Long, asAdvisor: Boolean, source: Sources, label: String, correctionU: Double): ActionProgress {
+            if (bolusId in discarded) return ActionProgress.Rejected(FailureReason.NoPendingBolus)
             committed += bolusId
             beforeCommitAnswers()
             return onCommit
@@ -324,6 +372,13 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
     protected companion object {
 
         const val CHANGED = "changed"
+        const val LESS = "less"
+        const val LESS_SUGGESTED = "less suggested"
+        const val NO_DOSE = "no dose"
+        const val NOT_READY = "pump not ready"
+        const val AUTOMATIC = "automatic bolus"
+
+        fun notGiven(why: String) = "nothing given: $why"
         const val UNCLEAR = "unclear"
         const val RECORD_UNCLEAR = "record unclear"
     }

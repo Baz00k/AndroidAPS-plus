@@ -3,12 +3,15 @@ package app.aaps.plus.calculator
 import app.aaps.core.data.model.CarbsType
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.bolus.MasterActionExecutor
+import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.rx.events.EventAutosensCalculationFinished
 import app.aaps.core.keys.IntKey
+import app.aaps.core.objects.constraints.ConstraintObject
 import app.aaps.plus.home.GlucoseRange
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
 
 /** What counts, what is shown of it, and what is sent. ISF 50 mg/dL, IC 10 g, target 90 to 110, at most 10 U and 100 g. */
@@ -254,6 +257,18 @@ internal class CountedTest : CalculatorTestBase() {
     }
 
     @Test
+    fun `the suggestion is the one before the limit cut it`() {
+        whenever(constraintsChecker.applyBolusConstraints(any())).thenAnswer { ConstraintObject(minOf(0.1, it.getArgument<Constraint<Double>>(0).value()), aapsLogger) }
+        open()
+        sut.onAddCarbs(25)
+        sut.onType(TypedField.CORRECTION, "+0.1")
+        settle()
+
+        assertThat(state.dose).isWithin(0.001).of(0.1)
+        assertThat(state.notices).containsExactly(Notice.CutFrom(2.6), Notice.Suggested(2.5)).inOrder()
+    }
+
+    @Test
     fun `no warning gives way to another one`() {
         reading(210.0)
         open()
@@ -273,7 +288,7 @@ internal class CountedTest : CalculatorTestBase() {
 
         sut.onType(TypedField.CORRECTION, "\u22121")
         settle()
-        assertThat(state.notices).containsExactly(*away, Notice.Suggested(10.0)).inOrder()
+        assertThat(state.notices).containsExactly(*away, Notice.Suggested(11.0)).inOrder()
         sut.onType(TypedField.CORRECTION, "+1")
         settle()
         assertThat(state.notices).containsExactly(*away, Notice.CutFrom(12.0)).inOrder()

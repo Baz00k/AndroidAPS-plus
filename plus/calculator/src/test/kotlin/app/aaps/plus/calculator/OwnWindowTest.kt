@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -56,6 +57,22 @@ class OwnWindowTest {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         show { NoPushingUp() }
         check({ window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST }, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+    }
+
+    @Test
+    fun `a calculator that outlived its process is known, a turned one is not`() {
+        val restoring = StateRestorationTester(compose)
+        var process = "one"
+        var isFromAnother: Boolean? = null
+        restoring.setContent { isFromAnother = isFromAnotherProcess(process) }
+        compose.runOnIdle { assertThat(isFromAnother).isFalse() }
+
+        restoring.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { assertThat(isFromAnother).isFalse() }
+
+        process = "two"
+        restoring.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { assertThat(isFromAnother).isTrue() }
     }
 
     @Test

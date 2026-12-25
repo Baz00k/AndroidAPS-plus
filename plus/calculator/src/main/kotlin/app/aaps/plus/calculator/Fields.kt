@@ -186,7 +186,7 @@ internal fun EnterLine(field: TypedField, name: String, input: Input, minHeight:
                 label(Modifier.weight(1f))
                 mark?.invoke()
             }
-            val scale = if (close) minOf(density.fontScale, sides?.mostText ?: 1f) else density.fontScale
+            val scale = if (close) minOf(density.fontScale, sides.mostText) else density.fontScale
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale), LocalHasSteps provides (!big || !close && room >= widest + STEPS_WIDTH)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = if (close) 0.dp else 8.dp), Arrangement.spacedBy(if (close) 8.dp else 0.dp), Alignment.CenterVertically) {
                     if (close) label(Modifier.widthIn(max = (room - 8.dp - widest * (scale / density.fontScale)).coerceAtLeast(0.dp)))
@@ -306,7 +306,7 @@ internal fun NumberField(
     var keys by remember { mutableIntStateOf(0) }
 
     // The field is the one source while it is typed in. Only what something else changed is written into it.
-    LaunchedEffect(field, focus.has, typing == null, typing?.revision, if (typing?.edited != true) shown else null) {
+    LaunchedEffect(field, focus.has, typing == null, if (typing?.edited != true) shown else null) {
         // This runs after the frame, and by then more can be typed than the frame has.
         val newest = typed(field)?.takeIf { it.edited }?.text
         if (newest == null && focus.has && typing?.edited == true) return@LaunchedEffect
@@ -344,9 +344,10 @@ internal fun NumberField(
     }
     // Its handles would hide what stands under the field, and Compose cannot leave them out.
     val colors = LocalTextSelectionColors.current
-    CompositionLocalProvider(LocalTextSelectionColors provides if (selected) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
+    CompositionLocalProvider(LocalTextSelectionColors provides if (selected || text.selection.collapsed) TextSelectionColors(Color.Transparent, colors.backgroundColor) else colors) { BasicTextField(
         state = text,
         modifier = modifier
+            .typedField(field)
             .minimumInteractiveComponentSize()
             .focusRequester(focus.requester)
             .onFocusChanged {

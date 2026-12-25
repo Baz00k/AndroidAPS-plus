@@ -6,6 +6,7 @@ import app.aaps.core.interfaces.automation.Automation
 import app.aaps.core.interfaces.bolus.MasterActionExecutor
 import app.aaps.core.interfaces.bolus.WizardExecutor
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
+import app.aaps.core.interfaces.clientcontrol.FailureReason
 import app.aaps.core.interfaces.queue.SmbPause
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.resources.TextResolver
@@ -13,12 +14,14 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.interfaces.utils.Round
+import app.aaps.core.objects.runningMode.PumpCommandGate
+import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.clientcontrol.failText
-import app.aaps.core.ui.compose.icons.IcCalculator
-import app.aaps.ui.compose.wizardDialog.showWizardBolusConfirmation
 import dev.zacsweers.metro.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -26,16 +29,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
  * The way of one calculator's doses from the tap to the executor. Every step moves [phase] on atomically from the very phase it
  * belongs to, so a second tap, a late answer or an old confirmation finds another phase and does nothing.
+ *
+ * All of it runs on the main thread, as the screen does: between a step and its dialog nobody can leave. Only the executor and
+ * what writes a record run elsewhere, in [appScope], which the closed screen does not end.
  */
 @Inject
 class DoseFlow(
     private val executor: WizardExecutor,
+    private val runningModeGuard: RunningModeGuard,
     private val automation: Automation,
     private val rxBus: RxBus,
     private val rh: TextResolver,
@@ -48,19 +58,44 @@ class DoseFlow(
         /** Only now a tap counts. */
         data object Open : Phase
         class Preparing internal constructor(internal val record: Boolean) : Phase
-        class Confirming(val id: Long) : Phase
-        class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val offer: Offer, internal val preview: Preview) : Phase {
 
-            /** As long as the other confirmation. */
-            val closeAt: TimeMark = TimeSource.Monotonic.markNow() + SmbPause.MAX_DURATION
+        /** Glucose is high: whether to correct now and eat later. */
+        class AskingAdvisor internal constructor(internal val pending: Pending) : Phase
+
+        /** The bolus advisor has its answer, and the confirmation is about to come. Nothing stands over the screen. */
+        class Answered internal constructor(internal val pending: Pending) : Phase
+        class Confirming internal constructor(internal val pending: Pending, internal val asAdvisor: Boolean) : Phase {
+
+            val lines: List<ConfirmationLine> get() = if (asAdvisor) pending.prepared.advisorLines else pending.prepared.lines
+            val closeAt: TimeMark get() = pending.closeAt
         }
+        class ConfirmingRecord internal constructor(val lines: List<ConfirmationLine>, val closeAt: TimeMark, internal val asker: Asker, internal val write: suspend () -> Unit) : Phase
 
-        /** The user said OK to the record. It is written or refused aloud, also when the screen is left. */
-        class Recording : Phase
+        /** The user said OK. The dose or record is looked at again, then given or written, or refused aloud, also when the screen is left. */
+        class Giving : Phase
 
-        /** The user said OK. The calculator closes, and nothing can be given from it any more. */
+        /** Given or recorded, or nobody knows. The calculator closes, and nothing can be given from it any more. */
         data object Confirmed : Phase
     }
+
+    /** What the dose was tapped on. */
+    internal interface Asker {
+
+        suspend fun onOtherDose()
+
+        /** Reads everything again and says why the dose no longer holds, or null. */
+        suspend fun refusal(): String?
+        fun onRefused()
+        fun onRanOut()
+    }
+
+    internal var clock: TimeSource = TimeSource.Monotonic
+
+    private val _told = MutableStateFlow<List<String>>(emptyList())
+
+    /** The screen shows them one by one. Upstream's bus loses what is sent while the phone is turned, locked or on its home screen. */
+    val told: StateFlow<List<String>> = _told.asStateFlow()
+    private var isGone = false
 
     private val _phase = MutableStateFlow<Phase>(Phase.Open)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
@@ -73,22 +108,24 @@ class DoseFlow(
     /** False when the tap was given up before, so there is nothing to tell any more. */
     fun release(tap: Phase.Preparing): Boolean = _phase.compareAndSet(tap, Phase.Open)
 
-    /** An entry was changed after the tap, so the dose on its way is no longer the one on the screen. */
-    fun dropPreparing() {
-        (_phase.value as? Phase.Preparing)?.let(::release)
+    /** An entry was changed after the tap, so the dose on its way is no longer the one on the screen. The answer is what to tell the user. */
+    fun dropPreparing(): Notice.Dropped? = when (val phase = _phase.value) {
+        is Phase.Preparing -> null.also { release(phase) }
+        is Phase.Answered  -> abandon()
+        else               -> null
     }
 
     /**
-     * [dose] is what the button said. When the master makes something else of [inputs], that is dropped and [onOtherDose] is called.
+     * [dose] is what the button said. When the master makes something else of [inputs], that is dropped and [asker] is told.
      * The same answer to the same tap again is shown: the confirmation has the true amounts, and nothing would ever be given else.
      */
-    fun prepare(tap: Phase.Preparing, inputs: MasterActionExecutor.WizardInputs, dose: Double, onOtherDose: suspend () -> Unit) {
+    internal fun prepare(tap: Phase.Preparing, inputs: MasterActionExecutor.WizardInputs, dose: Double, asker: Asker) {
         val label = rh.gs(CoreUiStrings.clientcontrol_action_deliver_bolus)
-        val closeAt = TimeSource.Monotonic.markNow() + SmbPause.MAX_DURATION
-        appScope.launch {
+        val closeAt = clock.markNow() + SmbPause.MAX_DURATION
+        onMain {
             val doubleTap = launch { delay(DOUBLE_TAP_MS) }
             val answer = try {
-                executor.prepare(WizardExecutor.WizardSource.Manual(inputs), label)
+                away { executor.prepare(WizardExecutor.WizardSource.Manual(inputs), label) }
             } catch (_: Exception) {
                 // A time-out inside is a cancellation too, but not ours.
                 ensureActive()
@@ -100,15 +137,15 @@ class DoseFlow(
             // What a given up tap found was never shown.
             if (holds(tap)) lastOther = other
             when {
-                answer !is ActionProgress.Prepared  -> if (release(tap)) (answer as? ActionProgress.Rejected)?.let { tell(it.text()) } ?: tellFailure()
+                answer !is ActionProgress.Prepared  -> if (release(tap)) (answer as? ActionProgress.Rejected)?.let { tell(notGiven(it.text())) } ?: tellFailure()
 
                 other != null && other != before    -> {
                     executor.discard(answer.id)
-                    if (holds(tap)) onOtherDose()
+                    if (holds(tap)) asker.onOtherDose()
                     release(tap)
                 }
 
-                else                                -> confirm(tap, answer, label, closeAt)
+                else                                -> confirm(tap, Pending(answer, label, closeAt, asker))
             }
         }
     }
@@ -124,7 +161,7 @@ class DoseFlow(
         val eCarbsDuration: Int
     )
 
-    @Volatile private var lastOther: Difference? = null
+    private var lastOther: Difference? = null
 
     /** What the master will give. Below 0 it gives nothing. */
     private val EventData.WizardDetail.given: Double get() = unclampedInsulin.coerceAtLeast(0.0)
@@ -133,88 +170,201 @@ class DoseFlow(
         Round.isMoreThanRounding(dose, given, bolusStep.takeIf { it > 0 } ?: LEAST_STEP) || carbs != inputs.carbs || eCarbsGrams != inputs.eCarbsGrams ||
             eCarbsDelayMinutes != inputs.eCarbsDelayMinutes || eCarbsDurationHours != inputs.eCarbsDurationHours || carbTimeMinutes != inputs.carbTime
 
-    private fun confirm(tap: Phase.Preparing, prepared: ActionProgress.Prepared, label: String, closeAt: TimeSource.Monotonic.ValueTimeMark) {
-        val confirming = Phase.Confirming(prepared.id)
-        if (!_phase.compareAndSet(tap, confirming)) return executor.discard(prepared.id)
-        showWizardBolusConfirmation(
-            rxBus, rh, rh.gs(CoreUiStrings.boluswizard), IcCalculator, prepared.advisorApplies, prepared.lines, prepared.advisorLines,
-            closeAt = closeAt,
-            onCancel = {
-                _phase.compareAndSet(confirming, Phase.Open)
-                executor.discard(prepared.id)
-            }
-        ) { asAdvisor ->
-            if (_phase.compareAndSet(confirming, Phase.Confirmed)) appScope.launch { commit(prepared, asAdvisor, label) }
-            else tell(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus))
+    /** A dose the master has prepared. */
+    internal class Pending(val prepared: ActionProgress.Prepared, val label: String, val closeAt: TimeMark, val asker: Asker) {
+
+        val id: Long get() = prepared.id
+        var isAnswered = false
+    }
+
+    private fun confirm(tap: Phase.Preparing, pending: Pending) {
+        val asked = if (pending.prepared.advisorApplies) _phase.compareAndSet(tap, Phase.AskingAdvisor(pending)) else askForOk(tap, pending, asAdvisor = false)
+        if (!asked) executor.discard(pending.id)
+    }
+
+    /** OK of the confirmation comes to lie under the finger that said "Yes", as after the dose button. */
+    fun advisorAnswered(asked: Phase.AskingAdvisor, asAdvisor: Boolean) {
+        val answered = Phase.Answered(asked.pending)
+        if (!_phase.compareAndSet(asked, answered)) return
+        onMain {
+            delay(DOUBLE_TAP_MS)
+            askForOk(answered, asked.pending, asAdvisor)
         }
     }
 
-    private suspend fun commit(prepared: ActionProgress.Prepared, asAdvisor: Boolean, label: String) {
-        val result = try {
-            executor.commit(prepared.id, asAdvisor, Sources.WizardDialog, label)
+    fun advisorCancelled(asked: Phase.AskingAdvisor) = cancelled(asked, asked.pending)
+
+    /** As upstream's `showWizardBolusConfirmation()`: one that is over is told and never shown. */
+    private fun askForOk(before: Phase, pending: Pending, asAdvisor: Boolean): Boolean {
+        val isOver = pending.closeAt.hasPassedNow()
+        if (!_phase.compareAndSet(before, if (isOver) Phase.Open else Phase.Confirming(pending, asAdvisor))) return false
+        if (isOver) {
+            executor.discard(pending.id)
+            pending.asker.onRanOut()
+            tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
+        }
+        return true
+    }
+
+    /** The dialog calls this also when nobody has answered in time, and in the same moment as OK. */
+    fun cancelled(asked: Phase.Confirming) = cancelled(asked, asked.pending)
+
+    private fun cancelled(asked: Phase, pending: Pending) {
+        if (!_phase.compareAndSet(asked, Phase.Open)) return
+        if (pending.closeAt.hasPassedNow()) pending.asker.onRanOut()
+        executor.discard(pending.id)
+    }
+
+    fun confirmed(asked: Phase.Confirming) {
+        val pending = asked.pending
+        if (pending.isAnswered) return
+        pending.isAnswered = true
+        if (_phase.compareAndSet(asked, Phase.Giving())) end(pending.closeAt, pending.asker, drop = { executor.discard(pending.id) }) { give(pending, asked.asAdvisor) }
+        // The screen was turned or left under the finger.
+        else tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_no_pending_bolus)))
+    }
+
+    private sealed interface End {
+
+        class Done(val then: () -> Unit = {}) : End
+        class Refused(val why: String) : End
+        class Unclear(val message: String) : End
+    }
+
+    /** [Phase.Giving] belongs to this alone: nothing else ends it, so there is one dose or record, or one refusal. */
+    private fun end(closeAt: TimeMark, asker: Asker, drop: () -> Unit = {}, act: suspend () -> End) = onMain {
+        // The second tap of a double tap on OK would close a message unread.
+        val doubleTap = launch { delay(DOUBLE_TAP_MS) }
+        val refusal = try {
+            withTimeout(minOf(LONGEST_LOOK, -closeAt.elapsedNow())) { asker.refusal() }
         } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
+            ensureActive()
+            rh.gs(if (closeAt.hasPassedNow()) CoreUiStrings.clientcontrol_fail_no_pending_bolus else CoreUiStrings.clientcontrol_fail_internal)
+        }
+        if (refusal != null) drop()
+        when (val end = refusal?.let(End::Refused) ?: act()) {
+            is End.Done    -> {
+                _phase.value = Phase.Confirmed
+                end.then()
+            }
+
+            is End.Refused -> {
+                doubleTap.join()
+                tell(notGiven(end.why))
+                _phase.value = Phase.Open
+                asker.onRefused()
+            }
+
+            is End.Unclear -> {
+                doubleTap.join()
+                tell(end.message)
+                _phase.value = Phase.Confirmed
+            }
+        }
+    }
+
+    private suspend fun give(pending: Pending, asAdvisor: Boolean): End {
+        val result = try {
+            away { executor.commit(pending.id, asAdvisor, Sources.WizardDialog, pending.label) }
+        } catch (_: Exception) {
             // The dose may have reached the queue already.
-            return tell(texts.gs(R.string.calculator_unclear))
+            currentCoroutineContext().ensureActive()
+            null
         }
-        if (result == ActionProgress.Applied) {
-            val detail = prepared.wizardDetail
-            if ((detail?.totalInsulin ?: 0.0) > 0.0) automation.removeAutomationEventBolusReminder()
-            // "Correct now, eat later" has just set a reminder to eat.
-            if (!asAdvisor && (detail?.carbs ?: 0) > 0) automation.removeAutomationEventEatReminder()
-        } else tell(if (result is ActionProgress.Rejected) result.text() else texts.gs(R.string.calculator_unclear))
-    }
+        return when {
+            result is ActionProgress.Rejected && isBeforeThePump(result, pending) -> End.Refused(result.text())
+            result != ActionProgress.Applied                                      -> End.Unclear(texts.gs(R.string.calculator_unclear))
 
-    internal fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer, preview: Preview) {
-        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer, preview))
-    }
-
-    /** [check] reads everything again and hands back what writes the record, or null when that is no longer what was [asked]. */
-    fun record(asked: Phase.ConfirmingRecord, check: suspend () -> (suspend () -> Unit)?) {
-        val recording = Phase.Recording()
-        if (!_phase.compareAndSet(asked, recording)) return
-        appScope.launch {
-            val write = try {
-                check()
-            } catch (_: Exception) {
-                ensureActive()
-                _phase.value = Phase.Open
-                return@launch tellFailure()
-            }
-            if (write == null) {
-                _phase.value = Phase.Open
-                return@launch tell(texts.gs(R.string.calculator_changed_meanwhile))
-            }
-            _phase.value = Phase.Confirmed
-            try {
-                write()
-            } catch (_: Exception) {
-                ensureActive()
-                tell(texts.gs(R.string.calculator_record_unclear))
+            else                                                                  -> End.Done {
+                val detail = pending.prepared.wizardDetail
+                if ((detail?.totalInsulin ?: 0.0) > 0.0) automation.removeAutomationEventBolusReminder()
+                // "Correct now, eat later" has just set a reminder to eat.
+                if (!asAdvisor && (detail?.carbs ?: 0) > 0) automation.removeAutomationEventEatReminder()
             }
         }
     }
 
-    fun recordCancelled(asked: Phase.ConfirmingRecord) {
-        _phase.compareAndSet(asked, Phase.Open)
-    }
+    private fun notGiven(reason: String): String = texts.gs(R.string.calculator_not_given, reason)
 
     /**
-     * The screen was left, turned or stopped. Upstream's dialog host drops an open confirmation then without a word, so nobody
-     * else would free the button and the prepared dose. The answer is what to tell the user.
+     * Whether surely nothing was given or recorded. A failure comes with no more than a text, so only what is known counts: the
+     * words of the guard that stands before the queue. Later carbs go with the insulin and are refused with it; carbs without
+     * insulin pass no guard and are recorded on two ways.
+     */
+    private suspend fun isBeforeThePump(rejected: ActionProgress.Rejected, pending: Pending): Boolean = when (rejected.reason) {
+        FailureReason.NoPendingBolus  -> true
+
+        FailureReason.ExecutionFailed -> try {
+            val hasInsulin = (pending.prepared.wizardDetail?.given ?: 0.0) > 0
+            hasInsulin && rejected.detail != null && rejected.detail == runningModeGuard.rejectionMessage(PumpCommandGate.CommandKind.BOLUS)
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
+
+        else                          -> false
+    }
+
+    internal fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, asker: Asker, write: suspend () -> Unit) {
+        _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, closeAt = clock.markNow() + SmbPause.MAX_DURATION, asker, write))
+    }
+
+    fun record(asked: Phase.ConfirmingRecord) {
+        if (_phase.compareAndSet(asked, Phase.Giving())) end(asked.closeAt, asked.asker) {
+            try {
+                away { asked.write() }
+                End.Done()
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                End.Unclear(texts.gs(R.string.calculator_record_unclear))
+            }
+        }
+    }
+
+    /** The dialog calls this also when nobody has answered in time. */
+    fun recordCancelled(asked: Phase.ConfirmingRecord) {
+        if (_phase.compareAndSet(asked, Phase.Open) && asked.closeAt.hasPassedNow()) asked.asker.onRanOut()
+    }
+
+    private fun onMain(block: suspend CoroutineScope.() -> Unit) = appScope.launch(Dispatchers.Main.immediate, block = block)
+
+    private suspend fun <T> away(block: suspend () -> T): T = withContext(appScope.coroutineContext.minusKey(Job)) { block() }
+
+    /**
+     * The screen was left, turned or stopped. No question may outlive that. The answer is what to tell the user.
      */
     fun abandon(): Notice.Dropped? {
         lastOther = null
         val phase = _phase.value
-        if (phase == Phase.Confirmed || phase is Phase.Recording || !_phase.compareAndSet(phase, Phase.Open)) return null
-        if (phase is Phase.Confirming) executor.discard(phase.id)
+        if (phase == Phase.Confirmed || phase is Phase.Giving || !_phase.compareAndSet(phase, Phase.Open)) return null
+        when (phase) {
+            is Phase.AskingAdvisor -> phase.pending
+            is Phase.Answered      -> phase.pending
+            is Phase.Confirming    -> phase.pending
+            else                   -> null
+        }?.let { executor.discard(it.id) }
         return if (phase == Phase.Open) null else Notice.Dropped(record = phase is Phase.ConfirmingRecord || phase is Phase.Preparing && phase.record)
     }
 
-    fun tell(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))
+    fun tell(message: String) {
+        if (isGone) send(message) else _told.value += message
+    }
+
+    fun onRead() {
+        _told.value = _told.value.drop(1)
+    }
+
+    /** The screen is gone for good, so what it has not shown goes to the one that comes. */
+    fun onGone() {
+        isGone = true
+        _told.value.forEach(::send)
+        _told.value = emptyList()
+    }
+
+    private fun send(message: String) = rxBus.send(EventShowDialog.Ok(title = rh.gs(CoreUiStrings.boluswizard), message = message))
 
     /** Only for before the commit: nothing was given. */
-    fun tellFailure() = tell(rh.gs(CoreUiStrings.clientcontrol_fail_internal))
+    fun tellFailure() = tell(notGiven(rh.gs(CoreUiStrings.clientcontrol_fail_internal)))
 
     private fun ActionProgress.Rejected.text(): String = detail ?: rh.gs(reason.failText())
 
@@ -226,7 +376,10 @@ class DoseFlow(
          */
         const val DOUBLE_TAP_MS = 700L
 
+        /** The records are read in milliseconds. After this they cannot be read. */
+        private val LONGEST_LOOK = 10.seconds
+
         /** In units, for a master that does not tell its own. */
-        private const val LEAST_STEP = 0.001
+        internal const val LEAST_STEP = 0.001
     }
 }

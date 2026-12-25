@@ -112,7 +112,7 @@ internal class ReceiptTest : CalculatorTestBase() {
         // 80 g now, 2 U for glucose, 1.2 U for carbs on board: 11.2, and a fifth more, less 1 U on board.
         assertThat(state.receipt!!.lines.filter { it.amount is ReceiptAmount.Counted }.map { it.part to (it.amount as ReceiptAmount.Counted).printed }).containsExactly(
             ReceiptPart.CARBS to 800, ReceiptPart.GLUCOSE to 200, ReceiptPart.TREND to 0, ReceiptPart.CARBS_ON_BOARD to 120, ReceiptPart.SUBTOTAL to 1120, ReceiptPart.PERCENTAGE to 224,
-            ReceiptPart.INSULIN_ON_BOARD to -100, ReceiptPart.ROUNDING to 1, ReceiptPart.SUBTOTAL to 1245, ReceiptPart.CORRECTION to 50, ReceiptPart.LIMIT to -295, ReceiptPart.DOSE to 1000
+            ReceiptPart.INSULIN_ON_BOARD to -100, ReceiptPart.ROUNDING to 1, ReceiptPart.SUGGESTED to 1245, ReceiptPart.CORRECTION to 50, ReceiptPart.LIMIT to -295, ReceiptPart.DOSE to 1000
         ).inOrder()
         assertThat(state.receipt!!.carbsLater).isEqualTo(CarbsLater(35, from = 60, to = 240))
     }

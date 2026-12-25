@@ -118,11 +118,11 @@ internal fun spokenDose(state: CalculatorState): String {
     val dose = state.dose ?: 0.0
     val units = unitsText(dose, state.decimals)
     val text = when {
-        state.recordOnly && dose > 0 && state.carbsNow > 0 -> stringResource(R.string.calculator_a11y_record_both, units, state.carbsNow)
+        state.recordOnly && dose > 0 && state.carbsNow > 0 -> pluralStringResource(R.plurals.calculator_a11y_record_both, state.carbsNow, units, state.carbsNow)
         state.recordOnly && dose > 0                    -> stringResource(R.string.calculator_a11y_record, units)
-        dose > 0 && state.carbsNow > 0                     -> stringResource(R.string.calculator_a11y_give_both, units, state.carbsNow)
+        dose > 0 && state.carbsNow > 0                     -> pluralStringResource(R.plurals.calculator_a11y_give_both, state.carbsNow, units, state.carbsNow)
         dose > 0                                        -> stringResource(R.string.calculator_a11y_give, units)
-        state.carbsNow > 0                                 -> stringResource(R.string.calculator_a11y_carbs, state.carbsNow)
+        state.carbsNow > 0                                 -> pluralStringResource(R.plurals.calculator_a11y_carbs, state.carbsNow, state.carbsNow)
         else                                            -> stringResource(R.string.calculator_a11y_nothing)
     }
     return if (state.preparing) "${stringResource(R.string.calculator_a11y_preparing)}, $text" else text

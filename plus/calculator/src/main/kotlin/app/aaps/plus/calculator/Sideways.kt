@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -108,35 +109,66 @@ internal val LocalSides = compositionLocalOf<Sides?> { null }
 /** Tells whether it can be read where it stands. */
 @Composable
 internal fun Modifier.at(spot: Spot): Modifier {
+    LocalLines.current?.let { lines -> return onGloballyPositioned { lines.place(spot, it) } }
     val sides = LocalSides.current ?: return this
     return onGloballyPositioned { sides.hidden[spot] = it.boundsInWindow().height < it.size.height * MOST_OF_A_LINE }
 }
 
-/** Where the typed line stands in [content], which scrolls. */
+/** Where the lines stand in [content], which scrolls, when everything stands under each other. */
 @Stable
-internal class TypedLine {
+internal class Lines {
 
     var content: LayoutCoordinates? = null
-    var top by mutableIntStateOf(0)
-    var bottom by mutableIntStateOf(0)
 
-    fun place(line: LayoutCoordinates) {
-        top = content?.localPositionOf(line, Offset.Zero)?.y?.toInt() ?: return
-        bottom = top + line.size.height
+    /** Of the typed line with its help, and of the field in it. */
+    var typed by mutableStateOf(IntRange.EMPTY)
+    var field by mutableStateOf(IntRange.EMPTY)
+    private val spots = mutableStateMapOf<Spot, IntRange>()
+
+    /** The height that what is told takes from the lines. */
+    var brief by mutableIntStateOf(0)
+
+    fun rangeOf(line: LayoutCoordinates): IntRange? = content?.takeIf { it.isAttached }?.localPositionOf(line, Offset.Zero)?.y?.toInt()?.let { it..it + line.size.height }
+
+    fun place(spot: Spot, line: LayoutCoordinates) {
+        spots[spot] = rangeOf(line) ?: return
+    }
+
+    /**
+     * Nothing is told while nothing would be out of sight without it: what is told takes room itself, and would otherwise stay
+     * for a line that it hides alone. [fade] covers the last line while more follows.
+     */
+    fun told(state: CalculatorState, scroll: ScrollState, fade: Int): List<Spot> {
+        val height = scroll.viewportSize + scroll.maxValue
+        val without = scroll.viewportSize + brief
+        val alone = hidden(minOf(scroll.value, max(0, height - without)), without, height, fade)
+        return if (state.toTell(alone).isEmpty()) emptyList() else state.toTell(alone + hidden(scroll.value, scroll.viewportSize, height, fade))
+    }
+
+    private fun hidden(top: Int, room: Int, height: Int, fade: Int): Set<Spot> {
+        val bottom = top + room - if (height > top + room) fade else 0
+        return spots.filterValues { minOf(it.last, bottom) - maxOf(it.first, top) < (it.last - it.first) * MOST_OF_A_LINE }.keys
     }
 }
 
-internal val LocalTypedLine = compositionLocalOf<TypedLine?> { null }
+internal val LocalLines = compositionLocalOf<Lines?> { null }
 
 /** Comes to the top while [field] is typed in, or into view where everything stands under each other. */
 @Composable
 internal fun Modifier.typedLine(field: TypedField): Modifier {
     val sides = LocalSides.current
     if (sides == null) {
-        val typed = LocalTypedLine.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
-        return onPlaced(typed::place)
+        val lines = LocalLines.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
+        return onPlaced { line -> lines.rangeOf(line)?.let { lines.typed = it } }
     }
     return if (sides.typed == field) onPlaced { line -> sides.content?.let { sides.typedTop = it.localPositionOf(line, Offset.Zero).y.toInt() } } else this
+}
+
+/** The field itself, for where not all of its line has room. */
+@Composable
+internal fun Modifier.typedField(field: TypedField): Modifier {
+    val lines = LocalLines.current.takeIf { LocalFieldInUse.current.field == field } ?: return this
+    return onPlaced { line -> lines.rangeOf(line)?.let { lines.field = it } }
 }
 
 /** A phone on its side has width and no height: what the user enters stands left, what is counted and what comes of it right. */
@@ -152,18 +184,18 @@ internal fun Sideways(state: CalculatorState?, callbacks: CalculatorCallbacks, o
     val around = WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.ime)
     // Not by the bar when it is hidden: another window or a swipe shows it for a moment, and nothing may move then.
     Row(Modifier.fillMaxSize().windowInsetsPadding(if (low) around else around.union(WindowInsets.statusBars)).padding(end = HomeGrid.margin)) {
-        Rail(callbacks, typed != null, canShowSum = state?.receipt != null, open)
+        Rail(callbacks, typed != null, state, open)
         if (state != null) CompositionLocalProvider(LocalSides provides sides) { Both(state, callbacks, sides, typed, open) }
     }
 }
 
 /** While something is typed only the way out stays: the rest would not fit above the keyboard. */
 @Composable
-private fun Rail(callbacks: CalculatorCallbacks, typing: Boolean, canShowSum: Boolean, open: (CalculatorSheet) -> Unit) = Column(Modifier.padding(horizontal = 4.dp)) {
+private fun Rail(callbacks: CalculatorCallbacks, typing: Boolean, state: CalculatorState?, open: (CalculatorSheet) -> Unit) = Column(Modifier.padding(horizontal = 4.dp)) {
     IconButton(callbacks.onClose) { Icon(Icons.Filled.Close, contentDescription = upstreamString(CoreUiStrings.close)) }
     if (!typing) {
-        IconButton({ open(CalculatorSheet.SUM) }, enabled = canShowSum) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
-        IconButton({ open(CalculatorSheet.SETTINGS) }) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
+        IconButton({ open(CalculatorSheet.SUM) }, enabled = state?.receipt != null && !state.isLocked) { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = stringResource(R.string.calculator_a11y_sum)) }
+        IconButton({ open(CalculatorSheet.SETTINGS) }, enabled = state?.isLocked != true) { Icon(Icons.Outlined.Settings, contentDescription = upstreamString(CoreUiStrings.settings)) }
     }
 }
 
@@ -199,7 +231,7 @@ private fun Both(state: CalculatorState, callbacks: CalculatorCallbacks, sides: 
         {
             RestrainedDose(typed != null, state.recordOnly) { DoseButton(state, { callbacks.onDose(state) }, Modifier.padding(top = 4.dp, bottom = if (veryLow) 4.dp else 8.dp), lowDoseHeight) }
         }
-    ), Modifier.fillMaxSize()) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
+    ), Modifier.fillMaxSize().locked(state.isLocked)) { (entriesPane, countsPane, briefs, notices, doses), constraints ->
         val gap = (if (veryLow) 8.dp else 12.dp).roundToPx()
         val width = max(0, constraints.maxWidth - gap) / 2
         val height = constraints.maxHeight
@@ -253,8 +285,7 @@ internal fun RestrainedDose(besideKeyboard: Boolean, record: Boolean, dose: @Com
 
 /** Scrolls, and shows at either end that it goes on. */
 @Composable
-internal fun Modifier.fading(scroll: ScrollState, above: Boolean = true): Modifier {
-    val page = MaterialTheme.colorScheme.surface
+internal fun Modifier.fading(scroll: ScrollState, above: Boolean = true, page: Color = MaterialTheme.colorScheme.surface): Modifier {
     return fillMaxWidth().clipToBounds().drawWithContent {
         drawContent()
         val fade = minOf(20.dp.toPx(), size.height)
