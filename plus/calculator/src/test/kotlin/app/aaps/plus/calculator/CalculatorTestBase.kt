@@ -261,7 +261,7 @@ internal abstract class CalculatorTestBase : TestBaseWithProfile() {
         )
         sut = CalculatorViewModel(
             upstream,
-            DoseFlow(executor, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
+            DoseFlow(executor, runningModeGuard, automation, rxBus, baseText, rh, scope).also { it.clock = dispatcher.scheduler.timeSource },
             FactsReader(
                 iobCobCalculator, glucoseStatusProvider, profileFunction, profileRepository, profileUtil, records, runningModeGuard, activePlugin, preferences, dateUtil
             ),

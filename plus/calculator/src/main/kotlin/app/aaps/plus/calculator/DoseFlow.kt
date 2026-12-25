@@ -14,6 +14,8 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.rx.weardata.EventData
 import app.aaps.core.interfaces.utils.Round
+import app.aaps.core.objects.runningMode.PumpCommandGate
+import app.aaps.core.objects.runningMode.RunningModeGuard
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.clientcontrol.failText
 import app.aaps.core.ui.compose.icons.IcCalculator
@@ -40,6 +42,7 @@ import kotlin.time.TimeSource
 @Inject
 class DoseFlow(
     private val executor: WizardExecutor,
+    private val runningModeGuard: RunningModeGuard,
     private val automation: Automation,
     private val rxBus: RxBus,
     private val rh: TextResolver,
@@ -250,7 +253,7 @@ class DoseFlow(
             currentCoroutineContext().ensureActive()
             null
         }
-        if (result is ActionProgress.Rejected && result.isBeforeThePump) return@coroutineScope refuse(result.text())
+        if (result is ActionProgress.Rejected && isBeforeThePump(result, pending)) return@coroutineScope refuse(result.text())
         if (result == ActionProgress.Applied) {
             _phase.value = Phase.Confirmed
             val detail = pending.prepared.wizardDetail
@@ -267,15 +270,23 @@ class DoseFlow(
     private fun notGiven(reason: String): String = texts.gs(R.string.calculator_not_given, reason)
 
     /**
-     * Whether surely nothing was given or recorded. What the queue answers at once comes back under the same reason, but the pump
-     * can have given a part then, and carbs without insulin are recorded on two ways. Only its texts tell it apart.
+     * Whether surely nothing was given or recorded. A failure comes with no more than a text, so only what is known counts: the
+     * words of the guard that stands before the queue. Later carbs go with the insulin and are refused with it; carbs without
+     * insulin pass no guard and are recorded on two ways.
      */
-    private val ActionProgress.Rejected.isBeforeThePump: Boolean
-        get() = when (reason) {
-            FailureReason.NoPendingBolus  -> true
-            FailureReason.ExecutionFailed -> detail?.let { !it.startsWith(rh.gs(CoreUiStrings.treatmentdeliveryerror)) && !it.startsWith(rh.gs(CoreUiStrings.bolus_cancelled_no_insulin, "")) } == true
-            else                          -> false
+    private suspend fun isBeforeThePump(rejected: ActionProgress.Rejected, pending: Pending): Boolean = when (rejected.reason) {
+        FailureReason.NoPendingBolus  -> true
+
+        FailureReason.ExecutionFailed -> try {
+            val hasInsulin = (pending.prepared.wizardDetail?.given ?: 0.0) > 0
+            hasInsulin && rejected.detail != null && rejected.detail == runningModeGuard.rejectionMessage(PumpCommandGate.CommandKind.BOLUS)
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            false
         }
+
+        else                          -> false
+    }
 
     internal fun confirmRecord(tap: Phase.Preparing, lines: List<ConfirmationLine>, offer: Offer, preview: Preview) {
         _phase.compareAndSet(tap, Phase.ConfirmingRecord(lines, offer, preview, closeAt = clock.markNow() + SmbPause.MAX_DURATION))

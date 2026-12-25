@@ -28,8 +28,9 @@
   ends: a second OK, turning, leaving, ✕ and Back do nothing in it. A look that takes 10 s or outlasts the prepared
   dose is a refusal.
 - **A refusal says first that nothing was given and nothing recorded,** where that is certain: before the commit, and
-  when the running mode refused it or the prepared dose had expired. Of what the queue or the pump answers at once,
-  and when `commit` breaks off, the user is told that AAPS cannot tell and to look at the pump.
+  when the prepared dose had expired or a dose with insulin was refused in the very words of `RunningModeGuard`, which
+  stands before the queue; later carbs go with the insulin and are refused with it. After any other answer, also one
+  nobody thought of, the user is told that AAPS cannot tell and to look at the pump.
 - **What `DoseFlow` tells waits for the screen.** Upstream's bus loses a dialog that is sent while the phone is turned,
   locked or on its home screen, so the calculator shows its messages itself and closes after the last one. Only when
   the screen is gone for good do they go to the bus.

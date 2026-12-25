@@ -5,6 +5,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
+import app.aaps.core.data.model.CarbsType
 import app.aaps.core.data.ui.ConfirmationLine
 import app.aaps.core.data.ui.ConfirmationRole
 import app.aaps.core.interfaces.clientcontrol.ActionProgress
@@ -151,7 +152,7 @@ internal class DoseTest : CalculatorTestBase() {
     fun `a refusal after the confirmation is told, and reminders stay`() {
         openWithMeal()
         executor.onPrepare = { ActionProgress.Prepared(it, wizardDetail = detail(insulin = 6.0, carbs = 60)) }
-        executor.onCommit = ActionProgress.Rejected(FailureReason.ExecutionFailed, "Pump disconnected")
+        refuseAtCommit()
         tap()
         settle()
         answer { confirmations.single().onOk() }
@@ -160,6 +161,33 @@ internal class DoseTest : CalculatorTestBase() {
         assertThat(messages).containsExactly(notGiven("Pump disconnected"))
         verify(automation, never()).removeAutomationEventBolusReminder()
         verify(automation, never()).removeAutomationEventEatReminder()
+    }
+
+    /** Between the last look and the queue. */
+    private fun refuseAtCommit() {
+        executor.beforeCommitAnswers = { pumpRefuses("Pump disconnected") }
+        executor.onCommit = ActionProgress.Rejected(FailureReason.ExecutionFailed, "Pump disconnected")
+    }
+
+    @Test
+    fun `later carbs are refused with the insulin, and without insulin nobody knows`() {
+        for (insulin in listOf(6.0, 0.0)) {
+            pumpRefuses(null)
+            executor.asked.clear()
+            openWithMeal()
+            sut.onMeal(CarbsType.PIZZA)
+            if (insulin == 0.0) sut.onType(TypedField.DOSE, "0")
+            settle()
+            assertThat(state.carbsLater).isNotNull()
+            executor.onPrepare = { id -> ActionProgress.Prepared(id, wizardDetail = master(executor.asked.last())) }
+            refuseAtCommit()
+            tap()
+            settle()
+            answer { confirmations.last().onOk() }
+            settle()
+
+            assertThat(messages).containsExactly(if (insulin > 0) notGiven("Pump disconnected") else UNCLEAR)
+        }
     }
 
     @Test
@@ -533,7 +561,7 @@ internal class DoseTest : CalculatorTestBase() {
 
     @Test
     fun `a failure of the pump or the queue at once is unclear, never nothing`() {
-        for (why in listOf(baseText.gs(CoreUiStrings.treatmentdeliveryerror) + "\nOccluded", baseText.gs(CoreUiStrings.bolus_cancelled_no_insulin, "Import"), null))
+        for (why in listOf(baseText.gs(CoreUiStrings.treatmentdeliveryerror) + "\nOccluded", baseText.gs(CoreUiStrings.bolus_cancelled_no_insulin, "Import"), "A text nobody thought of", null))
             messagesOfOkFor(ActionProgress.Rejected(FailureReason.ExecutionFailed, why))
         messagesOfOkFor(ActionProgress.Rejected(FailureReason.NotReachable))
     }
