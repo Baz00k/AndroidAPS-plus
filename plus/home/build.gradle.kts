@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":core:keys"))
     implementation(project(":core:objects"))
     implementation(project(":core:ui"))
+    implementation(project(":plus:ui"))
     implementation(project(":ui"))
 
     testImplementation(project(":shared:tests"))

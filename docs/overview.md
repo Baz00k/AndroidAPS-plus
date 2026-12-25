@@ -99,4 +99,5 @@
 - **No insulin is drawn twice.** A pump that fakes temporary basals with extended boluses has them in upstream's basal,
   and upstream leaves them out of the treatments.
 - **Minimal,** with therapy state, dose units and consequential actions unambiguous.
-- **The dosing and action screens the home opens are upstream's.** Ask the maintainer before redesigning one.
+- **The dosing and action screens the home opens are upstream's,** except the [calculator](calculator.md). Ask the
+  maintainer before redesigning one.
