@@ -61,6 +61,9 @@ sealed interface TempBasalOutcome {
 
     data class Refused(val refusal: Refusal) : TempBasalOutcome
 
+    /** The loop asked for more than 100 %, which was refused, and the pump runs its own basal. */
+    data class OwnBasal(val refusal: Refusal, val sent: Boolean) : TempBasalOutcome
+
     /** Nothing was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
 
@@ -81,7 +84,7 @@ sealed interface TempBasalOutcome {
     /** The driver was stopped, the pump forgotten or the key changed during the command: nothing more was done. */
     data object Abandoned : TempBasalOutcome
 
-    val success: Boolean get() = this is Started || this is Kept || this is Stopped
+    val success: Boolean get() = this is Started || this is Kept || this is Stopped || this is OwnBasal
 }
 
 // The pump refuses a start while one runs, so a change is a stop, then a start. Every write is followed by a status
@@ -147,7 +150,15 @@ class YpsoTempBasals(
         if (!running) records.noneAt(pump, phoneTime.now(), earlier)
         if (percent == NO_CHANGE) return if (running) stop(pump, start) else TempBasalOutcome.Stopped(sent = false)
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
-        if (percent > NO_CHANGE) increaseRefusal()?.let { return TempBasalOutcome.Refused(it) }
+        if (percent > NO_CHANGE) increaseRefusal()?.let { refusal ->
+            // A person asks with enforceNew and is told of a refusal. After one the loop sends no SMB, and what ran before
+            // runs on, 0 % perhaps, so the loop gets the most that needs no increase: what runs, or 100 %.
+            if (enforceNew) return TempBasalOutcome.Refused(refusal)
+            if (!running) return TempBasalOutcome.OwnBasal(refusal, sent = false)
+            if (status.tempBasalPercent in NO_CHANGE + 1L..percent) return TempBasalOutcome.Kept(status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())
+            val stopped = stop(pump, start)
+            return if (stopped is TempBasalOutcome.Stopped) TempBasalOutcome.OwnBasal(refusal, stopped.sent) else stopped
+        }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
             return TempBasalOutcome.Kept(percent, status.tempBasalMinutesRemaining.toInt())
         if (running) {
