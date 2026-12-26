@@ -10,8 +10,8 @@
     <string name="ypsopump_basal_differs">The YpsoPump\'s basal rates do not match your profile. On the pump, set these rates in program %1$s: %2$s. Or switch AAPS to a matching profile. Until they match, the pump keeps its own rates, and AAPS starts no temporary basal above 100 %%.</string>
     <!-- One part of the list in ypsopump_basal_differs: an hour or a range of hours, and a rate. -->
     <string name="ypsopump_basal_rate_to_set">%1$s (%2$s U/h)</string>
-    <string name="ypsopump_basal_not_read">Profile not set yet: AAPS has not read the pump\'s basal rates. It reads them at the next connection.</string>
-    <string name="ypsopump_basal_not_confirmed">Profile not set yet: the pump\'s basal rates may have changed. AAPS reads them again at the next connection.</string>
+    <string name="ypsopump_basal_not_read">Profile not set yet: AAPS has not read the pump\'s basal rates. Tap Read basal program on the YpsoPump screen.</string>
+    <string name="ypsopump_basal_not_confirmed">Profile not set yet: the pump\'s basal rates may have changed. Tap Read basal program on the YpsoPump screen.</string>
     <string name="ypsopump_key_rejected">The YpsoPump does not accept the pump key. AAPS cannot control the pump or see what it gives. The pump carries on with its basal and anything already running. Import a new pump key on the YpsoPump screen.</string>
     <string name="ypsopump_key_rejected_here">Not accepted: AAPS cannot control the pump. Import a new pump key.</string>
     <string name="ypsopump_bond_lost">The phone is no longer paired with the YpsoPump. AAPS cannot control the pump or see what it gives. The pump carries on with its basal and anything already running. On the pump, open Settings &gt; Bluetooth pairing, then tap “Pair Bluetooth again” on the YpsoPump screen.</string>
