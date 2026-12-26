@@ -1,0 +1,53 @@
+harnessVersion=0.1.0-stage0
+scenarioId=dst-prague-faults
+plantId=stub-linear-v0
+clockZone=Europe/Prague
+seeds=sensor:201,meal:202,fault:203
+controller=OpenAPSSMB(dynIsf=false,smb=true)
+inputDigest=72d4d5462fad21fd
+cycles=36
+sensorMetrics=n:33,warmup:3,tir:100.00,tbr70:0.00,tbr54:0.00,tar180:0.00,tar250:0.00,mean:151.82,sd:11.12,cv:7.32,gmi:6.94,min:129.87,max:169.29
+plasmaMetrics=n:33,warmup:3,tir:100.00,tbr70:0.00,tbr54:0.00,tar180:0.00,tar250:0.00,mean:152.35,sd:10.86,cv:7.13,gmi:6.95,min:130.35,max:167.70
+safetyGates=set:stage0-prague-dst-v1,passed:true,minPlasma:130.35,nonFinite:0,violations:
+bolusTotals=groundTruth:5.25,appVisible:5.25
+firedFaults=3
+  fault@1711845900000:LOSE_ANSWER:TEMP_BASAL_START:Pump enacted TBR 0.0U/h for 30m, answer lost
+  fault@1711848600000:STOP_NEXT_BOLUS_AT:BOLUS_START:Bolus stopped early at 0.15U of 0.35U
+  fault@1711849500000:RECONCILE_HISTORY:-:Reconciled 0 history record(s)
+commands:
+  #0@1711843200000 s=136.1 p=135.0 iob=0.00 cob=0.0 req=(2.50/30m,0.40) out=(SUCCESS,SUCCESS) del=(2.50,0.40)
+  #1@1711843500000 s=135.3 p=133.7 iob=0.53 cob=0.0 req=(0.69/30m,0.05) out=(SUCCESS,SUCCESS) del=(0.70,0.05)
+  #2@1711843800000 s=131.1 p=132.2 iob=0.56 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00)
+  #3@1711844100000 s=130.1 p=131.2 iob=0.48 cob=0.0 req=(0.72/30m,-) out=(SUCCESS,-) del=(0.70,0.00)
+  #4@1711844400000 s=129.9 p=130.4 iob=0.46 cob=0.0 req=(0.98/30m,-) out=(SUCCESS,-) del=(1.00,0.00)
+  #5@1711844700000 s=136.0 p=135.3 iob=0.46 cob=0.0 req=(3.30/30m,0.50) out=(SUCCESS,SUCCESS) del=(3.30,0.50)
+  #6@1711845000000 s=137.2 p=138.1 iob=1.14 cob=0.0 req=(1.08/30m,-) out=(SUCCESS,-) del=(1.10,0.00)
+  #7@1711845300000 s=140.8 p=140.9 iob=1.14 cob=0.0 req=(0.84/30m,0.30) out=(SUCCESS,SUCCESS) del=(0.85,0.30)
+  #8@1711845600000 s=144.8 p=142.9 iob=1.42 cob=0.0 req=(0.66/30m,0.40) out=(SUCCESS,SUCCESS) del=(0.65,0.40)
+  #9@1711845900000 s=144.3 p=143.9 iob=1.77 cob=0.0 req=(0.00/30m,0.05) out=(LOST_ANSWER,-) del=(0.00,0.00)
+  #10@1711846200000 s=144.7 p=145.5 iob=1.72 cob=0.0 req=(1.04/30m,-) out=(SUCCESS,-) del=(1.05,0.00)
+  #11@1711846500000 s=148.7 p=147.5 iob=1.69 cob=0.0 req=(0.00/0m,-) out=(SUCCESS,-) del=(0.90,0.00)
+  #12@1711846800000 s=148.7 p=149.9 iob=1.65 cob=0.0 req=(0.51/30m,0.25) out=(SUCCESS,SUCCESS) del=(0.50,0.25)
+  #13@1711847100000 s=148.7 p=151.8 iob=1.81 cob=0.0 req=(0.44/30m,0.35) out=(SUCCESS,SUCCESS) del=(0.45,0.35)
+  #14@1711847400000 s=148.7 p=152.9 iob=2.05 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.45,0.00)
+  #15@1711847700000 s=148.7 p=154.6 iob=1.94 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.45,0.00)
+  #16@1711848000000 s=158.0 p=156.7 iob=1.83 cob=0.0 req=(0.51/30m,0.20) out=(SUCCESS,SUCCESS) del=(0.50,0.20)
+  #17@1711848300000 s=159.1 p=158.7 iob=1.92 cob=0.0 req=(0.59/30m,0.30) out=(SUCCESS,SUCCESS) del=(0.60,0.30)
+  #18@1711848600000 s=161.7 p=160.0 iob=2.11 cob=0.0 req=(0.44/30m,0.35) out=(SUCCESS,PARTIAL) del=(0.45,0.15)
+  #19@1711848900000 s=161.6 p=161.3 iob=2.14 cob=0.0 req=(0.26/30m,0.20) out=(SUCCESS,SUCCESS) del=(0.25,0.20)
+  #20@1711849200000 s=164.0 p=162.4 iob=2.19 cob=0.0 req=(0.48/30m,0.40) out=(SUCCESS,SUCCESS) del=(0.50,0.40)
+  #21@1711849500000 s=161.3 p=162.7 iob=2.47 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.50,0.00)
+  #22@1711849800000 s=165.4 p=163.6 iob=2.34 cob=0.0 req=(0.18/30m,0.35) out=(SUCCESS,SUCCESS) del=(0.20,0.35)
+  #23@1711850100000 s=161.8 p=163.9 iob=2.53 cob=0.0 req=(0.00/0m,-) out=(SUCCESS,-) del=(1.10,0.00)
+  #24@1711850400000 s=163.8 p=164.7 iob=2.44 cob=0.0 req=(0.00/30m,0.05) out=(SUCCESS,SUCCESS) del=(0.00,0.05)
+  #25@1711850700000 s=165.6 p=165.9 iob=2.31 cob=0.0 req=(0.44/30m,0.45) out=(SUCCESS,SUCCESS) del=(0.45,0.45)
+  #26@1711851000000 s=165.5 p=166.1 iob=2.61 cob=0.0 req=(0.00/30m,0.10) out=(SUCCESS,SUCCESS) del=(0.00,0.10)
+  #27@1711851300000 s=164.1 p=166.6 iob=2.52 cob=0.0 req=(0.00/30m,0.05) out=(SUCCESS,SUCCESS) del=(0.00,0.05)
+  #28@1711851600000 s=169.3 p=167.7 iob=2.38 cob=0.0 req=(0.66/30m,0.60) out=(SUCCESS,SUCCESS) del=(0.65,0.60)
+  #29@1711851900000 s=163.1 p=161.6 iob=2.84 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00)
+  #30@1711852200000 s=155.2 p=156.2 iob=2.65 cob=0.0 req=(0.00/90m,-) out=(SUCCESS,-) del=(0.00,0.00)
+  #31@1711852500000 s=150.4 p=151.6 iob=2.45 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.00,0.00)
+  #32@1711852800000 s=147.0 p=147.8 iob=2.25 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00)
+  #33@1711853100000 s=142.5 p=144.5 iob=2.05 cob=0.0 req=(0.00/60m,-) out=(SUCCESS,-) del=(0.00,0.00)
+  #34@1711853400000 s=141.4 p=141.8 iob=1.86 cob=0.0 req=(0.15/30m,0.15) out=(SUCCESS,SUCCESS) del=(0.15,0.15)
+  #35@1711853700000 s=138.0 p=139.2 iob=1.82 cob=0.0 req=(0.00/0m,-) out=(SUCCESS,-) del=(1.10,0.00)
