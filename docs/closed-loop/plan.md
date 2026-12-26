@@ -25,10 +25,16 @@ as group means from trials:
   16.7 mmol/L; both qualitative substudies record users complaining of slow postprandial response. A better
   estimator does not shorten insulin absorption.
 
-Those are group means over unselected cohorts, and a single motivated user already running AAPS well can sit
-above them — so the targets are not absurd as a personal outcome. They are unusable as an engineering gate:
-we cannot tell from a TIR number whether the algorithm is good or the user's week was easy, and an absolute
-TIR out of a simulator says almost nothing, because it is set mostly by the simulated patient.
+Those are group means over unselected cohorts, and they are the wrong yardstick for this project. The
+maintainer already runs above 80% on AAPS with announced carbs and low effort, which is above every number in
+that table; trial means are dragged down by cohorts recruited at HbA1c 7.5–10%, and a commercial system's
+mean says more about its median user than about its algorithm. The targets stand as what we are aiming at.
+
+They are still unusable as an engineering gate. A TIR figure cannot tell us whether the algorithm was good or
+the week was easy, and an absolute TIR out of a simulator says almost nothing, because it is set mostly by
+the simulated patient. **The benchmark is the maintainer's own recorded history**, measured from it in
+stage 1, against the same periods: what oref1 actually achieved for this user is what a new controller has to
+beat. Trial numbers stay as context for how hard the unannounced-meal case is, nothing more.
 
 ## How we will know it works
 
@@ -37,7 +43,8 @@ Acceptance rests on comparison, not on an absolute number.
 1. **Paired against oref1.** The in-tree Kotlin oref1 (`determine_basal`) runs on the identical plant,
    scenario and seed, and we compare per-scenario. Paired comparison cancels most of the plant's bias; an
    absolute in-silico TIR does not. The bar: no worse than oref1 on time in range, strictly no worse on time
-   below range, on every scenario class.
+   below range, on every scenario class. Announced-meal scenarios carry the hard bar, because that is the
+   mode the maintainer runs today and the one where a regression would be felt.
 2. **Safety properties as hard gates.** Every failure path in [inherited/SPEC.md](inherited/SPEC.md)'s
    verification checklist passes, including invalid and stale input with a high temp basal already running,
    partial and uncertain delivery, restart with lost estimator state, and solver timeout. These are pass/fail
@@ -118,12 +125,20 @@ Carried here so the plan does not lose them:
 - Items one, three and the let-run behaviour look like upstream defects rather than our bugs. Per AGENTS.md
   they go to the maintainer with their evidence, and upstream code stays as it is until they decide.
 
+## Decided
+
+- **The targets are aims, not gates.** 70% without carb entry and 80% with it stay as what the work is
+  aiming at. Engineering progresses on the paired comparison against oref1 and the safety properties.
+- **Both announcement modes are first class.** Full carb entry is what AAPS offers and what the maintainer
+  runs, so announced meals are the primary mode and carry the hard bar. Fully closed loop is the goal and
+  must be supported, accepting that it will measure worse; CamAPS Liberty shows it can ship. AAPS already
+  reconciles entered carbs against observed response, through autosens and the unannounced-meal path, and
+  that machinery is a starting point rather than something to rebuild.
+
 ## Open decisions
 
-- **What the targets become.** Proposal: keep 70% and 80% as the personal outcome we are aiming at, and gate
-  engineering on the paired comparison and the safety properties above.
-- **Meal announcement.** Full carb counting, a qualitative announcement ("usual / more / less", which is how
-  the iLet reaches 65% on body weight alone, at about 3 announcements a day), or none. Staging through
-  announced to unannounced is in the plan either way; the question is where it is allowed to stop.
 - **Whether the glucose target band widens** while unannounced-meal behaviour is immature, trading time in
   range for time below range.
+- **How carb entry enters the model.** As a known meal input to the predictor, as a prior on an estimated
+  meal flux that the estimator may override when the response disagrees, or both depending on confidence.
+  Stage 3 has to settle this and it decides how announced and unannounced share one controller.
