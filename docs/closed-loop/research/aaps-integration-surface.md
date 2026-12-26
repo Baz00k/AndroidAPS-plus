@@ -222,7 +222,7 @@ If a new APS uses its own SMB switch instead of `ApsUseSmb`, automations and sce
    at most once per glucose timestamp (`workflow/src/commonMain/kotlin/app/aaps/workflow/PostCalculationRunner.kt:106-118`). **No fresh glucose means no run at all**, so the
    APS gets no chance to cancel a high temp.
 2. Other triggers: a temp target change, debounced 10 s (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/LoopPlugin.kt:210-222`); pull-to-refresh on the Loop screen
-   (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/compose/LoopViewModel.kt:73`); the SMB fallback (3.4).
+   (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/compose/LoopViewModel.kt:73`); the "Accept temp" button (`ui/src/commonMain/kotlin/app/aaps/ui/compose/main/MainViewModel.kt:728`); the SMB fallback (3.4).
 
 `LoopPlugin.invoke` runs under a non-reentrant mutex (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/LoopPlugin.kt:550`). In order:
 
@@ -283,7 +283,7 @@ There is no retry of a command in the queue. A driver exception becomes a failed
 | `DetermineBasalResult.with` | Negative rate → 0.0 (`implementation/src/commonMain/kotlin/app/aaps/implementation/aps/DetermineBasalResult.kt:114`) | Copied unchanged (`DetermineBasalResult.kt:117`) |
 | Loop constraints (1st pass) | Capped, floored to pump step (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/LoopPlugin.kt:603`) | Same (`LoopPlugin.kt:607`) |
 | Loop request | Pump not initialized or suspended → fail; cancel; let-run (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/LoopPlugin.kt:857-921`) | Four refusals, see 3.3 |
-| Queue, running-mode gate | Non-zero rejected when disconnected, super bolus, or suspended by DST or pump (`core/objects/src/commonMain/kotlin/app/aaps/core/objects/runningMode/PumpCommandGate.kt:61-99`). Cancel is not gated (`implementation/src/commonMain/kotlin/app/aaps/implementation/queue/CommandQueueImplementation.kt:819-826`) | Rejected in the same modes, except super bolus. The gate **allows** the command if the mode cannot be read (`CommandQueueImplementation.kt:422-427`) |
+| Queue, running-mode gate | Non-zero rejected when disconnected or super bolus; **both non-zero and `TEMP_BASAL_ZERO` rejected** when suspended by DST or pump, leaving only `CANCEL_TEMP_BASAL` allowed (`core/objects/src/commonMain/kotlin/app/aaps/core/objects/runningMode/PumpCommandGate.kt:61-99`). Cancel is not gated (`implementation/src/commonMain/kotlin/app/aaps/implementation/queue/CommandQueueImplementation.kt:819-826`) | Rejected in the same modes, except super bolus. The gate **allows** the command if the mode cannot be read (`CommandQueueImplementation.kt:422-427`) |
 | Queue, admission | Fails if a temp command is executing. A waiting one is dropped, and its caller is told `success=true` (`implementation/src/commonMain/kotlin/app/aaps/implementation/queue/CommandQueueImplementation.kt:454, 788-789`) | Refused if any bolus is queued or running, during the confirmation pause, or if a newer bolus exists (`CommandQueueImplementation.kt:682-695`) |
 | Queue constraints (2nd pass) | `implementation/src/commonMain/kotlin/app/aaps/implementation/queue/CommandQueueImplementation.kt:790` | `CommandQueueImplementation.kt:718` |
 | While waiting | Dropped if replaced or the queue is cleared | Dropped by a user bolus (`implementation/src/commonMain/kotlin/app/aaps/implementation/queue/CommandQueueImplementation.kt:703`) |
@@ -432,8 +432,7 @@ Seams 5-7 belong together. Two ways to avoid them exist in the code, each with a
 - **Keep `UNKNOWN` and leave `eventualBG` null** (or supply another `APSResult` implementation with `stoppedEarly = true`).
   Results are enacted but never stored, locally or on clients. History, replay and the `IsfForCarbs` average are lost.
 
-Conditional seams: `buildSrc/src/main/kotlin/StringOwnerModules.kt:58-78` for a KMP module with strings; the desktop and iOS shells if clients there must
-know the plugin; a new typed field in `core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/aps/APSResult.kt:55-61` if the controller's inputs should be stored in their own type.
+Conditional seams: `buildSrc/src/main/kotlin/StringOwnerModules.kt:58-78` for a KMP module with strings; **mandatory** `ios/shell/build.gradle.kts` (`migratedModules`) and `ShellInfo.LINKED_MODULES` whenever any module declares `iosArm64()` or `id("kmp-android-library")` (`ios/shell/build.gradle.kts:87-110` fails `checkMigratedModules` otherwise); the desktop shell if desktop clients must know the plugin; a new typed field in `core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/aps/APSResult.kt:55-61` if the controller's inputs should be stored in their own type; an out-of-band shadow hook (never touching `apsResults`) for Stage 6 shadow logging.
 
 **No edit needed:** `ApsPluginRegistrations`, `MetroGraphs`, `PluginStore`, `ConfigBuilderImpl`, `LoopPlugin`,
 `CommandQueueImplementation`, any pump driver.

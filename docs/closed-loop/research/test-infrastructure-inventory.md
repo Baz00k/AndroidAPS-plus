@@ -1,6 +1,6 @@
 # Test infrastructure inventory (AAPS+)
 
-Read-only inventory; all paths are repo-relative and line numbers refer to the current worktree. No Gradle builds or git operations were run.
+Read-only source snapshot (captured Dec 2026; treat `:line` references as point-in-time pointers and re-verify against current source after rebases). All paths are repo-relative. No Gradle builds or git operations were run.
 
 ## 1. Gradle module layout and unit-test tasks
 

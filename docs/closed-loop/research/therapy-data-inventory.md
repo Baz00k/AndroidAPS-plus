@@ -1,6 +1,6 @@
 # Therapy data inventory
 
-Read-only source inventory. All paths repo-relative. `—` means not stated in source.
+Read-only source snapshot (captured Dec 2026; treat `:line` references as point-in-time pointers and re-verify against current source after rebases). All paths repo-relative. `—` means not stated in source.
 
 ## 1. Therapy models (`core/data` etc.)
 

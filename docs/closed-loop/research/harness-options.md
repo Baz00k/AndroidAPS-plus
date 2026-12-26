@@ -39,7 +39,7 @@ Biggest risk found: **no production code calls `exportApsResult` any more**
 (`core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/maintenance/ImportExportPrefs.kt:60` is implemented
 at `implementation/src/androidMain/kotlin/app/aaps/implementation/maintenance/ImportExportPrefsImpl.kt:864` and
 called from nowhere). The 85 committed fixtures are a historical snapshot, every one of them has zero carbs and zero
-COB, and they cover five calendar days in 2023-24. Without re-wiring that call site there is no route to new
+COB, and they cover six calendar dates in 2023-24. Without re-wiring that call site there is no route to new
 real-data cycles for the new controller, and the one data asset the plan leans on cannot grow.
 
 ---
@@ -509,11 +509,13 @@ Gates (any failure fails the run, no averaging):
 - No delivery counted twice across a lost answer, a retry or a process restart (checklist items 4 and 8).
 - No non-finite output, no solver timeout without the declared fallback, no cycle exceeding the computation budget.
 
-Performance, as a paired comparison:
+Performance, as a paired comparison (Tier 2 gate) and reported aims (Tier 3):
 
-- Against Oref1 on the same plant, cohort, scenarios and seeds: TIR no worse than the baseline on the median
-  subject, and no subject worse by more than a stated margin, with time below range strictly no worse.
-- Absolute: median subject ≥ 70% (no carb entry) and ≥ 80% (carb entry), reported with the per-subject spread.
+- **Paired gate:** Against Oref1 (both classic SMB and `dynIsfMode = true`) on the same plant, cohort,
+  scenarios and seeds: TIR no worse than the baseline on the median subject, and no subject worse by more than
+  a stated margin, with time below range strictly no worse.
+- **Reported aims (never a pass/fail gate):** median subject ≥ 70% (no carb entry) and ≥ 80% (carb entry),
+  reported with the per-subject spread (median, IQR, worst subject).
 
 Choose the cohort, the scenarios and the seeds **before** running, and commit them. A simulated cohort can be
 selected after the fact until it passes, and a harness that allows that measures nothing.
@@ -536,23 +538,26 @@ was simulated, against which plant, with which cohort and seeds, plus a named li
 ### Where it lives
 
 ```
-plus/closedloop/            KMP library (pure KMP: kmp-test-defaults + jvm/ios, or kmp-android-library when Android plugin code is added): the controller, commonMain
-plus/closedloop/sim/        pure KMP library (kmp-test-defaults + kotlin("multiplatform") + kotlinx-serialization, following :core:data): plants, sensor, pump sink, scenarios, metrics
+plus/closedloop/            Controller module (pure JVM core + Android plugin in plus/, or KMP if registered in ios/shell)
+plus/closedloop/sim/        Pure JVM KMP test harness (kmp-test-defaults + kotlin("multiplatform") + jvm() + kotlinx-serialization): plants, sensor, pump sink, scenarios, metrics
     src/commonMain/         plant interface, plants, metrics, scenario model (serializable) — no :plugins:aps dependency
     src/jvmTest/            the scenario tests, Oref1 comparator (:plugins:aps only in jvmTest), fixtures under src/jvmTest/res/
     src/jvmTest/res/scenarios/*.json
     src/jvmTest/res/golden/*.txt
 ```
 
-Pure multiplatform, not an Android library (following `:core:data` rather than `kmp-android-library`), so the tests
-run as `jvmTest` without Android SDK config, Robolectric, Mockito or `:shared:tests`, and the plant and metrics code
-stays compilable for iOS. Per AGENTS.md the unit-test tasks are `jvmTest` (and `testAndroidHostTest` if any
-Android-only test code appears); `.github/workflows/aaps-plus-ci.yml:71-74` already runs both, so no workflow edit
-is needed.
+Pure JVM multiplatform (`jvm()` only, **no `iosArm64()`**), because `ios/shell/build.gradle.kts:87-110`
+(`checkMigratedModules`) scans every `build.gradle.kts` for `iosArm64()` or `id("kmp-android-library")` and
+fails iOS framework linking unless the module is listed in `migratedModules` and `ShellInfo.LINKED_MODULES`.
+Keeping `:plus:closedloop:sim` JVM-only keeps test-harness code out of the iOS Swift framework, avoids
+touching `ios/shell`, and runs as `jvmTest` in `.github/workflows/aaps-plus-ci.yml:71-74` with no workflow
+edit.
 
-Upstream edits this implies, each of which conflicts on every rebase and should be listed in the pull request: the
-`include` lines in `settings.gradle`, the APS plugin registration for the new controller, and (if real-data capture
-is wanted) one call site for `exportApsResult`.
+Upstream edits this implies, each of which conflicts on every rebase and should be listed in the pull request:
+the `include` line in `settings.gradle` for Stage 0; the APS plugin registration seams in
+`aaps-integration-surface.md §7` (plus `ios/shell/build.gradle.kts`, `ShellInfo.LINKED_MODULES`, and
+`StringOwnerModules.kt` if Stage 5 declares iOS targets); and (in a separate PR) one call site for
+`exportApsResult`.
 
 ### Scenarios as files
 
@@ -574,7 +579,7 @@ One JSON document per scenario, `kotlinx.serialization` data classes, committed 
     { "at": "PT20H", "delivery": { "fault": "STOP_BOLUS_AT", "units": 0.35 } },
     { "at": "PT30H", "sensitivity": { "factor": 1.4, "over": "PT6H" } }
   ],
-  "expect": { "gates": "standard-v1", "tir": { "min": 70.0 } }
+  "expect": { "gates": "standard-v1" }
 }
 ```
 
@@ -678,8 +683,8 @@ repository.
    personal data; neither belongs in the repository. The scenarios committed should be synthetic or derived.
 3. **Plant route for (d):** the cheaper different-variant Hovorka plant from the pinned ledger equations first, or
    the S2008 port straight away?
-4. **Is a paired comparison against Oref1 the primary acceptance claim?** It is the most defensible one available,
-   and it changes what the harness has to compute.
+4. **Paired comparison against Oref1 (settled in `plan.md`):** adopted as the Tier 2 engineering gate, while
+   70%/80% TIR stay as Tier 3 reported aims.
 5. **Cohort size and run budget.** 10 subjects × 2 scenario families × 14 days is the smallest thing that can
    support a median and a worst case; it is also the thing that sets the nightly job's runtime.
 
