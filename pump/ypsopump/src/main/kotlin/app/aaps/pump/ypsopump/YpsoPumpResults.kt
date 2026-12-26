@@ -104,6 +104,7 @@ class YpsoPumpResults(private val rh: ResourceHelper, private val ch: Concentrat
 
             is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
             is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
+            is TempBasalOutcome.OwnBasal     -> result.enacted(outcome.sent).isTempCancel(true).comment(refusalText(outcome.refusal))
             is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read))
             is TempBasalOutcome.NotRecorded  -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_recorded), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
             is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
