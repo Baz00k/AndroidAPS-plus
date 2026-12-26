@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "id": "steady-meal-smb-utc",
+  "description": "Stage 0 closed-loop Oref1 SMB scenario in UTC with an unannounced 45g meal and seeded sensor noise.",
+  "plant": {
+    "id": "stub-linear-v0",
+    "parameters": {
+      "initialGlucoseMgdl": 110.0,
+      "equilibriumBasalUph": 1.0,
+      "isfMgdlPerU": 50.0,
+      "carbRatioGPerU": 10.0,
+      "insulinTauMinutes": 60.0,
+      "mealAbsorptionMinutes": 120.0
+    }
+  },
+  "seeds": {
+    "sensorNoise": 101,
+    "mealJitter": 102,
+    "deliveryFaults": 103
+  },
+  "clock": {
+    "start": "2024-06-15T08:00:00Z",
+    "zone": "UTC",
+    "durationMinutes": 240,
+    "warmupMinutes": 30
+  },
+  "controller": {
+    "algorithm": "OpenAPSSMB",
+    "dynIsfMode": false,
+    "microBolusAllowed": true,
+    "enableSmbAlways": true,
+    "enableSmbWithCob": true,
+    "enableSmbAfterCarbs": false,
+    "enableUam": true,
+    "skipNeutralTemps": false,
+    "maxSmbBasalMinutes": 30,
+    "maxUamSmbBasalMinutes": 30,
+    "smbIntervalMinutes": 3,
+    "autosensRatio": 1.0,
+    "outUnits": "mg/dL",
+    "tempBasalFallbackEnabled": true
+  },
+  "profile": {
+    "basalSchedule": [
+      { "timeAsSeconds": 0, "value": 1.0 }
+    ],
+    "isfMgdl": 50.0,
+    "carbRatio": 10.0,
+    "targetMinMgdl": 100.0,
+    "targetMaxMgdl": 100.0,
+    "diaHours": 5.0,
+    "peakMinutes": 75,
+    "maxBasalUph": 4.0,
+    "maxIobUnits": 7.0,
+    "maxBolusUnits": 5.0,
+    "basalStepUph": 0.05,
+    "bolusStepUnits": 0.05,
+    "sensorNoiseStdMgdl": 2.0,
+    "sensorFloorMgdl": 39.0,
+    "sensorCeilingMgdl": 600.0
+  },
+  "events": [
+    {
+      "atMinute": 30,
+      "meal": { "grams": 45.0, "announced": false, "jitterMaxMinutes": 0 }
+    }
+  ],
+  "expect": {
+    "gates": "stage0-utc-v1",
+    "allowPlasmaBelow54": false
+  }
+}

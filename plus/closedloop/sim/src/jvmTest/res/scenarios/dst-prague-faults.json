@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "id": "dst-prague-faults",
+  "description": "Stage 0 scenario crossing Europe/Prague spring DST transition (2024-03-31 02:00 -> 03:00) with sensor gap, lost answer, partial bolus, and history reconciliation.",
+  "plant": {
+    "id": "stub-linear-v0",
+    "parameters": {
+      "initialGlucoseMgdl": 135.0,
+      "equilibriumBasalUph": 1.0,
+      "isfMgdlPerU": 45.0,
+      "carbRatioGPerU": 10.0,
+      "driftMgdlPerHour": 5.0,
+      "insulinTauMinutes": 60.0,
+      "mealAbsorptionMinutes": 120.0
+    }
+  },
+  "seeds": {
+    "sensorNoise": 201,
+    "mealJitter": 202,
+    "deliveryFaults": 203
+  },
+  "clock": {
+    "start": "2024-03-31T00:00:00Z",
+    "zone": "Europe/Prague",
+    "durationMinutes": 180,
+    "warmupMinutes": 15
+  },
+  "controller": {
+    "algorithm": "OpenAPSSMB",
+    "dynIsfMode": false,
+    "microBolusAllowed": true,
+    "enableSmbAlways": true,
+    "enableSmbWithCob": true,
+    "enableSmbAfterCarbs": false,
+    "enableUam": true,
+    "skipNeutralTemps": true,
+    "maxSmbBasalMinutes": 30,
+    "maxUamSmbBasalMinutes": 30,
+    "smbIntervalMinutes": 3,
+    "autosensRatio": 1.0,
+    "outUnits": "mmol/L",
+    "tempBasalFallbackEnabled": true
+  },
+  "profile": {
+    "basalSchedule": [
+      { "timeAsSeconds": 0, "value": 0.9 },
+      { "timeAsSeconds": 10800, "value": 1.1 }
+    ],
+    "isfMgdl": 45.0,
+    "carbRatio": 10.0,
+    "targetMinMgdl": 100.0,
+    "targetMaxMgdl": 100.0,
+    "diaHours": 5.0,
+    "peakMinutes": 75,
+    "maxBasalUph": 3.5,
+    "maxIobUnits": 6.0,
+    "maxBolusUnits": 4.0,
+    "basalStepUph": 0.05,
+    "bolusStepUnits": 0.05,
+    "sensorNoiseStdMgdl": 1.5,
+    "sensorFloorMgdl": 39.0,
+    "sensorCeilingMgdl": 600.0
+  },
+  "events": [
+    {
+      "atMinute": 20,
+      "meal": { "grams": 30.0, "announced": false }
+    },
+    {
+      "atMinute": 45,
+      "delivery": { "fault": "LOSE_ANSWER", "command": "TEMP_BASAL_START" }
+    },
+    {
+      "atMinute": 60,
+      "sensor": { "kind": "GAP", "durationMinutes": 20 }
+    },
+    {
+      "atMinute": 90,
+      "delivery": { "fault": "STOP_NEXT_BOLUS_AT", "units": 0.15 }
+    },
+    {
+      "atMinute": 105,
+      "delivery": { "fault": "RECONCILE_HISTORY" }
+    }
+  ],
+  "expect": {
+    "gates": "stage0-prague-dst-v1",
+    "allowPlasmaBelow54": false
+  }
+}
