@@ -18,6 +18,7 @@ import app.aaps.plugins.aps.openAPSSMB.DetermineBasalSMB
 import app.aaps.plus.closedloop.sim.artifact.DivergenceHorizon
 import app.aaps.plus.closedloop.sim.fakes.FakeProfileUtil
 import app.aaps.plus.closedloop.sim.fakes.NoOpFabricPrivacy
+import app.aaps.plus.closedloop.sim.fakes.SimTestPaths
 import app.aaps.plus.closedloop.sim.fakes.inZone
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -55,16 +56,7 @@ object RecordedFixtureReplay {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun resolveFixturesDir(): File {
-        val candidates = listOf(
-            File("../../../app/src/androidTest/assets/results"),
-            File("app/src/androidTest/assets/results")
-        )
-        return candidates.firstOrNull { it.isDirectory }
-            ?: error("Could not locate app/src/androidTest/assets/results from ${File(".").absolutePath}")
-    }
-
-    fun loadAllFixtures(dir: File = resolveFixturesDir()): List<RecordedFixture> =
+    fun loadAllFixtures(dir: File = SimTestPaths.resolveFixturesDir()): List<RecordedFixture> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
             ?.sortedBy { it.name }
             ?.map { file ->
@@ -159,22 +151,24 @@ object RecordedFixtureReplay {
 
         val expectedEventual = expected.optDouble("eventualBG")
         if (isAutoIsf) {
-            val a = actual.eventualBG ?: 0.0
-            val e = expectedEventual ?: 0.0
-            if (abs(a - e) > 1.0) return Triple("eventualBG", e.toString(), a.toString())
-        } else {
-            if (!sameNullableDouble(actual.eventualBG, expectedEventual)) {
+            if ((actual.eventualBG == null) != (expectedEventual == null)) {
                 return Triple("eventualBG", expectedEventual.toString(), actual.eventualBG.toString())
             }
+            if (actual.eventualBG != null && expectedEventual != null && abs(actual.eventualBG!! - expectedEventual) > 1.0) {
+                return Triple("eventualBG", expectedEventual.toString(), actual.eventualBG.toString())
+            }
+        } else {
+            checkDouble("eventualBG", actual.eventualBG, expectedEventual)?.let { return it }
         }
 
         checkDouble("targetBG", actual.targetBG, expected.optDouble("targetBG"))?.let { return it }
+        checkDouble("snoozeBG", actual.snoozeBG, expected.optDouble("snoozeBG"))?.let { return it }
         checkDouble("insulinReq", actual.insulinReq, expected.optDouble("insulinReq"))?.let { return it }
-        checkInt("carbsReq", actual.carbsReq, expected.optInt("carbsReq"))?.let { return it }
-        checkInt("carbsReqWithin", actual.carbsReqWithin, expected.optInt("carbsReqWithin"))?.let { return it }
+        checkExactNullableInt("carbsReq", actual.carbsReq, expected.optInt("carbsReq"))?.let { return it }
+        checkExactNullableInt("carbsReqWithin", actual.carbsReqWithin, expected.optInt("carbsReqWithin"))?.let { return it }
         checkDouble("units", actual.units, expected.optDouble("units"))?.let { return it }
         checkDouble("sensitivityRatio", actual.sensitivityRatio, expected.optDouble("sensitivityRatio"))?.let { return it }
-        checkInt("duration", actual.duration, expected.optInt("duration"))?.let { return it }
+        checkExactNullableInt("duration", actual.duration, expected.optInt("duration"))?.let { return it }
         checkDouble("rate", actual.rate, expected.optDouble("rate"))?.let { return it }
         checkDouble("COB", actual.COB, expected.optDouble("COB"))?.let { return it }
         checkDouble("IOB", actual.IOB, expected.optDouble("IOB"))?.let { return it }
@@ -182,6 +176,40 @@ object RecordedFixtureReplay {
         val expectedVarSens = expected.optDouble("variable_sens")
         if (expectedVarSens != null) {
             checkDouble("variable_sens", actual.variable_sens, expectedVarSens)?.let { return it }
+        }
+
+        // Upstream Kotlin DetermineBasalAMA trims/rounds predBGs.IOB differently from the recorded JS AMA
+        // outputs (ReplayApsResultsTest.kt:565-577 also excludes AMA predBGs); check all 82 SMB/DynISF/AutoISF curves.
+        if (outcome.algorithm != "OpenAPSAMAPlugin") {
+            expected["predBGs"]?.jsonObject?.let { expPred ->
+                val actPred = actual.predBGs
+                val predTol = if (isAutoIsf) 1 else 0
+                checkPredCurve("predBGs.IOB", actPred?.IOB, expPred.optIntList("IOB"), predTol)?.let { return it }
+                checkPredCurve("predBGs.ZT", actPred?.ZT, expPred.optIntList("ZT"), predTol)?.let { return it }
+                checkPredCurve("predBGs.UAM", actPred?.UAM, expPred.optIntList("UAM"), predTol)?.let { return it }
+                checkPredCurve("predBGs.COB", actPred?.COB, expPred.optIntList("COB"), predTol)?.let { return it }
+                checkPredCurve("predBGs.aCOB", actPred?.aCOB, expPred.optIntList("aCOB"), predTol)?.let { return it }
+            }
+        }
+
+        return null
+    }
+
+    private fun checkPredCurve(
+        field: String,
+        actual: List<Int>?,
+        expected: List<Int>?,
+        tolerance: Int
+    ): Triple<String, String, String>? {
+        if (expected == null) return null
+        if (actual == null) return Triple(field, "size=${expected.size}", "null")
+        if (actual.size != expected.size) {
+            return Triple(field, "size=${expected.size}", "size=${actual.size}")
+        }
+        for (i in expected.indices) {
+            if (abs(actual[i] - expected[i]) > tolerance) {
+                return Triple("$field[$i]", expected[i].toString(), actual[i].toString())
+            }
         }
         return null
     }
@@ -478,7 +506,7 @@ object RecordedFixtureReplay {
         val loopWantedSmb = computeAutoIsfLoopSmb(microBolusAllowed, profile, iobArray[0].iob, targetBg)
         val smbRatio = computeAutoIsfSmbRatio(glucoseStatus.glucose.toInt(), targetBg, profile, loopWantedSmb)
 
-        val rt = DetermineBasalAutoISF(profileUtil).determine_basal(
+        return DetermineBasalAutoISF(profileUtil).determine_basal(
             glucose_status = glucoseStatus,
             currenttemp = currentTemp,
             iob_data_array = iobArray,
@@ -497,14 +525,8 @@ object RecordedFixtureReplay {
             auto_isf_consoleLog = mutableListOf("end AutoISF"),
             auto_isf_consoleError = mutableListOf("start AutoISF")
         )
-        return rt
     }
 
-    /**
-     * Pure-function port of OpenAPSAutoISFPlugin.autoISF so recorded AutoISF fixtures
-     * (including the 7 early 2023-12-23 fixtures whose recorded outputs omit variable_sens)
-     * run without Rhino JS or Android preferences.
-     */
     internal fun computeAutoIsfVariableSens(
         profile: OapsProfileAutoIsf,
         gs: GlucoseStatusAutoIsf,
@@ -740,11 +762,8 @@ object RecordedFixtureReplay {
     private fun checkDouble(field: String, actual: Double?, expected: Double?): Triple<String, String, String>? =
         if (!sameNullableDouble(actual, expected)) Triple(field, expected.toString(), actual.toString()) else null
 
-    private fun checkInt(field: String, actual: Int?, expected: Int?): Triple<String, String, String>? {
-        val a = actual ?: 0
-        val e = expected ?: 0
-        return if (a != e) Triple(field, e.toString(), a.toString()) else null
-    }
+    private fun checkExactNullableInt(field: String, actual: Int?, expected: Int?): Triple<String, String, String>? =
+        if (actual != expected) Triple(field, expected.toString(), actual.toString()) else null
 
     private fun sameNullableDouble(actual: Double?, expected: Double?): Boolean {
         if (actual == null && expected == null) return true
@@ -775,6 +794,9 @@ object RecordedFixtureReplay {
 
     private fun JsonObject.optInt(key: String): Int? =
         this[key]?.let { el -> if (el is JsonPrimitive && el.content != "null") el.double.toInt() else null }
+
+    private fun JsonObject.optIntList(key: String): List<Int>? =
+        this[key]?.jsonArray?.map { it.jsonPrimitive.double.toInt() }
 
     private fun JsonObject.reqLong(key: String): Long =
         this[key]?.jsonPrimitive?.long ?: error("Missing long key '$key'")

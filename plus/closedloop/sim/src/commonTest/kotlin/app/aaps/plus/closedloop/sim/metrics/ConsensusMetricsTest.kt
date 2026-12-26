@@ -49,14 +49,64 @@ class ConsensusMetricsTest {
         val gates = ConsensusMetrics.evaluateSafetyGates(
             fullPlasmaValuesMgdl = plasma,
             fullSensorValuesMgdl = sensor,
-            sensorSummaryMetrics = summary,
             expectation = GateExpectation(gates = "strict", allowPlasmaBelow54 = false),
-            nonFiniteOutputCount = 0
+            nonFiniteOutputCount = 0,
+            warmupSampleCount = 1
         )
         assertFalse(gates.passed)
         assertEquals(1, gates.fullPlasmaTbr54Count)
         assertEquals(50.0, gates.fullMinPlasmaMgdl)
         assertTrue(gates.violations.any { it.contains("plasmaBelow54Count=1") })
+    }
+
+    @Test
+    fun safetyGatesFailOnEmptyOrNonFinitePlasmaAndUseUnroundedThresholds() {
+        val emptyGates = ConsensusMetrics.evaluateSafetyGates(
+            fullPlasmaValuesMgdl = emptyList(),
+            fullSensorValuesMgdl = emptyList(),
+            expectation = GateExpectation(gates = "strict"),
+            nonFiniteOutputCount = 0
+        )
+        assertFalse(emptyGates.passed)
+        assertTrue(emptyGates.violations.contains("emptyPlasmaTrace"))
+
+        val nanGates = ConsensusMetrics.evaluateSafetyGates(
+            fullPlasmaValuesMgdl = listOf(110.0, Double.NaN, 120.0),
+            fullSensorValuesMgdl = listOf(110.0, 115.0, 120.0),
+            expectation = GateExpectation(gates = "strict"),
+            nonFiniteOutputCount = 0
+        )
+        assertFalse(nanGates.passed)
+        assertEquals(1, nanGates.nonFinitePlasmaCount)
+
+        val negInfGates = ConsensusMetrics.evaluateSafetyGates(
+            fullPlasmaValuesMgdl = listOf(110.0, Double.NEGATIVE_INFINITY),
+            fullSensorValuesMgdl = listOf(110.0, 115.0),
+            expectation = GateExpectation(gates = "strict"),
+            nonFiniteOutputCount = 0
+        )
+        assertFalse(negInfGates.passed)
+        assertEquals(1, negInfGates.nonFinitePlasmaCount)
+
+        // 3/299 = 1.00334...% > 1.0% (would have rounded to 1.00% if compared after round2).
+        val unroundedPlasma = List(3) { 65.0 } + List(296) { 110.0 }
+        val unroundedGates = ConsensusMetrics.evaluateSafetyGates(
+            fullPlasmaValuesMgdl = unroundedPlasma,
+            fullSensorValuesMgdl = unroundedPlasma,
+            expectation = GateExpectation(gates = "strict", maxTbr70Pct = 1.0),
+            nonFiniteOutputCount = 0
+        )
+        assertFalse(unroundedGates.passed)
+
+        // Sensor maxTbr54Pct is enforced independently of plasma.
+        val sensorTbr54Gates = ConsensusMetrics.evaluateSafetyGates(
+            fullPlasmaValuesMgdl = listOf(80.0, 80.0, 80.0, 80.0),
+            fullSensorValuesMgdl = listOf(50.0, 80.0, 80.0, 80.0),
+            expectation = GateExpectation(gates = "strict", maxTbr54Pct = 0.0),
+            nonFiniteOutputCount = 0
+        )
+        assertFalse(sensorTbr54Gates.passed)
+        assertTrue(sensorTbr54Gates.violations.any { it.startsWith("sensorTbr54Pct=") })
     }
 
     @Test

@@ -7,6 +7,7 @@ import app.aaps.core.data.model.IDs
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.aps.CurrentTemp
+import app.aaps.core.interfaces.aps.SmbIntervalGate
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.interfaces.pump.emulator.EmulatedAlarm
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
@@ -15,6 +16,8 @@ import app.aaps.core.interfaces.pump.emulator.EmulatedPumpState
 import app.aaps.core.interfaces.pump.emulator.EmulatedTempBasal
 import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.core.interfaces.pump.emulator.PumpEmulatorControl
+import app.aaps.core.objects.extensions.convertedToAbsolute
+import app.aaps.core.objects.extensions.toTemporaryBasal
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.plant.PlantDelivery
 import app.aaps.plus.closedloop.sim.scenario.DeliveryFaultKind
@@ -38,6 +41,7 @@ enum class CommandOutcome {
     SKIPPED,
     QUEUE_REJECTED,
     REJECTED_NON_FINITE,
+    REJECTED_INVALID,
     REJECTED_CONSTRAINT
 }
 
@@ -90,7 +94,8 @@ class SimPump(
     private val clock: VirtualClock,
     private val profileConfig: ProfileConfig,
     private val effectiveProfile: EffectiveProfile,
-    private val pumpSerial: String = "SIM-001"
+    private val pumpSerial: String = "SIM-001",
+    initialReservoirUnits: Double = 200.0
 ) : PumpEmulatorControl {
 
     override var speed: EmulatorSpeed = EmulatorSpeed.FAST
@@ -106,7 +111,6 @@ class SimPump(
     private val appTempBasals = mutableListOf<TB>()
     private val appExtendedBoluses = mutableListOf<EB>()
 
-    // Pump ground-truth state and hardware history (never read directly by the controller).
     private data class PumpHistoryBolus(
         val pumpId: Long,
         val pumpTimestampMs: Long,
@@ -117,8 +121,9 @@ class SimPump(
 
     private data class PumpHistoryTempBasal(
         val pumpId: Long,
-        val startMs: Long,
-        var endMs: Long,
+        val physicalStartMs: Long,
+        var physicalEndMs: Long,
+        val clockOffsetMs: Long,
         val rateUph: Double,
         val type: TB.Type = TB.Type.NORMAL
     )
@@ -133,10 +138,11 @@ class SimPump(
     private val pumpBolusHistory = mutableListOf<PumpHistoryBolus>()
     private val pumpTempBasalHistory = mutableListOf<PumpHistoryTempBasal>()
     private var pumpActiveTemp: PumpHistoryTempBasal? = null
+    private var activeSuspendEntry: PumpHistoryTempBasal? = null
     private var pumpActiveExtended: PumpActiveExtendedBolus? = null
     private var pendingPlantBolusUnits: Double = 0.0
     private var pumpSuspended: Boolean = false
-    private var pumpReservoirUnits: Double = 200.0
+    private var pumpReservoirUnits: Double = initialReservoirUnits.coerceAtLeast(0.0)
     private var pumpBatteryPct: Int = 100
     private var pumpCommandCount: Int = 0
     private var pumpClockOffsetMs: Long = 0L
@@ -158,8 +164,11 @@ class SimPump(
     fun requestedLedger(): List<RequestedCommandRecord> = requestedRecords.toList()
     fun deliveredLedger(): List<DeliveredRecord> = deliveredRecords.toList()
     fun firedFaults(): List<FiredFault> = firedFaultRecords.toList()
-    fun alarms(): Set<EmulatedAlarm> = activeAlarms.toSet()
-    fun pumpClockOffsetMs(): Long = pumpClockOffsetMs
+
+    fun setReservoirUnits(units: Double) {
+        require(units.isFinite() && units >= 0.0) { "reservoir units must be finite non-negative: $units" }
+        pumpReservoirUnits = units
+    }
 
     fun appVisibleLedger(): AppVisibleLedgerSnapshot = AppVisibleLedgerSnapshot(
         boluses = appBoluses.map { it.copy() },
@@ -199,7 +208,7 @@ class SimPump(
     override fun raise(alarm: EmulatedAlarm): Boolean {
         activeAlarms += alarm
         if (alarm == EmulatedAlarm.OCCLUSION || alarm == EmulatedAlarm.EMPTY_RESERVOIR) {
-            pumpSuspended = true
+            enterSuspendedState(clock.nowMs)
         }
         firedFaultRecords += FiredFault(
             timeMs = clock.nowMs,
@@ -212,7 +221,7 @@ class SimPump(
 
     fun clearAlarms() {
         activeAlarms.clear()
-        pumpSuspended = false
+        exitSuspendedState(clock.nowMs)
     }
 
     override fun stopNextBolusAt(units: Double): Boolean {
@@ -233,28 +242,38 @@ class SimPump(
 
     override fun bolusOnPump(units: Double): Boolean {
         if (pumpSuspended || !units.isFinite() || units <= 0.0) return false
-        val quantized = quantizeDown(units, profileConfig.bolusStepUnits)
-        if (quantized <= 0.0) return false
+        val requestedQuantized = quantizeDown(units, profileConfig.bolusStepUnits)
+        if (requestedQuantized <= 0.0) return false
+        val reservoirAvail = quantizeDown(pumpReservoirUnits, profileConfig.bolusStepUnits)
+        val delivered = roundTo4(min(requestedQuantized, reservoirAvail))
+        if (delivered <= 0.0) {
+            raise(EmulatedAlarm.EMPTY_RESERVOIR)
+            return false
+        }
         val pumpId = nextPumpId++
         pumpBolusHistory += PumpHistoryBolus(
             pumpId = pumpId,
             pumpTimestampMs = clock.nowMs + pumpClockOffsetMs,
-            amountUnits = quantized,
+            amountUnits = delivered,
             type = BS.Type.NORMAL,
             linkedTempId = null
         )
-        pendingPlantBolusUnits += quantized
-        pumpReservoirUnits = max(0.0, pumpReservoirUnits - quantized)
+        pendingPlantBolusUnits += delivered
+        pumpReservoirUnits = max(0.0, pumpReservoirUnits - delivered)
+        if (pumpReservoirUnits <= 1e-9 || delivered + 1e-9 < requestedQuantized) {
+            pumpReservoirUnits = max(0.0, pumpReservoirUnits)
+            raise(EmulatedAlarm.EMPTY_RESERVOIR)
+        }
         firedFaultRecords += FiredFault(
             timeMs = clock.nowMs,
             fault = DeliveryFaultKind.BOLUS_ON_PUMP,
-            detail = "External bolus ${quantized}U delivered on pump (pumpId=$pumpId)"
+            detail = "External bolus ${delivered}U delivered on pump (pumpId=$pumpId)"
         )
         return true
     }
 
     override fun suspendOnPump(suspended: Boolean): Boolean {
-        pumpSuspended = suspended
+        if (suspended) enterSuspendedState(clock.nowMs) else exitSuspendedState(clock.nowMs)
         return true
     }
 
@@ -287,10 +306,26 @@ class SimPump(
         return max(0.0, min(rawCap, lgsCap))
     }
 
-    fun quantizeBasalRate(rateUph: Double, nowMs: Long = clock.nowMs): Double {
-        if (!rateUph.isFinite() || rateUph <= 0.0) return 0.0
-        val cap = maxSafeBasalUph(nowMs)
-        if (!cap.isFinite() || cap <= 0.0) return 0.0
+    fun computeTbrDeviationUnits(rateUph: Double, durationMinutes: Int, nowMs: Long = clock.nowMs): Double {
+        if (!rateUph.isFinite() || durationMinutes <= 0) return 0.0
+        val scheduled = effectiveProfile.getBasal(nowMs)
+        return (rateUph - scheduled) * durationMinutes / 60.0
+    }
+
+    fun maxBasalRateForExposure(currentAppIobUnits: Double, durationMinutes: Int, nowMs: Long = clock.nowMs): Double {
+        val rateCap = maxSafeBasalUph(nowMs)
+        if (!currentAppIobUnits.isFinite() || durationMinutes <= 0) return 0.0
+        val scheduled = effectiveProfile.getBasal(nowMs)
+        if (profileConfig.maxIobUnits <= 0.0) return min(rateCap, scheduled)
+        val remainingUnits = max(0.0, profileConfig.maxIobUnits - currentAppIobUnits)
+        val exposureRateCap = scheduled + remainingUnits * 60.0 / durationMinutes.toDouble()
+        return max(0.0, min(rateCap, exposureRateCap))
+    }
+
+    fun quantizeBasalRate(rateUph: Double, nowMs: Long = clock.nowMs, maxAllowedRateUph: Double = maxSafeBasalUph(nowMs)): Double {
+        if (!rateUph.isFinite() || rateUph <= 0.0 || !maxAllowedRateUph.isFinite()) return 0.0
+        val cap = min(maxSafeBasalUph(nowMs), maxAllowedRateUph)
+        if (cap <= 0.0) return 0.0
         val clamped = rateUph.coerceIn(0.0, cap)
         val step = profileConfig.basalStepUph
         if (step <= 0.0) return roundTo4(clamped).coerceAtMost(cap)
@@ -298,10 +333,10 @@ class SimPump(
         if (rounded > cap + 1e-9) {
             rounded = roundTo4(quantizeDown(cap, step))
         }
-        if (rounded > cap) {
+        if (rounded > cap + 1e-9) {
             rounded = roundTo4(max(0.0, rounded - step))
         }
-        return rounded.coerceIn(0.0, cap)
+        return max(0.0, rounded)
     }
 
     fun quantizeBolusUnits(units: Double, maxExposureRemainingUnits: Double): Double {
@@ -312,79 +347,53 @@ class SimPump(
         val step = profileConfig.bolusStepUnits
         if (step <= 0.0) return roundTo4(clamped).coerceAtMost(cap)
         var rounded = roundTo4(quantizeDown(clamped, step))
-        if (rounded > cap) {
+        if (rounded > cap + 1e-9) {
             rounded = roundTo4(max(0.0, rounded - step))
         }
-        return rounded.coerceIn(0.0, cap)
+        return max(0.0, rounded)
     }
 
     fun requestTempBasal(
         rateUph: Double,
         durationMinutes: Int,
+        currentAppIobUnits: Double? = null,
         commandDeadlineMs: Long? = null
     ): CommandExecutionResult {
         val nowMs = clock.nowMs
-        if (!rateUph.isFinite() || rateUph < 0.0 || durationMinutes < 0) {
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_START,
-                rawValue = rateUph,
-                quantizedValue = 0.0,
-                durationMinutes = durationMinutes,
-                outcome = CommandOutcome.REJECTED_NON_FINITE,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Rejected invalid TBR rate=$rateUph duration=$durationMinutes"
-            )
+        if (!rateUph.isFinite() || (currentAppIobUnits != null && !currentAppIobUnits.isFinite())) {
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, 0.0, durationMinutes, CommandOutcome.REJECTED_NON_FINITE, false, null, "Rejected non-finite TBR rate=$rateUph")
         }
-
+        if (rateUph < 0.0 || durationMinutes < 0) {
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, 0.0, durationMinutes, CommandOutcome.REJECTED_INVALID, false, null, "Rejected negative TBR rate=$rateUph duration=$durationMinutes")
+        }
         if (durationMinutes == 0) {
             if (rateUph > 0.0) {
-                return recordRequest(
-                    command = EmulatedCommand.TEMP_BASAL_STOP,
-                    rawValue = rateUph,
-                    quantizedValue = 0.0,
-                    durationMinutes = 0,
-                    outcome = CommandOutcome.REJECTED_CONSTRAINT,
-                    enacted = false,
-                    acknowledgedValue = null,
-                    detail = "Rejected nonzero rate=$rateUph with zero duration"
-                )
+                return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, rateUph, 0.0, 0, CommandOutcome.REJECTED_INVALID, false, null, "Rejected nonzero rate=$rateUph with zero duration")
             }
             return cancelTempBasal(commandDeadlineMs)
         }
-
         if (commandDeadlineMs != null && nowMs > commandDeadlineMs) {
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_START,
-                rawValue = rateUph,
-                quantizedValue = 0.0,
-                durationMinutes = durationMinutes,
-                outcome = CommandOutcome.QUEUE_REJECTED,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Command deadline expired"
-            )
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, 0.0, durationMinutes, CommandOutcome.QUEUE_REJECTED, false, null, "Command deadline expired")
         }
 
-        val quantized = quantizeBasalRate(rateUph, nowMs)
-        val cap = maxSafeBasalUph(nowMs)
-        check(quantized <= cap + 1e-9) { "Post-quantization basal $quantized exceeded cap $cap" }
+        val effectiveCap = if (currentAppIobUnits != null) {
+            maxBasalRateForExposure(currentAppIobUnits, durationMinutes, nowMs)
+        } else {
+            maxSafeBasalUph(nowMs)
+        }
+        val quantized = quantizeBasalRate(rateUph, nowMs, effectiveCap)
+        check(quantized <= effectiveCap + 1e-9) { "Post-quantization basal $quantized exceeded cap $effectiveCap" }
 
         checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes)?.let { return it }
+
+        if (pumpSuspended) {
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes, CommandOutcome.FAILURE, false, null, "Pump suspended or occluded")
+        }
 
         if (noopTbrSuccessCount > 0) {
             noopTbrSuccessCount -= 1
             fireFault(DeliveryFaultKind.NOOP_TBR_SUCCESS, EmulatedCommand.TEMP_BASAL_START, "Callback reported success without enacting new TBR")
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_START,
-                rawValue = rateUph,
-                quantizedValue = quantized,
-                durationMinutes = durationMinutes,
-                outcome = CommandOutcome.NOOP_SUCCESS,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "No-op TBR callback success; existing pump state unchanged"
-            )
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes, CommandOutcome.NOOP_SUCCESS, false, null, "No-op TBR callback success; existing pump state unchanged")
         }
 
         if (consumeFromQueue(loseCommandQueue, EmulatedCommand.TEMP_BASAL_START)) {
@@ -413,6 +422,10 @@ class SimPump(
 
         checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0)?.let { return it }
 
+        if (pumpSuspended) {
+            return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0, CommandOutcome.FAILURE, false, null, "Pump suspended or occluded")
+        }
+
         if (consumeFromQueue(loseCommandQueue, EmulatedCommand.TEMP_BASAL_STOP)) {
             fireFault(DeliveryFaultKind.LOSE_COMMAND, EmulatedCommand.TEMP_BASAL_STOP, "Cancel TBR command lost")
             return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0, CommandOutcome.LOST_COMMAND, false, null)
@@ -440,40 +453,35 @@ class SimPump(
 
     fun requestBolus(
         units: Double,
+        currentAppIobUnits: Double,
         type: BS.Type = BS.Type.SMB,
-        currentAppIobUnits: Double = 0.0,
+        plannedTbrDeviationUnits: Double = 0.0,
+        smbIntervalMinutes: Int = 0,
         commandDeadlineMs: Long? = null
     ): CommandExecutionResult {
         val nowMs = clock.nowMs
-        if (!units.isFinite() || units < 0.0 || !currentAppIobUnits.isFinite()) {
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = 0.0,
-                durationMinutes = null,
-                outcome = CommandOutcome.REJECTED_NON_FINITE,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Rejected non-finite bolus=$units iob=$currentAppIobUnits"
-            )
+        if (!units.isFinite() || !currentAppIobUnits.isFinite() || !plannedTbrDeviationUnits.isFinite()) {
+            return recordRequest(EmulatedCommand.BOLUS_START, units, 0.0, null, CommandOutcome.REJECTED_NON_FINITE, false, null, "Rejected non-finite bolus=$units iob=$currentAppIobUnits")
+        }
+        if (units < 0.0) {
+            return recordRequest(EmulatedCommand.BOLUS_START, units, 0.0, null, CommandOutcome.REJECTED_INVALID, false, null, "Rejected negative bolus=$units")
+        }
+        if (type == BS.Type.SMB && smbIntervalMinutes > 0) {
+            val lastBolus = lastValidBolusTimeMs(nowMs)
+            if (lastBolus > 0L && SmbIntervalGate.tooSoon(lastBolus, smbIntervalMinutes, nowMs)) {
+                return recordRequest(EmulatedCommand.BOLUS_START, units, 0.0, null, CommandOutcome.REJECTED_CONSTRAINT, false, 0.0, "Blocked by SmbIntervalGate (lastBolus=$lastBolus, interval=${smbIntervalMinutes}m)")
+            }
         }
 
-        val remainingExposure = max(0.0, profileConfig.maxIobUnits - currentAppIobUnits)
+        // Positive planned TBR deviation consumes exposure budget; negative planned TBR cannot inflate SMB room.
+        val positiveTbrExposure = max(0.0, plannedTbrDeviationUnits)
+        val remainingExposure = max(0.0, profileConfig.maxIobUnits - currentAppIobUnits - positiveTbrExposure)
         val quantized = quantizeBolusUnits(units, remainingExposure)
         if (quantized <= 0.0) {
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = 0.0,
-                durationMinutes = null,
-                outcome = CommandOutcome.REJECTED_CONSTRAINT,
-                enacted = false,
-                acknowledgedValue = 0.0,
-                detail = "Bolus capped to 0 after constraint/quantization (maxIob=${profileConfig.maxIobUnits}, iob=$currentAppIobUnits)"
-            )
+            return recordRequest(EmulatedCommand.BOLUS_START, units, 0.0, null, CommandOutcome.REJECTED_CONSTRAINT, false, 0.0, "Bolus capped to 0 (maxIob=${profileConfig.maxIobUnits}, iob=$currentAppIobUnits, tbrDev=$positiveTbrExposure)")
         }
         check(quantized <= profileConfig.maxBolusUnits + 1e-9) { "Bolus $quantized exceeded maxBolus" }
-        check(currentAppIobUnits + quantized <= profileConfig.maxIobUnits + 1e-9) { "Bolus $quantized exceeded maxIob" }
+        check(currentAppIobUnits + positiveTbrExposure + quantized <= profileConfig.maxIobUnits + 1e-9) { "Joint TBR+SMB exposure exceeded maxIob" }
 
         if (commandDeadlineMs != null && nowMs > commandDeadlineMs) {
             return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.QUEUE_REJECTED, false, null, "Bolus command deadline expired")
@@ -495,11 +503,14 @@ class SimPump(
 
         pumpCommandCount += 1
         val partialLimit = if (stopNextBolusAtQueue.isNotEmpty()) stopNextBolusAtQueue.removeFirst() else null
-        val actualDelivered = if (partialLimit != null) {
+        val reservoirLimit = quantizeDown(pumpReservoirUnits, profileConfig.bolusStepUnits)
+        val faultCapped = if (partialLimit != null) {
             roundTo4(min(quantized, quantizeDown(partialLimit, profileConfig.bolusStepUnits)))
         } else {
             quantized
         }
+        val actualDelivered = roundTo4(min(faultCapped, reservoirLimit))
+        val reservoirExhausted = reservoirLimit + 1e-9 < faultCapped || (pumpReservoirUnits - actualDelivered) <= 1e-9
 
         val pumpId = nextPumpId++
         if (actualDelivered > 0.0) {
@@ -513,23 +524,23 @@ class SimPump(
             pendingPlantBolusUnits += actualDelivered
             pumpReservoirUnits = max(0.0, pumpReservoirUnits - actualDelivered)
         }
+        if (reservoirExhausted) {
+            pumpReservoirUnits = max(0.0, pumpReservoirUnits)
+            raise(EmulatedAlarm.EMPTY_RESERVOIR)
+        }
 
+        val isPartial = partialLimit != null || reservoirLimit + 1e-9 < faultCapped
         if (partialLimit != null) {
             fireFault(DeliveryFaultKind.STOP_NEXT_BOLUS_AT, EmulatedCommand.BOLUS_START, "Bolus stopped early at ${actualDelivered}U of ${quantized}U")
-            if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.BOLUS_START)) {
-                fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.BOLUS_START, "Partial bolus ${actualDelivered}U answer lost; provisional ${quantized}U kept until reconcile")
-                return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_ANSWER, actualDelivered > 0.0, null, "Partial delivery with lost answer")
-            }
-            syncProvisionalBolus(tempId, nowMs, actualDelivered, if (actualDelivered > 0.0) pumpId else null, type)
+        }
+        if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.BOLUS_START)) {
+            fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.BOLUS_START, "Bolus ${actualDelivered}U answer lost; provisional ${quantized}U retained until reconcile")
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_ANSWER, actualDelivered > 0.0, null, "Answer lost; provisional bolus retained conservatively")
+        }
+        syncProvisionalBolus(tempId, nowMs, actualDelivered, if (actualDelivered > 0.0) pumpId else null, type)
+        if (isPartial) {
             return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.PARTIAL, actualDelivered > 0.0, actualDelivered, "Partial bolus delivered ${actualDelivered}U of ${quantized}U")
         }
-
-        if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.BOLUS_START)) {
-            fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.BOLUS_START, "Pump delivered ${actualDelivered}U (pumpId=$pumpId), answer lost; provisional tempId=$tempId retained")
-            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_ANSWER, true, null, "Answer lost; provisional bolus retained conservatively")
-        }
-
-        syncProvisionalBolus(tempId, nowMs, actualDelivered, pumpId, type)
         return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.SUCCESS, true, actualDelivered)
     }
 
@@ -537,7 +548,7 @@ class SimPump(
         val tempId = nextTempId++
         appBoluses += BS(
             timestamp = timestampMs,
-            utcOffset = 0L,
+            utcOffset = clock.utcOffsetMs(timestampMs),
             amount = amountUnits,
             type = type,
             isValid = true,
@@ -563,6 +574,7 @@ class SimPump(
             it.ids.pumpSerial == pumpSerial && it.ids.temporaryId == temporaryId
         } ?: return false
         existing.timestamp = confirmedTimestampMs
+        existing.utcOffset = clock.utcOffsetMs(confirmedTimestampMs)
         existing.amount = confirmedAmountUnits
         if (type != null) existing.type = type
         if (pumpId != null) existing.ids.pumpId = pumpId
@@ -572,6 +584,10 @@ class SimPump(
 
     fun addAppBolusRecord(bolus: BS) {
         appBoluses += bolus
+    }
+
+    fun addAppTempBasalRecord(tb: TB) {
+        appTempBasals += tb
     }
 
     fun addEmulatedTempBasal(
@@ -600,7 +616,7 @@ class SimPump(
         val durationMs = durationMinutes * VirtualClock.MS_PER_MINUTE
         val eb = EB(
             timestamp = timestampMs,
-            utcOffset = 0L,
+            utcOffset = clock.utcOffsetMs(timestampMs),
             duration = durationMs,
             amount = quantized,
             isEmulatingTempBasal = isEmulatingTempBasal,
@@ -615,11 +631,6 @@ class SimPump(
         )
     }
 
-    /**
-     * Reconciles full pump hardware history (boluses and temp basals) into the app-visible ledger:
-     * provisional records with matching tempId/pumpId are confirmed/corrected in place, unmatched
-     * provisional boluses are invalidated, and missing pump-side history records are imported once.
-     */
     fun reconcileHistory(): Int {
         var reconciledCount = 0
         val matchedTempIds = mutableSetOf<Long>()
@@ -653,7 +664,7 @@ class SimPump(
 
             appBoluses += BS(
                 timestamp = entry.pumpTimestampMs,
-                utcOffset = 0L,
+                utcOffset = clock.utcOffsetMs(entry.pumpTimestampMs),
                 amount = entry.amountUnits,
                 type = entry.type,
                 isValid = true,
@@ -675,27 +686,41 @@ class SimPump(
             }
         }
 
+        val nowMs = clock.nowMs
+        val hardwareTbIds = pumpTempBasalHistory.map { it.pumpId }.toSet()
+        for (tb in appTempBasals) {
+            val pid = tb.ids.pumpId
+            if (tb.isValid && tb.ids.pumpSerial == pumpSerial && pid != null && pid !in hardwareTbIds) {
+                tb.isValid = false
+                reconciledCount += 1
+            }
+        }
+
         for (entry in pumpTempBasalHistory) {
-            val expectedDuration = entry.endMs - entry.startMs
+            val effectiveEndMs = if (entry.physicalEndMs == Long.MAX_VALUE) nowMs else entry.physicalEndMs
+            val expectedDuration = effectiveEndMs - entry.physicalStartMs
             if (expectedDuration <= 0L) continue
+            val expectedStartMs = entry.physicalStartMs + entry.clockOffsetMs
 
             val existing = appTempBasals.firstOrNull {
                 it.ids.pumpSerial == pumpSerial && it.ids.pumpId == entry.pumpId
             }
             if (existing != null) {
-                if (!existing.isValid || existing.timestamp != entry.startMs ||
-                    existing.duration != expectedDuration || existing.rate != entry.rateUph
+                if (!existing.isValid || existing.timestamp != expectedStartMs ||
+                    existing.duration != expectedDuration || existing.rate != entry.rateUph ||
+                    existing.type != entry.type
                 ) {
                     existing.isValid = true
-                    existing.timestamp = entry.startMs
+                    existing.timestamp = expectedStartMs
                     existing.duration = expectedDuration
                     existing.rate = entry.rateUph
+                    existing.type = entry.type
                     reconciledCount += 1
                 }
             } else {
                 appTempBasals += TB(
-                    timestamp = entry.startMs,
-                    utcOffset = 0L,
+                    timestamp = expectedStartMs,
+                    utcOffset = clock.utcOffsetMs(expectedStartMs),
                     type = entry.type,
                     isAbsolute = true,
                     rate = entry.rateUph,
@@ -716,13 +741,27 @@ class SimPump(
     }
 
     fun currentAppVisibleTemp(nowMs: Long = clock.nowMs): CurrentTemp {
-        val active = appTempBasals.lastOrNull { it.isValid && nowMs >= it.timestamp && nowMs < it.end }
-            ?: return CurrentTemp(duration = 0, rate = 0.0, minutesrunning = 0)
-        val remainingMin = max(0, round((active.end - nowMs) / 60_000.0).toInt())
-        val runningMin = max(0, ((nowMs - active.timestamp) / 60_000L).toInt())
+        val activeTb = appTempBasals.lastOrNull { it.isValid && nowMs >= it.timestamp && nowMs < it.end }
+        val activeEmulatingEb = appExtendedBoluses
+            .lastOrNull { it.isValid && it.isEmulatingTempBasal && nowMs >= it.timestamp && nowMs < it.end }
+            ?.toTemporaryBasal(effectiveProfile)
+
+        val chosen = when {
+            activeTb != null && activeEmulatingEb != null ->
+                if (activeEmulatingEb.timestamp >= activeTb.timestamp) activeEmulatingEb else activeTb
+            activeTb != null -> activeTb
+            activeEmulatingEb != null -> activeEmulatingEb
+            else -> return CurrentTemp(duration = 0, rate = 0.0, minutesrunning = 0)
+        }
+
+        val remainingMin = max(0, round((chosen.end - nowMs) / 60_000.0).toInt())
+        if (remainingMin <= 0) {
+            return CurrentTemp(duration = 0, rate = 0.0, minutesrunning = 0)
+        }
+        val runningMin = max(0, ((nowMs - chosen.timestamp) / 60_000L).toInt())
         return CurrentTemp(
             duration = remainingMin,
-            rate = active.rate,
+            rate = chosen.convertedToAbsolute(nowMs, effectiveProfile),
             minutesrunning = runningMin
         )
     }
@@ -741,8 +780,8 @@ class SimPump(
             return PlantDelivery(basalRateUph = 0.0, bolusUnits = bolusNow)
         }
 
-        val activeTemp = pumpActiveTemp?.takeIf { minuteStartMs >= it.startMs && minuteStartMs < it.endMs }
-        if (pumpActiveTemp != null && minuteStartMs >= pumpActiveTemp!!.endMs) {
+        val activeTemp = pumpActiveTemp?.takeIf { minuteStartMs >= it.physicalStartMs && minuteStartMs < it.physicalEndMs }
+        if (pumpActiveTemp != null && minuteStartMs >= pumpActiveTemp!!.physicalEndMs) {
             pumpActiveTemp = null
         }
 
@@ -751,15 +790,25 @@ class SimPump(
             pumpActiveExtended = null
         }
 
-        val basalRate = (activeTemp?.rateUph ?: effectiveProfile.getBasal(minuteStartMs)) + (activeEb?.rateUph ?: 0.0)
-        pumpReservoirUnits = max(0.0, pumpReservoirUnits - basalRate / 60.0)
+        val desiredRate = (activeTemp?.rateUph ?: effectiveProfile.getBasal(minuteStartMs)) + (activeEb?.rateUph ?: 0.0)
+        val neededUnits = desiredRate / 60.0
+        val deliveredRate = if (neededUnits > 0.0 && pumpReservoirUnits <= neededUnits + 1e-12) {
+            val actualRate = roundTo4(pumpReservoirUnits * 60.0)
+            pumpReservoirUnits = 0.0
+            raise(EmulatedAlarm.EMPTY_RESERVOIR)
+            actualRate
+        } else {
+            pumpReservoirUnits = max(0.0, pumpReservoirUnits - neededUnits)
+            desiredRate
+        }
+
         deliveredRecords += DeliveredRecord(
             timeMs = minuteStartMs,
-            basalRateUph = basalRate,
+            basalRateUph = deliveredRate,
             bolusUnits = bolusNow,
             source = if (activeTemp != null) "tempBasal" else "scheduledBasal"
         )
-        return PlantDelivery(basalRateUph = basalRate, bolusUnits = bolusNow)
+        return PlantDelivery(basalRateUph = deliveredRate, bolusUnits = bolusNow)
     }
 
     fun snapshotAppState(): SimPumpRestartSnapshot = SimPumpRestartSnapshot(
@@ -781,7 +830,7 @@ class SimPump(
 
     override fun state(): EmulatedPumpState {
         val nowMs = clock.nowMs
-        val activeTemp = pumpActiveTemp?.takeIf { nowMs < it.endMs }
+        val activeTemp = pumpActiveTemp?.takeIf { nowMs < it.physicalEndMs }
         val activeEb = pumpActiveExtended?.takeIf { nowMs < it.endMs }
         return EmulatedPumpState(
             boluses = pumpBolusHistory.map { it.amountUnits },
@@ -803,6 +852,42 @@ class SimPump(
     }
 
     override fun saveState(): ByteArray? = null
+
+    private fun enterSuspendedState(nowMs: Long) {
+        if (pumpSuspended) return
+        pumpSuspended = true
+        endActivePumpTempBasal(nowMs)
+        val entry = PumpHistoryTempBasal(
+            pumpId = nextPumpId++,
+            physicalStartMs = nowMs,
+            physicalEndMs = Long.MAX_VALUE,
+            clockOffsetMs = pumpClockOffsetMs,
+            rateUph = 0.0,
+            type = TB.Type.PUMP_SUSPEND
+        )
+        pumpTempBasalHistory += entry
+        activeSuspendEntry = entry
+    }
+
+    private fun exitSuspendedState(nowMs: Long) {
+        if (!pumpSuspended) return
+        pumpSuspended = false
+        val suspendEntry = activeSuspendEntry
+        activeSuspendEntry = null
+        if (suspendEntry != null) {
+            if (nowMs <= suspendEntry.physicalStartMs) {
+                pumpTempBasalHistory.remove(suspendEntry)
+            } else {
+                suspendEntry.physicalEndMs = nowMs
+            }
+        }
+    }
+
+    private fun lastValidBolusTimeMs(nowMs: Long): Long =
+        IobLedgerBuilder.normalizeBolusesForClockSkew(nowMs, appBoluses)
+            .filter { it.isValid && it.type != BS.Type.PRIMING && it.amount > 0.0 }
+            .maxOfOrNull { it.timestamp }
+            ?: 0L
 
     private fun checkPreTransportFaults(
         command: EmulatedCommand,
@@ -854,8 +939,9 @@ class SimPump(
         endActivePumpTempBasal(startMs)
         val entry = PumpHistoryTempBasal(
             pumpId = nextPumpId++,
-            startMs = startMs,
-            endMs = startMs + durationMs,
+            physicalStartMs = startMs,
+            physicalEndMs = startMs + durationMs,
+            clockOffsetMs = pumpClockOffsetMs,
             rateUph = rateUph,
             type = type
         )
@@ -869,11 +955,12 @@ class SimPump(
         val iter = pumpTempBasalHistory.iterator()
         while (iter.hasNext()) {
             val tb = iter.next()
-            if (tb.startMs < nowMs && tb.endMs > nowMs) {
-                tb.endMs = nowMs
+            if (tb === activeSuspendEntry) continue
+            if (tb.physicalStartMs < nowMs && tb.physicalEndMs > nowMs) {
+                tb.physicalEndMs = nowMs
                 hadRunning = true
-            } else if (tb.startMs >= nowMs) {
-                if (tb.endMs > nowMs) hadRunning = true
+            } else if (tb.physicalStartMs >= nowMs) {
+                if (tb.physicalEndMs > nowMs) hadRunning = true
                 iter.remove()
             }
         }
@@ -885,7 +972,7 @@ class SimPump(
         endActiveAppTempBasal(startMs)
         appTempBasals += TB(
             timestamp = startMs,
-            utcOffset = 0L,
+            utcOffset = clock.utcOffsetMs(startMs),
             type = type,
             isAbsolute = true,
             rate = rateUph,
