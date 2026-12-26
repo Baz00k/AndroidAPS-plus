@@ -1,5 +1,12 @@
 # Independent fully closed-loop controller: engineering specification
 
+> **Supersession notice (AAPS+):** This document is inherited from the legacy fork as a mathematical reference
+> (`equations.jsonl`, `claims.jsonl`, `sources.jsonl`). Do **not** follow its AAPS integration section
+> (`lines 153–193`) or verification checklist verbatim: thirteen integration claims are stale for AAPS+ (see
+> [../research/aaps-integration-surface.md §8](../research/aaps-integration-surface.md)), and the Hovorka 2004
+> full text has since been verified (see [../research/hovorka-and-camaps.md §1–2](../research/hovorka-and-camaps.md)).
+> Use [../plan.md](../plan.md) for the current AAPS+ safety checklist and stage gates.
+
 ## Goal
 
 Engineer a from-scratch insulin-only controller for AAPS with no required routine meal announcement, glucose-trend response and bounded adaptation of insulin needs, including time-of-day behavior. Preserve manual/rescue treatment accounting. Use the practical behavioral and verification standard of Oref0/Oref1. Numerical equality with an existing algorithm is not a goal.
