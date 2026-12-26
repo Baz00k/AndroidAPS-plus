@@ -119,7 +119,11 @@ needs.
 | `t_maxG` | time-to-maximum of CHO absorption | 40 min | Livesey 1998 |
 
 **Table 2, "Model parameters"** (p. 909). The paper labels these "Mean value of the parameter for the purpose
-of Bayesian parameter estimation" — i.e. **prior means, not defaults**.
+of Bayesian parameter estimation" — i.e. **prior means, not defaults**. Its cited source, Hovorka et al. 2002
+(*Am J Physiol Endocrinol Metab* 282:E992–E1007, Table 1), publishes individual estimates, SEs, and pairwise
+correlations (`r = 0.82, 0.58, 0.50`) for 6 **healthy lean non-diabetic males** — which is why Table 2's
+sensitivities (`51.2e-4`, `8.2e-4`, `520e-4`) are ~2–3× higher than Wilinska 2010's T1D population means
+(`18.41e-4`, `5.05e-4`, `190e-4` in `equations.jsonl`).
 
 | Symbol | Quantity | Value |
 |---|---|---|
@@ -285,7 +289,7 @@ ledger, plus this review:
 | v0.02.02 | Wilinska 2009, [PMC2769888](https://pmc.ncbi.nlm.nih.gov/articles/PMC2769888/) | Kalman filter, competing models, ~2.5 h horizon, target trajectory, safety checks |
 | v0.02.04–0.02.18 | Hovorka 2011, [PMC3077739](https://pmc.ncbi.nlm.nih.gov/articles/PMC3077739/) | insulin suspension at ≤ 4.3 mmol/L |
 | v0.3.46 | Tauschmann 2018, [PMC6182127](https://pmc.ncbi.nlm.nih.gov/articles/PMC6182127/); Bally 2017, [PMC5379244](https://pmc.ncbi.nlm.nih.gov/articles/PMC5379244/) | 10-min cycle; treat-to-target 5.8–7.3 mmol/L; "enhanced adaptation … identification of the time of day when insulin needs are consistently lower or higher" |
-| v0.3.71 (CamAPS HX) | Boughton 2021, [PMC8363503](https://pmc.ncbi.nlm.nih.gov/articles/PMC8363503/); Daly 2023, [PMC9873557](https://pmc.ncbi.nlm.nih.gov/articles/PMC9873557/) | fully closed loop, no meal announcement, 8–12 min cycle, target 5.8 (4.4–11.0) mmol/L |
+| v0.3.71 (CamAPS FX / HX) | Boughton 2021, [PMC8363503](https://pmc.ncbi.nlm.nih.gov/articles/PMC8363503/); Daly 2023, [PMC9873557](https://pmc.ncbi.nlm.nih.gov/articles/PMC9873557/); Royston 2025, [PMC7617696](https://pmc.ncbi.nlm.nih.gov/articles/PMC7617696/) | 8–12 min cycle, target 5.8 (4.4–11.0) mmol/L; used in both commercial CamAPS FX HCL and CamAPS HX FCL |
 
 **Verification gap, stated plainly:** I could not independently re-verify the Wilinska 2009 control-algorithm
 description this session. PMC serves a CAPTCHA interstitial to automated clients, the article is not in the
@@ -345,11 +349,13 @@ From User Instructions, "Entering Weight and Total Daily Insulin Dose" (p. 28–
 - Total daily insulin dose, "an average of TDD over the past 5 days", **allowed range 5–350 U in 1 U
   increments**.
 
-Training material and secondary reporting describe body weight as scaling glucose and insulin distribution
-volumes and TDD as the initial insulin-sensitivity indicator, thereafter refined from CGM, delivery and meal
-data. That mapping is **not stated in the User Instructions or the SSCP**; it is consistent with the model's
-per-kg `V_G = 0.16·BW` and `V_I = 0.12·BW` but I found no manufacturer document asserting it. Treat as
-unverified.
+User Instructions §10 ("Technical Information — How does it work?", p. 70) explicitly states the qualitative
+mapping (matching `CLM-PUB-MATH-0022` from Wilinska 2009): body weight is used to approximate glucose and
+insulin concentrations within the body, and TDD is an initial indicator of insulin sensitivity, further refined
+by analysing CGM data, previously administered insulin infusion and boluses, and meal intake. PUBLIC. SSCP §4.4
+(p. 11) and Field Safety Notice **ET4929** (Aug 2023) further state that an overestimated TDD causes elevated
+hypoglycaemia risk for **24–72 h** (peaking day 1), with CamAPS FX gradually adapting and correcting the
+overestimated TDD within **3–4 days**. The exact mathematical formula remains unpublished.
 
 Note the structural point for our purposes: these two scalars are exactly the personalization inputs SPEC.md's
 integration contract flags as having no established source in AAPS ("No body-weight source is established by
@@ -358,10 +364,11 @@ this package").
 ### 3.3 Target
 
 Default **5.8 mmol/L** in Auto mode. A personal target can be enabled and set **in 30-minute steps** across
-the day (User Instructions, "Setting up a Personal Glucose Target", p. 59). The manual's worked example uses
-6.5 mmol/L for 06:00–20:00 with the 5.8 default elsewhere. It does not publish the permitted target range.
-Pregnancy uses a different target range; the app distinguishes the pregnancy hypoglycaemia threshold
-(< 3.5 mmol/L) from the non-pregnancy one (< 3.9 mmol/L).
+the day (User Instructions, "Setting up a Personal Glucose Target", p. 59; bolus calculator target range
+4.4–11.0 mmol/L on p. 63). The Auto-mode Personal Glucose Target range is **4.4–11.0 mmol/L in 0.1 mmol/L
+increments** (CamDiab/mylife specifications; Fattah et al., *JDST* 2024,
+[DOI](https://doi.org/10.1177/19322968221145184)). Pregnancy uses a different target range; the app distinguishes
+the pregnancy hypoglycaemia threshold (< 3.5 mmol/L) from the non-pregnancy one (< 3.9 mmol/L).
 
 ### 3.4 Meal announcement: a contradiction in the manufacturer's own documents
 
@@ -380,7 +387,7 @@ by mode. PUBLIC for all three quotes; the reconciliation would be INFERENCE and 
 
 The **only published numeric specification** of Boost is in a peer-reviewed secondary analysis, not in the
 manual: activation "increases automated insulin delivery by approximately 35%, while remaining
-glucose-responsive" (Boughton et al., *J Diabetes Sci Technol* 2024,
+glucose-responsive" (Ware et al., *J Diabetes Sci Technol* 2024,
 [PMC11307210](https://pmc.ncbi.nlm.nih.gov/articles/PMC11307210/),
 [DOI](https://doi.org/10.1177/19322968221141924)). PUBLIC.
 
@@ -398,7 +405,7 @@ No percentage is given for Ease-off anywhere I could find — neither the manual
 papers quantify it. The phrase "more cautious settings, such as sensitivity factors" is the closest the
 public record comes to describing the mechanism, and it does not say which quantity moves or by how much.
 
-Real-world usage data, 7,464 users over 12 months (Boughton et al., *Diabetes Technol Ther* 2025,
+Real-world usage data, 7,464 users over 12 months (Royston et al., *Diabetes Technol Ther* 2025,
 [PMC7617696](https://pmc.ncbi.nlm.nih.gov/articles/PMC7617696/),
 [DOI](https://doi.org/10.1089/dia.2024.0298)): Boost started at mean glucose 229 ± 51 mg/dL, Ease-off at
 114 ± 29 mg/dL; time < 70 mg/dL during Boost periods was median 0.0% (IQR 0.0–0.5) versus 2.1% (1.2–3.4)
@@ -411,11 +418,13 @@ that are already going badly — and neither paper claims otherwise.
 ### 3.6 Field safety corrective actions
 
 SSCP §4.4 records **five FSCAs since commercialisation in March 2020**. Three concern unintended repeated
-bolus delivery: refs ET3773 and ET4339 followed an incident where a second bolus countdown started after a
-bolus-wizard delivery and an unintended second bolus was delivered; a later action prevented "countdown to
-the bolus being launched more than once", with all previous app versions recalled, completed 2023-12-15. One
-(ET4929) followed user error around re-initialisation; one (ET8374) concerned OS-compatibility information in
-the IFU. PUBLIC.
+bolus delivery: refs **ET3773** (Feb–Mar 2022, Dana) and **ET4339** (Oct 2022, YpsoPump) were repeated-bolus
+events caused by **interrupted pump communication** after a bolus instruction (estimated ≤ 1:250,000); ref
+**ET5604** (Oct–Dec 2023, completed 2023-12-15) was a **double bolus-countdown** bug (OS re-initiating the
+countdown within a 1 s window, estimated ~1:30,000,000), mitigated by blocking duplicate countdowns, adding a
+**1-minute minimum inter-bolus lock-out**, and recalling all previous app versions. One (**ET4929**, Aug 2023)
+followed user error around re-initialisation with an overestimated TDD (elevated hypo risk for 24–72 h,
+adapting out within 3–4 days); one (**ET8374**) concerned OS-compatibility information in the IFU. PUBLIC.
 
 This is directly relevant to SPEC.md's delivery-boundary and partial-enactment requirements: the commercial,
 notified-body-approved implementation of this algorithm shipped a duplicate-bolus defect class **twice**.
@@ -434,31 +443,33 @@ This is the decision-relevant section. The reference metrics are the 2019 ATTD c
 
 | System / trial | Population | TIR 3.9–10.0 | TBR < 3.9 | HbA1c | Source |
 |---|---|---|---|---|---|
-| CamAPS FX, APCam11, 12 wk RCT | T1D ≥ 6 yr, HbA1c 7.5–10% | **65 ± 8%** vs SAP 54 ± 9% | reduced vs control (value not given) | 7.4 ± 0.6% vs 7.7 ± 0.5% | SSCP §5.1.2 / manual App. D |
-| CamAPS FX, KidsAP02 | T1D, very young children | **71.6 ± 5.9%** vs SAP 62.9 ± 9.0% | 4.9% (3.3–6.7) | 6.6 ± 0.6% | manual App. D Table 4 |
+| CamAPS FX, APCam11, 12 wk RCT | T1D ≥ 6 yr, HbA1c 7.5–10% | **65 ± 8%** vs SAP 54 ± 9% | **median 2.6% (1.9–3.6)** vs 3.9% (1.7–5.3), p = 0.013 | 7.4 ± 0.6% vs 7.7 ± 0.5% | Tauschmann *Lancet* 2018 ([PMC6182127](https://pmc.ncbi.nlm.nih.gov/articles/PMC6182127/)) / SSCP §5.1.2 |
+| Cambridge HCL, well-controlled adults, 4 wk RCT | T1D adults, baseline HbA1c < 7.5% | **76.2 ± 6.4%** vs SAP 65.6 ± 8.1% | reduced vs control | — | Bally *Lancet Diabetes Endocrinol* 2017 ([PMC5379244](https://pmc.ncbi.nlm.nih.gov/articles/PMC5379244/)) |
+| CamAPS FX, KidsAP02 | T1D, very young children | **71.6 ± 5.9%** vs SAP 62.9 ± 9.0% | 4.9% (3.3–6.7) | 6.6 ± 0.6% | Ware *NEJM* 2022 / manual App. D Table 4 |
+| CamAPS FX, real-world | T1D, N = 35,714 | median **69.6%** overall (**76.1%** in ≥ 65 yr) | — | — | Boughton *Metabologia* 2026 |
+| AndroidAPS / oref1, CREATE, 24 wk RCT | T1D children & adults | **71.2%** overall (**74.5%** adults) | — | — | Burnside *NEJM* 2022 |
 | oref1 / open-source AID, CLOSE IT HCL arm | T1D adults 18–70 | **69 ± 13%** (run-in 70 ± 9%) | not in abstract | ~6.8% (secondary report) | [DOI](https://doi.org/10.1177/15209156261423558), [EuropePMC](https://europepmc.org/article/MED/41681122) |
-| MiniMed 780G, real-world | T1D adults, n = 38 | 52.0 ± 14.2 → **73.4 ± 11.0%** | 2.0 → 1.0% | GMI 7.7 → 6.9% | [PMC13074138](https://pmc.ncbi.nlm.nih.gov/articles/PMC13074138/) |
-| Omnipod 5, real-world | T1D adults, n = 94 | 51.9 ± 16.5 → **67.5 ± 11.4%** | 1.5 → 1.0% | GMI 7.6 → 7.1% | same |
-| Tandem Control-IQ, real-world | T1D adults, n = 81 | 59.3 ± 16.1 → **67.0 ± 14.4%** | 1.0 → 1.0% | GMI 7.3 → 7.1% | same |
+| MiniMed 780G, real-world EMEA | T1D, N = 101,629 (optimal subgroup N = 6,531 = 6.4%) | **72.3%** overall (**78.8%** optimal: GT 100 mg/dL + AIT 2 h ≥ 95%) | 2.0% overall (2.2% optimal) | — | Choudhary *DTT* 2024 ([DOI](https://doi.org/10.1089/dia.2023.0433)) |
+| MiniMed 780G, single-centre real-world | T1D adults, n = 38 | 52.0 ± 14.2 → **73.4 ± 11.0%** | 2.0 → 1.0% | GMI 7.7 → 6.9% | [PMC13074138](https://pmc.ncbi.nlm.nih.gov/articles/PMC13074138/) |
+| Omnipod 5, single-centre real-world (pivotal adults: 73.9%) | T1D adults, n = 94 | 51.9 ± 16.5 → **67.5 ± 11.4%** | 1.5 → 1.0% | GMI 7.6 → 7.1% | same |
+| Tandem Control-IQ, single-centre real-world (pivotal adults: 71%) | T1D adults, n = 81 | 59.3 ± 16.1 → **67.0 ± 14.4%** | 1.0 → 1.0% | GMI 7.3 → 7.1% | same |
 | iLet bionic pancreas (qualitative announcement only) | T1D ≥ 6 yr, 13 wk RCT, n = 219 | 51 ± 19 → **65 ± 9%** vs SC 54 ± 17% | 1.8% (1.1–2.9) | 7.9 → 7.3% | [NEJM 2022](https://doi.org/10.1056/NEJMoa2205225), Table 2 |
 
-The real-world comparison is observational, single-centre, non-randomised, with significant baseline
-imbalance and different CGMs between arms; its authors state this "precludes confident inference of
-superiority between systems based on CGM-derived outcomes".
-
-Widely-repeated claims that 780G users on "optimal settings" reach ~79–81% TIR appear in secondary reporting
-of registry analyses; I did not reach a primary source for them this session and they should be treated as
-**unverified**. Where they are quoted, the optimal-settings subgroup is a small, self-selected fraction of
-users (one figure cited is 6.4%), not a system-level result.
+The single-centre real-world comparison (`PMC13074138`) is observational, non-randomised, with significant
+baseline imbalance and different CGMs between arms; its authors state this "precludes confident inference of
+superiority between systems based on CGM-derived outcomes". In the large EMEA 780G registry (Choudhary et al.,
+*DTT* 2024, N = 101,629), the optimal-settings subgroup reaching 78.8% TIR is a self-selected 6.4% of users
+(GT 100 mg/dL, AIT 2 h ≥ 95% of time), not a system-level mean.
 
 ### 4.2 Without meal announcement (fully closed loop)
 
 | System / trial | Population | TIR 3.9–10.0 | TBR < 3.9 | Other | Source |
 |---|---|---|---|---|---|
-| **oref1 / open-source AID, CLOSE IT FCL arm** | T1D adults, established on AID, run-in TIR 69 ± 11% | **66 ± 8%**; adjusted difference vs HCL −2.2 pp (95% CI −6.2 to 1.7) | not in abstract | 73 randomised, 12-wk trial phase | [DOI](https://doi.org/10.1177/15209156261423558) — **abstract only, paywalled** |
-| CamAPS HX, CLEAR | T1D adults, HbA1c 9.2 ± 1.1% | **50.0 ± 9.6%** vs pump+CGM 36.2 ± 12.2% | 0.88% (0.51–1.55) | mean glucose 10.7 ± 1.1 mmol/L; TAR > 10.0 = 49.0 ± 9.9% | [Diabetes Care 2023](https://doi.org/10.2337/dc23-0728) — **abstract only, paywalled** |
-| CamAPS HX + Fiasp, adolescents | T1D 13–19 yr, HbA1c 8.9% | **45.2 ± 7.2%** vs pump+CGM 32.3 ± 12.8% | 2.78% | time > 13.9 mmol/L 28.7%; mean glucose 11.1 mmol/L | [DTT 2025](https://doi.org/10.1089/dia.2025.0062), PMC7618673 |
-| CamAPS HX, T1D vs T2D adults, pooled | 52 adults, 8 wk | — | T1D 0.86% (0.54–1.46) | **T1D time > 16.7 mmol/L median 9.3% (6.9–11.8)** vs T2D 1.8% | [PMC11571715](https://pmc.ncbi.nlm.nih.gov/articles/PMC11571715/) |
+| **oref1 / open-source AID, CLOSE IT FCL arm** | T1D adults, established on AID, run-in TIR 69 ± 11% | **66 ± 8%**; adjusted difference vs HCL −2.2 pp (95% CI −6.2 to 1.7) | not in abstract | 73 randomised, 12-wk phase (primary endpoint: final 14 days); protocol allowed rescue bolus if symptomatic or >15.0 mmol/L for ≥1 h | [DOI](https://doi.org/10.1177/15209156261423558) (abstract), protocol [PMC10882371](https://pmc.ncbi.nlm.nih.gov/articles/PMC10882371/) |
+| CamAPS HX + Lyumjev (ultra-rapid lispro), CLEAR | T1D adults, n = 26, HbA1c 9.2 ± 1.1% | **50.0 ± 9.6%** vs pump+CGM 36.2 ± 12.2% | 0.88% (0.51–1.55) | mean glucose 10.7 ± 1.1 mmol/L; TAR > 10.0 = 49.0 ± 9.9% | [Diabetes Care 2023](https://doi.org/10.2337/dc23-0728) — **abstract only, paywalled** |
+| CamAPS HX + Fiasp, adolescents | T1D 13–19 yr, median HbA1c 8.9% | **45.2 ± 7.2%** vs pump+CGM 32.3 ± 12.8% | median 2.78% | median time > 13.9 mmol/L 28.7%; median glucose 11.1 (IQR 11.0–12.1) mmol/L | Kadiyala [DTT 2025](https://doi.org/10.1089/dia.2025.0062) |
+| CamAPS HX, T1D vs T2D adults, pooled (same CLEAR T1D cohort + Daly 2023 T2D) | 52 adults (26 T1D + 26 T2D), 8 wk | — | T1D 0.86% (0.54–1.46) | **T1D time > 16.7 mmol/L median 9.3% (6.9–11.8)** vs T2D 1.8% | [PMC11571715](https://pmc.ncbi.nlm.nih.gov/articles/PMC11571715/) |
+| Inreda bi-hormonal FCL (reference only — glucagon-assisted) | T1D adults | **86.6% TIR** | — | Bi-hormonal (insulin + glucagon); unavailable to insulin-only AAPS | Blauw *Diabetes Care* 2021 |
 
 CamAPS HX fully closed loop in type 2 diabetes (dialysis cohort, Boughton 2021; outpatient, Daly 2023) is
 already in the ledger as `SRC-PUB-MATH-0015/0016`; outcomes there are better than in type 1, and the pooled
@@ -473,20 +484,23 @@ marginally approached under one specific set of conditions.**
 - The single result that comes close is CLOSE IT's fully-closed-loop arm at **66 ± 8%**, and it carries three
   qualifications that matter. It used **oref1 — the algorithm this project intends to replace** — not a
   Hovorka/MPC controller. Its participants had already reached 69–70% TIR *with* meal announcement during a
-  12-week run-in, i.e. the cohort was pre-selected for AID success. And secondary reporting states the
-  protocol permitted a manual bolus if glucose exceeded 270 mg/dL for over an hour; I could not verify that
-  from the paywalled full text, but if true the arm is not a zero-intervention condition. The honest reading
-  of CLOSE IT is **not** "66% is achievable from nothing", it is "in people who already achieve ~70%,
-  removing meal announcement costs about 3 percentage points".
-- Every Cambridge fully-closed-loop result in type 1 diabetes lands at **45–50% TIR**. Those cohorts started
-  from HbA1c 8.9–9.2% and improved substantially, but did not approach 70%.
-- No published fully-closed-loop type 1 trial reports a group mean at or above 70%.
+  12-week run-in, i.e. the cohort was pre-selected for AID success, and the primary endpoint covered only the
+  final 14 days of each 12-week phase. And the open-access protocol (Wilkinson et al., *BMJ Open* 2024,
+  [PMC10882371](https://pmc.ncbi.nlm.nih.gov/articles/PMC10882371/)) explicitly permitted manual rescue boluses
+  if symptomatic or sensor glucose exceeded 15.0 mmol/L (270 mg/dL) for ≥ 1 hour, so the arm is not a strict
+  zero-intervention condition. The honest reading of CLOSE IT is **not** "66% is achievable from nothing", it is
+  "in people who already achieve ~70%, removing meal announcement costs about 3 percentage points".
+- Every Cambridge fully-closed-loop result in type 1 diabetes lands at **45–50% TIR**, even with ultra-rapid
+  insulins (Lyumjev in CLEAR, Fiasp in adolescents). Those cohorts started from HbA1c 8.9–9.2% and improved
+  substantially, but did not approach 70%.
+- No published insulin-only fully-closed-loop type 1 trial reports a group mean at or above 70%.
 
-**Is ≥ 80% TIR with carb entry reachable?** On published evidence: **no.** 80% is above the group mean of
-every published AID system, commercial or open-source: CamAPS FX 65% (APCam11) and 71.6% (very young
-children), oref1 hybrid 69%, iLet 65%, Control-IQ 67.0%, Omnipod 5 67.5%, 780G 73.4%. It corresponds to
-HbA1c ≈ 6.5% by the ATTD mapping. It is reached only by selected subgroups, and the subgroup claims I found
-are unverified secondary reporting.
+**Is ≥ 80% TIR with carb entry reachable?** On published evidence: **not as an unselected group mean.** 80% is
+above the overall mean of every published AID system, commercial or open-source: CamAPS FX 65% (APCam11),
+69.6% real-world median (76.1% in ≥ 65 yr), 71.6% (very young children), and 76.2% (Bally 2017, well-controlled
+adults); AndroidAPS/oref1 71.2% overall / 74.5% adults (CREATE) and 69% (CLOSE IT); iLet 65%; Control-IQ 71%
+(pivotal adults); Omnipod 5 73.9% (pivotal adults); MiniMed 780G 72.3% overall and 78.8% in the self-selected
+6.4% optimal-settings subgroup (Choudhary 2024). It corresponds to HbA1c ≈ 6.5% by the ATTD mapping.
 
 **What the published record suggests the binding constraint is.** Both qualitative substudies of Cambridge
 fully-closed-loop use report the same complaint from participants: dissatisfaction with "the algorithm's slow
@@ -502,15 +516,17 @@ unannounced rise — not primarily by the choice of model or optimiser. A better
 
 A middle option exists in the literature and should be on the table: simplified or qualitative meal
 announcement. The iLet reaches 65% TIR on body-weight-only initialization with purely qualitative
-announcements ("usual for me" / "more" / "less"), at a mean of 3.0 ± 1.2 announcements per day. The SMASH
-trial ([PMC11732900](https://pmc.ncbi.nlm.nih.gov/articles/PMC11732900/)) studied simplified announcement
-with hybrid closed loop in youth. These cost the user far less than carbohydrate counting while retaining
+announcements ("usual for me" / "more" / "less"), at a mean of 3.0 ± 1.2 announcements per day. The SMASH trial ([PMC11732900](https://pmc.ncbi.nlm.nih.gov/articles/PMC11732900/)) studied simplified
+announcement with hybrid closed loop in youth (69.9 ± 12.4% TIR with simplified announcement vs 70.7 ± 13.0%
+with carb counting, non-inferior). These cost the user far less than carbohydrate counting while retaining
 feed-forward.
 
 **A safety counterweight that does not show up in TIR.** In the iLet pivotal trial, adverse events were
 244 in 126 of 219 bionic-pancreas participants versus 10 in 8 of 107 standard-care participants, including
-**214 episodes of hyperglycaemia with or without ketosis versus 2**, most attributed to infusion-set failure;
-severe hypoglycaemia ran at 17.7 versus 10.8 events per 100 participant-years (p = 0.39, not significant).
+**214 episodes of hyperglycaemia with or without ketosis versus 2**, most attributed to infusion-set failure
+(note an open-label reporting asymmetry: 160 of the 214 events were coded "related to trial device", which is
+not applicable in standard care with no trial device and MDI users); severe hypoglycaemia ran at 17.7 versus
+10.8 events per 100 participant-years (p = 0.39, not significant).
 Removing the user from the dosing loop removes the user from the *detection* loop as well. Any
 unannounced-meal design has to carry its own occlusion/set-failure detection, because the human cross-check
 that a bolus "didn't work" disappears with the bolus.
@@ -542,8 +558,8 @@ the published ones.
 controller. PID acts on current error and its derivative and has no forward model, so it cannot anticipate
 insulin already in the subcutaneous depot; insulin feedback was added precisely to suppress the resulting
 stacking. Reported small-n Medtronic data (n = 4) show PID+IFB at mean glucose ~153 mg/dL, 70% TIR, 2% hypo
-versus PID alone at 133 mg/dL, 73% TIR, 9% hypo — the trade is explicit. Its commercial descendants (670G,
-780G) pair it with meal announcement and a fuzzy-logic layer. Useful as evidence that explicit
+versus PID alone at 133 mg/dL, 73% TIR, 9% hypo — the trade is explicit. Its commercial descendants pair it with meal announcement: 670G was PID+IFB basal-only, and 780G added the
+MD-Logic-derived fuzzy-logic auto-correction layer. Useful as evidence that explicit
 insulin-exposure feedback is necessary whatever the controller; not useful as a structure. Review context:
 [Endocrine Reviews 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6821212/).
 
@@ -593,13 +609,14 @@ learned parameters loosen a safety bound is a coupling that needs an explicit, b
 not a default.
 
 **Asymmetric and state-dependent cost weighting instead of hard switches.** "Glucose Rate-of-Change and
-Insulin-on-Board Jointly Weighted Zone MPC" (*IEEE Trans Control Syst Technol* 2023,
-[PMC10958373](https://pmc.ncbi.nlm.nih.gov/articles/PMC10958373/)) weights the hyperglycaemia penalty by a
-joint function of predicted glucose rate-of-change and IOB: aggressive only when glucose is rising *and* IOB
-is low, backing off sharply on negative rate-of-change. Reported in-silico result for an induced-resistance,
-no-feedforward-bolus scenario — i.e. close to our unannounced-meal case — is 53.5% vs 48.9% TIR with no
-added hypoglycaemia. This is the published state of the art for the specific behaviour SPEC.md's required-
-behaviour table calls "back-off when a rise stops".
+Insulin-on-Board Jointly Weighted Zone MPC" (Deshpande, Doyle & Dassau, *IEEE Trans Control Syst Technol* 2023,
+[PMC10958373](https://pmc.ncbi.nlm.nih.gov/articles/PMC10958373/)) weights the upper-zone hyperglycaemia penalty
+by a joint function of predicted glucose rate-of-change and IOB: specifically addressing prolonged
+hyperglycaemia by **increasing** the penalty when glucose ROC and IOB are **jointly low** (glucose stuck above
+zone with little active insulin), while aggressively reducing it on negative rate-of-change. Reported in-silico
+result for an induced-resistance, no-feedforward-bolus scenario — i.e. close to our unannounced-meal case — is
+53.5% vs 48.9% TIR with no added hypoglycaemia. This is a strong reference for both resolving sticky
+hyperglycaemia and backing off cleanly when a rise stops.
 
 **Modular safety supervision as an architecture.** Patek / Kovatchev's three-layer modular architecture
 (*IEEE Trans Biomed Eng* 2012, [PMC4607512](https://pmc.ncbi.nlm.nih.gov/articles/PMC4607512/)) separates a
@@ -646,10 +663,11 @@ decision and its own tests.
    override, in what order, on what inputs, or how they interact with the optimiser's output.
 2. **`k_agr`.** The single constant balancing tracking against move suppression has never been given a value.
    Only its 2004 selection criterion is public.
-3. **The prior covariance.** Table 2 gives six prior *means*. The coefficients `a_ij`, `b_i` of the
-   lower-triangular log-normal transform — i.e. the prior standard deviations and the correlations among
-   insulin sensitivities, `F01` and `EGP0` — are not published. Without them the ±2.5 box constraint has no
-   defined width in physical units, so the published bound on adaptation is not reconstructible.
+3. **The exact prior covariance transform.** Table 2 gives six prior *means*, and Hovorka 2002 Table 1 gives
+   individual estimates, SEs, and pairwise correlations for 6 healthy lean non-diabetic males (whose
+   sensitivities are ~2–3× higher than Wilinska 2010's T1D means). The exact transformed `a_ij`, `b_i` matrix
+   and any inflation/regularisation used in the ±2.5 box constraint are not published, so we must build and
+   justify our own T1D prior covariance.
 4. **The learning-window selection rule.** "A running internal assessment of predictive accuracy" chooses
    among 2, 4 and 12 h. The assessment, its statistic and its switching hysteresis are not described.
 5. **Everything in versions after 2004.** The Kalman filter's state vector, process and measurement noise
@@ -662,9 +680,10 @@ decision and its own tests.
 7. **Ease-off.** The manual says it uses "more cautious settings, such as sensitivity factors" and targets "a
    slightly higher glucose level". No quantity, no magnitude, no target offset is published anywhere, in
    contrast to Boost's ~35%.
-8. **How body weight and TDD actually enter.** The app collects both with defined ranges. No manufacturer or
-   peer-reviewed document states the mapping from TDD to initial sensitivity, nor how that initial value is
-   superseded by adaptation, nor what happens when the entered TDD is wrong.
+8. **The exact mathematical formula from body weight and TDD.** User Instructions p. 70 confirms qualitatively
+   that BW approximates glucose/insulin concentrations and TDD sets initial insulin sensitivity, and FSCA ET4929
+   confirms an overestimated TDD causes 24–72 h hypo risk and adapts out within 3–4 days. The exact formula and
+   prior weight decay remain unpublished.
 9. **The unannounced-meal mechanism itself.** CamAPS HX / Liberty is described as "a more proactive version
    of the CamAPS algorithm". Whether that is a different cost, a different target trajectory, a meal-detector,
    an unexplained-flux state, or just retuning is not public. **This is the single most consequential gap:
@@ -675,19 +694,32 @@ decision and its own tests.
 10. **Validated behaviour across a meal.** Hovorka 2004's published predictive accuracy deliberately excludes
     the 240 min after ingestion. We have no published RMSE or error-grid figures for this model's predictions
     through an unannounced meal, which is precisely the regime our controller must operate in.
-11. **Identifiability of joint meal / sensitivity / sensor adaptation from CGM alone.** SPEC.md flags the
-    confounding; the literature does not resolve it. Nothing published tells us which subset of
-    {meal appearance, insulin sensitivity, sensor bias, EGP} is jointly identifiable from a CGM-only stream
-    at 5-minute cadence.
+11. **Identifiability and timescale separation from CGM alone.** SPEC.md flags confounding among
+    {meal appearance, insulin sensitivity, sensor bias, EGP} at 5-minute CGM cadence. Structural/practical
+    identifiability studies (from Hovorka 2004 §2.5 onward) point to explicit **timescale separation** as the
+    standard control-engineering resolution: fast decaying disturbance/meal-flux estimation (minutes–hours, e.g.
+    augmented-state disturbance observers / MHE / UKF / EKF as in Paoletti 2017 `SRC-PUB-MATH-0009`, Boiroux /
+    Jørgensen, or decoupled meal detection + switching MPC) decoupled from slow bounded sensitivity/diurnal
+    adaptation (multi-day, matching CamAPS FX's 3–4 day TDD timescale or weekly run-to-run adaptation as in
+    IDCL4 `PMC9422791`).
 12. **Startup from unknown state.** No source describes how the Cambridge estimator is initialised at first
     use, after a gap, or after process restart, nor what it does with a partially filled learning window.
-13. **Numerical failure behaviour on a phone.** Hovorka 2004's timing figures are for a 400 MHz PC and a
-    PocketPC with a 50-iteration cap. Nothing is published about what the shipping implementation does when
-    the optimiser does not converge within its budget.
-14. **Outcome data linking any of this to our targets.** No published trial of any fully closed-loop type 1
-    system reports a group-mean TIR at or above 70%, and no published AID system of any kind reports a
-    group-mean TIR at or above 80%. Whatever we build, there is no published precedent for the result the
-    project is aiming at.
+13. **Numerical failure behaviour on a phone, 5-min non-smoothness, and move blocking.** Hovorka 2004's timing
+    figures are for a 400 MHz PC and a PocketPC with a 50-iteration cap. Beyond `F01c/(V_G·G)`, gradient/SQP/LM
+    solvers face three piecewise kinks (`G = 4.5`, `G = 9.0`, `x3 = 1` EGP clamp) that warrant smooth variants
+    (e.g. Wilinska 2010's Michaelis–Menten `F01c`), and running Eq. (9) at 5-min cadence over 4 h triples the
+    optimisation dimension (`N = 48` vs `16`), requiring explicit move blocking / control-horizon design and a
+    documented non-convergence fallback.
+14. **Interstitial CGM lag, ultra-rapid insulin PK/PD, and AAPS `(TBR, SMB)` actuation mapping.** Hovorka 2004
+    validated on 15-min IV plasma glucose with Lispro (`t_maxI = 55 min`, `k_a1 = 0.006 min⁻¹`, >8 h action
+    tail) and commanded a single constant rate `u ∈ [0, 4] U/h` over 15 min. Stage 3 must explicitly model
+    5-min interstitial lag (`dC/dt = k_a_int·(G − C)`) and compression lows, map modern ultra-rapid insulin
+    profiles (Fiasp/Lyumjev via Freil 2024 `SRC-PUB-MATH-REVIEW-0001` or AAPS DIA), and specify how a
+    continuous MPC trajectory maps onto AAPS's 30-min TBR plus discrete quantised SMB impulses.
+15. **Outcome data linking any of this to our targets.** No published trial of any insulin-only fully closed-loop
+    type 1 system reports a group-mean TIR at or above 70%, and no published AID system reports an unselected
+    group-mean TIR at or above 80% (though well-controlled/selected cohorts reach 76.2–78.8%). Whatever we
+    build, there is no published unselected-cohort precedent for the aims.
 
 ---
 
