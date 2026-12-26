@@ -182,9 +182,9 @@ class YpsoTempBasalPluginTest {
         rig.pair()
         rig.clearQueue()
         assertThat(rig.plugin.driver.basal.schedule).isNull()
-        refusedWithNothingSent(R.string.ypsopump_tbr_schedule_not_confirmed)
-        assertThat(rig.absolute(1.5, 60).comment).startsWith("${R.string.ypsopump_tbr_schedule_not_confirmed}")
-        assertThat(rig.absolute(0.5, 60).comment).startsWith("${R.string.ypsopump_tbr_schedule_not_confirmed}")
+        refusedWithNothingSent(R.string.ypsopump_tbr_rate_not_known)
+        assertThat(rig.absolute(1.5, 60).comment).startsWith("${R.string.ypsopump_tbr_rate_not_known}")
+        assertThat(rig.absolute(0.5, 60).comment).startsWith("${R.string.ypsopump_tbr_rate_not_known}")
         reductionsSent()
         val zero = rig.absolute(0.0, 30)
         assertWithMessage(zero.comment).that(zero.success).isTrue()
@@ -194,20 +194,25 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `after a failed read of the schedule a reduction is sent as a percent of the rate last read, and an increase is refused`() {
+    fun `after a failed read of the schedule a reduction and an increase are sent as a percent of the rate last read`() {
         rig.ready()
+        failScheduleRead()
+        for ((rate, percent) in listOf(0.4 to 40, 1.5 to 150)) {
+            val result = rig.absolute(rate, 30)
+
+            assertWithMessage(result.comment).that(result.success).isTrue()
+            assertThat(running()!!.percent).isEqualTo(percent)
+            rig.checkTempBasal()
+        }
+        assertThat(rig.plugin.driver.basal.schedule?.confirmed).isFalse()
+    }
+
+    /** Lost more than once, as the driver tries again within a test. */
+    private fun failScheduleRead() {
         rig.plugin.readScheduleNow()
-        assertThat(rig.emulator.loseSettingRead()).isTrue()
+        repeat(3) { assertThat(rig.emulator.loseSettingRead()).isTrue() }
         rig.runQueue()
         assertThat(rig.plugin.driver.basal.schedule?.confirmed).isFalse()
-
-        val reduction = rig.absolute(0.4, 30)
-
-        assertWithMessage(reduction.comment).that(reduction.success).isTrue()
-        assertThat(running()!!.percent).isEqualTo(40)
-        rig.checkTempBasal()
-        assertThat(rig.absolute(1.5, 30).comment).isEqualTo("${R.string.ypsopump_tbr_schedule_not_confirmed}")
-        assertThat(running()!!.percent).isEqualTo(40)
     }
 
     @Test
@@ -337,13 +342,11 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `the loop's refused increase ends a running 0 percent while the rates are not confirmed`() {
+    fun `the loop's refused increase ends a running 0 percent while rates changed on the pump cannot be read`() {
         rig.ready()
-        rig.plugin.readScheduleNow()
-        repeat(3) { assertThat(rig.emulator.loseSettingRead()).isTrue() }
-        rig.runQueue()
-        assertThat(rig.plugin.driver.basal.schedule?.confirmed).isFalse()
-        loopGetsOwnBasal(R.string.ypsopump_tbr_schedule_not_confirmed)
+        pump.setHourlyRateOnPump(BasalProgram.A, 6, 1.5)
+        failScheduleRead()
+        loopGetsOwnBasal(R.string.ypsopump_tbr_profile_not_set)
     }
 
     @Test

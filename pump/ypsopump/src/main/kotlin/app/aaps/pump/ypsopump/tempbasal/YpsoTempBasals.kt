@@ -29,8 +29,8 @@ sealed interface Refusal {
 
     data object NoPump : Refusal
 
-    /** No schedule read from the pump is confirmed, or the pump's hour is not known. */
-    data object ScheduleNotConfirmed : Refusal
+    /** No schedule was read from the pump, or the pump's hour is not known. */
+    data object RateNotKnown : Refusal
 
     /** The pump's own rate at its hour is 0, so a percent of it gives nothing. */
     data object NoBaseRate : Refusal
@@ -92,7 +92,7 @@ sealed interface TempBasalOutcome {
 class YpsoTempBasals(
     private val driver: YpsoPumpDriver,
     private val records: TempBasalRecords,
-    /** The check of the profile AAPS runs now, which it counts a percent against; null when it runs none. */
+    /** The profile AAPS runs now, which it counts a percent against, checked with the rates last read; null when it runs none. */
     private val runningProfileCheck: suspend () -> ProfileCheck?,
     private val readStatus: suspend () -> StatusRead,
     private val serial: () -> String?,
@@ -118,7 +118,7 @@ class YpsoTempBasals(
         val rate = hour?.let(driver.basal::lastRate)
         val percent = percentOf(absolute)
         val refusal = when {
-            percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.ScheduleNotConfirmed
+            percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.RateNotKnown
             percent > MAX_PERCENT -> Refusal.AboveLimit(percent)
             else                  -> return setPercent(percent.toInt(), minutes, enforceNew, type)
         }
@@ -192,10 +192,10 @@ class YpsoTempBasals(
         val profile = runningProfileCheck()
         val at = phoneTime.now()
         val wall = driver.basal.pumpWallClock()
-        val rate = wall?.hour?.let(driver.basal::confirmedRate)
+        val rate = wall?.hour?.let(driver.basal::lastRate)
         val clockOff = wall != null && YpsoHistorySync.isClockOff(YpsoHistorySync.clockAheadMillis(wall, at, phoneTime.zone()))
         return when {
-            rate == null                                                      -> Refusal.ScheduleNotConfirmed
+            rate == null                                                      -> Refusal.RateNotKnown
             rate == 0                                                         -> Refusal.NoBaseRate
             clockOff                                                          -> Refusal.ClockOff
             profile != ProfileCheck.Set                                       -> Refusal.ProfileNotSet(profile)

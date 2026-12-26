@@ -135,7 +135,6 @@ class YpsoScheduleReadTest {
 
         assertThat(phone.driver.basal.schedule).isEqualTo(HeldSchedule(first, confirmed = false))
         assertThat(phone.driver.basal.check(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
-        assertThat(phone.driver.basal.confirmedRate(3)).isNull()
         assertThat(phone.driver.basal.wanted).isFalse()
         delay(YpsoBasal.waitBefore(0))
         assertThat(phone.driver.basal.wanted).isTrue()
@@ -309,7 +308,7 @@ class YpsoScheduleReadTest {
         val pumpHour = phone.driver.basal.pumpHour()!!
         assertThat(pumpHour).isEqualTo(phone.pumpHour(184 * 60_000L))
         assertThat(pumpHour).isNotEqualTo(LocalDateTime.ofEpochSecond(phone.now() / 1000, 0, ZoneOffset.UTC).hour)
-        assertThat(phone.driver.basal.confirmedRate(pumpHour)).isEqualTo(A[pumpHour])
+        assertThat(phone.driver.basal.lastRate(pumpHour)).isEqualTo(A[pumpHour])
     }
 
     @Test
