@@ -41,7 +41,7 @@ not take effect. AAPS starts no temporary basal above 100 %, but still sends low
 rates, or switch AAPS to a matching profile.
 
 **If AAPS cannot read the pump's rates,** it calculates with the ones it read last. The loop goes on, SMBs included, but
-starts no temporary basal above 100 %. After about 10 minutes AAPS sounds an alert, and repeats it until a read
+starts no temporary basal above 100 %. After about 15 minutes AAPS sounds an alert, and repeats it until a read
 succeeds. If you changed the basal on the pump, tap **Read basal program**: until that works, insulin on board can be
 wrong. After AAPS restarts, the loop waits for the first read.
 
