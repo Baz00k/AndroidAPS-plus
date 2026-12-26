@@ -115,10 +115,12 @@ class SimPump(
         val linkedTempId: Long? = null
     )
 
-    private data class PumpActiveTempBasal(
+    private data class PumpHistoryTempBasal(
+        val pumpId: Long,
         val startMs: Long,
-        val endMs: Long,
-        val rateUph: Double
+        var endMs: Long,
+        val rateUph: Double,
+        val type: TB.Type = TB.Type.NORMAL
     )
 
     private data class PumpActiveExtendedBolus(
@@ -129,7 +131,8 @@ class SimPump(
     )
 
     private val pumpBolusHistory = mutableListOf<PumpHistoryBolus>()
-    private var pumpActiveTemp: PumpActiveTempBasal? = null
+    private val pumpTempBasalHistory = mutableListOf<PumpHistoryTempBasal>()
+    private var pumpActiveTemp: PumpHistoryTempBasal? = null
     private var pumpActiveExtended: PumpActiveExtendedBolus? = null
     private var pendingPlantBolusUnits: Double = 0.0
     private var pumpSuspended: Boolean = false
@@ -182,11 +185,13 @@ class SimPump(
     }
 
     override fun loseCommand(command: EmulatedCommand): Boolean {
+        if (command !in SUPPORTED_COMMANDS) return false
         loseCommandQueue.addLast(command)
         return true
     }
 
     override fun loseAnswer(command: EmulatedCommand): Boolean {
+        if (command !in SUPPORTED_COMMANDS) return false
         loseAnswerQueue.addLast(command)
         return true
     }
@@ -227,7 +232,7 @@ class SimPump(
     }
 
     override fun bolusOnPump(units: Double): Boolean {
-        if (!units.isFinite() || units <= 0.0) return false
+        if (pumpSuspended || !units.isFinite() || units <= 0.0) return false
         val quantized = quantizeDown(units, profileConfig.bolusStepUnits)
         if (quantized <= 0.0) return false
         val pumpId = nextPumpId++
@@ -240,12 +245,6 @@ class SimPump(
         )
         pendingPlantBolusUnits += quantized
         pumpReservoirUnits = max(0.0, pumpReservoirUnits - quantized)
-        deliveredRecords += DeliveredRecord(
-            timeMs = clock.nowMs,
-            basalRateUph = 0.0,
-            bolusUnits = quantized,
-            source = "bolusOnPump"
-        )
         firedFaultRecords += FiredFault(
             timeMs = clock.nowMs,
             fault = DeliveryFaultKind.BOLUS_ON_PUMP,
@@ -289,22 +288,34 @@ class SimPump(
     }
 
     fun quantizeBasalRate(rateUph: Double, nowMs: Long = clock.nowMs): Double {
+        if (!rateUph.isFinite() || rateUph <= 0.0) return 0.0
         val cap = maxSafeBasalUph(nowMs)
+        if (!cap.isFinite() || cap <= 0.0) return 0.0
         val clamped = rateUph.coerceIn(0.0, cap)
         val step = profileConfig.basalStepUph
-        if (step <= 0.0) return clamped
-        val nearest = round(clamped / step) * step
-        val bounded = if (nearest > cap + 1e-9) floor(cap / step) * step else nearest
-        return roundTo4(bounded.coerceIn(0.0, cap))
+        if (step <= 0.0) return roundTo4(clamped).coerceAtMost(cap)
+        var rounded = roundTo4(round(clamped / step) * step)
+        if (rounded > cap + 1e-9) {
+            rounded = roundTo4(quantizeDown(cap, step))
+        }
+        if (rounded > cap) {
+            rounded = roundTo4(max(0.0, rounded - step))
+        }
+        return rounded.coerceIn(0.0, cap)
     }
 
     fun quantizeBolusUnits(units: Double, maxExposureRemainingUnits: Double): Double {
+        if (!units.isFinite() || !maxExposureRemainingUnits.isFinite()) return 0.0
         val cap = min(profileConfig.maxBolusUnits, max(0.0, maxExposureRemainingUnits))
-        if (profileConfig.maxIobUnits <= 0.0 || cap <= 0.0) return 0.0
+        if (profileConfig.maxIobUnits <= 0.0 || cap <= 0.0 || units <= 0.0) return 0.0
         val clamped = units.coerceIn(0.0, cap)
         val step = profileConfig.bolusStepUnits
-        if (step <= 0.0) return clamped
-        return roundTo4(quantizeDown(clamped, step).coerceIn(0.0, cap))
+        if (step <= 0.0) return roundTo4(clamped).coerceAtMost(cap)
+        var rounded = roundTo4(quantizeDown(clamped, step))
+        if (rounded > cap) {
+            rounded = roundTo4(max(0.0, rounded - step))
+        }
+        return rounded.coerceIn(0.0, cap)
     }
 
     fun requestTempBasal(
@@ -359,17 +370,11 @@ class SimPump(
         val cap = maxSafeBasalUph(nowMs)
         check(quantized <= cap + 1e-9) { "Post-quantization basal $quantized exceeded cap $cap" }
 
-        val preFault = checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes)
-        if (preFault != null) return preFault
+        checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes)?.let { return it }
 
         if (noopTbrSuccessCount > 0) {
             noopTbrSuccessCount -= 1
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.NOOP_TBR_SUCCESS,
-                command = EmulatedCommand.TEMP_BASAL_START,
-                detail = "Callback reported success without enacting new TBR"
-            )
+            fireFault(DeliveryFaultKind.NOOP_TBR_SUCCESS, EmulatedCommand.TEMP_BASAL_START, "Callback reported success without enacting new TBR")
             return recordRequest(
                 command = EmulatedCommand.TEMP_BASAL_START,
                 rawValue = rateUph,
@@ -383,119 +388,42 @@ class SimPump(
         }
 
         if (consumeFromQueue(loseCommandQueue, EmulatedCommand.TEMP_BASAL_START)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_COMMAND,
-                command = EmulatedCommand.TEMP_BASAL_START,
-                detail = "TBR command lost before reaching pump"
-            )
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_START,
-                rawValue = rateUph,
-                quantizedValue = quantized,
-                durationMinutes = durationMinutes,
-                outcome = CommandOutcome.LOST_COMMAND,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Command lost in transit"
-            )
+            fireFault(DeliveryFaultKind.LOSE_COMMAND, EmulatedCommand.TEMP_BASAL_START, "TBR command lost before reaching pump")
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes, CommandOutcome.LOST_COMMAND, false, null, "Command lost in transit")
         }
 
         pumpCommandCount += 1
         val durationMs = durationMinutes * VirtualClock.MS_PER_MINUTE
-        pumpActiveTemp = PumpActiveTempBasal(
-            startMs = nowMs,
-            endMs = nowMs + durationMs,
-            rateUph = quantized
-        )
+        val pumpEntry = recordPumpTempBasal(nowMs, quantized, durationMs, TB.Type.NORMAL)
 
         if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.TEMP_BASAL_START)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_ANSWER,
-                command = EmulatedCommand.TEMP_BASAL_START,
-                detail = "Pump enacted TBR ${quantized}U/h for ${durationMinutes}m, answer lost"
-            )
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_START,
-                rawValue = rateUph,
-                quantizedValue = quantized,
-                durationMinutes = durationMinutes,
-                outcome = CommandOutcome.LOST_ANSWER,
-                enacted = true,
-                acknowledgedValue = null,
-                detail = "Pump enacted TBR but callback answer lost"
-            )
+            fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.TEMP_BASAL_START, "Pump enacted TBR ${quantized}U/h for ${durationMinutes}m, answer lost")
+            return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes, CommandOutcome.LOST_ANSWER, true, null, "Pump enacted TBR but callback answer lost")
         }
 
-        upsertAppTempBasal(nowMs, quantized, durationMs, TB.Type.NORMAL)
-        return recordRequest(
-            command = EmulatedCommand.TEMP_BASAL_START,
-            rawValue = rateUph,
-            quantizedValue = quantized,
-            durationMinutes = durationMinutes,
-            outcome = CommandOutcome.SUCCESS,
-            enacted = true,
-            acknowledgedValue = quantized
-        )
+        upsertAppTempBasal(nowMs, quantized, durationMs, TB.Type.NORMAL, pumpEntry.pumpId)
+        return recordRequest(EmulatedCommand.TEMP_BASAL_START, rateUph, quantized, durationMinutes, CommandOutcome.SUCCESS, true, quantized)
     }
 
     fun cancelTempBasal(commandDeadlineMs: Long? = null): CommandExecutionResult {
         val nowMs = clock.nowMs
         if (commandDeadlineMs != null && nowMs > commandDeadlineMs) {
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_STOP,
-                rawValue = 0.0,
-                quantizedValue = 0.0,
-                durationMinutes = 0,
-                outcome = CommandOutcome.QUEUE_REJECTED,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Cancel deadline expired"
-            )
+            return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0, CommandOutcome.QUEUE_REJECTED, false, null, "Cancel deadline expired")
         }
 
-        val preFault = checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0)
-        if (preFault != null) return preFault
+        checkPreTransportFaults(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0)?.let { return it }
 
         if (consumeFromQueue(loseCommandQueue, EmulatedCommand.TEMP_BASAL_STOP)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_COMMAND,
-                command = EmulatedCommand.TEMP_BASAL_STOP,
-                detail = "Cancel TBR command lost"
-            )
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_STOP,
-                rawValue = 0.0,
-                quantizedValue = 0.0,
-                durationMinutes = 0,
-                outcome = CommandOutcome.LOST_COMMAND,
-                enacted = false,
-                acknowledgedValue = null
-            )
+            fireFault(DeliveryFaultKind.LOSE_COMMAND, EmulatedCommand.TEMP_BASAL_STOP, "Cancel TBR command lost")
+            return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0, CommandOutcome.LOST_COMMAND, false, null)
         }
 
-        val hadRunning = pumpActiveTemp != null && pumpActiveTemp!!.endMs > nowMs
+        val hadRunning = endActivePumpTempBasal(nowMs)
         pumpCommandCount += 1
-        pumpActiveTemp = null
 
         if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.TEMP_BASAL_STOP)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_ANSWER,
-                command = EmulatedCommand.TEMP_BASAL_STOP,
-                detail = "Cancel TBR enacted on pump, answer lost"
-            )
-            return recordRequest(
-                command = EmulatedCommand.TEMP_BASAL_STOP,
-                rawValue = 0.0,
-                quantizedValue = 0.0,
-                durationMinutes = 0,
-                outcome = CommandOutcome.LOST_ANSWER,
-                enacted = hadRunning,
-                acknowledgedValue = null
-            )
+            fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.TEMP_BASAL_STOP, "Cancel TBR enacted on pump, answer lost")
+            return recordRequest(EmulatedCommand.TEMP_BASAL_STOP, 0.0, 0.0, 0, CommandOutcome.LOST_ANSWER, hadRunning, null)
         }
 
         endActiveAppTempBasal(nowMs)
@@ -548,38 +476,18 @@ class SimPump(
         check(currentAppIobUnits + quantized <= profileConfig.maxIobUnits + 1e-9) { "Bolus $quantized exceeded maxIob" }
 
         if (commandDeadlineMs != null && nowMs > commandDeadlineMs) {
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = quantized,
-                durationMinutes = null,
-                outcome = CommandOutcome.QUEUE_REJECTED,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Bolus command deadline expired"
-            )
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.QUEUE_REJECTED, false, null, "Bolus command deadline expired")
         }
 
-        val preFault = checkPreTransportFaults(EmulatedCommand.BOLUS_START, units, quantized, null)
-        if (preFault != null) return preFault
+        checkPreTransportFaults(EmulatedCommand.BOLUS_START, units, quantized, null)?.let { return it }
+
+        if (pumpSuspended) {
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.FAILURE, false, null, "Pump suspended or occluded")
+        }
 
         if (consumeFromQueue(loseCommandQueue, EmulatedCommand.BOLUS_START)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_COMMAND,
-                command = EmulatedCommand.BOLUS_START,
-                detail = "Bolus command ${quantized}U lost before reaching pump"
-            )
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = quantized,
-                durationMinutes = null,
-                outcome = CommandOutcome.LOST_COMMAND,
-                enacted = false,
-                acknowledgedValue = null,
-                detail = "Bolus command lost in transit"
-            )
+            fireFault(DeliveryFaultKind.LOSE_COMMAND, EmulatedCommand.BOLUS_START, "Bolus command ${quantized}U lost before reaching pump")
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_COMMAND, false, null, "Bolus command lost in transit")
         }
 
         // Mirrors PumpSync provisional-before-delivery: record with tempId before pump confirms.
@@ -604,81 +512,25 @@ class SimPump(
             )
             pendingPlantBolusUnits += actualDelivered
             pumpReservoirUnits = max(0.0, pumpReservoirUnits - actualDelivered)
-            deliveredRecords += DeliveredRecord(
-                timeMs = nowMs,
-                basalRateUph = 0.0,
-                bolusUnits = actualDelivered,
-                source = if (partialLimit != null) "partialBolus" else "bolus"
-            )
         }
 
         if (partialLimit != null) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.STOP_NEXT_BOLUS_AT,
-                command = EmulatedCommand.BOLUS_START,
-                detail = "Bolus stopped early at ${actualDelivered}U of ${quantized}U"
-            )
+            fireFault(DeliveryFaultKind.STOP_NEXT_BOLUS_AT, EmulatedCommand.BOLUS_START, "Bolus stopped early at ${actualDelivered}U of ${quantized}U")
             if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.BOLUS_START)) {
-                firedFaultRecords += FiredFault(
-                    timeMs = nowMs,
-                    fault = DeliveryFaultKind.LOSE_ANSWER,
-                    command = EmulatedCommand.BOLUS_START,
-                    detail = "Partial bolus ${actualDelivered}U answer lost; provisional ${quantized}U kept until reconcile"
-                )
-                return recordRequest(
-                    command = EmulatedCommand.BOLUS_START,
-                    rawValue = units,
-                    quantizedValue = quantized,
-                    durationMinutes = null,
-                    outcome = CommandOutcome.LOST_ANSWER,
-                    enacted = actualDelivered > 0.0,
-                    acknowledgedValue = null,
-                    detail = "Partial delivery with lost answer"
-                )
+                fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.BOLUS_START, "Partial bolus ${actualDelivered}U answer lost; provisional ${quantized}U kept until reconcile")
+                return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_ANSWER, actualDelivered > 0.0, null, "Partial delivery with lost answer")
             }
-            syncProvisionalBolus(tempId, nowMs, actualDelivered, pumpId, type)
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = quantized,
-                durationMinutes = null,
-                outcome = CommandOutcome.PARTIAL,
-                enacted = actualDelivered > 0.0,
-                acknowledgedValue = actualDelivered,
-                detail = "Partial bolus delivered ${actualDelivered}U of ${quantized}U"
-            )
+            syncProvisionalBolus(tempId, nowMs, actualDelivered, if (actualDelivered > 0.0) pumpId else null, type)
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.PARTIAL, actualDelivered > 0.0, actualDelivered, "Partial bolus delivered ${actualDelivered}U of ${quantized}U")
         }
 
         if (consumeFromQueue(loseAnswerQueue, EmulatedCommand.BOLUS_START)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.LOSE_ANSWER,
-                command = EmulatedCommand.BOLUS_START,
-                detail = "Pump delivered ${actualDelivered}U (pumpId=$pumpId), answer lost; provisional tempId=$tempId retained"
-            )
-            return recordRequest(
-                command = EmulatedCommand.BOLUS_START,
-                rawValue = units,
-                quantizedValue = quantized,
-                durationMinutes = null,
-                outcome = CommandOutcome.LOST_ANSWER,
-                enacted = true,
-                acknowledgedValue = null,
-                detail = "Answer lost; provisional bolus retained conservatively"
-            )
+            fireFault(DeliveryFaultKind.LOSE_ANSWER, EmulatedCommand.BOLUS_START, "Pump delivered ${actualDelivered}U (pumpId=$pumpId), answer lost; provisional tempId=$tempId retained")
+            return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.LOST_ANSWER, true, null, "Answer lost; provisional bolus retained conservatively")
         }
 
         syncProvisionalBolus(tempId, nowMs, actualDelivered, pumpId, type)
-        return recordRequest(
-            command = EmulatedCommand.BOLUS_START,
-            rawValue = units,
-            quantizedValue = quantized,
-            durationMinutes = null,
-            outcome = CommandOutcome.SUCCESS,
-            enacted = true,
-            acknowledgedValue = actualDelivered
-        )
+        return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.SUCCESS, true, actualDelivered)
     }
 
     fun addProvisionalBolus(timestampMs: Long, amountUnits: Double, type: BS.Type): Long {
@@ -729,8 +581,8 @@ class SimPump(
         type: TB.Type = TB.Type.EMULATED_PUMP_SUSPEND
     ) {
         val durationMs = durationMinutes * VirtualClock.MS_PER_MINUTE
-        upsertAppTempBasal(timestampMs, rateUph, durationMs, type)
-        pumpActiveTemp = PumpActiveTempBasal(timestampMs, timestampMs + durationMs, rateUph)
+        val pumpEntry = recordPumpTempBasal(timestampMs, rateUph, durationMs, type)
+        upsertAppTempBasal(timestampMs, rateUph, durationMs, type, pumpEntry.pumpId)
     }
 
     fun startExtendedBolus(
@@ -741,6 +593,10 @@ class SimPump(
     ) {
         require(units.isFinite() && units > 0.0 && durationMinutes > 0)
         val quantized = roundTo4(quantizeDown(units, profileConfig.bolusStepUnits))
+        if (quantized <= 0.0) return
+
+        endActiveAppExtendedBolus(timestampMs)
+
         val durationMs = durationMinutes * VirtualClock.MS_PER_MINUTE
         val eb = EB(
             timestamp = timestampMs,
@@ -760,13 +616,17 @@ class SimPump(
     }
 
     /**
-     * Reconciles pump hardware history into the app-visible ledger:
-     * provisional records with matching tempId or pumpId are confirmed/corrected in place,
-     * and unrecorded pump-side boluses (e.g. bolusOnPump) are imported once.
+     * Reconciles full pump hardware history (boluses and temp basals) into the app-visible ledger:
+     * provisional records with matching tempId/pumpId are confirmed/corrected in place, unmatched
+     * provisional boluses are invalidated, and missing pump-side history records are imported once.
      */
     fun reconcileHistory(): Int {
         var reconciledCount = 0
+        val matchedTempIds = mutableSetOf<Long>()
+
         for (entry in pumpBolusHistory) {
+            entry.linkedTempId?.let { matchedTempIds += it }
+
             val byPumpId = appBoluses.firstOrNull {
                 it.ids.pumpSerial == pumpSerial && it.ids.pumpId == entry.pumpId
             }
@@ -807,32 +667,51 @@ class SimPump(
             reconciledCount += 1
         }
 
-        val nowMs = clock.nowMs
-        val activePumpTemp = pumpActiveTemp
-        if (activePumpTemp != null && activePumpTemp.endMs > nowMs) {
-            val appActive = appTempBasals.lastOrNull { it.isValid && it.end > nowMs }
-            if (appActive == null || appActive.rate != activePumpTemp.rateUph) {
-                upsertAppTempBasal(
-                    activePumpTemp.startMs,
-                    activePumpTemp.rateUph,
-                    activePumpTemp.endMs - activePumpTemp.startMs,
-                    TB.Type.NORMAL
-                )
-                reconciledCount += 1
-            }
-        } else {
-            val appActive = appTempBasals.lastOrNull { it.isValid && it.end > nowMs }
-            if (appActive != null) {
-                endActiveAppTempBasal(nowMs)
+        for (bs in appBoluses) {
+            val tid = bs.ids.temporaryId
+            if (bs.isValid && bs.ids.pumpSerial == pumpSerial && tid != null && bs.ids.pumpId == null && tid !in matchedTempIds) {
+                bs.isValid = false
                 reconciledCount += 1
             }
         }
 
-        firedFaultRecords += FiredFault(
-            timeMs = nowMs,
-            fault = DeliveryFaultKind.RECONCILE_HISTORY,
-            detail = "Reconciled $reconciledCount history record(s)"
-        )
+        for (entry in pumpTempBasalHistory) {
+            val expectedDuration = entry.endMs - entry.startMs
+            if (expectedDuration <= 0L) continue
+
+            val existing = appTempBasals.firstOrNull {
+                it.ids.pumpSerial == pumpSerial && it.ids.pumpId == entry.pumpId
+            }
+            if (existing != null) {
+                if (!existing.isValid || existing.timestamp != entry.startMs ||
+                    existing.duration != expectedDuration || existing.rate != entry.rateUph
+                ) {
+                    existing.isValid = true
+                    existing.timestamp = entry.startMs
+                    existing.duration = expectedDuration
+                    existing.rate = entry.rateUph
+                    reconciledCount += 1
+                }
+            } else {
+                appTempBasals += TB(
+                    timestamp = entry.startMs,
+                    utcOffset = 0L,
+                    type = entry.type,
+                    isAbsolute = true,
+                    rate = entry.rateUph,
+                    duration = expectedDuration,
+                    ids = IDs(pumpType = PumpType.GENERIC_AAPS, pumpSerial = pumpSerial, pumpId = entry.pumpId)
+                )
+                reconciledCount += 1
+            }
+        }
+
+        if (reconciledCount > 0) {
+            appTempBasals.sortBy { it.timestamp }
+            trimOverlappingAppTempBasals()
+        }
+
+        fireFault(DeliveryFaultKind.RECONCILE_HISTORY, null, "Reconciled $reconciledCount history record(s)")
         return reconciledCount
     }
 
@@ -856,10 +735,10 @@ class SimPump(
             deliveredRecords += DeliveredRecord(
                 timeMs = minuteStartMs,
                 basalRateUph = 0.0,
-                bolusUnits = 0.0,
+                bolusUnits = bolusNow,
                 source = "suspended"
             )
-            return PlantDelivery(basalRateUph = 0.0, bolusUnits = 0.0)
+            return PlantDelivery(basalRateUph = 0.0, bolusUnits = bolusNow)
         }
 
         val activeTemp = pumpActiveTemp?.takeIf { minuteStartMs >= it.startMs && minuteStartMs < it.endMs }
@@ -931,64 +810,78 @@ class SimPump(
         quantizedValue: Double,
         durationMinutes: Int?
     ): CommandExecutionResult? {
-        val nowMs = clock.nowMs
         if (consumeFromQueue(queueRejectQueue, command)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.QUEUE_REJECT,
-                command = command,
-                detail = "Command rejected by queue"
-            )
+            fireFault(DeliveryFaultKind.QUEUE_REJECT, command, "Command rejected by queue")
             return recordRequest(command, rawValue, quantizedValue, durationMinutes, CommandOutcome.QUEUE_REJECTED, false, null, "Queue rejected")
         }
         if (consumeFromQueue(skipCommandQueue, command)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.SKIP_COMMAND,
-                command = command,
-                detail = "Command skipped"
-            )
+            fireFault(DeliveryFaultKind.SKIP_COMMAND, command, "Command skipped")
             return recordRequest(command, rawValue, quantizedValue, durationMinutes, CommandOutcome.SKIPPED, false, null, "Skipped")
         }
         if (consumeFromQueue(failCommandQueue, command)) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.FAIL_COMMAND,
-                command = command,
-                detail = "Command failed before pump enactment"
-            )
+            fireFault(DeliveryFaultKind.FAIL_COMMAND, command, "Command failed before pump enactment")
             return recordRequest(command, rawValue, quantizedValue, durationMinutes, CommandOutcome.FAILURE, false, null, "Failed")
         }
         if (outOfRange) {
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.SET_OUT_OF_RANGE,
-                command = command,
-                detail = "Pump out of range"
-            )
+            fireFault(DeliveryFaultKind.SET_OUT_OF_RANGE, command, "Pump out of range")
             return recordRequest(command, rawValue, quantizedValue, durationMinutes, CommandOutcome.OUT_OF_RANGE, false, null, "Out of range")
         }
         if (linkBrokenOnce) {
             linkBrokenOnce = false
-            firedFaultRecords += FiredFault(
-                timeMs = nowMs,
-                fault = DeliveryFaultKind.BREAK_LINK,
-                command = command,
-                detail = "Transport link broken for this attempt"
-            )
+            fireFault(DeliveryFaultKind.BREAK_LINK, command, "Transport link broken for this attempt")
             return recordRequest(command, rawValue, quantizedValue, durationMinutes, CommandOutcome.LINK_BROKEN, false, null, "Link broken")
         }
         return null
     }
 
+    // Strict FIFO per PumpEmulatorControl: later entries wait until earlier ones are consumed.
     private fun consumeFromQueue(queue: ArrayDeque<EmulatedCommand>, target: EmulatedCommand): Boolean {
-        val index = queue.indexOfFirst { it == target }
-        if (index < 0) return false
-        queue.removeAt(index)
+        if (queue.firstOrNull() != target) return false
+        queue.removeFirst()
         return true
     }
 
-    private fun upsertAppTempBasal(startMs: Long, rateUph: Double, durationMs: Long, type: TB.Type) {
+    private fun fireFault(fault: DeliveryFaultKind, command: EmulatedCommand?, detail: String) {
+        firedFaultRecords += FiredFault(
+            timeMs = clock.nowMs,
+            fault = fault,
+            command = command,
+            detail = detail
+        )
+    }
+
+    private fun recordPumpTempBasal(startMs: Long, rateUph: Double, durationMs: Long, type: TB.Type): PumpHistoryTempBasal {
+        endActivePumpTempBasal(startMs)
+        val entry = PumpHistoryTempBasal(
+            pumpId = nextPumpId++,
+            startMs = startMs,
+            endMs = startMs + durationMs,
+            rateUph = rateUph,
+            type = type
+        )
+        pumpTempBasalHistory += entry
+        pumpActiveTemp = entry
+        return entry
+    }
+
+    private fun endActivePumpTempBasal(nowMs: Long): Boolean {
+        var hadRunning = false
+        val iter = pumpTempBasalHistory.iterator()
+        while (iter.hasNext()) {
+            val tb = iter.next()
+            if (tb.startMs < nowMs && tb.endMs > nowMs) {
+                tb.endMs = nowMs
+                hadRunning = true
+            } else if (tb.startMs >= nowMs) {
+                if (tb.endMs > nowMs) hadRunning = true
+                iter.remove()
+            }
+        }
+        pumpActiveTemp = null
+        return hadRunning
+    }
+
+    private fun upsertAppTempBasal(startMs: Long, rateUph: Double, durationMs: Long, type: TB.Type, pumpId: Long) {
         endActiveAppTempBasal(startMs)
         appTempBasals += TB(
             timestamp = startMs,
@@ -997,7 +890,7 @@ class SimPump(
             isAbsolute = true,
             rate = rateUph,
             duration = durationMs,
-            ids = IDs(pumpType = PumpType.GENERIC_AAPS, pumpSerial = pumpSerial, pumpId = nextPumpId++)
+            ids = IDs(pumpType = PumpType.GENERIC_AAPS, pumpSerial = pumpSerial, pumpId = pumpId)
         )
     }
 
@@ -1008,6 +901,32 @@ class SimPump(
                 tb.duration = nowMs - tb.timestamp
             } else if (tb.timestamp >= nowMs) {
                 tb.isValid = false
+            }
+        }
+    }
+
+    private fun trimOverlappingAppTempBasals() {
+        var prev: TB? = null
+        for (tb in appTempBasals) {
+            if (!tb.isValid) continue
+            val p = prev
+            if (p != null && p.end > tb.timestamp) {
+                val newDur = tb.timestamp - p.timestamp
+                if (newDur > 0L) p.duration = newDur else p.isValid = false
+            }
+            prev = tb
+        }
+    }
+
+    private fun endActiveAppExtendedBolus(nowMs: Long) {
+        for (eb in appExtendedBoluses) {
+            if (!eb.isValid) continue
+            if (eb.timestamp < nowMs && eb.end > nowMs) {
+                val newDuration = nowMs - eb.timestamp
+                eb.amount *= newDuration.toDouble() / eb.duration.toDouble()
+                eb.duration = newDuration
+            } else if (eb.timestamp >= nowMs) {
+                eb.isValid = false
             }
         }
     }
@@ -1044,7 +963,14 @@ class SimPump(
 
     companion object {
 
+        private val SUPPORTED_COMMANDS = setOf(
+            EmulatedCommand.BOLUS_START,
+            EmulatedCommand.TEMP_BASAL_START,
+            EmulatedCommand.TEMP_BASAL_STOP
+        )
+
         fun quantizeDown(value: Double, step: Double): Double {
+            if (!value.isFinite() || value <= 0.0) return 0.0
             if (step <= 0.0) return value
             return floor((value + 1e-9) / step) * step
         }

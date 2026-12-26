@@ -48,8 +48,7 @@ data class FixtureReplayOutcome(
     val filename: String,
     val algorithm: String,
     val actual: RT,
-    val expected: JsonObject,
-    val computedAutoIsfVariableSens: Double? = null
+    val expected: JsonObject
 )
 
 object RecordedFixtureReplay {
@@ -116,8 +115,8 @@ object RecordedFixtureReplay {
                     FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 "OpenAPSSMBAutoISFPlugin" -> {
-                    val (rt, varSens) = replayAutoIsf(input, profileUtil)
-                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput, varSens)
+                    val rt = replayAutoIsf(input, profileUtil)
+                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 else -> error("Unsupported algorithm '${fixture.algorithm}' in ${fixture.filename}")
             }
@@ -369,7 +368,7 @@ object RecordedFixtureReplay {
         )
     }
 
-    private fun replayAutoIsf(input: JsonObject, profileUtil: FakeProfileUtil): Pair<RT, Double> {
+    private fun replayAutoIsf(input: JsonObject, profileUtil: FakeProfileUtil): RT {
         val gsObj = input.reqObj("glucoseStatus")
         val ctObj = input.reqObj("currenttemp")
         val asObj = input.reqObj("autosens_data")
@@ -498,7 +497,7 @@ object RecordedFixtureReplay {
             auto_isf_consoleLog = mutableListOf("end AutoISF"),
             auto_isf_consoleError = mutableListOf("start AutoISF")
         )
-        return rt to variableSens
+        return rt
     }
 
     /**

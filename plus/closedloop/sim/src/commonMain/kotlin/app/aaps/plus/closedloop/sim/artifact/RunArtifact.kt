@@ -29,7 +29,7 @@ data class DivergenceHorizon(
 data class CycleRecord(
     val cycleIndex: Int,
     val timeMs: Long,
-    val sensorMgdl: Double,
+    val sensorMgdl: Double?,
     val plasmaMgdl: Double,
     val flatBGsDetected: Boolean,
     val gapActive: Boolean,
@@ -87,11 +87,12 @@ data class RunArtifact(
         }
         appendLine("commands:")
         for (c in trace) {
+            val sensorStr = c.sensorMgdl?.let { fmt1(it) } ?: "-"
             val rateStr = c.requestedRateUph?.let { fmt2(it) } ?: "-"
             val durStr = c.requestedDurationMin?.toString() ?: "-"
             val bolStr = c.requestedBolusUnits?.let { fmt2(it) } ?: "-"
             appendLine(
-                "  #${c.cycleIndex}@${c.timeMs} s=${fmt1(c.sensorMgdl)} p=${fmt1(c.plasmaMgdl)} " +
+                "  #${c.cycleIndex}@${c.timeMs} s=$sensorStr p=${fmt1(c.plasmaMgdl)} " +
                     "iob=${fmt2(c.iob)} cob=${fmt1(c.cob)} " +
                     "req=($rateStr/${durStr}m,$bolStr) " +
                     "out=(${c.tbrOutcome ?: "-"},${c.bolusOutcome ?: "-"}) " +
@@ -119,6 +120,7 @@ data class RunArtifact(
         }
 
         private fun fmt2(value: Double): String {
+            if (!value.isFinite()) return nonFiniteLabel(value)
             val scaled = round(value * 100.0).toLong()
             val sign = if (scaled < 0) "-" else ""
             val absVal = if (scaled < 0) -scaled else scaled
@@ -128,12 +130,19 @@ data class RunArtifact(
         }
 
         private fun fmt1(value: Double): String {
+            if (!value.isFinite()) return nonFiniteLabel(value)
             val scaled = round(value * 10.0).toLong()
             val sign = if (scaled < 0) "-" else ""
             val absVal = if (scaled < 0) -scaled else scaled
             val whole = absVal / 10
             val frac = absVal % 10
             return "$sign$whole.$frac"
+        }
+
+        private fun nonFiniteLabel(value: Double): String = when {
+            value.isNaN() -> "NaN"
+            value > 0 -> "Inf"
+            else -> "-Inf"
         }
     }
 }

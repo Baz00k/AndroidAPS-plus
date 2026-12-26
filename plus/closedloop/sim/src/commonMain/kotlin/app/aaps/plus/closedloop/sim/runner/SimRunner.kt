@@ -93,9 +93,8 @@ class SimRunner {
         )
         val pump = SimPump(clock, scenario.profile, effectiveProfile)
 
-        // Independent RNG streams per concern so changing one event class never reshuffles another.
+        // Independent RNG stream for meal jitter so sensorNoise never couples to meal events.
         val mealJitterRng = Random(scenario.seeds.mealJitter)
-        val deliveryFaultRng = Random(scenario.seeds.deliveryFaults)
 
         val scheduledPlantEvents = mutableMapOf<Int, MutableList<PlantEvent>>()
         val announcedMealsByMinute = mutableMapOf<Int, MutableList<AnnouncedMeal>>()
@@ -151,21 +150,16 @@ class SimRunner {
             }
 
             deliveryFaultsByMinute[cycleMinute]?.forEach { fault ->
-                applyDeliveryFault(pump, fault, deliveryFaultRng)
+                applyDeliveryFault(pump, fault)
             }
 
             restartsByMinute[cycleMinute]?.let { reconcile ->
-                val snapshot = pump.snapshotAppState()
-                pump.restoreAppState(snapshot)
-                controller.onRestart()
-                if (reconcile) {
-                    pump.reconcileHistory()
-                }
+                performRestart(pump, controller, reconcile)
             }
 
             val plasmaNow = plant.state().plasmaGlucoseMgdl
             val sample = sensor.sample(nowMs, plasmaNow)
-            sensorValues += sample.sensorMgdl
+            sensorValues += if (sample.gapActive) Double.NaN else sample.sensorMgdl
             plasmaValues += plasmaNow
 
             val glucoseStatus = sensor.buildGlucoseStatus(nowMs)
@@ -196,7 +190,7 @@ class SimRunner {
                 zoneId = scenario.clock.zone
             )
 
-            var decision = if (hasNonFiniteInput(glucoseStatus, iobArray, mealData, effectiveProfile.getBasal(nowMs))) {
+            var decision = if (hasNonFiniteInput(cycleInput)) {
                 ControllerDecision(
                     valid = false,
                     limitingFactor = "INVALID_INPUT",
@@ -220,7 +214,7 @@ class SimRunner {
             var fallbackTriggered = false
             var requestedRate = decision.rateUph
             var requestedDuration = decision.durationMinutes
-            var requestedBolus = decision.bolusUnits
+            val requestedBolus = decision.bolusUnits
 
             if (decision.valid) {
                 var tbrAllowsSmb = true
@@ -254,7 +248,9 @@ class SimRunner {
                                 tempBasalFallback = true
                             )
                         )
-                        if (fallbackDecision.valid && !hasNonFiniteDecision(fallbackDecision) &&
+                        if (hasNonFiniteDecision(fallbackDecision)) {
+                            nonFiniteOutputCount += 1
+                        } else if (fallbackDecision.valid &&
                             fallbackDecision.rateUph != null && fallbackDecision.durationMinutes != null
                         ) {
                             requestedRate = fallbackDecision.rateUph
@@ -273,7 +269,10 @@ class SimRunner {
                 clock.setNowMs(stepTimeMs)
                 if (offsetMin > 0) {
                     deliveryFaultsByMinute[stepMinute]?.forEach { fault ->
-                        applyDeliveryFault(pump, fault, deliveryFaultRng)
+                        applyDeliveryFault(pump, fault)
+                    }
+                    restartsByMinute[stepMinute]?.let { reconcile ->
+                        performRestart(pump, controller, reconcile)
                     }
                 }
                 val delivery = pump.deliverOneMinute(stepTimeMs)
@@ -289,7 +288,7 @@ class SimRunner {
             trace += CycleRecord(
                 cycleIndex = cycleIndex,
                 timeMs = nowMs,
-                sensorMgdl = round2(sample.sensorMgdl),
+                sensorMgdl = if (sample.gapActive || !sample.sensorMgdl.isFinite()) null else round2(sample.sensorMgdl),
                 plasmaMgdl = round2(plasmaNow),
                 flatBGsDetected = sample.flatBGsDetected,
                 gapActive = sample.gapActive,
@@ -338,7 +337,16 @@ class SimRunner {
         )
     }
 
-    private fun applyDeliveryFault(pump: SimPump, event: DeliveryFaultEvent, rng: Random) {
+    private fun performRestart(pump: SimPump, controller: ControllerUnderTest, reconcileAfterRestart: Boolean) {
+        val snapshot = pump.snapshotAppState()
+        pump.restoreAppState(snapshot)
+        controller.onRestart()
+        if (reconcileAfterRestart) {
+            pump.reconcileHistory()
+        }
+    }
+
+    private fun applyDeliveryFault(pump: SimPump, event: DeliveryFaultEvent) {
         val count = event.count.coerceAtLeast(1)
         when (event.fault) {
             DeliveryFaultKind.LOSE_COMMAND -> repeat(count) {
@@ -365,11 +373,7 @@ class SimRunner {
             DeliveryFaultKind.FAIL_COMMAND -> repeat(count) {
                 pump.failNext(event.command ?: EmulatedCommand.TEMP_BASAL_START)
             }
-            DeliveryFaultKind.RECONCILE_HISTORY -> {
-                // Consume a deterministic token if needed by stochastic extensions without touching other streams.
-                rng.nextInt()
-                pump.reconcileHistory()
-            }
+            DeliveryFaultKind.RECONCILE_HISTORY -> pump.reconcileHistory()
         }
     }
 
@@ -398,23 +402,26 @@ class SimRunner {
         )
     }
 
-    private fun hasNonFiniteInput(
-        gs: GlucoseStatusSMB,
-        iobArray: Array<IobTotal>,
-        mealData: MealData,
-        scheduledBasal: Double
-    ): Boolean {
+    private fun hasNonFiniteInput(input: CycleInput): Boolean {
+        val gs = input.glucoseStatus
         if (!gs.glucose.isFinite() || !gs.delta.isFinite() || !gs.shortAvgDelta.isFinite() ||
             !gs.longAvgDelta.isFinite() || !gs.noise.isFinite()
         ) return true
-        if (!scheduledBasal.isFinite() || !mealData.carbs.isFinite() || !mealData.mealCOB.isFinite()) return true
-        return iobArray.any { !it.iob.isFinite() || !it.activity.isFinite() }
+        if (!input.scheduledBasalUph.isFinite() || !input.autosensRatio.isFinite() || !input.currentTemp.rate.isFinite()) {
+            return true
+        }
+        if (!input.mealData.carbs.isFinite() || !input.mealData.mealCOB.isFinite()) return true
+        return input.iobArray.any { tick ->
+            !tick.iob.isFinite() || !tick.activity.isFinite() ||
+                tick.iobWithZeroTemp?.let { zt -> !zt.iob.isFinite() || !zt.activity.isFinite() } == true
+        }
     }
 
     private fun hasNonFiniteDecision(d: ControllerDecision): Boolean {
         if (d.rateUph != null && !d.rateUph.isFinite()) return true
         if (d.bolusUnits != null && !d.bolusUnits.isFinite()) return true
         if (d.eventualBg != null && !d.eventualBg.isFinite()) return true
+        if (d.targetBg != null && !d.targetBg.isFinite()) return true
         if (d.insulinReq != null && !d.insulinReq.isFinite()) return true
         return false
     }

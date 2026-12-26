@@ -3,6 +3,7 @@ package app.aaps.plus.closedloop.sim.sensor
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.scenario.SensorEvent
 import app.aaps.plus.closedloop.sim.scenario.SensorPerturbationKind
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -68,5 +69,43 @@ class SimSensorTest {
         val sOoo1 = sensor.sample(startMs + 40 * 60_000L, 160.0)
         val sOoo2 = sensor.sample(startMs + 45 * 60_000L, 165.0)
         assertTrue(sOoo2.readingTimeMs < sOoo1.readingTimeMs)
+    }
+
+    @Test
+    fun gapAtTimeZeroDoesNotLeakLiveGlucoseOrCurrentTimestamp() {
+        val sensor = SimSensor(noiseSeed = 5L, noiseStdMgdl = 0.0)
+        sensor.schedulePerturbation(startMs, SensorEvent(SensorPerturbationKind.GAP, durationMinutes = 10))
+
+        val s0 = sensor.sample(startMs, 142.0)
+        assertTrue(s0.gapActive)
+        assertEquals(0L, s0.readingTimeMs)
+        assertTrue(s0.sensorMgdl.isNaN())
+
+        val gs = sensor.buildGlucoseStatus(startMs)
+        assertEquals(0L, gs.date)
+        assertEquals(0.0, gs.glucose)
+    }
+
+    @Test
+    fun buildGlucoseStatusComputesDeltaShortAndLongAvgDeltas() {
+        val sensor = SimSensor(noiseSeed = 7L, noiseStdMgdl = 0.0)
+        // Ramp by +2 mg/dL per 5m for 35m (8 readings), then jump +6 mg/dL on the final 5m step.
+        val series = listOf(100.0, 102.0, 104.0, 106.0, 108.0, 110.0, 112.0, 114.0, 120.0)
+        var lastMs = startMs
+        for ((idx, value) in series.withIndex()) {
+            lastMs = startMs + idx * VirtualClock.MS_PER_FIVE_MINUTES
+            sensor.sample(lastMs, value)
+        }
+
+        val gs = sensor.buildGlucoseStatus(lastMs)
+        assertEquals(120.0, gs.glucose)
+        assertEquals(lastMs, gs.date)
+        // delta window [2.5m..10m] includes 5m (+6/1=6) and 10m (+8/2=4) -> avg = 5.0
+        assertTrue(abs(gs.delta - 5.0) < 1e-6)
+        // shortAvgDelta window [2.5m..17.5m] includes 5m (6), 10m (4), 15m (10/3=3.3333) -> avg = 4.4444
+        assertTrue(abs(gs.shortAvgDelta - (6.0 + 4.0 + 10.0 / 3.0) / 3.0) < 1e-6)
+        // longAvgDelta window [17.5m..47.5m] includes 20m..40m (each lower than shortAvgDelta)
+        assertTrue(gs.longAvgDelta < gs.shortAvgDelta)
+        assertTrue(gs.longAvgDelta > 2.0)
     }
 }

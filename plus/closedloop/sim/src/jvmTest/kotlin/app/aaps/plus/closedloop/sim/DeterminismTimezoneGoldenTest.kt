@@ -31,19 +31,19 @@ class DeterminismTimezoneGoldenTest {
     @Test
     fun namedRandomSeedsAreIndependentAcrossStreams() {
         val base = loadScenario("kathmandu-announced-sensitivity.json")
-        val changedFaultSeed = base.copy(seeds = base.seeds.copy(deliveryFaults = base.seeds.deliveryFaults + 999))
+        val changedMealSeed = base.copy(seeds = base.seeds.copy(mealJitter = base.seeds.mealJitter + 7))
         val changedNoiseSeed = base.copy(seeds = base.seeds.copy(sensorNoise = base.seeds.sensorNoise + 999))
 
         val runner = SimRunner()
         val aBase = runner.run(base, Oref1ControllerAdapter())
-        val aFault = runner.run(changedFaultSeed, Oref1ControllerAdapter())
+        val aMeal = runner.run(changedMealSeed, Oref1ControllerAdapter())
         val aNoise = runner.run(changedNoiseSeed, Oref1ControllerAdapter())
 
-        // Changing deliveryFaults seed must not disturb sensor noise or meal jitter.
-        assertThat(aBase.trace.map { it.sensorMgdl }).isEqualTo(aFault.trace.map { it.sensorMgdl })
-        assertThat(aBase.trace.map { it.cob }).isEqualTo(aFault.trace.map { it.cob })
+        // Changing mealJitter shifts announced meal timing without altering pre-meal sensor noise.
+        assertThat(aBase.trace.map { it.cob }).isNotEqualTo(aMeal.trace.map { it.cob })
+        assertThat(aBase.trace.take(4).map { it.sensorMgdl }).isEqualTo(aMeal.trace.take(4).map { it.sensorMgdl })
 
-        // Changing sensorNoise seed alters sensor readings without altering announced meal timing (COB).
+        // Changing sensorNoise alters sensor readings without altering meal timing (COB).
         assertThat(aBase.trace.map { it.sensorMgdl }).isNotEqualTo(aNoise.trace.map { it.sensorMgdl })
         assertThat(aBase.trace.map { it.cob }).isEqualTo(aNoise.trace.map { it.cob })
     }
