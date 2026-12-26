@@ -86,8 +86,7 @@ data class ProfileConfig(
     val bolusStepUnits: Double = 0.05,
     val sensorNoiseStdMgdl: Double = 0.0,
     val sensorFloorMgdl: Double = 39.0,
-    val sensorCeilingMgdl: Double = 600.0,
-    val sensorStaleCutoffMinutes: Int = 12
+    val sensorCeilingMgdl: Double = 600.0
 ) {
 
     fun resolvedMaxDailyBasalUph(): Double =

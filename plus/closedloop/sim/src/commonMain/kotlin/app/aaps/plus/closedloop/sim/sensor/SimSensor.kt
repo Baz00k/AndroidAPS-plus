@@ -69,8 +69,8 @@ class SimSensor(
             val latest = latestReading()
             return SensorSample(
                 evaluationTimeMs = nowMs,
-                readingTimeMs = latest?.readingTimeMs ?: nowMs,
-                sensorMgdl = latest?.valueMgdl ?: baseReading,
+                readingTimeMs = latest?.readingTimeMs ?: 0L,
+                sensorMgdl = latest?.valueMgdl ?: Double.NaN,
                 plasmaMgdl = plasmaMgdl,
                 noise = latest?.noise ?: 0.0,
                 flatBGsDetected = detectFlatBGs(scriptedFlat = false),

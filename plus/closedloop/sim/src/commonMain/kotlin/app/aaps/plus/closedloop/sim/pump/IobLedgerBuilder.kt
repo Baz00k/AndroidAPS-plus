@@ -35,13 +35,17 @@ object IobLedgerBuilder {
             .maxOfOrNull { it.timestamp }
             ?: 0L
 
+        // Mirrors IobCobCalculatorPlugin: never project undelivered future temp basals or EBs past nowMs.
+        val clampedTbs = clampTempBasalsToNow(nowMs, ledger.tempBasals)
+        val clampedEbs = clampExtendedBolusesToNow(nowMs, ledger.extendedBoluses)
+
         return Array(tickCount) { index ->
             val tickTime = nowMs + index * VirtualClock.MS_PER_FIVE_MINUTES
             val normal = computeIobAt(
                 tickTime = tickTime,
                 boluses = ledger.boluses,
-                tempBasals = ledger.tempBasals,
-                extendedBoluses = ledger.extendedBoluses,
+                tempBasals = clampedTbs,
+                extendedBoluses = clampedEbs,
                 profile = profile,
                 autosensResult = autosensResult,
                 exerciseMode = exerciseMode,
@@ -49,13 +53,12 @@ object IobLedgerBuilder {
                 isTempTarget = isTempTarget,
                 lastBolusTime = lastBolusTime
             )
-            val zeroTempTbs = buildZeroTempBasals(nowMs, tickTime, ledger.tempBasals)
-            val zeroTempEbs = buildZeroTempExtendedBoluses(nowMs, ledger.extendedBoluses)
+            val zeroTempTbs = appendFutureZeroTemp(nowMs, tickTime, clampedTbs)
             normal.iobWithZeroTemp = computeIobAt(
                 tickTime = tickTime,
                 boluses = ledger.boluses,
                 tempBasals = zeroTempTbs,
-                extendedBoluses = zeroTempEbs,
+                extendedBoluses = clampedEbs,
                 profile = profile,
                 autosensResult = autosensResult,
                 exerciseMode = exerciseMode,
@@ -109,61 +112,71 @@ object IobLedgerBuilder {
 
         for (eb in extendedBoluses) {
             if (eb.timestamp >= tickTime) continue
-            // Extended boluses that emulate a temp basal are accounted once through tempBasals when converted.
-            if (eb.isEmulatingTempBasal && tempBasals.any { it.isValid && it.timestamp == eb.timestamp && it.type == TB.Type.FAKE_EXTENDED }) {
-                continue
+            if (eb.isEmulatingTempBasal) {
+                if (tempBasals.any { it.isValid && it.timestamp == eb.timestamp && it.type == TB.Type.FAKE_EXTENDED }) {
+                    continue
+                }
+                val ebIob = eb.iobCalc(
+                    time = tickTime,
+                    profile = profile,
+                    lastAutosensResult = autosensResult,
+                    exerciseMode = exerciseMode,
+                    halfBasalExerciseTarget = halfBasalExerciseTarget,
+                    isTempTarget = isTempTarget
+                )
+                total.basaliob += ebIob.iob
+                total.iob += ebIob.iob
+                total.activity += ebIob.activity
+                total.netbasalinsulin += ebIob.extendedBolusInsulin
+                total.hightempinsulin += ebIob.extendedBolusInsulin
+                total.netInsulin += ebIob.extendedBolusInsulin
+            } else {
+                // Normal EBs use the 2-arg overload so autosens does not subtract basal deviation from bolus IOB.
+                val ebIob = eb.iobCalc(tickTime, profile)
+                total.iob += ebIob.iob
+                total.activity += ebIob.activity
+                total.extendedBolusInsulin += ebIob.extendedBolusInsulin
             }
-            val ebIob = eb.iobCalc(
-                time = tickTime,
-                profile = profile,
-                lastAutosensResult = autosensResult,
-                exerciseMode = exerciseMode,
-                halfBasalExerciseTarget = halfBasalExerciseTarget,
-                isTempTarget = isTempTarget
-            )
-            total.iob += ebIob.iob
-            total.activity += ebIob.activity
-            total.extendedBolusInsulin += ebIob.extendedBolusInsulin
         }
 
         return total
     }
 
-    private fun buildZeroTempBasals(nowMs: Long, tickTime: Long, tempBasals: List<TB>): List<TB> {
+    internal fun clampTempBasalsToNow(nowMs: Long, tempBasals: List<TB>): List<TB> {
         val result = mutableListOf<TB>()
         for (tb in tempBasals) {
             if (!tb.isValid || tb.timestamp >= nowMs) continue
-            val clampedEnd = minOf(tb.end, nowMs)
-            val clampedDuration = clampedEnd - tb.timestamp
+            val clampedDuration = minOf(tb.end, nowMs) - tb.timestamp
             if (clampedDuration > 0L) {
                 result += tb.copy(duration = clampedDuration)
             }
         }
-        val futureDuration = tickTime - nowMs
-        if (futureDuration > 0L) {
-            result += TB(
-                timestamp = nowMs,
-                utcOffset = 0L,
-                type = TB.Type.NORMAL,
-                isAbsolute = true,
-                rate = 0.0,
-                duration = futureDuration
-            )
-        }
         return result
     }
 
-    private fun buildZeroTempExtendedBoluses(nowMs: Long, extendedBoluses: List<EB>): List<EB> {
+    internal fun clampExtendedBolusesToNow(nowMs: Long, extendedBoluses: List<EB>): List<EB> {
         val result = mutableListOf<EB>()
         for (eb in extendedBoluses) {
             if (!eb.isValid || eb.timestamp >= nowMs) continue
-            val clampedEnd = minOf(eb.end, nowMs)
-            val clampedDuration = clampedEnd - eb.timestamp
+            val clampedDuration = minOf(eb.end, nowMs) - eb.timestamp
             if (clampedDuration > 0L) {
                 val fraction = clampedDuration.toDouble() / eb.duration.toDouble()
                 result += eb.copy(duration = clampedDuration, amount = eb.amount * fraction)
             }
         }
         return result
+    }
+
+    private fun appendFutureZeroTemp(nowMs: Long, tickTime: Long, clampedTbs: List<TB>): List<TB> {
+        val futureDuration = tickTime - nowMs
+        if (futureDuration <= 0L) return clampedTbs
+        return clampedTbs + TB(
+            timestamp = nowMs,
+            utcOffset = 0L,
+            type = TB.Type.NORMAL,
+            isAbsolute = true,
+            rate = 0.0,
+            duration = futureDuration
+        )
     }
 }

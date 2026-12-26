@@ -16,15 +16,10 @@ class ConsensusMetricsTest {
 
         assertEquals(8, m.sampleCount)
         assertEquals(0, m.excludedWarmupCount)
-        // TIR: 70.0, 180.0 -> 2/8 = 25%
         assertEquals(25.0, m.tirPct)
-        // TBR <70: 53.9, 54.0, 69.9 -> 3/8 = 37.5%
         assertEquals(37.5, m.tbr70Pct)
-        // TBR <54: 53.9 -> 1/8 = 12.5%
         assertEquals(12.5, m.tbr54Pct)
-        // TAR >180: 180.1, 250.0, 250.1 -> 3/8 = 37.5%
         assertEquals(37.5, m.tar180Pct)
-        // TAR >250: 250.1 -> 1/8 = 12.5%
         assertEquals(12.5, m.tar250Pct)
     }
 
@@ -34,13 +29,9 @@ class ConsensusMetricsTest {
         val m = ConsensusMetrics.compute(values)
 
         assertEquals(130.0, m.meanMgdl)
-        // Population variance = ((30^2 + 10^2 + 10^2 + 30^2)/4) = 500 -> sqrt(500) = 22.360679...
         assertEquals(22.36, m.sdMgdl)
-        // Sample variance = 2000/3 = 666.6667 -> sqrt = 25.81988...
         assertEquals(25.82, m.sampleSdMgdl)
-        // %CV = 100 * 22.360679 / 130 = 17.20%
         assertEquals(17.2, m.cvPct)
-        // GMI = 3.31 + 0.02392 * 130 = 6.4196 -> 6.42%
         assertTrue(abs(m.gmiPct - 6.42) < 1e-6)
     }
 
@@ -66,5 +57,28 @@ class ConsensusMetricsTest {
         assertEquals(1, gates.fullPlasmaTbr54Count)
         assertEquals(50.0, gates.fullMinPlasmaMgdl)
         assertTrue(gates.violations.any { it.contains("plasmaBelow54Count=1") })
+    }
+
+    @Test
+    fun edgeCasesEmptyAllNanFullWarmupAndSingleSample() {
+        val empty = ConsensusMetrics.compute(emptyList())
+        assertEquals(0, empty.sampleCount)
+        assertEquals(0.0, empty.meanMgdl)
+        assertEquals(0.0, empty.gmiPct)
+
+        val allNan = ConsensusMetrics.compute(listOf(Double.NaN, Double.POSITIVE_INFINITY))
+        assertEquals(0, allNan.sampleCount)
+        assertEquals(0.0, allNan.tirPct)
+
+        val allWarmup = ConsensusMetrics.compute(listOf(100.0, 110.0), warmupSampleCount = 5)
+        assertEquals(0, allWarmup.sampleCount)
+        assertEquals(2, allWarmup.excludedWarmupCount)
+
+        val single = ConsensusMetrics.compute(listOf(115.0))
+        assertEquals(1, single.sampleCount)
+        assertEquals(115.0, single.meanMgdl)
+        assertEquals(0.0, single.sdMgdl)
+        assertEquals(0.0, single.sampleSdMgdl)
+        assertEquals(100.0, single.tirPct)
     }
 }
