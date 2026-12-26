@@ -132,6 +132,9 @@ class Oref1ControllerAdapter(
         if (!input.profileConfig.carbRatio.isFinite() || input.profileConfig.carbRatio <= 0.0) return false
         if (!input.currentTemp.rate.isFinite()) return false
         if (!input.mealData.carbs.isFinite() || !input.mealData.mealCOB.isFinite()) return false
-        return input.iobArray.all { it.iob.isFinite() && it.activity.isFinite() }
+        return input.iobArray.all { tick ->
+            tick.iob.isFinite() && tick.activity.isFinite() &&
+                (tick.iobWithZeroTemp?.let { zt -> zt.iob.isFinite() && zt.activity.isFinite() } ?: true)
+        }
     }
 }

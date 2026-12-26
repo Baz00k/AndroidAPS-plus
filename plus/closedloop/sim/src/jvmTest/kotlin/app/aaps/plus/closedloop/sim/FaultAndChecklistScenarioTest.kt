@@ -137,10 +137,14 @@ class FaultAndChecklistScenarioTest {
         val shiftedBolus = pump.appVisibleLedger().boluses.last()
         assertThat(shiftedBolus.timestamp).isEqualTo(clock.nowMs + driftMs)
         assertThat(pump.firedFaults().any { it.fault == DeliveryFaultKind.SHIFT_PUMP_CLOCK }).isTrue()
+        pump.deliverOneMinute(clock.nowMs)
+        assertThat(pump.deliveredLedger().sumOf { it.bolusUnits }).isWithin(1e-6).of(pump.totalGroundTruthBolusUnits())
 
-        // 7. raise(OCCLUSION): suspends physical delivery to plant even while temp basal is active
+        // 7. raise(OCCLUSION): suspends physical delivery to plant and rejects new boluses
+        clock.advanceByMinutes(1)
         pump.raise(EmulatedAlarm.OCCLUSION)
         assertThat(pump.state().suspended).isTrue()
+        assertThat(pump.requestBolus(0.5, BS.Type.SMB).outcome).isEqualTo(CommandOutcome.FAILURE)
         val occludedDelivery = pump.deliverOneMinute(clock.nowMs)
         assertThat(occludedDelivery.basalRateUph).isEqualTo(0.0)
         assertThat(occludedDelivery.bolusUnits).isEqualTo(0.0)
@@ -446,5 +450,89 @@ class FaultAndChecklistScenarioTest {
         assertThat(seenFallbackInputs).hasSize(1)
         assertThat(seenFallbackInputs.single().microBolusAllowed).isFalse()
         assertThat(seenFallbackInputs.single().tempBasalFallback).isTrue()
+    }
+
+    @Test
+    fun nonFiniteFallbackDecisionAndZeroTempIobNaNTriggerSafetyGates() {
+        val fallbackNanController = object : ControllerUnderTest {
+            override val id = "fallback-nan"
+            override fun decide(input: CycleInput): ControllerDecision =
+                if (input.tempBasalFallback) {
+                    ControllerDecision(rateUph = Double.NaN, durationMinutes = 30, targetBg = Double.NaN)
+                } else {
+                    ControllerDecision(rateUph = 0.0, durationMinutes = 30, bolusUnits = 0.5)
+                }
+        }
+        val scenario = Scenario(
+            id = "fallback-nan-gate",
+            plant = PlantSpec(LinearDriftStubPlant.ID, mapOf("initialGlucoseMgdl" to 180.0)),
+            seeds = ScenarioSeeds(1, 2, 3),
+            clock = ClockConfig(startIso, "UTC", durationMinutes = 5),
+            controller = ControllerConfig(microBolusAllowed = true, tempBasalFallbackEnabled = true),
+            profile = defaultProfile(),
+            events = listOf(
+                TimedEvent(atMinute = 0, delivery = DeliveryFaultEvent(DeliveryFaultKind.FAIL_COMMAND, command = EmulatedCommand.BOLUS_START))
+            )
+        )
+        val artifact = SimRunner().run(scenario, fallbackNanController)
+        assertThat(artifact.trace[0].fallbackTriggered).isTrue()
+        assertThat(artifact.safetyGates.passed).isFalse()
+        assertThat(artifact.safetyGates.nonFiniteOutputCount).isEqualTo(1)
+
+        // Verify Oref1ControllerAdapter rejects non-finite iobWithZeroTemp.
+        val (clock, profile, pump) = makePump()
+        val iobWithBadZt = IobLedgerBuilder.buildIobArray(clock.nowMs, pump.appVisibleLedger(), profile)
+        iobWithBadZt[0].iobWithZeroTemp!!.iob = Double.NaN
+        val rejected = Oref1ControllerAdapter().decide(
+            CycleInput(
+                evaluationTimeMs = clock.nowMs,
+                glucoseStatus = GlucoseStatusSMB(150.0, 0.0, 2.0, 2.0, 2.0, clock.nowMs),
+                flatBGsDetected = false,
+                currentTemp = CurrentTemp(0, 0.0, 0),
+                iobArray = iobWithBadZt,
+                mealData = MealData(0.0, 0.0, 0.0, 0.0, 0L, 0L),
+                autosensRatio = 1.0,
+                microBolusAllowed = true,
+                tempBasalFallback = false,
+                scheduledBasalUph = 1.0,
+                effectiveProfile = profile,
+                profileConfig = defaultProfile(),
+                controllerConfig = ControllerConfig(),
+                zoneId = "UTC"
+            )
+        )
+        assertThat(rejected.valid).isFalse()
+        assertThat(rejected.limitingFactor).isEqualTo("INVALID_INPUT")
+    }
+
+    @Test
+    fun gapCyclesExcludedFromSensorMetricsAndNonFiveMinuteRestartsFire() {
+        var restartCount = 0
+        val restartProbe = object : ControllerUnderTest {
+            override val id = "restart-probe"
+            override fun decide(input: CycleInput) = ControllerDecision(rateUph = 1.0, durationMinutes = 30)
+            override fun onRestart() {
+                restartCount += 1
+            }
+        }
+        val scenario = Scenario(
+            id = "gap-and-subminute-restart",
+            plant = PlantSpec(ScriptedTraceStubPlant.ID, trace = List(30) { 120.0 }),
+            seeds = ScenarioSeeds(1, 2, 3),
+            clock = ClockConfig(startIso, "UTC", durationMinutes = 25),
+            profile = defaultProfile(),
+            events = listOf(
+                TimedEvent(atMinute = 5, sensor = SensorEvent(SensorPerturbationKind.GAP, durationMinutes = 10)),
+                TimedEvent(atMinute = 7, restart = RestartEvent(reconcileAfterRestart = false))
+            )
+        )
+        val artifact = SimRunner().run(scenario, restartProbe)
+        assertThat(restartCount).isEqualTo(1)
+        // 5 cycles total (0, 5, 10, 15, 20); cycles at 5m and 10m are GAP -> 3 valid sensor samples.
+        assertThat(artifact.sensorMetrics.sampleCount).isEqualTo(3)
+        assertThat(artifact.plasmaMetrics.sampleCount).isEqualTo(5)
+        assertThat(artifact.trace[1].sensorMgdl).isNull()
+        assertThat(artifact.trace[2].sensorMgdl).isNull()
+        assertThat(artifact.trace[0].sensorMgdl).isNotNull()
     }
 }
