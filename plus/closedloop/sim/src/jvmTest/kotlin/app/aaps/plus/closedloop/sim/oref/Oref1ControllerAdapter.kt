@@ -3,7 +3,9 @@ package app.aaps.plus.closedloop.sim.oref
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.OapsProfile
+import app.aaps.core.interfaces.utils.Round
 import app.aaps.plugins.aps.openAPSSMB.DetermineBasalSMB
+import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.fakes.FakeProfileUtil
 import app.aaps.plus.closedloop.sim.fakes.NoOpFabricPrivacy
 import app.aaps.plus.closedloop.sim.fakes.inZone
@@ -11,10 +13,13 @@ import app.aaps.plus.closedloop.sim.runner.ControllerDecision
 import app.aaps.plus.closedloop.sim.runner.ControllerUnderTest
 import app.aaps.plus.closedloop.sim.runner.CycleInput
 import java.util.Locale
+import kotlin.math.ln
 
 class Oref1ControllerAdapter(
     private val profileUtil: FakeProfileUtil = FakeProfileUtil(),
-    private val fabricPrivacy: NoOpFabricPrivacy = NoOpFabricPrivacy()
+    private val fabricPrivacy: NoOpFabricPrivacy = NoOpFabricPrivacy(),
+    private val allowOldData: Boolean = false,
+    private val rerunOnStaleGap: Boolean = false
 ) : ControllerUnderTest {
 
     private val determineBasalSmb = DetermineBasalSMB(profileUtil, fabricPrivacy)
@@ -26,7 +31,26 @@ class Oref1ControllerAdapter(
             return ControllerDecision(
                 valid = false,
                 limitingFactor = "INVALID_INPUT",
-                reason = "Oref1 adapter rejected non-finite input"
+                reason = "Oref1 adapter rejected non-finite or invalid input"
+            )
+        }
+
+        // Matches PostCalculationRunner.invokeLoop: AAPS does not re-run APS when no new BG arrived.
+        if (!rerunOnStaleGap && (input.gapActive || !input.isNewReading)) {
+            return ControllerDecision(
+                valid = false,
+                limitingFactor = "NO_NEW_BG",
+                reason = "No new CGM reading (gap or already processed)"
+            )
+        }
+
+        // Matches GlucoseStatusCalculatorSMB.getGlucoseStatusData(allowOldData=false): 7-minute cutoff.
+        val ageMs = input.evaluationTimeMs - input.glucoseStatus.date
+        if (!allowOldData && (input.glucoseStatus.date <= 0L || ageMs > PROVIDER_STALE_CUTOFF_MS)) {
+            return ControllerDecision(
+                valid = false,
+                limitingFactor = "STALE_PROVIDER_CUTOFF",
+                reason = "CGM reading older than 7m GlucoseStatusCalculatorSMB cutoff"
             )
         }
 
@@ -36,6 +60,17 @@ class Oref1ControllerAdapter(
             GlucoseUnit.MMOL
         } else {
             GlucoseUnit.MGDL
+        }
+
+        val divisor = ctrl.insulinDivisor ?: when {
+            cfg.peakMinutes > 65 -> 55
+            cfg.peakMinutes > 50 -> 65
+            else -> 75
+        }
+        val variableSens = if (ctrl.dynIsfMode && ctrl.tdd > 0.0 && input.glucoseStatus.glucose > 0.0) {
+            Round.roundTo(1800.0 / (ctrl.tdd * ln((input.glucoseStatus.glucose / divisor.toDouble()) + 1.0)), 0.1)
+        } else {
+            0.0
         }
 
         val oapsProfile = OapsProfile(
@@ -79,8 +114,8 @@ class Oref1ControllerAdapter(
             autosens_max = 1.2,
             out_units = ctrl.outUnits,
             lgsThreshold = null,
-            variable_sens = cfg.isfMgdl,
-            insulinDivisor = ctrl.insulinDivisor,
+            variable_sens = variableSens,
+            insulinDivisor = divisor,
             TDD = ctrl.tdd
         )
 
@@ -123,11 +158,12 @@ class Oref1ControllerAdapter(
     }
 
     private fun isInputFinite(input: CycleInput): Boolean {
+        if (input.iobArray.isEmpty()) return false
         val gs = input.glucoseStatus
         if (!gs.glucose.isFinite() || !gs.delta.isFinite() || !gs.shortAvgDelta.isFinite() ||
             !gs.longAvgDelta.isFinite() || !gs.noise.isFinite()
         ) return false
-        if (!input.scheduledBasalUph.isFinite() || !input.autosensRatio.isFinite()) return false
+        if (!input.scheduledBasalUph.isFinite() || !input.autosensRatio.isFinite() || input.autosensRatio <= 0.0) return false
         if (!input.profileConfig.isfMgdl.isFinite() || input.profileConfig.isfMgdl <= 0.0) return false
         if (!input.profileConfig.carbRatio.isFinite() || input.profileConfig.carbRatio <= 0.0) return false
         if (!input.currentTemp.rate.isFinite()) return false
@@ -136,5 +172,10 @@ class Oref1ControllerAdapter(
             tick.iob.isFinite() && tick.activity.isFinite() &&
                 (tick.iobWithZeroTemp?.let { zt -> zt.iob.isFinite() && zt.activity.isFinite() } ?: true)
         }
+    }
+
+    companion object {
+
+        const val PROVIDER_STALE_CUTOFF_MS = 7 * VirtualClock.MS_PER_MINUTE
     }
 }

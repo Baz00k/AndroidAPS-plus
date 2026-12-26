@@ -41,6 +41,9 @@ data class CycleRecord(
     val tbrOutcome: CommandOutcome?,
     val bolusOutcome: CommandOutcome?,
     val fallbackTriggered: Boolean,
+    val fallbackRateUph: Double? = null,
+    val fallbackDurationMin: Int? = null,
+    val fallbackTbrOutcome: CommandOutcome? = null,
     val deliveredBasalUph: Double,
     val deliveredBolusUnits: Double,
     val limitingFactor: String,
@@ -79,7 +82,7 @@ data class RunArtifact(
         appendLine("cycles=${trace.size}")
         appendLine("sensorMetrics=n:${sensorMetrics.sampleCount},warmup:${sensorMetrics.excludedWarmupCount},tir:${fmt2(sensorMetrics.tirPct)},tbr70:${fmt2(sensorMetrics.tbr70Pct)},tbr54:${fmt2(sensorMetrics.tbr54Pct)},tar180:${fmt2(sensorMetrics.tar180Pct)},tar250:${fmt2(sensorMetrics.tar250Pct)},mean:${fmt2(sensorMetrics.meanMgdl)},sd:${fmt2(sensorMetrics.sdMgdl)},cv:${fmt2(sensorMetrics.cvPct)},gmi:${fmt2(sensorMetrics.gmiPct)},min:${fmt2(sensorMetrics.minMgdl)},max:${fmt2(sensorMetrics.maxMgdl)}")
         appendLine("plasmaMetrics=n:${plasmaMetrics.sampleCount},warmup:${plasmaMetrics.excludedWarmupCount},tir:${fmt2(plasmaMetrics.tirPct)},tbr70:${fmt2(plasmaMetrics.tbr70Pct)},tbr54:${fmt2(plasmaMetrics.tbr54Pct)},tar180:${fmt2(plasmaMetrics.tar180Pct)},tar250:${fmt2(plasmaMetrics.tar250Pct)},mean:${fmt2(plasmaMetrics.meanMgdl)},sd:${fmt2(plasmaMetrics.sdMgdl)},cv:${fmt2(plasmaMetrics.cvPct)},gmi:${fmt2(plasmaMetrics.gmiPct)},min:${fmt2(plasmaMetrics.minMgdl)},max:${fmt2(plasmaMetrics.maxMgdl)}")
-        appendLine("safetyGates=set:${safetyGates.gateSet},passed:${safetyGates.passed},minPlasma:${fmt2(safetyGates.fullMinPlasmaMgdl)},nonFinite:${safetyGates.nonFiniteOutputCount},violations:${safetyGates.violations.joinToString(";")}")
+        appendLine("safetyGates=set:${safetyGates.gateSet},passed:${safetyGates.passed},minPlasma:${fmt2(safetyGates.fullMinPlasmaMgdl)},nonFinitePlasma:${safetyGates.nonFinitePlasmaCount},nonFinite:${safetyGates.nonFiniteOutputCount},invalid:${safetyGates.invalidOutputCount},violations:${safetyGates.violations.joinToString(";")}")
         appendLine("bolusTotals=groundTruth:${fmt2(totalGroundTruthBolusUnits)},appVisible:${fmt2(totalAppVisibleBolusUnits)}")
         appendLine("firedFaults=${firedFaults.size}")
         for (fault in firedFaults) {
@@ -91,12 +94,21 @@ data class RunArtifact(
             val rateStr = c.requestedRateUph?.let { fmt2(it) } ?: "-"
             val durStr = c.requestedDurationMin?.toString() ?: "-"
             val bolStr = c.requestedBolusUnits?.let { fmt2(it) } ?: "-"
+            val fbSuffix = if (c.fallbackTriggered) {
+                val fbRate = c.fallbackRateUph?.let { fmt2(it) } ?: "-"
+                val fbDur = c.fallbackDurationMin?.toString() ?: "-"
+                " fb=($fbRate/${fbDur}m:${c.fallbackTbrOutcome ?: "-"})"
+            } else {
+                ""
+            }
+            val flatFlag = if (c.flatBGsDetected) " flat" else ""
             appendLine(
                 "  #${c.cycleIndex}@${c.timeMs} s=$sensorStr p=${fmt1(c.plasmaMgdl)} " +
                     "iob=${fmt2(c.iob)} cob=${fmt1(c.cob)} " +
                     "req=($rateStr/${durStr}m,$bolStr) " +
-                    "out=(${c.tbrOutcome ?: "-"},${c.bolusOutcome ?: "-"}) " +
-                    "del=(${fmt2(c.deliveredBasalUph)},${fmt2(c.deliveredBolusUnits)})"
+                    "out=(${c.tbrOutcome ?: "-"},${c.bolusOutcome ?: "-"})$fbSuffix " +
+                    "del=(${fmt2(c.deliveredBasalUph)},${fmt2(c.deliveredBolusUnits)}) " +
+                    "lim=${c.limitingFactor}$flatFlag"
             )
         }
     }
@@ -111,7 +123,7 @@ data class RunArtifact(
         }
 
         fun fnv1a64Hex(input: String): String {
-            var hash = -0x340d631b7bdddcdbL // 0xcbf29ce484222325UL
+            var hash = -0x340d631b7bdddcdbL
             val prime = 0x100000001b3L
             for (b in input.encodeToByteArray()) {
                 hash = (hash xor (b.toLong() and 0xffL)) * prime
@@ -119,7 +131,7 @@ data class RunArtifact(
             return hash.toULong().toString(16).padStart(16, '0')
         }
 
-        private fun fmt2(value: Double): String {
+        internal fun fmt2(value: Double): String {
             if (!value.isFinite()) return nonFiniteLabel(value)
             val scaled = round(value * 100.0).toLong()
             val sign = if (scaled < 0) "-" else ""
@@ -129,7 +141,7 @@ data class RunArtifact(
             return "$sign$whole.$frac"
         }
 
-        private fun fmt1(value: Double): String {
+        internal fun fmt1(value: Double): String {
             if (!value.isFinite()) return nonFiniteLabel(value)
             val scaled = round(value * 10.0).toLong()
             val sign = if (scaled < 0) "-" else ""

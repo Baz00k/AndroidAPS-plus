@@ -41,6 +41,7 @@ class SimSensor(
     private val arrivedReadings = mutableListOf<SensorReading>()
     private val scheduledPerturbations = mutableListOf<ActivePerturbation>()
     private var delayedOutOfOrder: SensorReading? = null
+    private var currentFutureReading: SensorReading? = null
 
     private data class ActivePerturbation(
         val startTimeMs: Long,
@@ -60,28 +61,37 @@ class SimSensor(
     }
 
     fun sample(nowMs: Long, plasmaMgdl: Double): SensorSample {
+        currentFutureReading = null
         val noiseDraw = if (noiseStdMgdl > 0.0) nextGaussian() * noiseStdMgdl else 0.0
         val baseReading = (plasmaMgdl + noiseDraw).coerceIn(floorMgdl, ceilingMgdl)
 
         val active = scheduledPerturbations.lastOrNull { nowMs >= it.startTimeMs && nowMs < it.endTimeMs }
 
         if (active != null && active.event.kind == SensorPerturbationKind.GAP) {
-            val latest = latestReading()
+            val latest = latestValidReading(nowMs)
             return SensorSample(
                 evaluationTimeMs = nowMs,
                 readingTimeMs = latest?.readingTimeMs ?: 0L,
                 sensorMgdl = latest?.valueMgdl ?: Double.NaN,
                 plasmaMgdl = plasmaMgdl,
                 noise = latest?.noise ?: 0.0,
-                flatBGsDetected = detectFlatBGs(scriptedFlat = false),
+                flatBGsDetected = detectFlatBGs(nowMs, scriptedFlat = false),
                 gapActive = true,
                 perturbationApplied = SensorPerturbationKind.GAP
             )
         }
 
-        val reading: SensorReading
-        var scriptedFlat = false
+        // Flush any held out-of-order packet alongside the live sample without dropping live glucose.
         var appliedKind: SensorPerturbationKind? = active?.event?.kind
+        val pendingOoo = delayedOutOfOrder
+        if (pendingOoo != null && active?.event?.kind != SensorPerturbationKind.OUT_OF_ORDER) {
+            delayedOutOfOrder = null
+            arrivedReadings += pendingOoo.copy(arrivalTimeMs = nowMs)
+            if (appliedKind == null) appliedKind = SensorPerturbationKind.OUT_OF_ORDER
+        }
+
+        var scriptedFlat = false
+        val emitted: SensorReading
 
         when (active?.event?.kind) {
             SensorPerturbationKind.STALE -> {
@@ -90,35 +100,38 @@ class SimSensor(
                 } else {
                     20
                 }
-                reading = SensorReading(
+                emitted = SensorReading(
                     arrivalTimeMs = nowMs,
                     readingTimeMs = nowMs - offsetMin * VirtualClock.MS_PER_MINUTE,
                     valueMgdl = baseReading,
                     noise = active.event.noiseLevel
                 )
+                arrivedReadings += emitted
             }
             SensorPerturbationKind.FLAT -> {
                 val pinned = active.pinnedFlatValue
-                    ?: (active.event.valueMgdl ?: latestReading()?.valueMgdl ?: baseReading).also {
+                    ?: (active.event.valueMgdl ?: latestValidReading(nowMs)?.valueMgdl ?: baseReading).also {
                         active.pinnedFlatValue = it
                     }
                 active.emittedCount += 1
                 scriptedFlat = active.emittedCount >= 2 || active.event.durationMinutes <= 5
-                reading = SensorReading(
+                emitted = SensorReading(
                     arrivalTimeMs = nowMs,
                     readingTimeMs = nowMs,
                     valueMgdl = pinned,
                     noise = active.event.noiseLevel
                 )
+                arrivedReadings += emitted
             }
             SensorPerturbationKind.OUT_OF_RANGE -> {
                 val raw = active.event.valueMgdl ?: 38.0
-                reading = SensorReading(
+                emitted = SensorReading(
                     arrivalTimeMs = nowMs,
                     readingTimeMs = nowMs,
                     valueMgdl = raw,
                     noise = active.event.noiseLevel
                 )
+                arrivedReadings += emitted
             }
             SensorPerturbationKind.FUTURE_DATED -> {
                 val offsetMin = if (active.event.timestampOffsetMinutes != 0) {
@@ -126,12 +139,14 @@ class SimSensor(
                 } else {
                     10
                 }
-                reading = SensorReading(
+                // Surface the future-dated reading for this cycle without poisoning valid history permanently.
+                emitted = SensorReading(
                     arrivalTimeMs = nowMs,
                     readingTimeMs = nowMs + offsetMin * VirtualClock.MS_PER_MINUTE,
                     valueMgdl = baseReading,
                     noise = active.event.noiseLevel
                 )
+                currentFutureReading = emitted
             }
             SensorPerturbationKind.OUT_OF_ORDER -> {
                 val offsetMin = if (active.event.timestampOffsetMinutes != 0) {
@@ -139,6 +154,12 @@ class SimSensor(
                 } else {
                     10
                 }
+                val live = SensorReading(
+                    arrivalTimeMs = nowMs,
+                    readingTimeMs = nowMs,
+                    valueMgdl = baseReading,
+                    noise = active.event.noiseLevel
+                )
                 if (delayedOutOfOrder == null) {
                     delayedOutOfOrder = SensorReading(
                         arrivalTimeMs = nowMs,
@@ -146,43 +167,34 @@ class SimSensor(
                         valueMgdl = baseReading,
                         noise = active.event.noiseLevel
                     )
-                    reading = SensorReading(
-                        arrivalTimeMs = nowMs,
-                        readingTimeMs = nowMs,
-                        valueMgdl = baseReading,
-                        noise = active.event.noiseLevel
-                    )
+                    arrivedReadings += live
+                    emitted = live
                 } else {
                     val held = delayedOutOfOrder!!
                     delayedOutOfOrder = null
-                    reading = held.copy(arrivalTimeMs = nowMs)
+                    arrivedReadings += live
+                    arrivedReadings += held.copy(arrivalTimeMs = nowMs)
+                    emitted = live
                 }
             }
             null, SensorPerturbationKind.GAP -> {
-                val pending = delayedOutOfOrder
-                if (pending != null) {
-                    delayedOutOfOrder = null
-                    appliedKind = SensorPerturbationKind.OUT_OF_ORDER
-                    reading = pending.copy(arrivalTimeMs = nowMs)
-                } else {
-                    reading = SensorReading(
-                        arrivalTimeMs = nowMs,
-                        readingTimeMs = nowMs,
-                        valueMgdl = baseReading,
-                        noise = 0.0
-                    )
-                }
+                emitted = SensorReading(
+                    arrivalTimeMs = nowMs,
+                    readingTimeMs = nowMs,
+                    valueMgdl = baseReading,
+                    noise = 0.0
+                )
+                arrivedReadings += emitted
             }
         }
 
-        arrivedReadings += reading
-        val flat = detectFlatBGs(scriptedFlat = scriptedFlat)
+        val flat = detectFlatBGs(nowMs, scriptedFlat = scriptedFlat)
         return SensorSample(
             evaluationTimeMs = nowMs,
-            readingTimeMs = reading.readingTimeMs,
-            sensorMgdl = reading.valueMgdl,
+            readingTimeMs = emitted.readingTimeMs,
+            sensorMgdl = emitted.valueMgdl,
             plasmaMgdl = plasmaMgdl,
-            noise = reading.noise,
+            noise = emitted.noise,
             flatBGsDetected = flat,
             gapActive = false,
             perturbationApplied = appliedKind
@@ -192,7 +204,20 @@ class SimSensor(
     fun arrivedHistory(): List<SensorReading> = arrivedReadings.toList()
 
     fun buildGlucoseStatus(nowMs: Long): GlucoseStatusSMB {
-        val latest = latestReading()
+        val future = currentFutureReading
+        if (future != null) {
+            return GlucoseStatusSMB(
+                glucose = future.valueMgdl,
+                noise = future.noise,
+                delta = 0.0,
+                shortAvgDelta = 0.0,
+                longAvgDelta = 0.0,
+                date = future.readingTimeMs
+            )
+        }
+
+        val validHistory = arrivedReadings.filter { it.readingTimeMs <= nowMs }
+        val latest = validHistory.maxByOrNull { it.readingTimeMs }
             ?: return GlucoseStatusSMB(
                 glucose = 0.0,
                 noise = 0.0,
@@ -201,10 +226,29 @@ class SimSensor(
                 longAvgDelta = 0.0,
                 date = 0L
             )
-        val byTime = arrivedReadings.sortedBy { it.readingTimeMs }
-        val delta = averageDeltaPer5Min(byTime, latest, minAgeMin = 2.5, maxAgeMin = 10.0)
-        val shortAvg = averageDeltaPer5Min(byTime, latest, minAgeMin = 2.5, maxAgeMin = 17.5)
-        val longAvg = averageDeltaPer5Min(byTime, latest, minAgeMin = 17.5, maxAgeMin = 47.5, fallback = shortAvg)
+
+        // Matches plugins/aps/.../DeltaCalculator.kt windows, fallbacks, and minBgValue > 39.0 filter.
+        val sortedDesc = validHistory
+            .filter { it !== latest && it.readingTimeMs < latest.readingTimeMs }
+            .sortedByDescending { it.readingTimeMs }
+
+        val lastDeltas = mutableListOf<Double>()
+        val shortDeltas = mutableListOf<Double>()
+        val longDeltas = mutableListOf<Double>()
+
+        for (r in sortedDesc) {
+            if (r.valueMgdl <= MIN_DELTA_BG_MGDL) continue
+            val minutesAgo = (latest.readingTimeMs - r.readingTimeMs) / 60_000.0
+            if (minutesAgo > MAX_LONG_DELTA_MIN) break
+            val avgDel = (latest.valueMgdl - r.valueMgdl) / minutesAgo * 5.0
+            if (minutesAgo in MIN_LAST_DELTA_MIN..MAX_LAST_DELTA_MIN) lastDeltas += avgDel
+            if (minutesAgo in MIN_SHORT_DELTA_MIN..MAX_SHORT_DELTA_MIN) shortDeltas += avgDel
+            if (minutesAgo in MIN_LONG_DELTA_MIN..MAX_LONG_DELTA_MIN) longDeltas += avgDel
+        }
+
+        val shortAvg = if (shortDeltas.isEmpty()) 0.0 else shortDeltas.average()
+        val delta = if (lastDeltas.isEmpty()) shortAvg else lastDeltas.average()
+        val longAvg = if (longDeltas.isEmpty()) 0.0 else longDeltas.average()
 
         return GlucoseStatusSMB(
             glucose = latest.valueMgdl,
@@ -216,32 +260,24 @@ class SimSensor(
         )
     }
 
-    private fun latestReading(): SensorReading? = arrivedReadings.lastOrNull()
+    private fun latestValidReading(nowMs: Long): SensorReading? =
+        arrivedReadings.filter { it.readingTimeMs <= nowMs }.maxByOrNull { it.readingTimeMs }
 
-    private fun averageDeltaPer5Min(
-        sorted: List<SensorReading>,
-        latest: SensorReading,
-        minAgeMin: Double,
-        maxAgeMin: Double,
-        fallback: Double = 0.0
-    ): Double {
-        val deltas = mutableListOf<Double>()
-        for (r in sorted) {
-            if (r === latest) continue
-            val ageMin = (latest.readingTimeMs - r.readingTimeMs) / 60_000.0
-            if (ageMin >= minAgeMin && ageMin <= maxAgeMin) {
-                deltas += (latest.valueMgdl - r.valueMgdl) / (ageMin / 5.0)
+    private fun detectFlatBGs(nowMs: Long, scriptedFlat: Boolean): Boolean {
+        if (scriptedFlat) return true
+        val windowStart = nowMs - 47_500L * 60
+        val window = arrivedReadings
+            .filter { it.readingTimeMs in windowStart..nowMs }
+            .sortedBy { it.readingTimeMs }
+        if (window.size < 9) return false
+        val recent = window.takeLast(9)
+        for (i in 1 until recent.size) {
+            if (recent[i].readingTimeMs - recent[i - 1].readingTimeMs > 10 * VirtualClock.MS_PER_MINUTE) {
+                return false
             }
         }
-        return if (deltas.isEmpty()) fallback else deltas.average()
-    }
-
-    private fun detectFlatBGs(scriptedFlat: Boolean): Boolean {
-        if (scriptedFlat) return true
-        if (arrivedReadings.size < 9) return false
-        val window = arrivedReadings.takeLast(9)
-        val minV = window.minOf { it.valueMgdl }
-        val maxV = window.maxOf { it.valueMgdl }
+        val minV = recent.minOf { it.valueMgdl }
+        val maxV = recent.maxOf { it.valueMgdl }
         return (maxV - minV) < 1.0
     }
 
@@ -249,5 +285,16 @@ class SimSensor(
         val u1 = max(1e-12, rng.nextDouble())
         val u2 = rng.nextDouble()
         return sqrt(-2.0 * ln(u1)) * cos(2.0 * PI * u2)
+    }
+
+    companion object {
+
+        private const val MIN_DELTA_BG_MGDL = 39.0
+        private const val MIN_LAST_DELTA_MIN = 2.5
+        private const val MAX_LAST_DELTA_MIN = 7.5
+        private const val MIN_SHORT_DELTA_MIN = 2.5
+        private const val MAX_SHORT_DELTA_MIN = 17.5
+        private const val MIN_LONG_DELTA_MIN = 17.5
+        private const val MAX_LONG_DELTA_MIN = 42.5
     }
 }

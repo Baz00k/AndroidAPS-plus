@@ -7,7 +7,10 @@ import app.aaps.core.data.model.iobCalc
 import app.aaps.core.interfaces.aps.AutosensResult
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.profile.EffectiveProfile
+import app.aaps.core.objects.extensions.combine
 import app.aaps.core.objects.extensions.iobCalc
+import app.aaps.core.objects.extensions.plus
+import app.aaps.core.objects.extensions.round
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 
 data class AppVisibleLedgerSnapshot(
@@ -19,6 +22,8 @@ data class AppVisibleLedgerSnapshot(
 object IobLedgerBuilder {
 
     const val SMB_IOB_TICK_COUNT = 48
+    const val DEFAULT_BOLUS_SNOOZE_DIVISOR = 2.0
+    const val MAX_CLOCK_SKEW_MS = 15 * VirtualClock.MS_PER_MINUTE
 
     fun buildIobArray(
         nowMs: Long,
@@ -28,45 +33,68 @@ object IobLedgerBuilder {
         exerciseMode: Boolean = false,
         halfBasalExerciseTarget: Int = 160,
         isTempTarget: Boolean = false,
-        tickCount: Int = SMB_IOB_TICK_COUNT
+        tickCount: Int = SMB_IOB_TICK_COUNT,
+        bolusSnoozeDivisor: Double = DEFAULT_BOLUS_SNOOZE_DIVISOR
     ): Array<IobTotal> {
-        val lastBolusTime = ledger.boluses
-            .filter { it.isValid && it.type != BS.Type.PRIMING && it.amount > 0.0 && it.timestamp <= nowMs }
+        val normalizedBoluses = normalizeBolusesForClockSkew(nowMs, ledger.boluses)
+        val clampedTbs = clampTempBasalsToNow(nowMs, ledger.tempBasals)
+        val clampedEbs = clampExtendedBolusesToNow(nowMs, ledger.extendedBoluses)
+        val normalEbs = clampedEbs.filter { !it.isEmulatingTempBasal }
+        val emulatingEbs = clampedEbs.filter { it.isEmulatingTempBasal }
+
+        val lastBolusTime = normalizedBoluses
+            .filter { it.isValid && it.type != BS.Type.PRIMING && it.amount > 0.0 }
             .maxOfOrNull { it.timestamp }
             ?: 0L
 
-        // Mirrors IobCobCalculatorPlugin: never project undelivered future temp basals or EBs past nowMs.
-        val clampedTbs = clampTempBasalsToNow(nowMs, ledger.tempBasals)
-        val clampedEbs = clampExtendedBolusesToNow(nowMs, ledger.extendedBoluses)
-
         return Array(tickCount) { index ->
             val tickTime = nowMs + index * VirtualClock.MS_PER_FIVE_MINUTES
-            val normal = computeIobAt(
+            val bolusIob = computeBolusAndNormalEbIobAt(
                 tickTime = tickTime,
-                boluses = ledger.boluses,
+                boluses = normalizedBoluses,
+                normalExtendedBoluses = normalEbs,
+                profile = profile,
+                bolusSnoozeDivisor = bolusSnoozeDivisor,
+                lastBolusTime = lastBolusTime
+            ).round()
+
+            val basalIob = computeBasalIobAt(
+                tickTime = tickTime,
                 tempBasals = clampedTbs,
-                extendedBoluses = clampedEbs,
+                emulatingExtendedBoluses = emulatingEbs,
                 profile = profile,
                 autosensResult = autosensResult,
                 exerciseMode = exerciseMode,
                 halfBasalExerciseTarget = halfBasalExerciseTarget,
-                isTempTarget = isTempTarget,
-                lastBolusTime = lastBolusTime
-            )
-            val zeroTempTbs = appendFutureZeroTemp(nowMs, tickTime, clampedTbs)
-            normal.iobWithZeroTemp = computeIobAt(
-                tickTime = tickTime,
-                boluses = ledger.boluses,
-                tempBasals = zeroTempTbs,
-                extendedBoluses = clampedEbs,
-                profile = profile,
-                autosensResult = autosensResult,
-                exerciseMode = exerciseMode,
-                halfBasalExerciseTarget = halfBasalExerciseTarget,
-                isTempTarget = isTempTarget,
-                lastBolusTime = lastBolusTime
-            )
-            normal
+                isTempTarget = isTempTarget
+            ).round()
+
+            val basalWithZeroTemp = basalIob.copy()
+            // Matches IobCobCalculatorPlugin.kt:350-363: expected zero temp starts at now + 1m for 240m.
+            val zeroTempStart = nowMs + VirtualClock.MS_PER_MINUTE
+            if (zeroTempStart < tickTime) {
+                val futureZeroTemp = TB(
+                    timestamp = zeroTempStart,
+                    utcOffset = 0L,
+                    type = TB.Type.NORMAL,
+                    isAbsolute = true,
+                    rate = 0.0,
+                    duration = 240 * VirtualClock.MS_PER_MINUTE
+                )
+                basalWithZeroTemp.plus(
+                    futureZeroTemp.iobCalc(
+                        time = tickTime,
+                        profile = profile,
+                        lastAutosensResult = autosensResult,
+                        exerciseMode = exerciseMode,
+                        halfBasalExerciseTarget = halfBasalExerciseTarget,
+                        isTempTarget = isTempTarget
+                    )
+                )
+            }
+
+            basalIob.iobWithZeroTemp = IobTotal.combine(bolusIob, basalWithZeroTemp).round()
+            IobTotal.combine(bolusIob, basalIob).round()
         }
     }
 
@@ -80,43 +108,71 @@ object IobLedgerBuilder {
         exerciseMode: Boolean = false,
         halfBasalExerciseTarget: Int = 160,
         isTempTarget: Boolean = false,
-        lastBolusTime: Long = 0L
+        lastBolusTime: Long = 0L,
+        bolusSnoozeDivisor: Double = DEFAULT_BOLUS_SNOOZE_DIVISOR
+    ): IobTotal {
+        val bolusIob = computeBolusAndNormalEbIobAt(
+            tickTime = tickTime,
+            boluses = boluses.filter { it.timestamp <= tickTime },
+            normalExtendedBoluses = extendedBoluses.filter { !it.isEmulatingTempBasal },
+            profile = profile,
+            bolusSnoozeDivisor = bolusSnoozeDivisor,
+            lastBolusTime = lastBolusTime
+        ).round()
+        val basalIob = computeBasalIobAt(
+            tickTime = tickTime,
+            tempBasals = tempBasals,
+            emulatingExtendedBoluses = extendedBoluses.filter { it.isEmulatingTempBasal },
+            profile = profile,
+            autosensResult = autosensResult,
+            exerciseMode = exerciseMode,
+            halfBasalExerciseTarget = halfBasalExerciseTarget,
+            isTempTarget = isTempTarget
+        ).round()
+        return IobTotal.combine(bolusIob, basalIob).round()
+    }
+
+    private fun computeBolusAndNormalEbIobAt(
+        tickTime: Long,
+        boluses: List<BS>,
+        normalExtendedBoluses: List<EB>,
+        profile: EffectiveProfile,
+        bolusSnoozeDivisor: Double,
+        lastBolusTime: Long
     ): IobTotal {
         val total = IobTotal(time = tickTime, lastBolusTime = lastBolusTime)
-
         for (bs in boluses) {
-            // ICfg.iobCalcForTreatment checks only t < td, not t >= 0, so future boluses must be excluded here.
-            if (bs.timestamp > tickTime) continue
+            if (!bs.isValid || bs.type == BS.Type.PRIMING || bs.timestamp > tickTime) continue
             val contrib = bs.iobCalc(tickTime)
             total.iob += contrib.iobContrib
             total.activity += contrib.activityContrib
+            if (bs.type != BS.Type.SMB && bolusSnoozeDivisor > 0.0) {
+                val snoozeTime = bs.timestamp + ((tickTime - bs.timestamp) * bolusSnoozeDivisor).toLong()
+                total.bolussnooze += bs.iobCalc(snoozeTime).iobContrib
+            }
         }
+        for (eb in normalExtendedBoluses) {
+            if (!eb.isValid || eb.timestamp >= tickTime) continue
+            total.plus(eb.iobCalc(tickTime, profile))
+        }
+        return total
+    }
 
+    private fun computeBasalIobAt(
+        tickTime: Long,
+        tempBasals: List<TB>,
+        emulatingExtendedBoluses: List<EB>,
+        profile: EffectiveProfile,
+        autosensResult: AutosensResult,
+        exerciseMode: Boolean,
+        halfBasalExerciseTarget: Int,
+        isTempTarget: Boolean
+    ): IobTotal {
+        val total = IobTotal(time = tickTime)
         for (tb in tempBasals) {
-            if (tb.timestamp >= tickTime) continue
-            val tbIob = tb.iobCalc(
-                time = tickTime,
-                profile = profile,
-                lastAutosensResult = autosensResult,
-                exerciseMode = exerciseMode,
-                halfBasalExerciseTarget = halfBasalExerciseTarget,
-                isTempTarget = isTempTarget
-            )
-            total.basaliob += tbIob.basaliob
-            total.iob += tbIob.basaliob
-            total.activity += tbIob.activity
-            total.netbasalinsulin += tbIob.netbasalinsulin
-            total.hightempinsulin += tbIob.hightempinsulin
-            total.netInsulin += tbIob.netInsulin
-        }
-
-        for (eb in extendedBoluses) {
-            if (eb.timestamp >= tickTime) continue
-            if (eb.isEmulatingTempBasal) {
-                if (tempBasals.any { it.isValid && it.timestamp == eb.timestamp && it.type == TB.Type.FAKE_EXTENDED }) {
-                    continue
-                }
-                val ebIob = eb.iobCalc(
+            if (!tb.isValid || tb.timestamp >= tickTime) continue
+            total.plus(
+                tb.iobCalc(
                     time = tickTime,
                     profile = profile,
                     lastAutosensResult = autosensResult,
@@ -124,31 +180,60 @@ object IobLedgerBuilder {
                     halfBasalExerciseTarget = halfBasalExerciseTarget,
                     isTempTarget = isTempTarget
                 )
-                total.basaliob += ebIob.iob
-                total.iob += ebIob.iob
-                total.activity += ebIob.activity
-                total.netbasalinsulin += ebIob.extendedBolusInsulin
-                total.hightempinsulin += ebIob.extendedBolusInsulin
-                total.netInsulin += ebIob.extendedBolusInsulin
-            } else {
-                // Normal EBs use the 2-arg overload so autosens does not subtract basal deviation from bolus IOB.
-                val ebIob = eb.iobCalc(tickTime, profile)
-                total.iob += ebIob.iob
-                total.activity += ebIob.activity
-                total.extendedBolusInsulin += ebIob.extendedBolusInsulin
-            }
+            )
         }
-
+        for (eb in emulatingExtendedBoluses) {
+            if (!eb.isValid || eb.timestamp >= tickTime) continue
+            if (tempBasals.any { it.isValid && it.timestamp == eb.timestamp && it.type == TB.Type.FAKE_EXTENDED }) {
+                continue
+            }
+            val ebIob = eb.iobCalc(
+                time = tickTime,
+                profile = profile,
+                lastAutosensResult = autosensResult,
+                exerciseMode = exerciseMode,
+                halfBasalExerciseTarget = halfBasalExerciseTarget,
+                isTempTarget = isTempTarget
+            )
+            total.basaliob += ebIob.iob
+            total.activity += ebIob.activity
+            total.netbasalinsulin += ebIob.extendedBolusInsulin
+            total.hightempinsulin += ebIob.extendedBolusInsulin
+            total.netInsulin += ebIob.extendedBolusInsulin
+        }
         return total
     }
+
+    /**
+     * Reconciled boluses from a slightly fast pump clock (<= MAX_CLOCK_SKEW_MS ahead of nowMs) are
+     * clamped to nowMs once so iobArray[0] and lastBolusTime stay consistent across all 48 ticks.
+     * Records further in the future are excluded uniformly across every tick.
+     */
+    internal fun normalizeBolusesForClockSkew(nowMs: Long, boluses: List<BS>): List<BS> =
+        boluses.mapNotNull { bs ->
+            when {
+                bs.timestamp <= nowMs -> bs
+                bs.timestamp <= nowMs + MAX_CLOCK_SKEW_MS -> bs.copy(timestamp = nowMs)
+                else -> null
+            }
+        }
 
     internal fun clampTempBasalsToNow(nowMs: Long, tempBasals: List<TB>): List<TB> {
         val result = mutableListOf<TB>()
         for (tb in tempBasals) {
-            if (!tb.isValid || tb.timestamp >= nowMs) continue
-            val clampedDuration = minOf(tb.end, nowMs) - tb.timestamp
+            if (!tb.isValid) continue
+            val effectiveStart = when {
+                tb.timestamp < nowMs -> tb.timestamp
+                tb.timestamp <= nowMs + MAX_CLOCK_SKEW_MS -> {
+                    val shiftedStart = tb.timestamp - (tb.timestamp - nowMs)
+                    val endClamped = minOf(tb.end - (tb.timestamp - nowMs), nowMs)
+                    if (endClamped <= shiftedStart) continue else shiftedStart
+                }
+                else -> continue
+            }
+            val clampedDuration = minOf(tb.end, nowMs) - effectiveStart
             if (clampedDuration > 0L) {
-                result += tb.copy(duration = clampedDuration)
+                result += tb.copy(timestamp = effectiveStart, duration = clampedDuration)
             }
         }
         return result
@@ -165,18 +250,5 @@ object IobLedgerBuilder {
             }
         }
         return result
-    }
-
-    private fun appendFutureZeroTemp(nowMs: Long, tickTime: Long, clampedTbs: List<TB>): List<TB> {
-        val futureDuration = tickTime - nowMs
-        if (futureDuration <= 0L) return clampedTbs
-        return clampedTbs + TB(
-            timestamp = nowMs,
-            utcOffset = 0L,
-            type = TB.Type.NORMAL,
-            isAbsolute = true,
-            rate = 0.0,
-            duration = futureDuration
-        )
     }
 }

@@ -4,10 +4,10 @@ plugins {
     id("kotlinx-serialization")
 }
 
+// Test-only harness module: pure jvm() KMP so :ios:shell:checkMigratedModules stays green without
+// linking test tooling into the iOS app framework.
 kotlin {
     jvm()
-    iosArm64()
-    iosSimulatorArm64()
 
     sourceSets {
         commonMain {
@@ -36,8 +36,16 @@ kotlin {
     }
 }
 
+val recordedFixturesDir = rootProject.file("app/src/androidTest/assets/results")
+val jvmTestResDir = layout.projectDirectory.dir("src/jvmTest/res")
+
 tasks.named<Test>("jvmTest") {
-    inputs.dir(rootProject.file("app/src/androidTest/assets/results"))
+    inputs.dir(recordedFixturesDir)
         .withPropertyName("recordedApsResultFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(jvmTestResDir)
+        .withPropertyName("simJvmTestResources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("aaps.sim.fixturesDir", recordedFixturesDir.absolutePath)
+    systemProperty("aaps.sim.resDir", jvmTestResDir.asFile.absolutePath)
 }

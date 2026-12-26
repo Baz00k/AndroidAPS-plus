@@ -2,6 +2,7 @@ package app.aaps.plus.closedloop.sim.clock
 
 import app.aaps.core.data.datetime.parseIsoToEpochMillisOrNull
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
@@ -32,11 +33,8 @@ class VirtualClock(
         return local.hour * 3600 + local.minute * 60 + local.second
     }
 
-    fun minuteOfHour(epochMs: Long = nowMs): Int =
-        Instant.fromEpochMilliseconds(epochMs).toLocalDateTime(timeZone).minute
-
-    fun formatUtcIso(epochMs: Long = nowMs): String =
-        Instant.fromEpochMilliseconds(epochMs).toString()
+    fun utcOffsetMs(epochMs: Long = nowMs): Long =
+        timeZone.offsetAt(Instant.fromEpochMilliseconds(epochMs)).totalSeconds * 1000L
 
     companion object {
 

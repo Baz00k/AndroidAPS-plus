@@ -38,7 +38,8 @@ data class ClockConfig(
     val start: String,
     val zone: String,
     val durationMinutes: Int,
-    val warmupMinutes: Int = 0
+    val warmupMinutes: Int = 0,
+    val commandDeadlineOffsetMs: Long = 60_000L
 )
 
 @Serializable
@@ -57,7 +58,7 @@ data class ControllerConfig(
     val autosensRatio: Double = 1.0,
     val outUnits: String = "mg/dL",
     val tempBasalFallbackEnabled: Boolean = true,
-    val insulinDivisor: Int = 75,
+    val insulinDivisor: Int? = null,
     val tdd: Double = 40.0
 )
 

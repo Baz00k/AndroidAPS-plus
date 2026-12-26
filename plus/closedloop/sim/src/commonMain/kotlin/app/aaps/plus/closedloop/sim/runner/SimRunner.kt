@@ -35,6 +35,8 @@ data class CycleInput(
     val evaluationTimeMs: Long,
     val glucoseStatus: GlucoseStatusSMB,
     val flatBGsDetected: Boolean,
+    val gapActive: Boolean = false,
+    val isNewReading: Boolean = true,
     val currentTemp: CurrentTemp,
     val iobArray: Array<IobTotal>,
     val mealData: MealData,
@@ -81,6 +83,10 @@ class SimRunner {
         controller: ControllerUnderTest,
         plantOverride: Plant? = null
     ): RunArtifact {
+        require(scenario.clock.durationMinutes > 0 && scenario.clock.durationMinutes % 5 == 0) {
+            "durationMinutes must be a positive multiple of 5: ${scenario.clock.durationMinutes}"
+        }
+
         val startMs = VirtualClock.parseIsoUtcMs(scenario.clock.start)
         val clock = VirtualClock(startMs, scenario.clock.zone)
         val effectiveProfile = SimEffectiveProfile(scenario.profile, clock)
@@ -93,7 +99,6 @@ class SimRunner {
         )
         val pump = SimPump(clock, scenario.profile, effectiveProfile)
 
-        // Independent RNG stream for meal jitter so sensorNoise never couples to meal events.
         val mealJitterRng = Random(scenario.seeds.mealJitter)
 
         val scheduledPlantEvents = mutableMapOf<Int, MutableList<PlantEvent>>()
@@ -137,8 +142,10 @@ class SimRunner {
         val plasmaValues = mutableListOf<Double>()
         val trace = mutableListOf<CycleRecord>()
         var nonFiniteOutputCount = 0
+        var invalidOutputCount = 0
+        var lastProcessedReadingTimeMs = Long.MIN_VALUE
 
-        val totalCycles = max(1, scenario.clock.durationMinutes / 5)
+        val totalCycles = scenario.clock.durationMinutes / 5
 
         for (cycleIndex in 0 until totalCycles) {
             val cycleMinute = cycleIndex * 5
@@ -163,6 +170,11 @@ class SimRunner {
             plasmaValues += plasmaNow
 
             val glucoseStatus = sensor.buildGlucoseStatus(nowMs)
+            val isNewReading = !sample.gapActive && glucoseStatus.date > 0L && glucoseStatus.date > lastProcessedReadingTimeMs
+            if (isNewReading && glucoseStatus.date <= nowMs) {
+                lastProcessedReadingTimeMs = glucoseStatus.date
+            }
+
             val ledgerSnapshot = pump.appVisibleLedger()
             val iobArray = IobLedgerBuilder.buildIobArray(
                 nowMs = nowMs,
@@ -177,6 +189,8 @@ class SimRunner {
                 evaluationTimeMs = nowMs,
                 glucoseStatus = glucoseStatus,
                 flatBGsDetected = sample.flatBGsDetected,
+                gapActive = sample.gapActive,
+                isNewReading = isNewReading,
                 currentTemp = currentTemp,
                 iobArray = iobArray,
                 mealData = mealData,
@@ -207,32 +221,58 @@ class SimRunner {
                     limitingFactor = "NON_FINITE_OUTPUT",
                     reason = "Rejected non-finite controller output"
                 )
+            } else if (decision.valid && hasInvalidDecisionShape(decision)) {
+                invalidOutputCount += 1
+                decision = ControllerDecision(
+                    valid = false,
+                    limitingFactor = "INVALID_OUTPUT",
+                    reason = "Rejected invalid controller output shape or negative value"
+                )
             }
 
             var tbrOutcome: CommandOutcome? = null
             var bolusOutcome: CommandOutcome? = null
             var fallbackTriggered = false
-            var requestedRate = decision.rateUph
-            var requestedDuration = decision.durationMinutes
+            var fallbackRate: Double? = null
+            var fallbackDuration: Int? = null
+            var fallbackTbrOutcome: CommandOutcome? = null
+            val requestedRate = decision.rateUph
+            val requestedDuration = decision.durationMinutes
             val requestedBolus = decision.bolusUnits
+            val deadlineMs = nowMs + scenario.clock.commandDeadlineOffsetMs
 
             if (decision.valid) {
                 var tbrAllowsSmb = true
+                var plannedTbrDeviationUnits = 0.0
                 if (requestedRate != null && requestedDuration != null) {
-                    val tbrResult = pump.requestTempBasal(requestedRate, requestedDuration)
+                    val tbrResult = pump.requestTempBasal(
+                        rateUph = requestedRate,
+                        durationMinutes = requestedDuration,
+                        commandDeadlineMs = deadlineMs
+                    )
                     tbrOutcome = tbrResult.outcome
                     tbrAllowsSmb = tbrResult.outcome == CommandOutcome.SUCCESS || tbrResult.outcome == CommandOutcome.NOOP_SUCCESS
+                    if (tbrResult.enacted && requestedDuration > 0) {
+                        plannedTbrDeviationUnits = pump.computeTbrDeviationUnits(
+                            tbrResult.quantizedValue,
+                            requestedDuration,
+                            nowMs
+                        )
+                    }
                 }
 
                 if (requestedBolus != null && requestedBolus > 0.0 && tbrAllowsSmb && scenario.controller.microBolusAllowed) {
                     val smbResult = pump.requestBolus(
                         units = requestedBolus,
+                        currentAppIobUnits = iobArray[0].iob,
                         type = BS.Type.SMB,
-                        currentAppIobUnits = iobArray[0].iob
+                        plannedTbrDeviationUnits = plannedTbrDeviationUnits,
+                        smbIntervalMinutes = scenario.controller.smbIntervalMinutes,
+                        commandDeadlineMs = deadlineMs
                     )
                     bolusOutcome = smbResult.outcome
-                    val smbFailed = smbResult.outcome != CommandOutcome.SUCCESS && smbResult.outcome != CommandOutcome.PARTIAL
-                    if (smbFailed && scenario.controller.tempBasalFallbackEnabled) {
+                    val shouldFallback = smbResult.outcome in FALLBACK_TRIGGER_OUTCOMES
+                    if (shouldFallback && scenario.controller.tempBasalFallbackEnabled) {
                         fallbackTriggered = true
                         val freshIob = IobLedgerBuilder.buildIobArray(
                             nowMs = nowMs,
@@ -240,22 +280,30 @@ class SimRunner {
                             profile = effectiveProfile,
                             autosensResult = AutosensResult(ratio = scenario.controller.autosensRatio)
                         )
+                        val freshMealData = buildMealData(nowMs, announcedMeals, freshIob[0].lastBolusTime)
                         val fallbackDecision = controller.decide(
                             cycleInput.copy(
                                 currentTemp = pump.currentAppVisibleTemp(nowMs),
                                 iobArray = freshIob,
+                                mealData = freshMealData,
                                 microBolusAllowed = false,
                                 tempBasalFallback = true
                             )
                         )
                         if (hasNonFiniteDecision(fallbackDecision)) {
                             nonFiniteOutputCount += 1
+                        } else if (fallbackDecision.valid && hasInvalidDecisionShape(fallbackDecision)) {
+                            invalidOutputCount += 1
                         } else if (fallbackDecision.valid &&
                             fallbackDecision.rateUph != null && fallbackDecision.durationMinutes != null
                         ) {
-                            requestedRate = fallbackDecision.rateUph
-                            requestedDuration = fallbackDecision.durationMinutes
-                            tbrOutcome = pump.requestTempBasal(fallbackDecision.rateUph, fallbackDecision.durationMinutes).outcome
+                            fallbackRate = fallbackDecision.rateUph
+                            fallbackDuration = fallbackDecision.durationMinutes
+                            fallbackTbrOutcome = pump.requestTempBasal(
+                                rateUph = fallbackDecision.rateUph,
+                                durationMinutes = fallbackDecision.durationMinutes,
+                                commandDeadlineMs = deadlineMs
+                            ).outcome
                         }
                     }
                 }
@@ -300,6 +348,9 @@ class SimRunner {
                 tbrOutcome = tbrOutcome,
                 bolusOutcome = bolusOutcome,
                 fallbackTriggered = fallbackTriggered,
+                fallbackRateUph = fallbackRate?.let { round3(it) },
+                fallbackDurationMin = fallbackDuration,
+                fallbackTbrOutcome = fallbackTbrOutcome,
                 deliveredBasalUph = round3(cycleDeliveredBasalSum / 5.0),
                 deliveredBolusUnits = round3(cycleDeliveredBolusSum),
                 limitingFactor = decision.limitingFactor,
@@ -313,12 +364,15 @@ class SimRunner {
         val safetyGates = ConsensusMetrics.evaluateSafetyGates(
             fullPlasmaValuesMgdl = plasmaValues,
             fullSensorValuesMgdl = sensorValues,
-            sensorSummaryMetrics = sensorMetrics,
             expectation = scenario.expect,
-            nonFiniteOutputCount = nonFiniteOutputCount
+            nonFiniteOutputCount = nonFiniteOutputCount,
+            invalidOutputCount = invalidOutputCount,
+            warmupSampleCount = warmupSamples
         )
 
-        val digest = RunArtifact.fnv1a64Hex(ScenarioJson.encode(scenario) + "|" + controller.id)
+        val digest = RunArtifact.fnv1a64Hex(
+            "${RunArtifact.HARNESS_VERSION}|${plant.id}|${controller.id}|${ScenarioJson.encode(scenario)}"
+        )
         return RunArtifact(
             scenarioId = scenario.id,
             plantId = plant.id,
@@ -426,6 +480,28 @@ class SimRunner {
         return false
     }
 
+    private fun hasInvalidDecisionShape(d: ControllerDecision): Boolean {
+        if ((d.rateUph == null) != (d.durationMinutes == null)) return true
+        if (d.rateUph != null && d.rateUph < 0.0) return true
+        if (d.durationMinutes != null && d.durationMinutes < 0) return true
+        if (d.rateUph != null && d.rateUph > 0.0 && d.durationMinutes == 0) return true
+        if (d.bolusUnits != null && d.bolusUnits < 0.0) return true
+        return false
+    }
+
     private fun round2(v: Double): Double = round(v * 100.0) / 100.0
     private fun round3(v: Double): Double = round(v * 1000.0) / 1000.0
+
+    companion object {
+
+        private val FALLBACK_TRIGGER_OUTCOMES = setOf(
+            CommandOutcome.FAILURE,
+            CommandOutcome.LOST_COMMAND,
+            CommandOutcome.LOST_ANSWER,
+            CommandOutcome.LINK_BROKEN,
+            CommandOutcome.OUT_OF_RANGE,
+            CommandOutcome.QUEUE_REJECTED,
+            CommandOutcome.SKIPPED
+        )
+    }
 }

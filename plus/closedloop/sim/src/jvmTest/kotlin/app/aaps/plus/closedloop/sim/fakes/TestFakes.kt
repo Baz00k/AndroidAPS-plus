@@ -24,7 +24,13 @@ class FakeProfileUtil(
         get() = if (units == GlucoseUnit.MGDL) "mg/dL" else "mmol/L"
 
     override fun fromMgdlToStringWithUnits(valueInMgdl: Double?): String =
-        valueInMgdl?.let { "${fromMgdlToStringInUnits(it, units)} $unitLabel" } ?: ""
+        valueInMgdl?.let {
+            if (units == GlucoseUnit.MGDL) {
+                "${it.roundToInt()} $unitLabel"
+            } else {
+                "${NumberFormat.DECIMAL_1.format(it * Constants.MGDL_TO_MMOLL)} $unitLabel"
+            }
+        } ?: ""
 
     override fun fromMgdlToUnits(valueInMgdl: Double, targetUnits: GlucoseUnit): Double =
         if (targetUnits == GlucoseUnit.MGDL) valueInMgdl else valueInMgdl * Constants.MGDL_TO_MMOLL
@@ -108,29 +114,59 @@ class NoOpFabricPrivacy : FabricPrivacy {
     override fun logWearException(wearException: EventData.WearException) = Unit
 }
 
-// Mirrors AutotuneGolden.inZone: DetermineBasalSMB reads TimeZone.currentSystemDefault()
-// for top-of-hour skip_neutral_temps cancellation and formats reason numbers via NumberFormat.
-internal fun <T> inZone(zoneId: String, locale: Locale = Locale.US, block: () -> T): T {
-    val oldZone = TimeZone.getDefault()
-    val oldLocale = Locale.getDefault()
-    TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
-    Locale.setDefault(locale)
-    SystemTimeZone.invalidate()
-    try {
-        return block()
-    } finally {
-        TimeZone.setDefault(oldZone)
-        Locale.setDefault(oldLocale)
+private val zoneLock = Any()
+
+// Synchronized because TimeZone/Locale defaults are JVM-global; DetermineBasalSMB reads
+// TimeZone.currentSystemDefault() for skip_neutral_temps and formats numbers via NumberFormat.
+internal fun <T> inZone(zoneId: String, locale: Locale = Locale.US, block: () -> T): T =
+    synchronized(zoneLock) {
+        val oldZone = TimeZone.getDefault()
+        val oldLocale = Locale.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zoneId))
+        Locale.setDefault(locale)
         SystemTimeZone.invalidate()
+        try {
+            block()
+        } finally {
+            TimeZone.setDefault(oldZone)
+            Locale.setDefault(oldLocale)
+            SystemTimeZone.invalidate()
+        }
+    }
+
+internal object SimTestPaths {
+
+    fun resolveResDir(): File {
+        System.getProperty("aaps.sim.resDir")?.let { prop ->
+            val f = File(prop)
+            if (f.isDirectory) return f
+        }
+        val candidates = listOf(
+            File("src/jvmTest/res"),
+            File("plus/closedloop/sim/src/jvmTest/res")
+        )
+        return candidates.firstOrNull { it.isDirectory }
+            ?: error("Could not locate plus/closedloop/sim/src/jvmTest/res from ${File(".").absolutePath}")
+    }
+
+    fun resolveFixturesDir(): File {
+        System.getProperty("aaps.sim.fixturesDir")?.let { prop ->
+            val f = File(prop)
+            if (f.isDirectory) return f
+        }
+        val candidates = listOf(
+            File("../../../app/src/androidTest/assets/results"),
+            File("app/src/androidTest/assets/results")
+        )
+        return candidates.firstOrNull { it.isDirectory }
+            ?: error("Could not locate app/src/androidTest/assets/results from ${File(".").absolutePath}")
     }
 }
 
 internal object SimGolden {
 
-    private const val DIR = "src/jvmTest/res/golden"
-
     fun assertMatches(name: String, actual: String) {
-        val file = File(DIR, name)
+        val file = File(SimTestPaths.resolveResDir(), "golden/$name")
         val text = actual.replace("\r\n", "\n")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
