@@ -54,25 +54,27 @@ real-data cycles for the new controller, and the one data asset the plan leans o
 { "algorithm": "OpenAPSSMBDynamicISFPlugin", "input": { … }, "output": { … } }
 ```
 
-`input` carries `glucoseStatus`, `currenttemp`, `iob_data` (48 ticks), `profile`, `autosens_data`, `meal_data`,
-`microBolusAllowed`, `currentTime`, `flatBGsDetected` and the TDD fields; `output` is the `RT` document including
-`predBGs`, `reason`, `rate`, `duration`. Measured over the corpus:
+`input` carries `glucoseStatus`, `currenttemp`, `iob_data` (48 ticks on the 82 SMB/DynISF/AutoISF files; 90 ticks
+on the 3 AMA files), `profile`, `autosens_data`, `meal_data`, `microBolusAllowed`, `currentTime`, `flatBGsDetected`
+and the TDD fields; `output` is the `RT` document including `predBGs`, `reason`, `rate`, `duration`. Measured over
+the corpus:
 
 | Fact | Value |
 |---|---|
 | Files | 85 (44 DynISF, 22 AutoISF, 16 SMB, 3 AMA) |
 | Files with any carbs or COB | 0 |
-| Calendar days covered | 5 (2023-10-28, 10-31, 12-23, 2024-01-05, 01-06) |
+| Calendar days covered | 6 dates across filenames (5 with `currentTime`; the 3 AMA files are dated 2023-10-29) |
 | Files without `currentTime` | 3 (the AMA ones) |
-| Longest contiguous run | 2023-10-31: 44 cycles, gaps all exactly 5 min, 3 h 40 min of real loop |
+| Longest contiguous run | 2023-10-31: 44 cycles, gaps all exactly 5 min (3 h 35 min wall span, 3 h 40 min of 5-min bins) |
 
 The fork already noticed the carb gap: `plugins/aps/src/androidHostTest/kotlin/app/aaps/plugins/aps/openAPSSMB/DetermineBasalSMBTest.kt:17-23`
 says the whole COB prediction path had no coverage because of it.
 
 The replay runner is `app/src/androidTest/kotlin/app/aaps/ReplayApsResultsTest.kt`: it reads fixtures from assets
 *and* from the phone's export directory (`:775-798`), feeds each `input` into the JS and Kotlin algorithms, and
-compares against the recorded `output` with `JSONAssert` in LENIENT mode plus a custom comparator (`:85-95`). It is
-an instrumented test, because it needs Rhino and the asset manager.
+compares against the recorded `output` with `JSONAssert` in LENIENT mode plus custom comparators (`:118-126` and
+siblings; `:85-95` is the algorithm dispatch `when`). It is an instrumented test, because it needs Rhino and the
+asset manager.
 
 The producer side is `ApsResultExportWorker`
 (`implementation/src/androidMain/kotlin/app/aaps/implementation/maintenance/ImportExportPrefsImpl.kt:870-928`): gated
@@ -88,15 +90,21 @@ Do not invent a second one.
 
 `DetermineBasalSMB.determine_basal(...)`
 (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/openAPSSMB/DetermineBasalSMB.kt:219-222`) takes
-`currentTime: Long` as a parameter and reads no clock. Its test
+`currentTime: Long` as a parameter and reads no wall clock — **however, it does read the system time zone** at
+`:1004` (`toLocalDateTime(TimeZone.currentSystemDefault()).minute`) to gate `skip_neutral_temps` before the top of
+the hour, and formats reason text through `NumberFormat`. Every harness call into Oref1 must therefore run inside
+a pinned time zone and locale (`inZone(...)`). Its test
 (`plugins/aps/src/androidHostTest/kotlin/app/aaps/plugins/aps/openAPSSMB/DetermineBasalSMBTest.kt:24-118`) builds
 the whole input by hand — glucose status, a 48-tick IOB array, an `OapsProfile`, `MealData` — and calls it directly.
 This is the template for driving a controller under test, and it shows the one thing the new controller must copy
-from Oref: the evaluation time is an argument, not `dateUtil.now()`.
+from Oref: the evaluation time is an argument, not `dateUtil.now()` (and without reading `currentSystemDefault()`).
 
 The class is in `commonMain` of a `kmp-android-library` module, so it compiles for the `jvm()` target
-(`buildSrc/src/main/kotlin/kmp-android-library.gradle.kts:40`) and can be constructed in a plain JVM harness as the
-Oref1 comparator, with a no-op `FabricPrivacy` and the real `ProfileUtilImpl`.
+(`buildSrc/src/main/kotlin/kmp-android-library.gradle.kts:39`) and can be constructed in a plain JVM harness as the
+Oref1 comparator, with a hand-written fake `ProfileUtil` and a no-op `FabricPrivacy` (avoiding `ProfileUtilImpl`,
+which pulls in `Preferences`, `DecimalFormatter`, and `:implementation`). Note also that `:plugins:aps` declares
+its `:core:*` dependencies as `implementation`, so the harness module must declare `:core:interfaces`, `:core:data`,
+and `:core:objects` itself, and `:shared:tests` is `androidMain`-only and not usable from `jvmTest`.
 
 By contrast the plugin layer reads the clock in several places
 (`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/openAPSSMB/OpenAPSSMBPlugin.kt:329,340`), and its own test
@@ -177,16 +185,17 @@ the actual integration" (`SPEC.md:149`) and the wrong place for scenarios.
 
 ### 1.6 Metrics already in the tree
 
-`core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/stats/TirCalculator.kt:51-85` with
-`implementation/src/commonMain/kotlin/app/aaps/implementation/stats/TirCalculatorImpl.kt:55-58` computes
-below/in/above against configurable thresholds, per day, keyed by midnight, with values below 39 mg/dL counted as
-errors. `DexcomTIR`/`DexcomTirImpl` add the five-band split (54/70/180/250, with a different night band), standard
-deviation and an estimated HbA1c over 14 days
-(`core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/stats/DexcomTIR.kt:11-21`).
+`core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/stats/TirCalculator.kt:51` with
+`implementation/src/commonMain/kotlin/app/aaps/implementation/stats/TirCalculatorImpl.kt:100-103` computes
+below/in/above (`in lowMgdl..highMgdl`, inclusive both ends) against configurable thresholds, per day, keyed by
+midnight, with values below 39 mg/dL counted as errors, reading from `PersistenceLayer`. `DexcomTIR`/`DexcomTirImpl`
+is a pure `add(time, valueMgdl)` accumulator adding a five-band split and SD, **but its actual thresholds come from
+mmol constants** (`Constants.kt:108-112`: `3.1 / 3.9 / 8.3 / 10.0 / 13.9` × `18.01559` → `55.8 / 70.3 / 149.5 /
+180.2 / 250.4 mg/dL`, night window `hour !in 6..22`, no HbA1c accessor — its KDoc is stale).
 
-Both count readings, not time, and both read `PersistenceLayer`. For a simulated run on a fixed 5-minute grid,
-counting readings *is* counting time, so the definitions agree; for real CGM with gaps they do not. The harness
-should compute its own metrics over its own grid and state that it does.
+Both count readings, not time, and `DexcomTirImpl`'s mmol-derived thresholds shift integer readings like `70.0 mg/dL`
+into below-range. The harness must compute its own ATTD 2019 consensus metrics on its own 5-minute grid using
+explicit inclusive integer mg/dL bounds (TIR `70..180`, TBR L1 `< 70`, TBR L2 `< 54`, TAR L1 `> 180`, TAR L2 `> 250`).
 
 ### 1.7 What stands in for simulation today
 
@@ -527,19 +536,19 @@ was simulated, against which plant, with which cohort and seeds, plus a named li
 ### Where it lives
 
 ```
-plus/closedloop/            KMP library (kmp-android-library): the controller, commonMain
-plus/closedloop/sim/        KMP library: plants, sensor, pump sink, scenarios, metrics
-    src/commonMain/         plant interface, plants, metrics, scenario model (serializable)
-    src/jvmTest/            the scenario tests, fixtures under src/jvmTest/res/
+plus/closedloop/            KMP library (pure KMP: kmp-test-defaults + jvm/ios, or kmp-android-library when Android plugin code is added): the controller, commonMain
+plus/closedloop/sim/        pure KMP library (kmp-test-defaults + kotlin("multiplatform") + kotlinx-serialization, following :core:data): plants, sensor, pump sink, scenarios, metrics
+    src/commonMain/         plant interface, plants, metrics, scenario model (serializable) — no :plugins:aps dependency
+    src/jvmTest/            the scenario tests, Oref1 comparator (:plugins:aps only in jvmTest), fixtures under src/jvmTest/res/
     src/jvmTest/res/scenarios/*.json
     src/jvmTest/res/golden/*.txt
 ```
 
-Multiplatform, not an Android library, so the tests run as `jvmTest` without Robolectric, Mockito or an Android
-stub, and the plant and metrics code stays compilable for iOS. Per AGENTS.md the unit-test tasks are `jvmTest` (and
-`testAndroidHostTest` if any Android-only test code appears); `.github/workflows/aaps-plus-ci.yml:71-75` already
-runs both, so no workflow edit is needed. If a scenario ever needs Robolectric — as the Ypso rigs do — that test
-goes in an `androidHostTest` source set, not in `jvmTest`.
+Pure multiplatform, not an Android library (following `:core:data` rather than `kmp-android-library`), so the tests
+run as `jvmTest` without Android SDK config, Robolectric, Mockito or `:shared:tests`, and the plant and metrics code
+stays compilable for iOS. Per AGENTS.md the unit-test tasks are `jvmTest` (and `testAndroidHostTest` if any
+Android-only test code appears); `.github/workflows/aaps-plus-ci.yml:71-74` already runs both, so no workflow edit
+is needed.
 
 Upstream edits this implies, each of which conflicts on every rebase and should be listed in the pull request: the
 `include` lines in `settings.gradle`, the APS plugin registration for the new controller, and (if real-data capture
