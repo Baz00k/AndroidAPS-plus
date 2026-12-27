@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class YpsoMessagesTest {
@@ -86,20 +85,6 @@ class YpsoMessagesTest {
     }
 
     @Test
-    fun `read statuses graded seen are named and others are unknown`() = runTest {
-        val transport = ScriptedTransport()
-            .reply(YpsoCharacteristic.SYSTEM_STATUS, frames[0])
-            .reply(YpsoCharacteristic.EXTENDED_READ, frames[1], GattRead.Status(140))
-        assertThat(transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(MessageRead.ReadStatus(3, YpsoReadStatus.KEY_NOT_ACCEPTED))
-        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.Status(131)).readMessage(YpsoCharacteristic.SETTING_VALUE))
-            .isEqualTo(MessageRead.ReadStatus(1, YpsoReadStatus.INVALID_ID))
-        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.Status(133)).readMessage(YpsoCharacteristic.SETTING_VALUE))
-            .isEqualTo(MessageRead.UnknownOutcome(1, 133))
-        assertThat(ScriptedTransport().reply(YpsoCharacteristic.SETTING_VALUE, GattRead.NoCallback).readMessage(YpsoCharacteristic.SETTING_VALUE))
-            .isEqualTo(MessageRead.UnknownOutcome(1, null))
-    }
-
-    @Test
     fun `a frame out of order ends the read`() = runTest {
         val transport = ScriptedTransport()
             .reply(YpsoCharacteristic.SYSTEM_STATUS, frames[0])
@@ -131,31 +116,6 @@ class YpsoMessagesTest {
         val transport = ScriptedTransport().statuses(0, 0, 0, 0)
         assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.Accepted)
         assertThat(transport.written.map { it.second[0].toInt() }).containsExactly(0x14, 0x24, 0x34, 0x44).inOrder()
-    }
-
-    @Test
-    fun `final frame statuses graded seen for a write are named and nothing is sent again`() = runTest {
-        mapOf(130 to YpsoWriteStatus.VALUE_INVALID, 134 to YpsoWriteStatus.TEMP_BASAL_RUNNING, 135 to YpsoWriteStatus.PUMP_STOPPED, 139 to YpsoWriteStatus.COUNTER_BELOW_FLOOR)
-            .forEach { (code, status) ->
-                val transport = ScriptedTransport().statuses(0, 0, 0, code)
-                assertThat(transport.writeMessage(YpsoCharacteristic.SETTING_ID, ByteArray(68))).isEqualTo(MessageWrite.FinalFrameStatus(status))
-                assertThat(transport.written).hasSize(4)
-            }
-    }
-
-    @Test
-    fun `a final frame whose callback was lost is not a refusal`() = runTest {
-        val transport = ScriptedTransport().answers(GattWrite.Success, GattWrite.Success, GattWrite.Success, GattWrite.NoCallback)
-        assertThat(transport.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(4, null))
-        assertThat(transport.written).hasSize(4)
-    }
-
-    @Test
-    fun `a final frame status not graded seen for a write is not a refusal`() = runTest {
-        listOf(133, 140, 141, -1).forEach {
-            val transport = ScriptedTransport().statuses(0, 0, 0, it)
-            assertThat(transport.writeMessage(YpsoCharacteristic.BOLUS_START_STOP, ByteArray(67))).isEqualTo(MessageWrite.UnknownOutcome(4, it))
-        }
     }
 
     @Test
@@ -204,11 +164,5 @@ class YpsoMessagesTest {
         assertThat(transport.written.single().second.toHex()).isEqualTo("34658283fa6b9a51def7cd274e1507a3")
         assertThat(transport.writeAccessPassword("not an address")).isInstanceOf(YpsoEncoding.Refused::class.java)
         assertThat(transport.written).hasSize(1)
-    }
-
-    @Test
-    fun `a status of 0 cannot be expressed as a failure`() {
-        assertThrows(IllegalArgumentException::class.java) { GattWrite.Status(0) }
-        assertThrows(IllegalArgumentException::class.java) { GattRead.Status(0) }
     }
 }

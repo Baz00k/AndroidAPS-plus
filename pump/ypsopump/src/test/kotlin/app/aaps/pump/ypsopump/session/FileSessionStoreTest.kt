@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.session
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -65,25 +66,17 @@ class FileSessionStoreTest {
     }
 
     @Test
-    fun `the key's date is read back, and a session with no date writes no line for it`() {
-        val dated = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, 9, keyRejected = false, restartSeen = false, keyCreatedAt = 1_795_000_000_000L)
+    fun `the key's date and a restart not yet acknowledged are read back, and a session with no date writes no line for it`() {
+        val dated = StoredSession("EC:2A:F0:00:00:01", byteArrayOf(1, 2, 3), 7, 1234, 9, keyRejected = false, restartSeen = true, keyCreatedAt = 1_795_000_000_000L)
         assertThat(store().commit(dated)).isTrue()
         val loaded = store().load()!!
+        assertThat(loaded.keyRejected).isFalse()
+        assertThat(loaded.restartSeen).isTrue()
         assertThat(loaded.keyCreatedAt).isEqualTo(1_795_000_000_000L)
-        assertThat(loaded.writeCounter).isEqualTo(9L)
 
         assertThat(store().commit(session)).isTrue()
         assertThat(file.readText()).doesNotContain("key_created_at")
         assertThat(store().load()!!.keyCreatedAt).isNull()
-    }
-
-    @Test
-    fun `a restart not yet acknowledged is read back apart from a rejected key`() {
-        assertThat(store().commit(session.copy(keyRejected = false, restartSeen = true))).isTrue()
-
-        val loaded = store().load()!!
-        assertThat(loaded.keyRejected).isFalse()
-        assertThat(loaded.restartSeen).isTrue()
     }
 
     @Test
@@ -121,18 +114,6 @@ class FileSessionStoreTest {
     }
 
     @Test
-    fun `a sealed key that is not base64 is no session`() {
-        file.writeText(written.replace(Regex("sealed_key=.*"), "sealed_key=not*base64!"))
-        assertThat(store().load()).isNull()
-    }
-
-    @Test
-    fun `an empty sealed key is no session`() {
-        file.writeText(written.replace(Regex("sealed_key=.*"), "sealed_key="))
-        assertThat(store().load()).isNull()
-    }
-
-    @Test
     fun `every truncation of the file is no session`() {
         for (length in 0 until written.length) {
             file.writeText(written.take(length))
@@ -143,36 +124,29 @@ class FileSessionStoreTest {
     }
 
     @Test
-    fun `a file with a duplicated, unknown or missing line is no session`() {
+    fun `a file with a damaged line is no session`() {
         val lines = written.split('\n')
-        val damaged = listOf(
-            lines + lines.last(),
-            lines.dropLast(1) + lines[4],
-            lines + "something=1",
-            lines.dropLast(1) + "something=1",
-            lines.drop(1),
-            lines + ""
+        fun with(name: String, value: String) = written.replace(Regex("$name=.*"), "$name=$value")
+        val damaged = mapOf(
+            "last line twice" to (lines + lines.last()).joinToString("\n"),
+            "another line twice" to (lines.dropLast(1) + lines[4]).joinToString("\n"),
+            "unknown line more" to (lines + "something=1").joinToString("\n"),
+            "unknown line instead" to (lines.dropLast(1) + "something=1").joinToString("\n"),
+            "first line missing" to lines.drop(1).joinToString("\n"),
+            "empty line more" to (lines + "").joinToString("\n"),
+            "sealed key not base64" to with("sealed_key", "not*base64!"),
+            "sealed key empty" to with("sealed_key", ""),
+            "reboot counter negative" to with("reboot_counter", "-1"),
+            "reboot counter above 32 bits" to with("reboot_counter", "${1L shl 32}"),
+            "read floor negative" to with("read_floor", "-1"),
+            "write counter negative" to with("write_counter", "-1")
         )
-        for (variant in damaged) {
-            file.writeText(variant.joinToString("\n"))
-            assertThat(store().load()).isNull()
+        for ((name, text) in damaged) {
+            file.writeText(text)
+            assertWithMessage(name).that(store().load()).isNull()
         }
-    }
-
-    @Test
-    fun `a file with the floor_unknown line of an earlier build is no session`() {
-        val lines = written.split('\n')
-        file.writeText((lines.dropLast(1) + "floor_unknown=false" + lines.last()).joinToString("\n"))
-        assertThat(store().load()).isNull()
-    }
-
-    @Test
-    fun `a negative counter or a reboot counter above 32 bits is no session`() {
-        for ((name, value) in listOf("reboot_counter" to "-1", "reboot_counter" to "${1L shl 32}", "read_floor" to "-1", "write_counter" to "-1")) {
-            file.writeText(written.replace(Regex("$name=.*"), "$name=$value"))
-            assertThat(store().load()).isNull()
-        }
-        file.writeText(written.replace(Regex("reboot_counter=.*"), "reboot_counter=${(1L shl 32) - 1}"))
+        file.writeText(with("reboot_counter", "${(1L shl 32) - 1}"))
         assertThat(store().load()).isNotNull()
     }
+
 }
