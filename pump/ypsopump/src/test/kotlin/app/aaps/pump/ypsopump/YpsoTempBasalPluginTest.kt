@@ -7,6 +7,7 @@ import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.pump.PumpEnactResult
+import app.aaps.core.interfaces.pump.PumpRate
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.core.interfaces.queue.Command
@@ -536,6 +537,15 @@ class YpsoTempBasalPluginTest {
         result.saysThat(R.string.ypsopump_tbr_above_limit)
         assertThat(result.comment).contains("501")
         assertThat(tempBasalWrites()).isEqualTo(writes)
+    }
+
+    @Test
+    fun `core is given 500 percent of the pump's rate as the limit in units per hour, and none while the rate is not known`() {
+        fun capped(rate: Double) = rig.plugin.applyBasalConstraints(PumpRate(rate)).cU
+        assertThat(capped(8.0)).isEqualTo(8.0)
+        rig.ready()
+        assertThat(capped(4.0)).isEqualTo(4.0)
+        assertThat(capped(8.0)).isEqualTo(5.0)
     }
 
     /** Ends what runs, and its history read. */

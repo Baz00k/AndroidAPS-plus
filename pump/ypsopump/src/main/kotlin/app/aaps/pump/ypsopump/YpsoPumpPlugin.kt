@@ -8,6 +8,7 @@ import app.aaps.core.data.pump.defs.TimeChangeType
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.interfaces.InterfacesStrings
+import app.aaps.core.interfaces.constraints.PumpPluginConstraints
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.di.PumpDriver
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
@@ -130,7 +131,7 @@ class YpsoPumpPlugin(
         .description(TextRef.AndroidRes(R.string.ypsopump_description)),
     ownPreferences = YpsoStringNonKey.entries,
     aapsLogger, rh, preferences, commandQueue, notificationManager
-), Pump {
+), Pump, PumpPluginConstraints {
 
     private val notifications = YpsoNotifications(rh, notificationManager, uiInteraction, phoneTime) { driver.problem.value }
 
@@ -643,6 +644,13 @@ class YpsoPumpPlugin(
     /** 0, on which AAPS does not loop, before any schedule was read. */
     override val baseBasalRate: PumpRate
         get() = PumpRate(driver.basal.pumpHour()?.let(driver.basal::lastRate)?.div(100.0) ?: 0.0)
+
+    // The loop asks in U/h, and core knows this pump's limit only in percent. No cap while the rate is 0 or not known.
+    override fun applyBasalConstraints(absoluteRate: PumpRate): PumpRate {
+        val limit = baseBasalRate.cU * YpsoLimits.TEMP_BASAL_MAX_PERCENT / 100
+        return if (limit > 0) PumpRate(minOf(absoluteRate.cU, limit)) else absoluteRate
+    }
+
     override val reservoirLevel: StateFlow<PumpInsulin?> =
         driver.reading.mapState { reading -> (reading?.status?.reservoir as? Reservoir.Level)?.let { PumpInsulin(it.centiUnits / 100.0) } }
 
