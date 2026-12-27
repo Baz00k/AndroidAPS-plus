@@ -1,6 +1,7 @@
 package app.aaps.pump.ypsopump.driver
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 
 class YpsoKeyImportTest {
@@ -20,13 +21,6 @@ class YpsoKeyImportTest {
         assertThat(YpsoIdentity.of("YpsoPump_10123456", "EC:2A:F0:01:E2:41")).isNull()
         assertThat(YpsoIdentity.of("mylife YpsoPump 123456", "EC:2A:F0:01:E2:40")).isNull()
         assertThat(YpsoIdentity.of("YpsoPump_20123456", "EC:2A:F0:01:E2:40")).isNull()
-    }
-
-    @Test
-    fun `a session file for the paired pump is accepted when the pump's address was given in lower case`() {
-        val lowerCase = YpsoIdentity.of("YpsoPump_10123456", "ec:2a:f0:01:e2:40")!!
-        assertThat(lowerCase).isEqualTo(paired)
-        assertThat(YpsoKeyImport.parse(file(), lowerCase)).isInstanceOf(KeyImport.Candidate::class.java)
     }
 
     @Test
@@ -61,29 +55,27 @@ class YpsoKeyImportTest {
     }
 
     @Test
-    fun `a session file of the paired pump gives its key`() {
-        val read = YpsoKeyImport.parse(file(mac = paired.address.lowercase()), paired) as KeyImport.Candidate
-        assertThat(read.pump).isEqualTo(paired)
-        assertThat(read.key.size).isEqualTo(32)
+    fun `a session file of the paired pump gives its key, also with the address in lower case on either side`() {
+        val lowerCase = YpsoIdentity.of("YpsoPump_10123456", "ec:2a:f0:01:e2:40")!!
+        assertThat(lowerCase).isEqualTo(paired)
+        for (text in listOf(file(), file(mac = paired.address.lowercase()))) {
+            val read = YpsoKeyImport.parse(text, lowerCase) as KeyImport.Candidate
+            assertThat(read.pump).isEqualTo(paired)
+            assertThat(read.key.size).isEqualTo(32)
+        }
     }
 
     @Test
-    fun `a session file of another pump is refused`() {
-        assertThat(YpsoKeyImport.parse(file(serial = "10000001", mac = "EC:2A:F0:00:00:01"), paired))
-            .isEqualTo(KeyImport.Invalid(KeyImport.Reason.OTHER_PUMP))
-    }
-
-    @Test
-    fun `a session file whose serial and address do not belong together is refused`() {
-        assertThat(YpsoKeyImport.parse(file(mac = "EC:2A:F0:00:00:01"), paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.IDENTITY_INCONSISTENT))
-    }
-
-    @Test
-    fun `a file that is not a session file of schema version 1 is refused`() {
-        assertThat(YpsoKeyImport.parse(file(version = "2"), paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_SESSION_FILE))
-        assertThat(YpsoKeyImport.parse(file(version = "\"1\""), paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_SESSION_FILE))
-        assertThat(YpsoKeyImport.parse("{\"schema_version\": 1}", paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_SESSION_FILE))
-        assertThat(YpsoKeyImport.parse("{not json", paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_SESSION_FILE))
-        assertThat(YpsoKeyImport.parse(file(key = "abcd"), paired)).isEqualTo(KeyImport.Invalid(KeyImport.Reason.NOT_A_KEY))
+    fun `a session file of another pump, of mixed identity or not of schema version 1 is refused with that reason`() {
+        val refused = mapOf(
+            file(serial = "10000001", mac = "EC:2A:F0:00:00:01") to KeyImport.Reason.OTHER_PUMP,
+            file(mac = "EC:2A:F0:00:00:01") to KeyImport.Reason.IDENTITY_INCONSISTENT,
+            file(version = "2") to KeyImport.Reason.NOT_A_SESSION_FILE,
+            file(version = "\"1\"") to KeyImport.Reason.NOT_A_SESSION_FILE,
+            "{\"schema_version\": 1}" to KeyImport.Reason.NOT_A_SESSION_FILE,
+            "{not json" to KeyImport.Reason.NOT_A_SESSION_FILE,
+            file(key = "abcd") to KeyImport.Reason.NOT_A_KEY
+        )
+        for ((text, reason) in refused) assertWithMessage(text).that(YpsoKeyImport.parse(text, paired)).isEqualTo(KeyImport.Invalid(reason))
     }
 }

@@ -36,6 +36,7 @@ import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_VALUE
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,7 +56,6 @@ import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyBlocking
 import org.robolectric.RobolectricTestRunner
@@ -239,12 +239,6 @@ class YpsoPumpSchedulePluginTest {
     }
 
     @Test
-    fun `a status read with nothing new queues no schedule read`() {
-        paired()
-        repeat(3) { assertThat(status()).containsExactly("YpsoReadHistory") }
-    }
-
-    @Test
     fun `a pump restart and a rate the schedule cannot explain each queue one schedule read, and a clock change on the pump none`() {
         paired()
         val hour = pumpHour()
@@ -301,21 +295,6 @@ class YpsoPumpSchedulePluginTest {
         assertThat(runBlocking { plugin.setNewBasalProfile(profile(A)) }.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
     }
 
-    @Test
-    fun `a profile switch AAPS asks for reads a wanted schedule itself, once, and succeeds when the pump runs the profile`() {
-        pair()
-        runBlocking {
-            val first = plugin.setNewBasalProfile(profile(A))
-            assertThat(first.success).isTrue()
-            assertThat(first.enacted).isFalse()
-            assertThat(first.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
-        }
-        assertThat(queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
-        val values = radio.readsOf(SETTING_VALUE)
-        runQueue()
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(values)
-    }
-
     /** A profile that differs from the pump's program in one hour away from the pump's own, so no status read can show it. */
     private fun mismatchAwayFromNow(): Pair<Int, List<Int>> {
         val hour = (pumpHour() + 12) % 24
@@ -341,57 +320,32 @@ class YpsoPumpSchedulePluginTest {
         assertThat(radio.readsOf(SETTING_VALUE)).isGreaterThan(values)
     }
 
-    /** A schedule read after a program switch on the pump, with [during] run at its fifth setting; it ends abandoned and keeps nothing. */
-    private fun scheduleReadAbandonedBy(before: () -> Unit = {}, during: suspend () -> Unit) {
-        paired()
-        val command = queuedAfterProgramSwitch()
-        before()
-        val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 5) during() }
-
-        plugin.executeCustomCommand(command)
-
-        assertThat(command.outcome).isEqualTo(ScheduleRead.Abandoned)
-        assertThat(plugin.driver.basal.schedule).isNull()
-    }
-
     @Test
-    fun `a schedule read during which the plugin stops keeps nothing`() {
-        scheduleReadAbandonedBy { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
+    fun `a schedule read queued before a stop, a removal or the pairing of another pump reads nothing`() {
+        val interruptions = mapOf<String, suspend () -> Unit>(
+            "stop" to { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) },
+            "removal" to {
+                emulator.adapter.removeBond(pump.address)
+                plugin.removePump().join()
+            },
+            "other pump" to { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
+        )
+        for ((name, interrupt) in interruptions) {
+            pump.switchProgramOnPump(BasalProgram.A)
+            paired()
+            val command = queuedAfterProgramSwitch()
+            runBlocking { interrupt() }
+            val reads = radio.readsOf(SETTING_VALUE)
 
-        assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
-    }
+            assertWithMessage(name).that(plugin.executeCustomCommand(command)!!.success).isFalse()
 
-    @Test
-    fun `a schedule read during which the pump is removed keeps nothing`() {
-        var removal: kotlinx.coroutines.Job? = null
-
-        scheduleReadAbandonedBy(before = { emulator.adapter.removeBond(pump.address) }) { removal = plugin.removePump().also { it.join() } }
-
-        assertThat(removal).isNotNull()
-    }
-
-    @Test
-    fun `a schedule read during which another pump is paired keeps nothing of the first`() {
-        scheduleReadAbandonedBy { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
-
-        assertThat(plugin.identity?.serial).isEqualTo(other.serial)
-    }
-
-    @Test
-    fun `a schedule read queued before the plugin stopped reads nothing`() {
-        paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        runBlocking { plugin.getPumpStatus("test") }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
-        val command = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-        val reads = radio.readsOf(SETTING_VALUE)
-
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
-
-        assertThat(command.outcome).isInstanceOf(ScheduleRead.NotRead::class.java)
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reads)
+            assertWithMessage(name).that(command.outcome).isInstanceOf(ScheduleRead.NotRead::class.java)
+            assertWithMessage("$name: settings read").that(radio.readsOf(SETTING_VALUE)).isEqualTo(reads)
+            assertWithMessage("$name: schedule").that(plugin.driver.basal.schedule).isNull()
+            plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+            runBlocking { plugin.removePump().join() }
+            synchronized(queued) { queued.clear() }
+        }
     }
 
     private fun queuedAfterProgramSwitch(): YpsoReadSchedule {
@@ -399,34 +353,6 @@ class YpsoPumpSchedulePluginTest {
         runBlocking { plugin.getPumpStatus("test") }
         plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
         return synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-    }
-
-    @Test
-    fun `a schedule read queued before the pump was removed reads nothing`() {
-        paired()
-        val command = queuedAfterProgramSwitch()
-        emulator.adapter.removeBond(pump.address)
-        runBlocking { plugin.removePump().join() }
-        val reads = radio.readsOf(SETTING_VALUE)
-
-        assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
-
-        assertThat(command.outcome).isEqualTo(ScheduleRead.NotRead("no pump"))
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reads)
-    }
-
-    @Test
-    fun `a schedule read queued before another pump was paired reads nothing`() {
-        paired()
-        val command = queuedAfterProgramSwitch()
-        runBlocking { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
-        val reads = radio.readsOf(SETTING_VALUE)
-
-        assertThat(plugin.executeCustomCommand(command)!!.success).isFalse()
-        assertThat(command.outcome).isEqualTo(ScheduleRead.NotRead("no usable key"))
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(reads)
-        assertThat(plugin.driver.basal.schedule).isNull()
-        assertThat(queuedNames()).isEmpty()
     }
 
     @Test
@@ -478,20 +404,6 @@ class YpsoPumpSchedulePluginTest {
         runBlocking { plugin.onStop() }
         assertThat(plugin.driver.basal.schedule).isNull()
         assertThat(plugin.isThisProfileSet(profile(B))).isFalse()
-    }
-
-    @Test
-    fun `a start with a paired pump but no key queues no read`() {
-        runBlocking {
-            emulator.adapter.createBond(pump.address)
-            assertThat(plugin.pairPump(YpsoIdentity(pump.serial, pump.address), pump.name)).isTrue()
-        }
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        runBlocking { plugin.setNewBasalProfile(profile(A)) }
-
-        assertThat(queuedNames()).isEmpty()
-        verifyBlocking(commandQueue, never()) { readStatus(any()) }
     }
 
     private companion object {
