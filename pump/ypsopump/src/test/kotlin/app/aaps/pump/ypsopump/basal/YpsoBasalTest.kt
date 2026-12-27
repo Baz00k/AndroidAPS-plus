@@ -53,7 +53,8 @@ class YpsoBasalTest {
     @Test
     fun `nothing read reports no profile set, no rate and wants a read`() {
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotRead)
-        assertThat(basal.confirmedRate(3)).isNull()
+        assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.NotRead)
+        assertThat(basal.lastRate(3)).isNull()
         assertThat(carriedTo(at(6)) { basal.pumpHour() }).isNull()
         assertThat(basal.wanted).isTrue()
     }
@@ -172,10 +173,10 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `the rate is the confirmed schedule's at the pump's hour, not the phone's`() {
+    fun `the rate is the schedule's at the pump's hour, not the phone's`() {
         read(pumpAhead = 3 * 3_600_000L)
         assertThat(carriedTo(at(10)) { basal.pumpHour() }).isEqualTo(13)
-        assertThat(basal.confirmedRate(carriedTo(at(10)) { basal.pumpHour() }!!)).isEqualTo(A[13])
+        assertThat(basal.lastRate(carriedTo(at(10)) { basal.pumpHour() }!!)).isEqualTo(A[13])
     }
 
     @Test
@@ -186,7 +187,6 @@ class YpsoBasalTest {
             basal.finished(failed, basal.begin())
             assertThat(basal.schedule).isEqualTo(HeldSchedule(held, confirmed = false))
             assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
-            assertThat(basal.confirmedRate(3)).isNull()
             assertThat(basal.wanted).isFalse()
             minutes(3.9)
             assertThat(basal.wanted).isFalse()
@@ -235,6 +235,41 @@ class YpsoBasalTest {
         basal.finished(ScheduleRead.Read(PumpSchedule(BasalProgram.A, A, at(6), 7, clock())), began)
         assertThat(basal.schedule?.confirmed).isTrue()
         assertThat(basal.wanted).isTrue()
+    }
+
+    /** What a percent above 100 is checked against. */
+    private fun lastReadAfter(doubt: () -> Unit): ProfileCheck {
+        read()
+        doubt()
+        assertThat(basal.schedule?.confirmed).isFalse()
+        return basal.checkLastRead(profile(A))
+    }
+
+    @Test
+    fun `rates that could not be read again still count as the last ones read`() {
+        val lost = { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
+        assertThat(lastReadAfter(lost)).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.checkLastRead(asked)).isInstanceOf(ProfileCheck.Differs::class.java)
+        assertThat(lastReadAfter { reboot = reboot!! + 1 }).isEqualTo(ProfileCheck.Set)
+        assertThat(lastReadAfter { basal.scanned(emptyList(), clock(), rowsLost = true) }).isEqualTo(ProfileCheck.Set)
+    }
+
+    @Test
+    fun `rates the pump showed to have changed count again only once read whole`() {
+        val lost = { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
+        val changes = listOf(
+            { basal.scanned(listOf(row(6)), clock()) },
+            { carriedTo(at(9)) { basal.statusRead(status(999)) } },
+            { lost(); carriedTo(at(9)) { basal.statusRead(status(999)) } },
+            { basal.finished(ScheduleRead.ChangedDuringRead("switched"), basal.begin()) }
+        )
+        for (change in changes) {
+            assertThat(lastReadAfter(change)).isEqualTo(ProfileCheck.NotConfirmed)
+            lost()
+            assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
+            read()
+            assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.Set)
+        }
     }
 
     @Test

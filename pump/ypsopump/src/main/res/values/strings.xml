@@ -131,7 +131,7 @@
     <string name="ypsopump_tbr_out_of_range">Not started: %1$d %% for %2$d min is not possible. The YpsoPump takes 0 to 500 %% for 15 min to 24 hours.</string>
     <string name="ypsopump_tbr_above_limit">Not started: this would be %1$d %% of the pump\'s basal rate. The YpsoPump takes at most 500 %%.</string>
     <string name="ypsopump_tbr_no_pump">No pump is paired, or its pump key does not work. AAPS changed nothing on the pump.</string>
-    <string name="ypsopump_tbr_schedule_not_confirmed">Not started: AAPS does not know the pump\'s basal rate now.</string>
+    <string name="ypsopump_tbr_rate_not_known">Not started: AAPS does not know the pump\'s basal rate now.</string>
     <string name="ypsopump_tbr_no_base_rate">Not started: the pump\'s basal rate is 0 U/h now, so a temporary basal would give nothing.</string>
     <string name="ypsopump_tbr_profile_not_set">Not started: AAPS cannot confirm that the pump\'s basal rates match your profile. Until then, it starts no temporary basal above 100 %.</string>
     <string name="ypsopump_tbr_pump_stopped">Not started: the pump is in Stop. Put it in Run first.</string>
