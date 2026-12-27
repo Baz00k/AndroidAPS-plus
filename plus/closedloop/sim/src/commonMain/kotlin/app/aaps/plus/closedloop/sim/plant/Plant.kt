@@ -22,7 +22,8 @@ data class PlantState(
     val timeMs: Long,
     val plasmaGlucoseMgdl: Double,
     val sensitivityFactor: Double = 1.0,
-    val activeCarbGrams: Double = 0.0
+    val activeCarbGrams: Double = 0.0,
+    val interstitialGlucoseMgdl: Double = plasmaGlucoseMgdl
 )
 
 interface Plant {
