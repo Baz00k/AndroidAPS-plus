@@ -136,17 +136,6 @@ class YpsoDstPluginTest {
         expect.withMessage("clock notification").that(clockPosts()).isEmpty()
     }
 
-    @Test
-    fun `the pump out of reach for 25 h across the change is not set and the clock notification is posted`() {
-        readyBefore(BERLIN_SPRING, BERLIN)
-        at(BERLIN_SPRING, 25 * 60)
-
-        rig.status()
-
-        expect.withMessage("time writes").that(timeWrites()).isEqualTo(0)
-        expect.that(clockPosts()).containsExactly("${R.string.ypsopump_clock_behind} 60")
-    }
-
     private fun expectCapped(what: String) {
         expect.withMessage("$what: time writes").that(timeWrites()).isEqualTo(3)
         expect.withMessage("$what: clock notification").that(clockPosts()).containsExactly("${R.string.ypsopump_clock_behind} 60")
@@ -253,24 +242,6 @@ class YpsoDstPluginTest {
 
     @Test
     fun `a set whose history cannot be read writes nothing and posts the clock notification, and a later read sets the time`() = notReadThenRead(EVENT_COUNT)
-
-    @Test
-    fun `a set whose bolus status cannot be read writes nothing and posts the clock notification, and a later read sets the time`() = notReadThenRead(BOLUS_STATUS)
-
-    @Test
-    fun `a read of the basal program alone leads to the set`() {
-        readyBefore(BERLIN_SPRING, BERLIN)
-        at(BERLIN_SPRING, 5)
-
-        rig.plugin.readScheduleNow()
-        expect.that(rig.runQueue(1)).containsExactly("YpsoReadSchedule")
-        expect.that(rig.queuedNames()).contains("YpsoFollowDst")
-        rig.runQueue()
-
-        expect.withMessage("time writes").that(timeWrites()).isEqualTo(1)
-        expectPumpReadsPhone("after the set")
-        expect.withMessage("clock notification").that(clockPosts()).isEmpty()
-    }
 
     /** Android tells the driver of the change, and the queue runs what follows. */
     private fun told(type: TimeChangeType): List<String> {

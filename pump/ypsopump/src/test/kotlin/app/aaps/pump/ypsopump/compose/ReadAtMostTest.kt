@@ -19,17 +19,13 @@ class ReadAtMostTest {
     }
 
     @Test
-    fun `a file longer than the limit is read only up to the limit`() {
+    fun `a file longer than the limit is read only up to the limit, and a shorter one whole`() {
         val stream = Endless()
 
         val bytes = stream.readAtMost(LIMIT)
 
         assertThat(bytes.size).isEqualTo(LIMIT)
         assertThat(stream.taken).isEqualTo(LIMIT.toLong())
-    }
-
-    @Test
-    fun `a shorter file is read whole`() {
         assertThat("key".byteInputStream().readAtMost(LIMIT)).isEqualTo("key".toByteArray())
     }
 

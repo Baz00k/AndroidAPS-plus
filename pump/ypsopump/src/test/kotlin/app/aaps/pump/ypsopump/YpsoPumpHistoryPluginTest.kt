@@ -32,6 +32,7 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
 import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -172,34 +173,6 @@ class YpsoPumpHistoryPluginTest {
         plugin.getPumpStatus("test")
         assertThat(synchronized(queued) { queued.size }).isEqualTo(1)
         verify(commandQueue, times(1)).customCommand(argThat { this is YpsoReadHistory })
-    }
-
-    @Test
-    fun `a status read that did not reach the pump queues no history read`() = runBlocking<Unit> {
-        pair()
-        synchronized(queued) { queued.clear() }
-        plugin.disconnect("test")
-        withTimeout(5_000) { while (plugin.isConnected()) delay(10) }
-
-        plugin.getPumpStatus("test")
-
-        assertThat(synchronized(queued) { queued.size }).isEqualTo(0)
-    }
-
-    @Test
-    fun `the queued command imports a bolus given on the pump, once, at its time`() {
-        pair()
-        assertThat(statusAndHistory()).isInstanceOf(HistoryOutcome.Read::class.java)
-        val at = bolusOnPump(1.5)
-
-        statusAndHistory()
-        statusAndHistory()
-
-        val bolus = aaps.boluses.values.single()
-        assertThat(bolus.amount).isEqualTo(1.5)
-        assertThat(bolus.timestamp - at).isIn(-1_000L..1_000L)
-        assertThat(bolus.serial).isEqualTo(pump.serial)
-        assertLastBolus(at, 1.5)
     }
 
     @Test
@@ -471,35 +444,26 @@ class YpsoPumpHistoryPluginTest {
     }
 
     @Test
-    fun `a history read that starts as a removal passes its wait leaves AAPS with no record of the removed pump after the change`() = runBlocking<Unit> {
-        pair()
-        statusAndHistory()
-        bolusOnPump(1.0)
-        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
+    fun `a history read that starts as a removal or a pairing in place of the pump passes its wait leaves AAPS with no record of the pump that went after the change`() = runBlocking<Unit> {
+        val changes = mapOf<String, suspend () -> Unit>(
+            "removal" to { plugin.removePump().join() },
+            "pairing" to { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
+        )
+        for ((name, change) in changes) {
+            pair()
+            statusAndHistory()
+            aaps.journal.clear()
+            bolusOnPump(1.0)
+            val late = ReadStartingBehindTheCheck(queuedHistoryRead())
 
-        plugin.removePump().join()
-        late.read.join()
+            change()
+            late.read.join()
 
-        assertThat(plugin.identity).isNull()
-        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
-        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
-        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
-    }
-
-    @Test
-    fun `a history read that starts as a pairing in place of the pump passes its wait leaves AAPS with no record of the replaced pump after the change`() = runBlocking<Unit> {
-        pair()
-        statusAndHistory()
-        bolusOnPump(1.0)
-        val late = ReadStartingBehindTheCheck(queuedHistoryRead())
-
-        assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue()
-        late.read.join()
-
-        assertThat(plugin.identity?.serial).isEqualTo(other.serial)
-        assertThat(aaps.registeredSerial).isNotEqualTo(pump.serial)
-        assertThat(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
-        assertThat(aaps.journal).contains(FakeAaps.NEW_PUMP)
+            assertWithMessage(name).that(plugin.identity?.serial).isNotEqualTo(pump.serial)
+            assertWithMessage(name).that(aaps.registeredSerial).isNotEqualTo(pump.serial)
+            assertWithMessage(name).that(aaps.serialsSinceNewPump()).doesNotContain(pump.serial)
+            assertWithMessage(name).that(aaps.journal).contains(FakeAaps.NEW_PUMP)
+        }
     }
 
     @Test

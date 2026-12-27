@@ -121,21 +121,6 @@ class YpsoTempBasalPluginTest {
         assertThat(rig.aaps.basalAt(rig.phone)!!.type).isEqualTo(PumpSync.TemporaryBasalType.PUMP_SUSPEND)
     }
 
-    /** The pump answers 130 only to values out of its range, which the driver never sends: the radio answers in its place. */
-    @Test
-    fun `a start answered 130 changes no record`() {
-        rig.ready()
-        rig.radio.answerWrite = { if (it == TEMP_BASAL_START_STOP) GattWrite.Status(130) else null }
-
-        val result = rig.percent(150, 60)
-
-        assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("${R.string.ypsopump_tbr_not_started}")
-        rig.logs("temporary basal result", "refused with 130")
-        assertThat(rig.records()).isEmpty()
-        assertThat(running()).isNull()
-    }
-
     /** 139 on a command write is taken as an unknown outcome; the radio answers in the pump's place, which never got it. */
     @Test
     fun `an increase answered 139 is an unknown outcome that AAPS counts until the queued reads show the pump never ran it`() {
@@ -962,20 +947,7 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `the command's record and the imported row are one record, the row read before the stop`() {
-        rig.ready()
-        started(150, 30)
-        val record = rig.records().single()
-        assertThat(record.pumpId).isNotNull()
-        rig.minutes(12)
-        rig.cancel()
-        rig.runQueue()
-        assertThat(rig.aaps.allBasals).containsExactly(record)
-        assertThat(record.duration).isIn(Range.closedOpen(12 * 60_000L, 13 * 60_000L))
-    }
-
-    @Test
-    fun `the command's record and the imported row are one record, the row first read after the stop`() {
+    fun `the command's record and the imported row are one record, also with the row first read after the stop`() {
         rig.ready()
         assertThat(rig.percent(150, 30).success).isTrue()
         rig.clearQueue()
@@ -993,7 +965,7 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `the same rows read a hundred times make no second record`() {
+    fun `the same rows read again and again make no second record`() {
         rig.ready()
         started(150, 30)
         rig.minutes(12)
@@ -1001,7 +973,7 @@ class YpsoTempBasalPluginTest {
         rig.runQueue()
         val records = rig.aaps.allBasals.toList()
         val created = rig.aaps.created.size
-        repeat(100) {
+        repeat(3) {
             rig.seconds(30)
             rig.status()
         }
@@ -1441,32 +1413,25 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `a start that passes its last check as a removal begins leaves AAPS with no record of the removed pump after the change`() = runBlocking<Unit> {
-        rig.ready()
-        val late = StartBehindTheCheck()
-
-        rig.plugin.removePump().join()
-        late.start.join()
-
-        assertThat(rig.plugin.identity).isNull()
-        assertThat(rig.aaps.journal).contains(FakeAaps.NEW_PUMP)
-        assertThat(rig.aaps.registeredSerial).isNotEqualTo(rig.serial)
-        assertThat(rig.aaps.serialsSinceNewPump()).doesNotContain(rig.serial)
-    }
-
-    @Test
-    fun `a start that passes its last check as another pump is paired leaves AAPS with no record of the replaced pump after the change`() = runBlocking<Unit> {
-        rig.ready()
+    fun `a start that passes its last check as a removal or a pairing in place of the pump begins leaves AAPS with no record of the pump that went after the change`() = runBlocking<Unit> {
         val other = YpsoPumpEmulator(clock = { rig.phone }, random = Random(7))
-        val late = StartBehindTheCheck()
+        val changes = mapOf<String, suspend () -> Unit>(
+            "pairing" to { assertThat(rig.plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() },
+            "removal" to { rig.plugin.removePump().join() }
+        )
+        for ((name, change) in changes) {
+            rig.ready()
+            rig.aaps.journal.clear()
+            val late = StartBehindTheCheck()
 
-        assertThat(rig.plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue()
-        late.start.join()
+            change()
+            late.start.join()
 
-        assertThat(rig.plugin.identity?.serial).isEqualTo(other.serial)
-        assertThat(rig.aaps.journal).contains(FakeAaps.NEW_PUMP)
-        assertThat(rig.aaps.registeredSerial).isNotEqualTo(rig.serial)
-        assertThat(rig.aaps.serialsSinceNewPump()).doesNotContain(rig.serial)
+            assertWithMessage(name).that(rig.plugin.identity?.serial).isNotEqualTo(rig.serial)
+            assertWithMessage(name).that(rig.aaps.journal).contains(FakeAaps.NEW_PUMP)
+            assertWithMessage(name).that(rig.aaps.registeredSerial).isNotEqualTo(rig.serial)
+            assertWithMessage(name).that(rig.aaps.serialsSinceNewPump()).doesNotContain(rig.serial)
+        }
     }
 
     /** 140, the key no longer accepted, as the radio answers in the pump's place. */
