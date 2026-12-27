@@ -1,5 +1,6 @@
 package app.aaps.pump.ypsopump
 
+import app.aaps.core.data.model.BS
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationAction
@@ -291,7 +292,7 @@ class YpsoTempBasalPluginTest {
     }
 
     @Test
-    fun `a refused increase leaves a running 50 percent and a running 0 percent`() {
+    fun `an increase refused to a person leaves a running 50 percent and a running 0 percent`() {
         rig.ready()
         profileNotSet()
         for (percent in listOf(50, 0)) {
@@ -308,6 +309,91 @@ class YpsoTempBasalPluginTest {
             assertThat(running()!!.percent).isEqualTo(percent)
             rig.checkTempBasal()
         }
+    }
+
+    /** The loop asks for 200 % twice while 0 % runs, and then for an SMB, which core sends only after a success. */
+    private fun loopGetsOwnBasal(text: Int) {
+        assertThat(rig.percent(0, 120).success).isTrue()
+        rig.runQueue()
+        rig.minutes(5)
+
+        val first = rig.absolute(2.0, 30, enforceNew = false)
+
+        assertWithMessage(first.comment).that(first.success).isTrue()
+        assertThat(first.enacted).isTrue()
+        first.saysThat(text)
+        assertThat(running()).isNull()
+        rig.runQueue()
+        rig.checkTempBasal()
+
+        rig.minutes(5)
+        val writes = tempBasalWrites()
+        val again = rig.absolute(2.0, 30, enforceNew = false)
+        assertWithMessage(again.comment).that(again.success).isTrue()
+        assertThat(again.enacted).isFalse()
+        assertThat(tempBasalWrites()).isEqualTo(writes)
+        assertThat(running()).isNull()
+        assertThat(rig.bolus(0.5, BS.Type.SMB).success).isTrue()
+    }
+
+    @Test
+    fun `the loop's refused increase ends a running 0 percent while the rates are not confirmed`() {
+        rig.ready()
+        rig.plugin.readScheduleNow()
+        repeat(3) { assertThat(rig.emulator.loseSettingRead()).isTrue() }
+        rig.runQueue()
+        assertThat(rig.plugin.driver.basal.schedule?.confirmed).isFalse()
+        loopGetsOwnBasal(R.string.ypsopump_tbr_schedule_not_confirmed)
+    }
+
+    @Test
+    fun `the loop's refused increase ends a running 0 percent while the rates differ from the profile`() {
+        rig.ready()
+        profileNotSet()
+        loopGetsOwnBasal(R.string.ypsopump_tbr_profile_not_set)
+    }
+
+    @Test
+    fun `the loop's refused increase ends a running 0 percent while the pump clock is off`() {
+        rig.ready()
+        rig.minutes(20)
+        drift(6 * 60_000L)
+        loopGetsOwnBasal(R.string.ypsopump_tbr_clock_off)
+    }
+
+    @Test
+    fun `the loop's refused increase leaves a running increase up to what it asks for, and ends a higher one`() {
+        rig.ready()
+        started(200, 60)
+        rig.minutes(5)
+        profileNotSet()
+        val writes = tempBasalWrites()
+
+        val higher = rig.percent(300, 30, enforceNew = false)
+
+        assertWithMessage(higher.comment).that(higher.success).isTrue()
+        assertThat(higher.percent).isEqualTo(200)
+        assertThat(tempBasalWrites()).isEqualTo(writes)
+        assertThat(running()!!.percent).isEqualTo(200)
+
+        assertThat(rig.percent(150, 30, enforceNew = false).success).isTrue()
+        assertThat(running()).isNull()
+        rig.runQueue()
+        rig.checkTempBasal()
+    }
+
+    @Test
+    fun `the loop's refused increase is no success when the stop of what runs has an unknown outcome`() {
+        rig.ready()
+        profileNotSet()
+        assertThat(rig.percent(0, 120).success).isTrue()
+        rig.runQueue()
+        assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
+
+        val result = rig.percent(200, 30, enforceNew = false)
+
+        assertWithMessage(result.comment).that(result.success).isFalse()
+        result.saysThat(R.string.ypsopump_tbr_stop_unknown)
     }
 
     // The limits.
