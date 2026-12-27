@@ -17,14 +17,16 @@ import app.aaps.core.interfaces.queue.CustomCommand
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.ui.UiInteraction
 import app.aaps.core.interfaces.utils.DateUtil
-import app.aaps.core.keys.interfaces.NonPreferenceKey
-import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.pump.ypsopump.FakeResult
 import app.aaps.pump.ypsopump.MemorySessionStore
 import app.aaps.pump.ypsopump.R
 import app.aaps.pump.ypsopump.RecordingLogger
 import app.aaps.pump.ypsopump.TestVault
+import app.aaps.pump.ypsopump.ConnectAttempts
+import app.aaps.pump.ypsopump.HANG_MILLIS
+import app.aaps.pump.ypsopump.preferencesIn
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import app.aaps.pump.ypsopump.YpsoPumpPlugin
 import app.aaps.pump.ypsopump.YpsoReadHistory
 import app.aaps.pump.ypsopump.clock.FakePhoneTime
@@ -46,7 +48,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -87,13 +88,8 @@ class YpsoHistoryViewModelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Volatile private var phone = START
     private val pump = YpsoPumpEmulator(clock = { phone }, random = Random(41))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
-    private val stored = mutableMapOf<String, String>()
-    private val preferences: Preferences = mock {
-        on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
-        on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
-        on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
-    }
+    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 0, frameMillis = 0)
+    private val attempts = ConnectAttempts(emulator)
 
     /** While set, a finished bolus is not put into words: the load that reads one does not end. */
     @Volatile private var wordingHeld: CountDownLatch? = null
@@ -102,7 +98,7 @@ class YpsoHistoryViewModelTest {
         if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
     })
     private val dateUtil: DateUtil = mock { on { dateAndTimeString(any<Long>()) } doAnswer { "at ${it.arguments[0]}" } }
-    private val historyReads = mutableListOf<HistoryOutcome?>()
+    private val historyReads = MutableStateFlow(emptyList<HistoryOutcome?>())
     @Volatile private var driverReads = false
     private val commandQueue: CommandQueue = mock {
         on { isCustomCommandInQueue(any()) } doAnswer { driverReads }
@@ -111,7 +107,7 @@ class YpsoHistoryViewModelTest {
             else when (val command = call.arguments[0] as CustomCommand) {
                 is YpsoReadHistory -> withContext(Dispatchers.Default) {
                     connect()
-                    plugin.executeCustomCommand(command)!!.also { synchronized(historyReads) { historyReads += command.outcome } }
+                    plugin.executeCustomCommand(command)!!.also { historyReads.update { it + command.outcome } }
                 }
 
                 else               -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
@@ -123,8 +119,8 @@ class YpsoHistoryViewModelTest {
     private val ledger = YpsoHistoryLedger(database)
     private val logger = RecordingLogger()
     private val plugin = YpsoPumpPlugin(
-        logger, rh, preferences, commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
-        emulator, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
+        logger, rh, preferencesIn(mutableMapOf()), commandQueue, mock<NotificationManager>(), mock<BlePreCheck>(),
+        attempts, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileInForce(), FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
     )
     private val viewModels = ViewModelStore()
     private val viewModelJobs = mutableListOf<Job>()
@@ -163,14 +159,13 @@ class YpsoHistoryViewModelTest {
         plugin.offerKey(pump.key)
         connect()
         assertThat(plugin.verifyOfferedKey().success).isTrue()
-        withTimeout(5_000) { while (synchronized(historyReads) { historyReads.isEmpty() }) delay(10) }
-        synchronized(historyReads) { historyReads.clear() }
+        withTimeout(HANG_MILLIS) { historyReads.first { it.isNotEmpty() } }
+        historyReads.value = emptyList()
     }
 
     private suspend fun connect() {
         if (plugin.isConnected()) return
-        plugin.connect("test")
-        withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
+        attempts.ended { plugin.connect("test") }
     }
 
     private fun row(sequence: Long, type: Int, value1: Int, value2: Int = 0, value3: Int = 0, placedAt: Long? = START + sequence * 60_000L) = LedgerRowEntity(
@@ -282,12 +277,12 @@ class YpsoHistoryViewModelTest {
         screen.reload()
         testScheduler.advanceTimeBy(5_000)
         assertThat(screen.uiState.value.isLoading).isTrue()
-        assertThat(historyReads).isEmpty()
+        assertThat(historyReads.value).isEmpty()
 
         driverReads = false
         val state = screen.uiState.first { !it.isLoading }
         assertThat(state.statusMessage).isEmpty()
-        assertThat(historyReads).hasSize(1)
+        assertThat(historyReads.value).hasSize(1)
     }
 
     @Test
@@ -307,7 +302,7 @@ class YpsoHistoryViewModelTest {
         screen.reload()
         screen.uiState.first { it.isLoading }
         screen.uiState.first { !it.isLoading }
-        assertThat(historyReads).hasSize(1)
+        assertThat(historyReads.value).hasSize(1)
 
         val at = phone
         assertThat(pump.bolusOnPump(1.5)).isTrue()
@@ -317,8 +312,8 @@ class YpsoHistoryViewModelTest {
         screen.uiState.first { it.isLoading }
         val state = screen.uiState.first { !it.isLoading }
 
-        assertThat(historyReads).hasSize(2)
-        assertThat(historyReads.last()).isInstanceOf(HistoryOutcome.Read::class.java)
+        assertThat(historyReads.value).hasSize(2)
+        assertThat(historyReads.value.last()).isInstanceOf(HistoryOutcome.Read::class.java)
         assertThat(state.statusMessage).isEmpty()
         val bolus = state.records.single { it.text == rh.gs(R.string.ypsopump_history_bolus, 1.5) }
         assertThat(bolus.time.removePrefix("at ").toLong() - at).isIn(-1_000L..1_000L)

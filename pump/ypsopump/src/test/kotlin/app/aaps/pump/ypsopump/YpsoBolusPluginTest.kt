@@ -45,36 +45,36 @@ import java.util.concurrent.atomic.AtomicBoolean
 class YpsoBolusPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
-    private val rigs = mutableListOf<TempBasalRig>()
+    private val rigs = mutableListOf<PluginRig>()
     private val rig = rig(FILE)
     private val pump get() = rig.pump
 
     @After
     fun tearDown() = rigs.forEach { it.close() }
 
-    private fun rig(file: String) = TempBasalRig(context, RATES, file).also { rigs += it }
+    private fun rig(file: String) = PluginRig(context, RATES, file).also { rigs += it }
 
-    private fun TempBasalRig.bolusWrites(): Int = radio.writesOf(BOLUS_START_STOP)
+    private fun PluginRig.bolusWrites(): Int = radio.writesOf(BOLUS_START_STOP)
 
-    private fun TempBasalRig.given(): List<Double> = pump.state(linkUp = false).boluses
+    private fun PluginRig.given(): List<Double> = pump.state(linkUp = false).boluses
 
-    private fun TempBasalRig.waiting(): Int = ledger.bolusAttempts.all(serial).size
+    private fun PluginRig.waiting(): Int = ledger.bolusAttempts.all(serial).size
 
-    private fun TempBasalRig.record(): FakeAaps.Bolus = aaps.validBoluses.single()
+    private fun PluginRig.record(): FakeAaps.Bolus = aaps.validBoluses.single()
 
     /** The pump id of the newest row the driver holds, which is the bolus's when nothing came after it. */
-    private fun TempBasalRig.newestRowId(): Long = ledger.newest(serial)!!.pumpId
+    private fun PluginRig.newestRowId(): Long = ledger.newest(serial)!!.pumpId
 
     private fun PumpEnactResult.saysThat(text: Int) = assertWithMessage(comment).that(comment).startsWith("$text")
 
     /** Stop as core presses it: the progress first, then the driver. */
-    private fun TempBasalRig.pressStop() {
+    private fun PluginRig.pressStop() {
         progress.stopPressed()
         plugin.stopBolusDelivering()
     }
 
     /** Stop pressed, from another thread, while the command pauses after the pump has given [units]. */
-    private fun TempBasalRig.stopInPauseAt(units: Double, whenPressed: () -> Unit = {}) {
+    private fun PluginRig.stopInPauseAt(units: Double, whenPressed: () -> Unit = {}) {
         var pressed = false
         phoneTime.pause = { millis ->
             if (!pressed && progress.state.value!!.delivered.cU >= units) {
@@ -108,7 +108,7 @@ class YpsoBolusPluginTest {
         assertWithMessage("the command read history itself").that(rig.queuedNames()).isEmpty()
     }
 
-    private class Refusal(val name: String, val text: Int, val units: Double = 1.0, val args: String = "", val setup: TempBasalRig.() -> Unit)
+    private class Refusal(val name: String, val text: Int, val units: Double = 1.0, val args: String = "", val setup: PluginRig.() -> Unit)
 
     @Test
     fun `each refusal sends nothing to the pump and leaves AAPS no record`() {
@@ -313,7 +313,7 @@ class YpsoBolusPluginTest {
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(3.0, 5.0)
     }
 
-    private class StoppedByPump(val name: String, val asked: Double, val gave: Double, val setup: TempBasalRig.() -> Unit)
+    private class StoppedByPump(val name: String, val asked: Double, val gave: Double, val setup: PluginRig.() -> Unit)
 
     /**
      * The pump Stop comes right after the second read, a second after the write: 0.555 U, which the pump gives as 0.55 U.
@@ -489,7 +489,7 @@ class YpsoBolusPluginTest {
         assertThat(rig.aaps.validBoluses.map { it.amount }).containsExactly(2.77)
     }
 
-    private class FailedStop(val name: String, val given: Double, val writes: Int = 3, val whenPressed: TempBasalRig.() -> Unit)
+    private class FailedStop(val name: String, val given: Double, val writes: Int = 3, val whenPressed: PluginRig.() -> Unit)
 
     /**
      * The first cancel, at 5 s as in the stop during a bolus, does not end it. The next follows a read a second later:
@@ -497,7 +497,7 @@ class YpsoBolusPluginTest {
      */
     @Test
     fun `a stop that did not end the bolus is sent again after a status read that shows it delivering`() {
-        fun TempBasalRig.answerFirstCancel(answer: GattWrite) {
+        fun PluginRig.answerFirstCancel(answer: GattWrite) {
             radio.answerWrite = { if (it == BOLUS_START_STOP && bolusWrites() == 2) answer else null }
         }
         val failures = listOf(
@@ -671,7 +671,7 @@ class YpsoBolusPluginTest {
             rig.runningCommand = { it == type && runs.get().also { running -> if (running) asked.trySend(Unit) } }
 
             val removal = rig.plugin.removePump()
-            withTimeout(5_000) { repeat(2) { asked.receive() } }
+            withTimeout(HANG_MILLIS) { repeat(2) { asked.receive() } }
             assertWithMessage("$type").that(rig.plugin.identity).isNotNull()
 
             runs.set(false)

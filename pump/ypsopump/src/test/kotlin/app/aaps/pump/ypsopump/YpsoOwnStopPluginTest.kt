@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class YpsoOwnStopPluginTest {
 
-    private val rig = TempBasalRig(RuntimeEnvironment.getApplication(), List(24) { 100 }, "ypso_own_stop_test.db")
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), List(24) { 100 }, "ypso_own_stop_test.db")
     private val pump get() = rig.pump
 
     @After
