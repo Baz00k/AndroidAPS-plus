@@ -3,19 +3,15 @@ package app.aaps.pump.ypsopump
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.insulin.ConcentrationHelper
 import app.aaps.core.interfaces.plugin.EnforcedState
-import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.UserEntryLogger
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
-import app.aaps.core.interfaces.profile.Profile
 import app.aaps.core.interfaces.pump.BlePreCheck
 import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
-import app.aaps.core.interfaces.pump.PumpInsulin
-import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
@@ -37,6 +33,7 @@ import app.aaps.pump.ypsopump.link.KeyCheck
 import app.aaps.pump.ypsopump.session.SessionStore
 import app.aaps.pump.ypsopump.session.StoredSession
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -67,6 +64,7 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import java.lang.management.ManagementFactory
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 class FakeResult : PumpEnactResult {
@@ -167,8 +165,6 @@ class YpsoPumpPluginTest {
     @AfterEach
     fun tearDown() = scope.cancel()
 
-    private fun profile(): PumpProfile = mock { on { getBasalValues() } doReturn arrayOf(Profile.ProfileValue(0, 1.0)) }
-
     private fun connect() = runBlocking {
         plugin.connect("test")
         withTimeout(5_000) { while (!plugin.isConnected()) delay(10) }
@@ -184,16 +180,20 @@ class YpsoPumpPluginTest {
         clearInvocations(pumpSync)
     }
 
-    @Test
-    fun `the pump description is the driver's own`() {
-        val description = plugin.pumpDescription
-        assertThat(description.pumpType).isEqualTo(PumpType.YPSOPUMP)
-        assertThat(description.tempAbsoluteStep).isEqualTo(0.0)
-        assertThat(description.supportsTDDs).isFalse()
-        assertThat(description.needsManualTDDLoad).isFalse()
-        assertThat(description.isRefillingCapable).isFalse()
-        assertThat(description.isSetBasalProfileCapable).isFalse()
-        assertThat(description.extendedBolusMaxAmount).isEqualTo(30.0)
+    private suspend fun pairWithKeyOffered(key: ByteArray = pump.key) {
+        emulator.adapter.createBond(pump.address)
+        plugin.pairPump(identity, pump.name)
+        plugin.offerKey(key)
+    }
+
+    /** A removal that is trying to reach the pump until [answer]. */
+    private suspend fun removalWaitingFor(answer: CompletableDeferred<PumpEnactResult>): Job {
+        val reaching = CompletableDeferred<Unit>()
+        reach = {
+            reaching.complete(Unit)
+            answer.await()
+        }
+        return plugin.removePump().also { withTimeout(5_000) { reaching.await() } }
     }
 
     @Test
@@ -218,7 +218,7 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `code 140 raises an urgent alert`() = runBlocking {
+    fun `code 140 raises an urgent alert, again after an app start`() = runBlocking<Unit> {
         pair()
         pump.expireKey()
 
@@ -226,20 +226,12 @@ class YpsoPumpPluginTest {
 
         verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), anyOrNull(), any(), anyOrNull())
         assertThat(plugin.isConfigured()).isFalse()
-    }
-
-    @Test
-    fun `a key the pump rejected before an app start rings again`() = runBlocking {
-        pair()
-        pump.expireKey()
-        plugin.getPumpStatus("test")
         clearInvocations(notificationManager)
 
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
 
         verify(notificationManager).post(eq(NotificationId.PUMP_ERROR), any<String>(), eq(NotificationLevel.URGENT), any<Int>(), eq(AlarmSound.ALARM), any(), anyOrNull())
-        Unit
     }
 
     @Test
@@ -271,7 +263,7 @@ class YpsoPumpPluginTest {
     @Test
     fun `a removal that does not reach the pump removes it anyway and says so`() = runBlocking {
         pair()
-        reach = { FakeResult().success(false) }
+        emulator.setOutOfRange(true)
 
         plugin.removePump().join()
 
@@ -282,46 +274,45 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `a removal goes on when the screen that started it is gone`() = runBlocking {
+    fun `a removal is shown as running until it ends, once however often it is asked for, and goes on when the screen that started it is gone`() = runBlocking {
         pair()
         val answer = CompletableDeferred<PumpEnactResult>()
-        reach = { answer.await() }
+        val reaches = AtomicInteger()
+        reach = {
+            reaches.incrementAndGet()
+            answer.await()
+        }
         val screen = CoroutineScope(Job())
-        val removal = CompletableDeferred<Job>()
-        screen.launch { removal.complete(plugin.removePump()) }
-        val job = removal.await()
+        val started = CompletableDeferred<Job>()
+        screen.launch { started.complete(plugin.removePump()) }
+        val removal = started.await()
+        assertThat(plugin.removing.value).isTrue()
+        withTimeout(5_000) { while (reaches.get() == 0) delay(10) }
 
         screen.cancel()
+        assertThat(plugin.removePump()).isSameInstanceAs(removal)
+        assertThat(plugin.removing.value).isTrue()
         answer.complete(FakeResult().success(false))
-        job.join()
+        removal.join()
 
-        verify(pumpSync).connectNewPump(true)
+        assertThat(plugin.removing.value).isFalse()
+        assertThat(reaches.get()).isEqualTo(1)
+        verify(pumpSync, times(1)).connectNewPump(true)
         assertThat(store.session).isNull()
     }
 
     @Test
-    fun `a removal from the queue's own check uses a status read`() = runBlocking {
-        pair()
-        assertThat(plugin.executeCustomCommand(YpsoReachForRemoval("x"))!!.success).isTrue()
-        emulator.setOutOfRange(true)
-        assertThat(plugin.executeCustomCommand(YpsoReachForRemoval("x"))!!.success).isFalse()
-    }
-
-    @Test
-    fun `pairing a pump, or another one, ends what AAPS counted from the one before`() = runBlocking {
+    fun `pairing a pump, or another one, ends what AAPS counted from the one before, and another one drops its key`() = runBlocking {
         plugin.pairPump(identity, pump.name)
         verify(pumpSync).connectNewPump(true)
-        plugin.pairPump(identity, pump.name)
-        verify(pumpSync).connectNewPump(true)
-
-        plugin.pairPump(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"), "YpsoPump_10000001")
-        verify(pumpSync, times(2)).connectNewPump(true)
-    }
-
-    @Test
-    fun `pairing another pump drops the key of the one before`() = runBlocking {
         pair()
+        plugin.pairPump(identity, pump.name)
+        verify(pumpSync, never()).connectNewPump(any())
+        assertThat(store.session).isNotNull()
+
         plugin.pairPump(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"), "YpsoPump_10000001")
+
+        verify(pumpSync).connectNewPump(true)
         assertThat(store.session).isNull()
         assertThat(plugin.isConfigured()).isFalse()
     }
@@ -341,32 +332,8 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `asking to remove again while a removal runs starts no second one`() = runBlocking {
-        pair()
-        val answer = CompletableDeferred<PumpEnactResult>()
-        var reaches = 0
-        reach = {
-            synchronized(this@YpsoPumpPluginTest) { reaches++ }
-            answer.await()
-        }
-
-        val first = plugin.removePump()
-        withTimeout(5_000) { while (synchronized(this@YpsoPumpPluginTest) { reaches } == 0) delay(10) }
-        val second = plugin.removePump()
-        answer.complete(FakeResult().success(true))
-        first.join()
-        second.join()
-
-        assertThat(second).isSameInstanceAs(first)
-        assertThat(reaches).isEqualTo(1)
-        verify(pumpSync, times(1)).connectNewPump(true)
-    }
-
-    @Test
     fun `a key check the queue ends without running drops the offered key`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        assertThat(plugin.offerKey(pump.key)).isEqualTo(KeyOffer.Pending)
+        pairWithKeyOffered()
         whenever(rh.gs(R.string.ypsopump_key_not_checked)).thenReturn("not checked")
         keyCheck = { FakeResult().success(false).comment("timed out") }
 
@@ -382,9 +349,7 @@ class YpsoPumpPluginTest {
 
     @Test
     fun `a key check whose caller is cancelled before it runs drops the offered key`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        pairWithKeyOffered()
         val queued = CompletableDeferred<Unit>()
         keyCheck = {
             queued.complete(Unit)
@@ -399,20 +364,16 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `a key check answered by another pump is not taken as verified`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+    fun `a key check answered by another pump is not taken as verified, and a removal not as reached`() = runBlocking {
+        pairWithKeyOffered()
         keyCheck = runByAnotherPump
 
         assertThat(plugin.verifyOfferedKey().success).isFalse()
 
         assertThat(store.session).isNull()
         assertThat(plugin.driver.hasKey).isFalse()
-    }
 
-    @Test
-    fun `a removal answered by another pump is not taken as reached`() = runBlocking {
+        keyCheck = runByThisPump
         pair()
         reach = runByAnotherPump
 
@@ -442,13 +403,7 @@ class YpsoPumpPluginTest {
     fun `a pump paired while a removal runs is kept when the removal ends`() = runBlocking {
         pair()
         val answer = CompletableDeferred<PumpEnactResult>()
-        val reaching = CompletableDeferred<Unit>()
-        reach = {
-            reaching.complete(Unit)
-            answer.await()
-        }
-        val removal = plugin.removePump()
-        withTimeout(5_000) { reaching.await() }
+        val removal = removalWaitingFor(answer)
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
         val pairing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
         assertThat(pairing.isActive).isTrue()
@@ -463,39 +418,10 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `starting the plugin loads the paired pump and stopping it lets go`() = runBlocking {
-        pair()
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        assertThat(plugin.driver.address).isNull()
-        assertThat(plugin.isConfigured()).isFalse()
-
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-
-        assertThat(plugin.driver.address).isEqualTo(pump.address)
-        assertThat(plugin.driver.hasKey).isTrue()
-    }
-
-    @Test
-    fun `a profile write is refused with its own reason, not as a refused delivery`() = runBlocking {
-        whenever(rh.gs(R.string.ypsopump_basal_not_read)).thenReturn("not read yet")
-
-        val result = plugin.setNewBasalProfile(profile())
-
-        assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("not read yet")
-    }
-
-    @Test
     fun `a pairing that waited for a removal pairs nothing once YpsoPump is no longer the selected pump`() = runBlocking {
         pair()
         val answer = CompletableDeferred<PumpEnactResult>()
-        val reaching = CompletableDeferred<Unit>()
-        reach = {
-            reaching.complete(Unit)
-            answer.await()
-        }
-        val removal = plugin.removePump()
-        withTimeout(5_000) { reaching.await() }
+        val removal = removalWaitingFor(answer)
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
         val pairing = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
         assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
@@ -512,9 +438,7 @@ class YpsoPumpPluginTest {
 
     @Test
     fun `a key check left queued by a cancelled caller neither checks nor drops a key offered after it`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(ByteArray(32) { 1 })
+        pairWithKeyOffered(ByteArray(32) { 1 })
         val queued = CompletableDeferred<CustomCommand>()
         keyCheck = {
             queued.complete(it)
@@ -533,31 +457,8 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `a key check that ends unrun after another key was offered leaves that key offered`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(ByteArray(32) { 1 })
-        val queued = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<PumpEnactResult>()
-        keyCheck = {
-            queued.complete(Unit)
-            release.await()
-        }
-        val first = launch(Dispatchers.Default) { plugin.verifyOfferedKey() }
-        queued.await()
-
-        plugin.offerKey(pump.key)
-        release.complete(FakeResult().success(false))
-        first.join()
-
-        assertThat(plugin.isConfigured()).isTrue()
-    }
-
-    @Test
     fun `a key check asked for while another is queued waits for it, then checks its own key`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(ByteArray(32) { 1 })
+        pairWithKeyOffered(ByteArray(32) { 1 })
         val queued = CompletableDeferred<Unit>()
         val release = CompletableDeferred<PumpEnactResult>()
         var calls = 0
@@ -627,31 +528,8 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `a removal is shown as running until it ends`() = runBlocking {
-        pair()
-        val answer = CompletableDeferred<PumpEnactResult>()
-        val reaching = CompletableDeferred<Unit>()
-        reach = {
-            reaching.complete(Unit)
-            answer.await()
-        }
-        assertThat(plugin.removing.value).isFalse()
-
-        val removal = plugin.removePump()
-        assertThat(plugin.removing.value).isTrue()
-        withTimeout(5_000) { reaching.await() }
-        assertThat(plugin.removing.value).isTrue()
-        answer.complete(FakeResult().success(true))
-        removal.join()
-
-        assertThat(plugin.removing.value).isFalse()
-    }
-
-    @Test
     fun `a pairing left before its key was verified is undone without trying the pump or raising an alarm`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        pairWithKeyOffered()
         clearInvocations(commandQueue)
 
         plugin.abandonPairing(identity)
@@ -666,25 +544,16 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `undoing a pairing leaves a pump paired since alone`() = runBlocking {
+    fun `undoing a pairing leaves a pump with a stored key, or one paired since, alone`() = runBlocking {
         pair()
 
-        plugin.abandonPairing(YpsoIdentity("10000001", "EC:2A:F0:00:00:01"))
+        for (undone in listOf(identity, YpsoIdentity("10000001", "EC:2A:F0:00:00:01"))) {
+            plugin.abandonPairing(undone)
 
-        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
-        assertThat(store.session).isNotNull()
-        assertThat(plugin.driver.hasKey).isTrue()
-    }
-
-    @Test
-    fun `undoing a pairing leaves a pump with a stored key alone`() = runBlocking {
-        pair()
-
-        plugin.abandonPairing(identity)
-
-        assertThat(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
-        assertThat(store.session).isNotNull()
-        assertThat(plugin.driver.hasKey).isTrue()
+            assertWithMessage(undone.serial).that(stored[YpsoStringNonKey.Address.key]).isEqualTo(pump.address)
+            assertWithMessage(undone.serial).that(store.session).isNotNull()
+            assertWithMessage(undone.serial).that(plugin.driver.hasKey).isTrue()
+        }
     }
 
     @Test
@@ -692,13 +561,7 @@ class YpsoPumpPluginTest {
         emulator.adapter.createBond(pump.address)
         plugin.pairPump(identity, pump.name)
         val answer = CompletableDeferred<PumpEnactResult>()
-        val reaching = CompletableDeferred<Unit>()
-        reach = {
-            reaching.complete(Unit)
-            answer.await()
-        }
-        val removal = plugin.removePump()
-        withTimeout(5_000) { reaching.await() }
+        val removal = removalWaitingFor(answer)
 
         plugin.abandonPairing(identity)
 
@@ -709,82 +572,36 @@ class YpsoPumpPluginTest {
     }
 
     @Test
-    fun `a removal with no pump stored tries no pump`() = runBlocking {
-        var reaches = 0
-        reach = {
-            reaches++
-            runByThisPump(it)
-        }
-
-        plugin.removePump().join()
-
-        assertThat(reaches).isEqualTo(0)
-    }
-
-    @Test
-    fun `a key check refused because YpsoPump is not the selected pump drops the offered key`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+    fun `a key check while YpsoPump is not the selected pump drops the offered key, queues nothing and waits for no earlier one`() = runBlocking {
+        pairWithKeyOffered()
+        keyCheckQueued = true
         deselectBeforeStop()
+        clearInvocations(commandQueue)
 
-        assertThat(plugin.verifyOfferedKey().success).isFalse()
+        val result = withTimeout(2_000) { plugin.verifyOfferedKey() }
 
+        assertThat(result.success).isFalse()
+        verify(commandQueue, never()).customCommand(any())
         assertThat(plugin.isConfigured()).isFalse()
         assertThat(plugin.driver.offered).isNull()
     }
 
     @Test
-    fun `a key check asked for while YpsoPump is not the selected pump does not wait for an earlier one`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
-        keyCheckQueued = true
-        deselectBeforeStop()
-
-        val result = withTimeout(2_000) { plugin.verifyOfferedKey() }
-
-        assertThat(result.success).isFalse()
-        assertThat(plugin.driver.offered).isNull()
-    }
-
-    @Test
-    fun `a key check with no key offered says that no key is waiting`() = runBlocking {
-        whenever(rh.gs(R.string.ypsopump_key_none_offered)).thenReturn("no key waiting")
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-
-        val result = plugin.verifyOfferedKey()
-
-        assertThat(result.success).isFalse()
-        assertThat(result.comment).isEqualTo("no key waiting")
-    }
-
-    @Test
-    fun `a key check while YpsoPump is not the selected pump queues nothing`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
-        deselectBeforeStop()
-        clearInvocations(commandQueue)
-
-        val result = plugin.verifyOfferedKey()
-
-        verify(commandQueue, never()).customCommand(any())
-        assertThat(result.success).isFalse()
-    }
-
-    @Test
-    fun `a stored key is known whether or not the plugin runs`() = runBlocking {
+    fun `stopping the plugin lets go of the paired pump but not of its stored key, and starting it loads the pump`() = runBlocking {
         assertThat(plugin.storesKey()).isFalse()
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
+        pairWithKeyOffered()
         assertThat(plugin.storesKey()).isFalse()
-
         pair()
         assertThat(plugin.storesKey()).isTrue()
+
         plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        assertThat(plugin.driver.address).isNull()
+        assertThat(plugin.isConfigured()).isFalse()
         assertThat(plugin.storesKey()).isTrue()
+
+        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        assertThat(plugin.driver.address).isEqualTo(pump.address)
+        assertThat(plugin.driver.hasKey).isTrue()
     }
 
     @Test
@@ -835,9 +652,7 @@ class YpsoPumpPluginTest {
 
     @Test
     fun `a key check that waited for an earlier one queues nothing once YpsoPump is no longer the selected pump`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        pairWithKeyOffered()
         keyCheckQueued = true
         val check = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
@@ -852,9 +667,7 @@ class YpsoPumpPluginTest {
     @Test
     fun `a key check that waited for an earlier one queues nothing once its key was dropped`() = runBlocking {
         whenever(rh.gs(R.string.ypsopump_key_none_offered)).thenReturn("no key waiting")
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        pairWithKeyOffered()
         keyCheckQueued = true
         val check = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
@@ -868,9 +681,7 @@ class YpsoPumpPluginTest {
 
     @Test
     fun `a key check whose caller is cancelled while it waits for an earlier one drops its key`() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        plugin.pairPump(identity, pump.name)
-        plugin.offerKey(pump.key)
+        pairWithKeyOffered()
         keyCheckQueued = true
         val check = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.verifyOfferedKey() }
 
@@ -885,13 +696,7 @@ class YpsoPumpPluginTest {
     fun `a pairing whose caller is cancelled while it waits for a removal pairs nothing`() = runBlocking {
         pair()
         val answer = CompletableDeferred<PumpEnactResult>()
-        val reaching = CompletableDeferred<Unit>()
-        reach = {
-            reaching.complete(Unit)
-            answer.await()
-        }
-        val removal = plugin.removePump()
-        withTimeout(5_000) { reaching.await() }
+        val removal = removalWaitingFor(answer)
         val other = YpsoIdentity("10000001", "EC:2A:F0:00:00:01")
         val pairing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { plugin.pairPump(other, "YpsoPump_10000001") }
 

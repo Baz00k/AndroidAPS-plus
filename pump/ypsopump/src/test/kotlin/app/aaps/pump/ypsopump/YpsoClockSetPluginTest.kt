@@ -158,42 +158,31 @@ class YpsoClockSetPluginTest {
         held.forEach { expect.withMessage("at its time").that(it.timestamp - bolusAt).isIn(-BOLUS_SLACK_MILLIS..BOLUS_SLACK_MILLIS) }
     }
 
-    @Test
-    fun `a time set whose answer is lost is unknown, holds no base rate and reads status, which finds the clock set`() {
-        pumpAnHourAhead()
-        val dismissed = clockDismissals()
-        expect.that(rig.emulator.loseClockAnswer()).isTrue()
-
-        val result = setTime()
-
-        expect.withMessage(result.comment).that(result.success).isFalse()
-        expect.that(result.enacted).isFalse()
-        expectSays(result, R.string.ypsopump_clock_unknown)
-        expect.withMessage("base rate before a read").that(rig.plugin.baseBasalRate.cU).isEqualTo(0.0)
-        expect.that(rig.queuedNames()).contains("Status")
-        expect.that(rig.runQueue()).containsAtLeast("Status", "YpsoReadHistory").inOrder()
-        expectPumpReadsPhone("the answer lost")
-        expect.withMessage("base rate").that(rig.plugin.baseBasalRate.cU).isEqualTo(rate(phoneHour()))
-        expect.withMessage("clock notification taken back").that(clockDismissals()).isEqualTo(dismissed + 1)
-    }
+    private class LostTimeSet(val name: String, val hoursAhead: Int, val dismissals: Int, val lose: () -> Boolean)
 
     @Test
-    fun `a time set lost before the pump took it is unknown, holds no base rate and reads status, which finds the clock as it was`() {
+    fun `a time set whose answer or command is lost is unknown, holds no base rate and reads status, which finds the clock as the pump has it`() {
+        val cases = listOf(
+            LostTimeSet("command lost", hoursAhead = 1, dismissals = 0) { rig.emulator.loseClockWrite() },
+            LostTimeSet("answer lost", hoursAhead = 0, dismissals = 1) { rig.emulator.loseClockAnswer() }
+        )
         pumpAnHourAhead()
-        val dismissed = clockDismissals()
-        expect.that(rig.emulator.loseClockWrite()).isTrue()
+        for (case in cases) {
+            val dismissed = clockDismissals()
+            expect.withMessage(case.name).that(case.lose()).isTrue()
 
-        val result = setTime()
+            val result = setTime()
 
-        expect.withMessage(result.comment).that(result.success).isFalse()
-        expect.that(result.enacted).isFalse()
-        expectSays(result, R.string.ypsopump_clock_unknown)
-        expect.withMessage("base rate before a read").that(rig.plugin.baseBasalRate.cU).isEqualTo(0.0)
-        expect.that(rig.queuedNames()).contains("Status")
-        expect.that(rig.runQueue()).containsAtLeast("Status", "YpsoReadHistory").inOrder()
-        expect.withMessage("the pump's clock still ahead").that(pump.clockOnPump().hour).isEqualTo((phoneHour() + 1) % 24)
-        expect.withMessage("base rate").that(rig.plugin.baseBasalRate.cU).isEqualTo(rate((phoneHour() + 1) % 24))
-        expect.withMessage("clock notification kept").that(clockDismissals()).isEqualTo(dismissed)
+            expect.withMessage("${case.name}: ${result.comment}").that(result.success).isFalse()
+            expect.withMessage(case.name).that(result.enacted).isFalse()
+            expectSays(result, R.string.ypsopump_clock_unknown)
+            expect.withMessage("${case.name}: base rate before a read").that(rig.plugin.baseBasalRate.cU).isEqualTo(0.0)
+            expect.withMessage(case.name).that(rig.runQueue()).containsAtLeast("Status", "YpsoReadHistory").inOrder()
+            val pumpHour = (phoneHour() + case.hoursAhead) % 24
+            expect.withMessage("${case.name}: pump hour").that(pump.clockOnPump().hour).isEqualTo(pumpHour)
+            expect.withMessage("${case.name}: base rate").that(rig.plugin.baseBasalRate.cU).isEqualTo(rate(pumpHour))
+            expect.withMessage("${case.name}: notification taken back").that(clockDismissals()).isEqualTo(dismissed + case.dismissals)
+        }
     }
 
     @Test

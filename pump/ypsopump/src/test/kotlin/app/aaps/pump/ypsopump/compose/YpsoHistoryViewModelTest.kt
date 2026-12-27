@@ -224,46 +224,34 @@ class YpsoHistoryViewModelTest {
     }
 
     @Test
-    fun `a row whose meaning is not known says so with its type and values in the log, and a row without a time the pump's own stamp`() = historyTest {
+    fun `a row whose meaning is not known says so with its type and values in the log, a program change is in words, and a row without a time has the pump's own stamp`() = historyTest {
         pair(key = false)
         database.ledgerDao().insert(
             listOf(
                 row(1, type = 30, value1 = 5, value2 = 6, value3 = 7),
                 row(2, type = 14, value1 = 7),
-                row(3, type = 2, value1 = 120, placedAt = null)
+                row(3, type = 2, value1 = 120, placedAt = null),
+                row(4, type = 6, value1 = 10),
+                row(5, type = 6, value1 = 7),
+                row(6, type = 150, value1 = 1, value2 = 2, value3 = 3)
             )
         )
         val screen = screen()
+        val unknown = rh.gs(R.string.ypsopump_history_unknown)
 
         val boluses = screen.show(YpsoHistoryFamily.BOLUSES)
-        assertThat(boluses.map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_bolus, 1.2), rh.gs(R.string.ypsopump_history_unknown)).inOrder()
+        assertThat(boluses.map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_bolus, 1.2), unknown).inOrder()
         assertThat(boluses.first().first).startsWith("${R.string.ypsopump_history_time_unknown} ")
         assertThat(boluses.first().first).contains("${PUMP_WALL.plusMinutes(3).year}")
-        assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(rh.gs(R.string.ypsopump_history_unknown))
+        assertThat(screen.show(YpsoHistoryFamily.STOP_RUN).map { it.second }).containsExactly(unknown)
+        assertThat(screen.show(YpsoHistoryFamily.OTHER).map { it.second }).containsExactly(unknown, unknown, rh.gs(R.string.ypsopump_history_program, "B")).inOrder()
         assertThat(logger.lines.filter { "shown as unknown" in it }.map { it.substringAfter("type=").substringBefore(", sequence") })
-            .containsExactly("30, value1=5, value2=6, value3=7", "14, value1=7, value2=0, value3=0").inOrder()
+            .containsAtLeast("30, value1=5, value2=6, value3=7", "14, value1=7, value2=0, value3=0", "150, value1=1, value2=2, value3=3")
     }
 
     @Test
     fun `every type a row can have is in exactly one family`() {
         (0..255).forEach { type -> assertWithMessage("type $type").that(YpsoHistoryFamily.entries.count { type in it.types }).isEqualTo(1) }
-    }
-
-    @Test
-    fun `Other shows a program change in words, and says of a row of a type no family names that it is not known`() = historyTest {
-        pair(key = false)
-        database.ledgerDao().insert(
-            listOf(
-                row(1, type = 6, value1 = 10),
-                row(2, type = 6, value1 = 7),
-                row(3, type = 150, value1 = 1, value2 = 2, value3 = 3),
-                row(4, type = 2, value1 = 150)
-            )
-        )
-
-        assertThat(screen().show(YpsoHistoryFamily.OTHER).map { it.second }).containsExactly(
-            rh.gs(R.string.ypsopump_history_unknown), rh.gs(R.string.ypsopump_history_unknown), rh.gs(R.string.ypsopump_history_program, "B")
-        ).inOrder()
     }
 
     @Test

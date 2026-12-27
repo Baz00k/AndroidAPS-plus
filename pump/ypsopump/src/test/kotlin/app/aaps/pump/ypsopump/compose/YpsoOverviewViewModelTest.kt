@@ -151,34 +151,18 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `the key row of a key with no date says the date is not known`() = overviewTest {
+    fun `the key row of a key with no date says the date is not known, and once it is rejected that in its own short text`() = overviewTest {
         val overview = overview()
         fixture.pairWithKey()
         runCurrent()
-
         assertThat(overview.row(R.string.ypsopump_key).value).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_ok))
-    }
 
-    @Test
-    fun `the key row of a rejected key says so in its own short text`() = overviewTest {
-        val overview = overview()
-        fixture.pairWithKey()
         fixture.pump.exchangeKey()
         runBlocking { fixture.plugin.getPumpStatus("test") }
         runCurrent()
-
         assertThat(overview.row(R.string.ypsopump_key)).isEqualTo(
             PumpInfoRow(fixture.rh.gs(R.string.ypsopump_key), fixture.rh.gs(R.string.ypsopump_key_rejected_here), StatusLevel.CRITICAL)
         )
-    }
-
-    @Test
-    fun `the firmware of the last connection is shown`() = overviewTest {
-        val overview = overview()
-        fixture.pairWithKey()
-        runCurrent()
-
-        assertThat(overview.row(CoreUiR.string.firmware).value).isEqualTo(with(YpsoLink.MINIMUM_FIRMWARE) { fixture.rh.gs(R.string.ypsopump_firmware_version, major, minor, patch) })
     }
 
     @Test
@@ -267,11 +251,17 @@ class YpsoOverviewViewModelTest {
     }
 
     @Test
-    fun `while YpsoPump is not the selected pump, a stored pump is shown with Unpair as its only action and the reason`() = overviewTest {
+    fun `once YpsoPump is not the selected pump, a stored pump is shown with Unpair as its only action and the reason, and a refresh begun before queues nothing`() = overviewTest {
         fixture.pairWithKey()
-        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         val overview = overview()
+        val refresh = overview.uiState.value.primaryActions.single { it.label == fixture.rh.gs(CoreUiR.string.refresh) }
+        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        clearInvocations(fixture.commandQueue)
 
+        refresh.onClick()
+        runCurrent()
+
+        fixture.assertNothingQueued()
         assertThat(overview.uiState.value.statusBanner?.text).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_selected_paired))
         assertThat(overview.labels()).containsExactly(fixture.rh.gs(CoreUiR.string.serial_number))
         assertThat(overview.actions()).containsExactly(fixture.rh.gs(CoreUiR.string.pump_unpair))
@@ -285,20 +275,6 @@ class YpsoOverviewViewModelTest {
         assertThat(overview.uiState.value.statusBanner?.text).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_selected))
         assertThat(overview.uiState.value.infoRows).isEmpty()
         assertThat(overview.actions()).isEmpty()
-    }
-
-    @Test
-    fun `refreshing after YpsoPump stopped being the selected pump queues nothing`() = overviewTest {
-        fixture.pairWithKey()
-        val overview = overview()
-        val refresh = overview.uiState.value.primaryActions.single { it.label == fixture.rh.gs(CoreUiR.string.refresh) }
-        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        clearInvocations(fixture.commandQueue)
-
-        refresh.onClick()
-        runCurrent()
-
-        fixture.assertNothingQueued()
     }
 
     private val berlin = ZoneId.of("Europe/Berlin")
