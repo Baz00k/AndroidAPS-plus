@@ -119,7 +119,7 @@ class YpsoPumpResults(private val rh: ResourceHelper, private val ch: Concentrat
         is Refusal.OutOfRange            -> rh.gs(R.string.ypsopump_tbr_out_of_range, refusal.percent, refusal.minutes)
         is Refusal.AboveLimit            -> rh.gs(R.string.ypsopump_tbr_above_limit, refusal.percent)
         Refusal.NoPump                   -> rh.gs(R.string.ypsopump_tbr_no_pump)
-        Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
+        Refusal.RateNotKnown             -> rh.gs(R.string.ypsopump_tbr_rate_not_known)
         Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
         is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
         Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)

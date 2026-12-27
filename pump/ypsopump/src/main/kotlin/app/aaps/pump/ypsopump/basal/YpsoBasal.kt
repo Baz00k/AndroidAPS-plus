@@ -53,6 +53,10 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
 
     private val lock = Any()
     private var held: HeldSchedule? = null
+
+    /** Since the last whole read the pump showed another rate than the one held, or a change of rates or program. */
+    private var changeSeen = false
+
     private var clock: PumpClockReading? = null
     private var triggers = 0L
     private var wantedFlag = true
@@ -69,6 +73,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
 
     fun reset() = synchronized(lock) {
         held = null
+        changeSeen = false
         clock = null
         doubted = null
         unexplained.clear()
@@ -110,6 +115,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
         when (read) {
             is ScheduleRead.Read    -> {
                 held = HeldSchedule(read.schedule, confirmed = true)
+                changeSeen = false
                 seen(read.schedule.clock)
                 if (triggers == began) wantedFlag = false
                 triedUnder = read.schedule.rebootCounter
@@ -119,6 +125,7 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
             ScheduleRead.Abandoned  -> Unit
             else                    -> {
                 held = held?.copy(confirmed = false)
+                if (read is ScheduleRead.ChangedDuringRead) changeSeen = true
                 if (triggers == began) wantedFlag = false
                 triedUnder = rebootCounter()
                 failures++
@@ -165,9 +172,9 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
      */
     fun scanned(newRows: List<HistoryRow>, clock: PumpClockReading, rowsLost: Boolean = false) = synchronized(lock) {
         seen(clock)
-        when {
-            rowsLost || newRows.any { it.type == PROGRAM_CHANGED } -> doubt()
-        }
+        val changed = newRows.any { it.type == PROGRAM_CHANGED }
+        if (changed) changeSeen = true
+        if (rowsLost || changed) doubt()
     }
 
     private fun seen(reading: PumpClockReading) {
@@ -179,12 +186,14 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
      * rate in that hour is new, and doubts the schedule again.
      */
     fun statusRead(status: SystemStatus): Unit = synchronized(lock) {
-        val confirmed = current()?.takeIf { it.confirmed }?.schedule ?: return
+        val now = current() ?: return
         val wall = pumpWallClock() ?: return
         if (status.mode != PumpMode.RUNNING) return
         if ((status.reservoir as? Reservoir.Level)?.let { it.centiUnits > 0 } != true) return
-        if (hoursAround(wall).any { explains(confirmed.rates[it], status.tempBasalPercent, status.basalCentiUnitsPerHour) }) return
-        val content = confirmed.program to confirmed.rates
+        if (hoursAround(wall).any { explains(now.schedule.rates[it], status.tempBasalPercent, status.basalCentiUnitsPerHour) }) return
+        changeSeen = true
+        if (!now.confirmed) return
+        val content = now.schedule.program to now.schedule.rates
         if (doubted != content) {
             doubted = content
             unexplained.clear()
@@ -219,20 +228,22 @@ class YpsoBasal(private val rebootCounter: () -> Long?, private val phoneTime: P
     /** Confirmed or not, in centi-units per hour. */
     fun lastRate(pumpHour: Int): Int? = synchronized(lock) { held?.schedule?.rates?.getOrNull(pumpHour) }
 
-    /** What a temporary basal above 100 % needs: null unless the schedule is confirmed. In centi-units per hour. */
-    fun confirmedRate(pumpHour: Int): Int? = synchronized(lock) { current()?.takeIf { it.confirmed }?.schedule?.rates?.getOrNull(pumpHour) }
-
     /** [profile] is seconds from midnight and rate, in U/h of the pump's insulin. */
-    fun check(profile: List<Pair<Int, Double>>): ProfileCheck = synchronized(lock) {
+    fun check(profile: List<Pair<Int, Double>>): ProfileCheck = synchronized(lock) { compare(profile, usable = current()?.confirmed == true) }
+
+    /** As [check], but rates that could not be read again still count, unless the pump showed that they changed. */
+    fun checkLastRead(profile: List<Pair<Int, Double>>): ProfileCheck = synchronized(lock) { compare(profile, usable = current()?.confirmed == true || !changeSeen) }
+
+    private fun compare(profile: List<Pair<Int, Double>>, usable: Boolean): ProfileCheck {
         val asked = when (val hourly = hourly(profile)) {
             is Hourly.Rates -> hourly.centi
             is Hourly.Unfit -> return ProfileCheck.Unfit(hourly.reason)
         }
         val now = current() ?: return ProfileCheck.NotRead
-        if (!now.confirmed) return ProfileCheck.NotConfirmed
+        if (!usable) return ProfileCheck.NotConfirmed
         val differs = asked.map(::pumpRate).withIndex().filter { (hour, rate) -> now.schedule.rates[hour] != rate }.associate { (hour, rate) -> hour to rate }
         if (differs.isNotEmpty()) return ProfileCheck.Differs(now.schedule.program, differs)
-        ProfileCheck.Set
+        return ProfileCheck.Set
     }
 
     private sealed interface Hourly {

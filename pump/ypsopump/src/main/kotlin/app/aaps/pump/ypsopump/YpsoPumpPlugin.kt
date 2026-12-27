@@ -213,7 +213,7 @@ class YpsoPumpPlugin(
 
     private val tempBasals = YpsoTempBasals(
         driver, tempBasalRecords,
-        runningProfileCheck = { runningProfileCheck() },
+        runningProfileCheck = { runningBasal()?.let(driver.basal::checkLastRead) },
         readStatus = { driver.readStatus().also { if (it is StatusRead.Read) queueHistoryRead() } },
         serial = { identity?.serial },
         aapsLogger = aapsLogger, phoneTime = phoneTime
@@ -624,14 +624,14 @@ class YpsoPumpPlugin(
     private fun basalOf(profile: PumpProfile): List<Pair<Int, Double>> = profile.getBasalValues().map { it.timeAsSeconds to it.value }
 
     /** The profile AAPS calculates with can be another than the requested one. */
-    private suspend fun runningProfileCheck(): ProfileCheck? = profileFunction.getProfile()?.let { driver.basal.check(basalOf(it.toPump())) }
+    private suspend fun runningBasal(): List<Pair<Int, Double>>? = profileFunction.getProfile()?.let { basalOf(it.toPump()) }
 
     /**
      * Core dismisses its alarm only when a later request succeeds, and makes none while the profile is set. While a
      * profile change is pending the alarm is about that profile and stays.
      */
     private suspend fun withdrawRefusalIfRunning() {
-        if (runningProfileCheck() == ProfileCheck.Set && !profileFunction.isProfileChangePending()) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
+        if (runningBasal()?.let(driver.basal::check) == ProfileCheck.Set && !profileFunction.isProfileChangePending()) notificationManager.dismiss(NotificationId.FAILED_UPDATE_PROFILE)
     }
 
     override fun deliveredBasal(): List<Profile.ProfileValue>? =
