@@ -47,12 +47,25 @@ object IobLedgerBuilder {
             .maxOfOrNull { it.timestamp }
             ?: 0L
 
+        val profileDiaHours = maxOf(5.0, profile.iCfg.dia)
+        val snoozeScale = if (bolusSnoozeDivisor > 0.0 && bolusSnoozeDivisor < 1.0) 1.0 / bolusSnoozeDivisor else 1.0
+        val profileCutoffMs = nowMs - (profileDiaHours * snoozeScale * 3_600_000.0).toLong() - 30 * VirtualClock.MS_PER_MINUTE
+        // Respect each bolus's own iCfg.dia so a historical 9h-DIA bolus survives a switch to a 5h-DIA profile.
+        val activeBoluses = normalizedBoluses.filter { bs ->
+            val bsDiaHours = maxOf(5.0, bs.iCfg.dia)
+            val bsCutoffMs = nowMs - (bsDiaHours * snoozeScale * 3_600_000.0).toLong() - 30 * VirtualClock.MS_PER_MINUTE
+            bs.timestamp >= bsCutoffMs
+        }
+        val activeTbs = clampedTbs.filter { it.end >= profileCutoffMs }
+        val activeNormalEbs = normalEbs.filter { it.end >= profileCutoffMs }
+        val activeEmulatingEbs = emulatingEbs.filter { it.end >= profileCutoffMs }
+
         return Array(tickCount) { index ->
             val tickTime = nowMs + index * VirtualClock.MS_PER_FIVE_MINUTES
             val bolusIob = computeBolusAndNormalEbIobAt(
                 tickTime = tickTime,
-                boluses = normalizedBoluses,
-                normalExtendedBoluses = normalEbs,
+                boluses = activeBoluses,
+                normalExtendedBoluses = activeNormalEbs,
                 profile = profile,
                 bolusSnoozeDivisor = bolusSnoozeDivisor,
                 lastBolusTime = lastBolusTime
@@ -60,8 +73,8 @@ object IobLedgerBuilder {
 
             val basalIob = computeBasalIobAt(
                 tickTime = tickTime,
-                tempBasals = clampedTbs,
-                emulatingExtendedBoluses = emulatingEbs,
+                tempBasals = activeTbs,
+                emulatingExtendedBoluses = activeEmulatingEbs,
                 profile = profile,
                 autosensResult = autosensResult,
                 exerciseMode = exerciseMode,

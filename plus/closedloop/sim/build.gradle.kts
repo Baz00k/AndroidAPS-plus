@@ -47,6 +47,7 @@ kotlin {
 
 val recordedFixturesDir = rootProject.file("app/src/androidTest/assets/results")
 val jvmTestResDir = layout.projectDirectory.dir("src/jvmTest/res")
+val simToolsDir = layout.projectDirectory.dir("tools")
 
 tasks.named<Test>("jvmTest") {
     inputs.dir(recordedFixturesDir)
@@ -57,6 +58,10 @@ tasks.named<Test>("jvmTest") {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aaps.sim.fixturesDir", recordedFixturesDir.absolutePath)
     systemProperty("aaps.sim.resDir", jvmTestResDir.asFile.absolutePath)
+    systemProperty("aaps.sim.toolsDir", simToolsDir.asFile.absolutePath)
+    listOf("aaps.sim.fullCalibration", "aaps.sim.simglucoseCrossCheck", "aaps.sim.uvBin").forEach { prop ->
+        System.getProperty(prop)?.let { systemProperty(prop, it) }
+    }
 }
 
 // On the test classpath, because that is where oref1 is.

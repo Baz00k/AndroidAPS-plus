@@ -27,9 +27,40 @@ import app.aaps.plus.closedloop.sim.scenario.ProfileConfig
 import app.aaps.plus.closedloop.sim.scenario.Scenario
 import app.aaps.plus.closedloop.sim.scenario.ScenarioJson
 import app.aaps.plus.closedloop.sim.sensor.SimSensor
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.round
+import kotlin.math.sqrt
 import kotlin.random.Random
+
+enum class MealDataMode {
+    LEGACY_LINEAR_120M,
+    AAPS_DEVIATION_BASED
+}
+
+data class MealBolusPolicy(
+    val enabled: Boolean = false,
+    val carbCoverFraction: Double = 1.0,
+    val carbEstimationErrorStd: Double = 0.0,
+    val carbEstimationSeed: Long = 0L,
+    val includeCorrection: Boolean = false,
+    val preBolusMinutes: Int = 0
+)
+
+data class SimRunOptions(
+    val mealDataMode: MealDataMode = MealDataMode.LEGACY_LINEAR_120M,
+    val min5mCarbImpactMgdl: Double = 8.0,
+    val maxCarbAbsorptionHours: Double = 6.0,
+    val initialReservoirUnits: Double = 200.0,
+    val autoRefillReservoir: Boolean = false,
+    val autoRefillThresholdUnits: Double = 30.0,
+    val autoRefillTargetUnits: Double = 300.0,
+    val pruneLedgerOlderThanHours: Int? = null,
+    val mealBolusPolicy: MealBolusPolicy = MealBolusPolicy()
+)
 
 data class CycleInput(
     val evaluationTimeMs: Long,
@@ -81,10 +112,18 @@ class SimRunner {
     fun run(
         scenario: Scenario,
         controller: ControllerUnderTest,
-        plantOverride: Plant? = null
+        plantOverride: Plant? = null,
+        options: SimRunOptions = SimRunOptions()
     ): RunArtifact {
         require(scenario.clock.durationMinutes > 0 && scenario.clock.durationMinutes % 5 == 0) {
             "durationMinutes must be a positive multiple of 5: ${scenario.clock.durationMinutes}"
+        }
+        options.pruneLedgerOlderThanHours?.let { pruneHours ->
+            val minSafePruneHours = ceil(max(5.0, scenario.profile.diaHours)).toInt() + 2
+            require(pruneHours >= minSafePruneHours) {
+                "pruneLedgerOlderThanHours ($pruneHours) must be >= ceil(maxDia) + 2 ($minSafePruneHours) " +
+                    "so active IOB records are never pruned"
+            }
         }
 
         val startMs = VirtualClock.parseIsoUtcMs(scenario.clock.start)
@@ -97,9 +136,30 @@ class SimRunner {
             floorMgdl = scenario.profile.sensorFloorMgdl,
             ceilingMgdl = scenario.profile.sensorCeilingMgdl
         )
-        val pump = SimPump(clock, scenario.profile, effectiveProfile)
+        val pump = SimPump(
+            clock = clock,
+            profileConfig = scenario.profile,
+            effectiveProfile = effectiveProfile,
+            initialReservoirUnits = options.initialReservoirUnits,
+            autoRefillReservoir = options.autoRefillReservoir,
+            autoRefillThresholdUnits = options.autoRefillThresholdUnits,
+            autoRefillTargetUnits = options.autoRefillTargetUnits
+        )
 
         val mealJitterRng = Random(scenario.seeds.mealJitter)
+        val carbEstRng = if (options.mealBolusPolicy.carbEstimationErrorStd > 0.0) {
+            Random(options.mealBolusPolicy.carbEstimationSeed)
+        } else {
+            null
+        }
+        val aapsMealTracker = if (options.mealDataMode == MealDataMode.AAPS_DEVIATION_BASED) {
+            AapsMealDataTracker(
+                min5mCarbImpactMgdl = options.min5mCarbImpactMgdl,
+                maxCarbAbsorptionHours = options.maxCarbAbsorptionHours
+            )
+        } else {
+            null
+        }
 
         val scheduledPlantEvents = mutableMapOf<Int, MutableList<PlantEvent>>()
         val announcedMealsByMinute = mutableMapOf<Int, MutableList<AnnouncedMeal>>()
@@ -116,9 +176,21 @@ class SimRunner {
                 val minute = max(0, event.atMinute + jitter)
                 scheduledPlantEvents.getOrPut(minute) { mutableListOf() } += PlantEvent.Meal(meal.grams, meal.announced)
                 if (meal.announced) {
-                    announcedMealsByMinute.getOrPut(minute) { mutableListOf() } += AnnouncedMeal(
-                        timeMs = startMs + minute * VirtualClock.MS_PER_MINUTE,
-                        grams = meal.grams
+                    val estGrams = if (carbEstRng != null) {
+                        val factor = (1.0 + nextGaussian(carbEstRng) * options.mealBolusPolicy.carbEstimationErrorStd)
+                            .coerceIn(0.5, 1.5)
+                        round2(meal.grams * factor)
+                    } else {
+                        meal.grams
+                    }
+                    val announceMinute = if (options.mealBolusPolicy.enabled && options.mealBolusPolicy.preBolusMinutes > 0) {
+                        max(0, minute - options.mealBolusPolicy.preBolusMinutes)
+                    } else {
+                        minute
+                    }
+                    announcedMealsByMinute.getOrPut(announceMinute) { mutableListOf() } += AnnouncedMeal(
+                        timeMs = startMs + announceMinute * VirtualClock.MS_PER_MINUTE,
+                        grams = estGrams
                     )
                 }
             }
@@ -152,8 +224,31 @@ class SimRunner {
             val nowMs = startMs + cycleMinute * VirtualClock.MS_PER_MINUTE
             clock.setNowMs(nowMs)
 
-            for (m in cycleMinute until cycleMinute + 5) {
-                announcedMealsByMinute[m]?.let { announcedMeals.addAll(it) }
+            options.pruneLedgerOlderThanHours?.let { pruneHours ->
+                if (cycleIndex > 0 && cycleIndex % 12 == 0) {
+                    pump.pruneAppLedgerOlderThan(nowMs - pruneHours.toLong() * 3_600_000L)
+                }
+            }
+
+            val cycleNewMeals = mutableListOf<AnnouncedMeal>()
+            if (aapsMealTracker != null) {
+                // Strictly causal: only meals announced in (cycleMinute - 5, cycleMinute] (plus minute 0 at cycle 0)
+                // have occurred by nowMs, preventing look-ahead and negative lastCarbAge.
+                val collectFrom = if (cycleIndex == 0) 0 else cycleMinute - 4
+                for (m in collectFrom..cycleMinute) {
+                    announcedMealsByMinute[m]?.let {
+                        announcedMeals.addAll(it)
+                        cycleNewMeals.addAll(it)
+                    }
+                }
+            } else {
+                // Preserve Stage 0 LEGACY_LINEAR_120M collection window byte-for-byte.
+                for (m in cycleMinute until cycleMinute + 5) {
+                    announcedMealsByMinute[m]?.let {
+                        announcedMeals.addAll(it)
+                        cycleNewMeals.addAll(it)
+                    }
+                }
             }
 
             deliveryFaultsByMinute[cycleMinute]?.forEach { fault ->
@@ -164,8 +259,10 @@ class SimRunner {
                 performRestart(pump, controller, reconcile)
             }
 
-            val plasmaNow = plant.state().plasmaGlucoseMgdl
-            val sample = sensor.sample(nowMs, plasmaNow)
+            val plantState = plant.state()
+            val plasmaNow = plantState.plasmaGlucoseMgdl
+            val interstitialNow = plantState.interstitialGlucoseMgdl
+            val sample = sensor.sample(nowMs, interstitialNow)
             sensorValues += if (sample.gapActive) Double.NaN else sample.sensorMgdl
             plasmaValues += plasmaNow
 
@@ -173,6 +270,25 @@ class SimRunner {
             val isNewReading = !sample.gapActive && glucoseStatus.date > 0L && glucoseStatus.date > lastProcessedReadingTimeMs
             if (isNewReading && glucoseStatus.date <= nowMs) {
                 lastProcessedReadingTimeMs = glucoseStatus.date
+            }
+
+            val deadlineMs = nowMs + scenario.clock.commandDeadlineOffsetMs
+            // Deliver manual wizard meal bolus causally at exact announceMinute == cycleMinute here;
+            // meals landing on offsetMin 1..4 are bolused inside the 1-minute delivery loop at exact stepMinute.
+            if (options.mealBolusPolicy.enabled && options.mealBolusPolicy.carbCoverFraction > 0.0) {
+                val mealsAtCycleStart = announcedMealsByMinute[cycleMinute]
+                if (!mealsAtCycleStart.isNullOrEmpty()) {
+                    deliverManualWizardBolus(
+                        pump = pump,
+                        effectiveProfile = effectiveProfile,
+                        scenario = scenario,
+                        options = options,
+                        nowMs = nowMs,
+                        meals = mealsAtCycleStart,
+                        latestSensorMgdl = if (!sample.gapActive && sample.sensorMgdl.isFinite()) sample.sensorMgdl else null,
+                        deadlineMs = deadlineMs
+                    )
+                }
             }
 
             val ledgerSnapshot = pump.appVisibleLedger()
@@ -183,7 +299,21 @@ class SimRunner {
                 autosensResult = AutosensResult(ratio = scenario.controller.autosensRatio)
             )
             val currentTemp = pump.currentAppVisibleTemp(nowMs)
-            val mealData = buildMealData(nowMs, announcedMeals, iobArray[0].lastBolusTime)
+            val mealData = if (aapsMealTracker != null) {
+                val sens = effectiveSensForCarbs(scenario, sample.sensorMgdl)
+                aapsMealTracker.onCycle(
+                    nowMs = nowMs,
+                    bgMgdl = sample.sensorMgdl,
+                    gapActive = sample.gapActive,
+                    iobActivity = iobArray[0].activity,
+                    sensMgdlPerU = sens,
+                    carbRatioGPerU = scenario.profile.carbRatio,
+                    newMeals = cycleNewMeals.map { it.timeMs to it.grams },
+                    lastBolusTime = iobArray[0].lastBolusTime
+                )
+            } else {
+                buildMealData(nowMs, announcedMeals, iobArray[0].lastBolusTime)
+            }
 
             val cycleInput = CycleInput(
                 evaluationTimeMs = nowMs,
@@ -239,7 +369,6 @@ class SimRunner {
             val requestedRate = decision.rateUph
             val requestedDuration = decision.durationMinutes
             val requestedBolus = decision.bolusUnits
-            val deadlineMs = nowMs + scenario.clock.commandDeadlineOffsetMs
 
             if (decision.valid) {
                 var tbrAllowsSmb = true
@@ -280,7 +409,11 @@ class SimRunner {
                             profile = effectiveProfile,
                             autosensResult = AutosensResult(ratio = scenario.controller.autosensRatio)
                         )
-                        val freshMealData = buildMealData(nowMs, announcedMeals, freshIob[0].lastBolusTime)
+                        val freshMealData = if (aapsMealTracker != null) {
+                            mealData.copy(lastBolusTime = freshIob[0].lastBolusTime)
+                        } else {
+                            buildMealData(nowMs, announcedMeals, freshIob[0].lastBolusTime)
+                        }
                         val fallbackDecision = controller.decide(
                             cycleInput.copy(
                                 currentTemp = pump.currentAppVisibleTemp(nowMs),
@@ -321,6 +454,21 @@ class SimRunner {
                     }
                     restartsByMinute[stepMinute]?.let { reconcile ->
                         performRestart(pump, controller, reconcile)
+                    }
+                    if (options.mealBolusPolicy.enabled && options.mealBolusPolicy.carbCoverFraction > 0.0) {
+                        val mealsAtStep = announcedMealsByMinute[stepMinute]
+                        if (!mealsAtStep.isNullOrEmpty()) {
+                            deliverManualWizardBolus(
+                                pump = pump,
+                                effectiveProfile = effectiveProfile,
+                                scenario = scenario,
+                                options = options,
+                                nowMs = stepTimeMs,
+                                meals = mealsAtStep,
+                                latestSensorMgdl = if (!sample.gapActive && sample.sensorMgdl.isFinite()) sample.sensorMgdl else null,
+                                deadlineMs = stepTimeMs + scenario.clock.commandDeadlineOffsetMs
+                            )
+                        }
                     }
                 }
                 val delivery = pump.deliverOneMinute(stepTimeMs)
@@ -487,6 +635,63 @@ class SimRunner {
         if (d.rateUph != null && d.rateUph > 0.0 && d.durationMinutes == 0) return true
         if (d.bolusUnits != null && d.bolusUnits < 0.0) return true
         return false
+    }
+
+    private fun deliverManualWizardBolus(
+        pump: SimPump,
+        effectiveProfile: SimEffectiveProfile,
+        scenario: Scenario,
+        options: SimRunOptions,
+        nowMs: Long,
+        meals: List<AnnouncedMeal>,
+        latestSensorMgdl: Double?,
+        deadlineMs: Long
+    ) {
+        val preIob = IobLedgerBuilder.buildIobArray(
+            nowMs = nowMs,
+            ledger = pump.appVisibleLedger(),
+            profile = effectiveProfile,
+            autosensResult = AutosensResult(ratio = scenario.controller.autosensRatio)
+        )[0].iob
+        val totalNewGrams = meals.sumOf { it.grams }
+        var bolusDose = (totalNewGrams / scenario.profile.carbRatio) * options.mealBolusPolicy.carbCoverFraction
+        if (options.mealBolusPolicy.includeCorrection && latestSensorMgdl != null) {
+            val target = (scenario.profile.targetMinMgdl + scenario.profile.targetMaxMgdl) / 2.0
+            val sens = effectiveSensForCarbs(scenario, latestSensorMgdl)
+            val correction = (latestSensorMgdl - target) / sens - preIob
+            bolusDose = max(0.0, bolusDose + correction)
+        }
+        if (bolusDose > 0.0) {
+            // Manual Bolus Wizard meal boluses are capped by maxBolusUnits (not APS maxIobUnits).
+            pump.requestBolus(
+                units = bolusDose,
+                currentAppIobUnits = preIob,
+                type = BS.Type.NORMAL,
+                commandDeadlineMs = deadlineMs,
+                enforceMaxIob = false
+            )
+        }
+    }
+
+    private fun effectiveSensForCarbs(scenario: Scenario, bgMgdl: Double): Double {
+        val ctrl = scenario.controller
+        val cfg = scenario.profile
+        if (ctrl.dynIsfMode && ctrl.tdd > 0.0 && bgMgdl.isFinite() && bgMgdl > 0.0) {
+            val divisor = ctrl.insulinDivisor ?: when {
+                cfg.peakMinutes > 65 -> 55
+                cfg.peakMinutes > 50 -> 65
+                else -> 75
+            }
+            val raw = 1800.0 / (ctrl.tdd * ln((bgMgdl / divisor.toDouble()) + 1.0))
+            return round(raw * 10.0) / 10.0
+        }
+        return cfg.isfMgdl
+    }
+
+    private fun nextGaussian(rng: Random): Double {
+        val u1 = max(1e-12, rng.nextDouble())
+        val u2 = rng.nextDouble()
+        return sqrt(-2.0 * ln(u1)) * cos(2.0 * PI * u2)
     }
 
     private fun round2(v: Double): Double = round(v * 100.0) / 100.0

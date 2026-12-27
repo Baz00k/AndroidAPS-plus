@@ -1,5 +1,7 @@
 package app.aaps.plus.closedloop.sim.plant
 
+import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchCohort
+import app.aaps.plus.closedloop.sim.plant.mismatch.WilinskaMismatchPlant
 import app.aaps.plus.closedloop.sim.scenario.PlantSpec
 import app.aaps.plus.closedloop.sim.scenario.ProfileConfig
 import kotlin.math.exp
@@ -178,6 +180,17 @@ object PlantFactory {
                 startTimeMs = startTimeMs,
                 traceMgdl = spec.trace
             )
-            else -> throw IllegalArgumentException("Unknown Stage 0 plant id: ${spec.id}")
+            WilinskaMismatchPlant.ID -> {
+                val p = spec.parameters
+                val subjectIndex = (p["subjectIndex"] ?: 0.0).toInt()
+                val subject = MismatchCohort.subjectByIndex(subjectIndex)
+                WilinskaMismatchPlant(
+                    startTimeMs = startTimeMs,
+                    parameters = subject.parameters,
+                    initialGlucoseMgdl = p["initialGlucoseMgdl"] ?: WilinskaMismatchPlant.DEFAULT_INITIAL_GLUCOSE_MGDL,
+                    subStepsPerMinute = (p["subStepsPerMinute"] ?: WilinskaMismatchPlant.DEFAULT_SUB_STEPS_PER_MINUTE.toDouble()).toInt()
+                )
+            }
+            else -> throw IllegalArgumentException("Unknown plant id: ${spec.id}")
         }
 }
