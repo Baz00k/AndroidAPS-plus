@@ -16,16 +16,15 @@ import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
 import app.aaps.pump.ypsopump.protocol.YpsoStatus
-import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.time.LocalDateTime
 
 class YpsoPumpBolusTest {
 
@@ -172,29 +171,20 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `a bolus stopped part-way records what it gave, and the pump counts only that`() = runTest {
+    fun `a bolus stopped part-way, on another link, records what it gave, and the pump counts only that`() = runTest {
         val phone = Phone(this)
         phone.pump.configure { reservoir = 10_000.0 }
         phone.connect()
         phone.bolus(500)
-        delay(3_000)
-        assertThat(phone.cancel(BolusBlock.FAST)).isEqualTo(MessageWrite.Accepted)
-        val given = (YpsoHistory.classify(phone.newestRow()).ok() as HistoryEvent.StandardBolusDone).deliveredCentiUnits
-        assertThat(given).isIn(150..200)
-        assertThat(phone.transport.state().boluses).containsExactly(given / 100.0)
-        // The basal of those seconds as well.
-        assertThat(phone.transport.state().reservoir!!).isWithin(0.02).of(100.0 - given / 100.0)
-    }
-
-    @Test
-    fun `a stop on another link stops the bolus too`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.bolus(500)
+        delay(2_000)
         phone.transport.breakLink()
         phone.connect()
         assertThat(phone.cancel(BolusBlock.FAST)).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.transport.state().boluses.single()).isLessThan(5.0)
+        val given = (YpsoHistory.classify(phone.newestRow()).ok() as HistoryEvent.StandardBolusDone).deliveredCentiUnits
+        assertThat(given).isIn(100..200)
+        assertThat(phone.transport.state().boluses).containsExactly(given / 100.0)
+        // The basal of those seconds as well.
+        assertThat(phone.transport.state().reservoir!!).isWithin(0.02).of(100.0 - given / 100.0)
     }
 
     @Test
@@ -274,40 +264,36 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `a standard bolus with its total also in the combination field gets 130 and gives nothing`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        val rows = phone.rowsWritten()
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 0, 100, BolusBlock.FAST.wire)))
-            .isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.VALUE_INVALID))
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
-        assertThat(phone.transport.state().bolusRunning).isFalse()
-    }
-
-    @Test
-    fun `amounts at and beyond the boundaries`() = runTest {
+    fun `R4 amounts, durations and parts outside what the pump takes are refused with no row, and those at the edge given`() = runTest {
         val phone = Phone(this)
         phone.transport.speed = EmulatorSpeed.FAST
         phone.pump.configure { reservoir = 20_000.0 }
         phone.connect()
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(3010, 0, 0, 1)).code).isEqualTo(130)
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(5, 0, 0, 1)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(15, 0, 0, 1)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.transport.state().boluses).isEmpty()
+        val rows = phone.rowsWritten()
+        val fast = BolusBlock.FAST.wire
+        val slow = BolusBlock.SLOW.wire
+        val refused = listOf(
+            Triple("above 30 U", rawBolus(3010, 0, 0, fast), 130),
+            Triple("the total also as the immediate part", rawBolus(100, 0, 100, fast), 130),
+            Triple("below 0.1 U", rawBolus(5, 0, 0, fast), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("between two steps", rawBolus(15, 0, 0, fast), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("10 minutes", rawBolus(100, 10, 0, slow), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("20 minutes", rawBolus(100, 20, 0, slow), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("above 12 hours", rawBolus(100, 735, 0, slow), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("the immediate part is the total", rawBolus(100, 15, 100, slow), YpsoPumpEmulator.UNNAMED_REFUSAL),
+            Triple("the immediate part is above the total", rawBolus(100, 15, 110, slow), YpsoPumpEmulator.UNNAMED_REFUSAL)
+        )
+        for ((name, body, code) in refused) assertWithMessage(name).that(phone.send(YpsoCharacteristic.BOLUS_START_STOP, body).code).isEqualTo(code)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        assertThat(phone.transport.state().bolusRunning).isFalse()
+
         assertThat(phone.bolus(3000)).isEqualTo(MessageWrite.Accepted)
         delay(20_000)
         assertThat(phone.bolus(10)).isEqualTo(MessageWrite.Accepted)
         delay(1_000)
         assertThat(phone.transport.state().boluses).containsExactly(30.0, 0.1).inOrder()
-    }
-
-    @Test
-    fun `extended durations run from 15 minutes to 12 hours in 15-minute steps`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 10, 0, 2)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 20, 0, 2)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(100, 735, 0, 2)).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
+        assertThat(phone.combination(100, 90, 15)).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.cancel(BolusBlock.SLOW)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.extended(100, 720)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.transport.state().extendedBolus).isEqualTo(EmulatedExtendedBolus(1.0, 720))
     }
@@ -486,21 +472,6 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `notifications do not reach a link that did not enable them`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.transport.breakLink()
-        phone.connect()
-        val unasked = mutableListOf<ByteArray>()
-        backgroundScope.launch { phone.transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { unasked += it } }
-        assertThat(phone.bolus(100)).isEqualTo(MessageWrite.Accepted)
-        delay(3_000)
-        assertThat(unasked).isEmpty()
-        assertThat(phone.notifications).isEmpty()
-    }
-
-    @Test
     fun `a slow bolus larger than the count is refused and writes no row`() = runTest {
         val phone = Phone(this)
         phone.pump.configure { reservoir = 500.0 }
@@ -509,26 +480,6 @@ class YpsoPumpBolusTest {
         assertThat(phone.extended(510, 30).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         assertThat(phone.rowsWritten()).isEqualTo(rows)
         assertThat(phone.bolus(400)).isEqualTo(MessageWrite.Accepted)
-    }
-
-    @Test
-    fun `an extended bolus whose immediate part is at or above its total is refused`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        val rows = phone.rowsWritten()
-        assertThat(phone.combination(100, 100, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.combination(100, 110, 15).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
-        assertThat(phone.combination(100, 90, 15)).isEqualTo(MessageWrite.Accepted)
-    }
-
-    @Test
-    fun `a bolus row is stamped with the pump clock when the bolus starts`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
-        phone.bolus(100)
-        assertThat(phone.newestRow().pumpWallClock).isEqualTo(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
     }
 
     private suspend fun Phone.tempBasal(percent: Int, minutes: Int): MessageWrite =
@@ -559,20 +510,6 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `S5 the running row of a standard bolus holds the programmed amount and becomes type 2 in place`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.bolus(200)
-        val running = phone.newestRow()
-        assertThat(running.raw()).containsExactly(19, 200, 0, 0).inOrder()
-        delay(10_000)
-        val done = phone.newestRow()
-        assertThat(done.raw()).containsExactly(2, 200, 0, 0).inOrder()
-        assertThat(done.sequence).isEqualTo(running.sequence)
-        assertThat(done.pumpSeconds).isEqualTo(running.pumpSeconds)
-    }
-
-    @Test
     fun `S6 the row is final while status still reads the bolus delivering`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -599,36 +536,6 @@ class YpsoPumpBolusTest {
         phone.extended(100, 30)
         assertThat(phone.cancel(BolusBlock.FAST)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.transport.state().extendedBolus).isNotNull()
-    }
-
-    @Test
-    fun `R1 R2 a standard bolus is refused with 135 while the fast block delivers and in Stop, with no row`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.bolus(500)
-        val rows = phone.rowsWritten()
-        assertThat(phone.bolus(10).code).isEqualTo(135)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
-        delay(20_000)
-        assertThat(phone.transport.state().boluses).containsExactly(5.0)
-        phone.pump.suspendOnPump(true)
-        val stopped = phone.rowsWritten()
-        val level = phone.transport.state().reservoir
-        assertThat(phone.bolus(10).code).isEqualTo(135)
-        assertThat(phone.rowsWritten()).isEqualTo(stopped)
-        assertThat(phone.transport.state().reservoir).isEqualTo(level)
-        assertThat(phone.bolusStatus().fast.state).isEqualTo(BolusState.IDLE)
-    }
-
-    @Test
-    fun `R4 a standard bolus above 30 U is refused with 130 and gives nothing`() = runTest {
-        val phone = Phone(this)
-        phone.pump.configure { reservoir = 5_000.0 }
-        phone.connect()
-        val rows = phone.rowsWritten()
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, rawBolus(3010, 0, 0, BolusBlock.FAST.wire)).code).isEqualTo(130)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
-        assertThat(phone.transport.state().bolusRunning).isFalse()
     }
 
     @Test

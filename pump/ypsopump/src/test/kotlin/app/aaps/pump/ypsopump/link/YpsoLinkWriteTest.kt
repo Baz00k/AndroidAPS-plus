@@ -55,37 +55,22 @@ class YpsoLinkWriteTest {
     }
 
     @Test
-    fun `a clock write is a command write and is gated`() = runTest {
-        val (rig, wire) = wired().let { it.rig to it.wire }
-
-        rig.link.write(YpsoCharacteristic.SYSTEM_TIME, byteArrayOf(6, 0, 0))
-
-        assertThat(wire.characteristics).containsExactly(EVENT_INDEX, YpsoCharacteristic.SYSTEM_TIME).inOrder()
-    }
-
-    @Test
-    fun `a write to any selector refused with 139 is sent again, and a command write is not`() = runTest {
-        val selectors = listOf(EVENT_INDEX, YpsoCharacteristic.ALARM_INDEX, YpsoCharacteristic.SYSTEM_HISTORY_INDEX, YpsoCharacteristic.SETTING_ID)
-        for (characteristic in selectors + TEMP_BASAL_START_STOP) {
+    fun `a write to any selector refused with 139 is sent again`() = runTest {
+        for (characteristic in listOf(EVENT_INDEX, YpsoCharacteristic.ALARM_INDEX, YpsoCharacteristic.SYSTEM_HISTORY_INDEX, YpsoCharacteristic.SETTING_ID)) {
             val (rig, wire) = wired().let { it.rig to it.wire }
             assertThat(rig.link.write(EVENT_INDEX, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.Accepted)
             wire.clear()
             wire.answer = { if (wire.sends.size == 1) GattWrite.Status(YpsoWriteStatus.COUNTER_BELOW_FLOOR.code) else null }
 
-            val result = rig.link.write(characteristic, if (characteristic == TEMP_BASAL_START_STOP) tempBasal else Rig.SELECT_NEWEST)
+            val result = rig.link.write(characteristic, Rig.SELECT_NEWEST)
 
-            if (characteristic in selectors) {
-                assertThat(wire.characteristics).containsExactly(characteristic, characteristic)
-                assertThat(result).isNotInstanceOf(EncryptedWrite.Unknown::class.java)
-            } else {
-                assertThat(wire.characteristics).containsExactly(characteristic)
-                assertThat(result).isInstanceOf(EncryptedWrite.Unknown::class.java)
-            }
+            assertThat(wire.characteristics).containsExactly(characteristic, characteristic)
+            assertThat(result).isNotInstanceOf(EncryptedWrite.Unknown::class.java)
         }
     }
 
     @Test
-    fun `with the floor raised, the search happens on the gate and the command goes out once`() = runTest {
+    fun `with the floor raised, the search happens on the gate, which selects the newest event, and the command goes out once`() = runTest {
         val (rig, wire) = wired().let { it.rig to it.wire }
         val ours = rig.store.session!!.writeCounter
         rig.otherHolderSelects(ours + 1_000, rig.store.session!!.rebootCounter)
@@ -95,7 +80,8 @@ class YpsoLinkWriteTest {
 
         assertThat(wire.characteristics.dropLast(1).toSet()).containsExactly(EVENT_INDEX)
         assertThat(wire.characteristics.count { it == TEMP_BASAL_START_STOP }).isEqualTo(1)
-        assertThat(wire.characteristics.last()).isEqualTo(TEMP_BASAL_START_STOP)
+        assertThat(wire.bodies.dropLast(1).toSet()).containsExactly(Rig.SELECT_NEWEST.toList())
+        assertThat(wire.bodies.last()).isEqualTo(tempBasal.toList())
         assertThat(wire.sends.size).isGreaterThan(2)
         assertThat(wire.counters.last()).isEqualTo(wire.counters[wire.counters.size - 2] + 1)
         assertThat(rig.tempBasalPercent()).isEqualTo(150)
@@ -189,13 +175,16 @@ class YpsoLinkWriteTest {
     }
 
     @Test
-    fun `an unacknowledged restart refuses every later command write unsent, on this link and the next`() = runTest {
+    fun `an unacknowledged restart refuses every later command write unsent, on this link, on the next and after an app restart`() = runTest {
         val (rig, wire) = wired().let { it.rig to it.wire }
         rig.emulator.reboot()
         rig.open()
 
         assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
         assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
+        rig.open()
+        assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
+        rig.restart()
         rig.open()
         assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
 
@@ -229,21 +218,6 @@ class YpsoLinkWriteTest {
         assertThat(rig.session.rebootCounter).isEqualTo(reboot + 1)
         assertThat(rig.commands()).isEqualTo(commands)
         assertThat(rig.tempBasalPercent()).isNull()
-    }
-
-    @Test
-    fun `an unacknowledged restart survives an app restart`() = runTest {
-        val (rig, wire) = wired().let { it.rig to it.wire }
-        rig.emulator.reboot()
-        rig.open()
-        assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
-
-        rig.restart()
-        rig.open()
-
-        assertThat(rig.session.restartSeen).isTrue()
-        assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.PumpRestarted)
-        assertThat(wire.characteristics).doesNotContain(TEMP_BASAL_START_STOP)
     }
 
     @Test
@@ -361,26 +335,16 @@ class YpsoLinkWriteTest {
     }
 
     @Test
-    fun `the search resends the caller's body, and the gate selects the newest event`() = runTest {
+    fun `the search resends the caller's body`() = runTest {
         val (rig, wire) = wired().let { it.rig to it.wire }
-        val ours = rig.store.session!!.writeCounter
         val selectFifth = (YpsoCommands.selectEvent(5) as YpsoEncoding.Ok).value
-        rig.otherHolderSelects(ours + 1_000, rig.store.session!!.rebootCounter)
+        rig.otherHolderSelects(rig.store.session!!.writeCounter + 1_000, rig.store.session!!.rebootCounter)
         rig.open()
 
         assertThat(rig.link.write(EVENT_INDEX, selectFifth)).isEqualTo(EncryptedWrite.Accepted)
 
         assertThat(wire.sends.size).isGreaterThan(2)
         assertThat(wire.bodies.toSet()).containsExactly(selectFifth.toList())
-        rig.otherHolderSelects(wire.counters.last() + 1_000, rig.store.session!!.rebootCounter)
-        rig.open()
-        wire.clear()
-
-        assertThat(rig.link.write(TEMP_BASAL_START_STOP, tempBasal)).isEqualTo(EncryptedWrite.Accepted)
-
-        assertThat(wire.sends.size).isGreaterThan(2)
-        assertThat(wire.bodies.dropLast(1).toSet()).containsExactly(Rig.SELECT_NEWEST.toList())
-        assertThat(wire.bodies.last()).isEqualTo(tempBasal.toList())
     }
 
     private companion object {

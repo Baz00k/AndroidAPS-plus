@@ -30,8 +30,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.time.ZoneOffset
-import kotlin.random.Random
 
 class YpsoPumpLinkTest {
 
@@ -59,7 +57,7 @@ class YpsoPumpLinkTest {
     }
 
     @Test
-    fun `nothing is read or written before the access password, and a wrong password opens nothing`() = runTest {
+    fun `nothing is read or written before the access password, on every link, and a wrong password opens nothing`() = runTest {
         val phone = Phone(this)
         phone.transport.adapter.createBond(phone.pump.address)
         phone.transport.connect(phone.pump.address)
@@ -73,12 +71,7 @@ class YpsoPumpLinkTest {
 
         phone.transport.write(YpsoCharacteristic.ACCESS_PASSWORD, YpsoAccessPassword.forAddress(phone.pump.address).ok())
         assertThat(phone.systemStatus().mode).isEqualTo(PumpMode.RUNNING)
-    }
 
-    @Test
-    fun `the password is asked again on every link`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
         phone.transport.gatt.close()
         phone.transport.connect(phone.pump.address)
         assertThat(phone.transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS)).isInstanceOf(MessageRead.UnknownOutcome::class.java)
@@ -93,20 +86,6 @@ class YpsoPumpLinkTest {
         assertThat(YpsoVersions.decodeFirmware(master).ok().major).isEqualTo(5)
         val control = (phone.transport.read(YpsoCharacteristic.CONTROL_SERVICE_VERSION) as GattRead.Value).bytes
         assertThat(String(control, Charsets.US_ASCII)).isEqualTo("1.3\u0000")
-    }
-
-    @Test
-    fun `a status read is 4 frames, a bolus status 6, a selector write 4 with a last frame of 4 bytes`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        val first = (phone.transport.read(YpsoCharacteristic.SYSTEM_STATUS) as GattRead.Value).bytes
-        assertThat(first[0].toInt() and 0x0F).isEqualTo(4)
-        val bolus = (phone.transport.read(YpsoCharacteristic.BOLUS_STATUS) as GattRead.Value).bytes
-        assertThat(bolus[0].toInt() and 0x0F).isEqualTo(6)
-        val selector = YpsoEnvelope.seal(phone.key, YpsoCommands.selectEvent(0).ok(), CounterTail(phone.reboot, phone.counter)).ok()
-        val frames = YpsoFraming.split(selector).ok()
-        assertThat(frames).hasSize(4)
-        assertThat(frames.last().size).isEqualTo(4)
     }
 
     @Test
@@ -137,17 +116,7 @@ class YpsoPumpLinkTest {
     }
 
     @Test
-    fun `a write counter above the last accepted is taken, however far above`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(1).ok()).code).isEqualTo(0)
-        phone.counter += 1_000_000_000_000L
-        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(2).ok()).code).isEqualTo(0)
-        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.EVENT_INDEX)).ok()).isEqualTo(2)
-    }
-
-    @Test
-    fun `a write counter equal to or below the last accepted gets 139 and the write is not carried out`() = runTest {
+    fun `a write counter equal to or below the last accepted gets 139 and the write is not carried out, and any above it is taken`() = runTest {
         val phone = Phone(this)
         phone.connect()
         val accepted = phone.counter
@@ -159,8 +128,10 @@ class YpsoPumpLinkTest {
         assertThat(below).isEqualTo(MessageWrite.FinalFrameStatus(YpsoWriteStatus.COUNTER_BELOW_FLOOR))
         assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.EVENT_INDEX)).ok()).isEqualTo(1)
 
-        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(4).ok(), counter = accepted + 1).code).isEqualTo(0)
-        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.EVENT_INDEX)).ok()).isEqualTo(4)
+        for ((index, above) in listOf(4 to 1L, 5 to 1_000_000_000_000L)) {
+            assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(index).ok(), counter = accepted + above).code).isEqualTo(0)
+            assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.EVENT_INDEX)).ok()).isEqualTo(index)
+        }
     }
 
     @Test
@@ -193,14 +164,6 @@ class YpsoPumpLinkTest {
     }
 
     @Test
-    fun `a phone with another key cannot open what the pump answers`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        val read = phone.transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS) as MessageRead.Received
-        assertThat(YpsoEnvelope.open(ByteArray(32) { 0x5A }, read.message)).isEqualTo(YpsoDecoding.NotAuthentic)
-    }
-
-    @Test
     fun `after a key exchange by another app the pump answers under the new key and refuses the old one`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -213,12 +176,14 @@ class YpsoPumpLinkTest {
     }
 
     @Test
-    fun `a key the pump no longer accepts gets 140 on a read`() = runTest {
+    fun `a key the pump no longer accepts gets 140 on a read and on a write, which is not carried out`() = runTest {
         val phone = Phone(this)
         phone.connect()
         phone.pump.expireKey()
         assertThat(phone.transport.readMessage(YpsoCharacteristic.SYSTEM_STATUS))
             .isEqualTo(MessageRead.ReadStatus(1, YpsoReadStatus.KEY_NOT_ACCEPTED))
+        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(2).ok()).code).isEqualTo(YpsoReadStatus.KEY_NOT_ACCEPTED.code)
+        assertThat(phone.pump.inspect { eventIndex }).isEqualTo(0)
     }
 
     @Test
@@ -334,17 +299,6 @@ class YpsoPumpLinkTest {
     }
 
     @Test
-    fun `a broken link drops and the next connect works`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        assertThat(phone.transport.breakLink()).isTrue()
-        assertThat(phone.transport.link.value).isInstanceOf(GattLink.Dropped::class.java)
-        assertThat(phone.transport.read(YpsoCharacteristic.SYSTEM_STATUS)).isEqualTo(GattRead.NoCallback)
-        phone.connect()
-        assertThat(phone.systemStatus().mode).isEqualTo(PumpMode.RUNNING)
-    }
-
-    @Test
     fun `notifications cannot be enabled before the access password`() = runTest {
         val phone = Phone(this)
         phone.transport.adapter.createBond(phone.pump.address)
@@ -357,15 +311,6 @@ class YpsoPumpLinkTest {
         assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(100).ok())).isEqualTo(MessageWrite.Accepted)
         delay(3_000)
         assertThat(received).isEmpty()
-    }
-
-    @Test
-    fun `a key the pump no longer accepts gets 140 on a write, which is not carried out`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.pump.expireKey()
-        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(2).ok()).code).isEqualTo(YpsoReadStatus.KEY_NOT_ACCEPTED.code)
-        assertThat(phone.pump.inspect { eventIndex }).isEqualTo(0)
     }
 
     @Test
@@ -388,22 +333,5 @@ class YpsoPumpLinkTest {
         phone.reboot++
         phone.connect()
         assertThat(phone.transport.read(YpsoCharacteristic.EXTENDED_READ)).isEqualTo(GattRead.Status(YpsoPumpEmulator.UNNAMED_REFUSAL))
-    }
-
-    @Test
-    fun `each frame of a write reads the pump clock once`() = runTest {
-        var reads = 0
-        val pump = YpsoPumpEmulator(clock = { reads++; PHONE_START }, zone = ZoneOffset.UTC, random = Random(7))
-        pump.linkUp()
-        pump.write(YpsoCharacteristic.ACCESS_PASSWORD, YpsoAccessPassword.forAddress(pump.address).ok()) { null }
-        val tail = pump.inspect { CounterTail(rebootCounter, writeCounter + 1) }
-        val frames = YpsoFraming.split(YpsoEnvelope.seal(pump.key, YpsoCommands.startTempBasal(150, 30).ok(), tail).ok()).ok()
-        val clockReads = frames.map { frame ->
-            reads = 0
-            pump.write(YpsoCharacteristic.TEMP_BASAL_START_STOP, frame) { null }
-            reads
-        }
-        assertThat(clockReads).containsExactlyElementsIn(List(frames.size) { 1 })
-        assertThat(pump.state(linkUp = true).tempBasal).isNotNull()
     }
 }

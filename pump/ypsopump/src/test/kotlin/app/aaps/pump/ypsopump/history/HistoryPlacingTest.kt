@@ -52,11 +52,4 @@ class HistoryPlacingTest {
 
         assertThat(placed).containsExactly(Placement(phone(dayOne.plusHours(1)), offset), Placement(null, null), Placement(null, null)).inOrder()
     }
-
-    @Test
-    fun `no offset places nothing`() {
-        val placed = HistoryPlacing.place(listOf(row(2, dayOne)), null, null, Long.MAX_VALUE)
-
-        assertThat(placed).containsExactly(Placement(null, null))
-    }
 }

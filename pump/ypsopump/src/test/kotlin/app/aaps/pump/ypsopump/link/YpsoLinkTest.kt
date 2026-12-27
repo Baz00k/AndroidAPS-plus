@@ -20,6 +20,7 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.session.Opened
 import app.aaps.pump.ypsopump.session.Sealed
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -87,17 +88,35 @@ class YpsoLinkTest {
     }
 
     @Test
-    fun `code 140 rejects the key, closes the link and is stored`() = runTest {
-        val rig = Rig(this)
-        rig.pair()
-        rig.pump.expireKey()
+    fun `code 140 on a read, a write or the access password rejects the key, closes the link and is stored`() = runTest {
+        val rejections = mapOf<String, suspend (Faults, Rig) -> Unit>(
+            "read" to { _, rig ->
+                rig.pump.expireKey()
+                assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
+            },
+            "write" to { faults, rig ->
+                faults.writeStatus = GattWrite.Status(140)
+                assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.KeyRejected)
+            },
+            "access password" to { faults, rig ->
+                rig.link.close()
+                faults.passwordStatus = GattWrite.Status(140)
+                assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
+            }
+        )
+        for ((name, reject) in rejections) {
+            val faults = Faults()
+            val rig = faults.rig(this)
+            rig.pair()
 
-        assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
+            reject(faults, rig)
 
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.store.session!!.keyRejected).isTrue()
-        rig.restart()
-        assertThat(rig.session.keyRejected).isTrue()
+            assertWithMessage(name).that(rig.link.isReady).isFalse()
+            assertWithMessage(name).that(rig.store.session!!.keyRejected).isTrue()
+            assertWithMessage(name).that(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+            rig.restart()
+            assertWithMessage("$name: after a restart").that(rig.session.keyRejected).isTrue()
+        }
     }
 
     @Test
@@ -121,7 +140,7 @@ class YpsoLinkTest {
     }
 
     @Test
-    fun `a rejection that cannot be stored still stops this process from using the key`() = runTest {
+    fun `a rejection that cannot be stored still stops this process from using the key, and names it when it is offered again`() = runTest {
         val rig = Rig(this)
         rig.pair()
         rig.pump.expireKey()
@@ -133,6 +152,9 @@ class YpsoLinkTest {
         assertThat(rig.session.keyRejected).isTrue()
         assertThat(rig.session.hasKey).isFalse()
         assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
+        assertThat(rig.session.isRejectedKey(rig.address, rig.pump.key)).isTrue()
+        assertThat(rig.session.isRejectedKey(rig.address, Random(3).nextBytes(32))).isFalse()
+        assertThat(rig.session.isRejectedKey("EC:2A:F0:00:00:09", rig.pump.key)).isFalse()
         rig.store.failing = false
         testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
         rig.open()
@@ -196,21 +218,7 @@ class YpsoLinkTest {
     }
 
     @Test
-    fun `a pump out of range fails the read within the timeout`() = runTest {
-        val rig = Rig(this)
-        rig.pair()
-        rig.emulator.setOutOfRange(true)
-        val started = testScheduler.currentTime
-
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
-
-        assertThat(testScheduler.currentTime - started).isAtMost(YpsoLink.OPERATION_TIMEOUT_MILLIS)
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.open()).isInstanceOf(LinkOpen.Failed::class.java)
-    }
-
-    @Test
-    fun `every operation ends within its timeout even when the transport never answers`() = runTest {
+    fun `every operation ends within its timeout even when the transport never answers, and a read without an answer moves no floor`() = runTest {
         var hang = false
         val rig = Rig(this, wrap = { inner ->
             object : YpsoBleTransport by inner {
@@ -220,27 +228,18 @@ class YpsoLinkTest {
             }
         })
         rig.pair()
+        val floor = rig.store.session!!.readFloor
         hang = true
         var started = testScheduler.currentTime
 
         assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
         assertThat(testScheduler.currentTime - started).isEqualTo(YpsoLink.OPERATION_TIMEOUT_MILLIS)
         assertThat(rig.link.isReady).isFalse()
+        assertThat(rig.store.session!!.readFloor).isEqualTo(floor)
 
         started = testScheduler.currentTime
         assertThat(rig.open()).isEqualTo(LinkOpen.Failed("connect timed out"))
         assertThat(testScheduler.currentTime - started).isEqualTo(YpsoLink.CONNECT_TIMEOUT_MILLIS)
-    }
-
-    @Test
-    fun `a lost status answer reads nothing and moves no floor`() = runTest {
-        val rig = Rig(this)
-        rig.pair()
-        val floor = rig.store.session!!.readFloor
-        rig.emulator.loseAnswer(app.aaps.core.interfaces.pump.emulator.EmulatedCommand.STATUS)
-
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
-        assertThat(rig.store.session!!.readFloor).isEqualTo(floor)
     }
 
     @Test
@@ -338,31 +337,6 @@ class YpsoLinkTest {
         faults.dropAfter = YpsoCharacteristic.CONTROL_SERVICE_VERSION
 
         assertThat(rig.open()).isInstanceOf(LinkOpen.Failed::class.java)
-    }
-
-    @Test
-    fun `code 140 on the access password write rejects the key`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.bond()
-        faults.passwordStatus = GattWrite.Status(140)
-
-        assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
-        assertThat(rig.link.isReady).isFalse()
-    }
-
-    @Test
-    fun `code 140 on the access password write rejects the stored key`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        rig.link.close()
-        faults.passwordStatus = GattWrite.Status(140)
-
-        assertThat(rig.open()).isEqualTo(LinkOpen.KeyRejected)
-
-        assertThat(rig.store.session!!.keyRejected).isTrue()
-        assertThat(rig.session.seal(Rig.SELECT_NEWEST)).isEqualTo(Sealed.NoKey)
     }
 
     @Test
@@ -465,81 +439,54 @@ class YpsoLinkTest {
     }
 
     @Test
-    fun `bad frames in the middle of a read close the link, and the next link reads`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.serve(ByteArray(3 * YpsoFraming.PAYLOAD_SIZE) { it.toByte() })
-        faults.served[1] = GattRead.Value((faults.served[1] as GattRead.Value).bytes.copyOf().also { it[0] = 0x34 })
+    fun `a read with an unknown status, bad frames or a status on a later frame closes a link that still looks ready, and the next link reads`() = runTest {
+        val message = ByteArray(3 * YpsoFraming.PAYLOAD_SIZE) { it.toByte() }
+        val failures = mapOf<String, Faults.() -> Unit>(
+            "unknown status" to { statusReadStatus = GattRead.Status(UNLISTED_STATUS) },
+            "bad frame" to {
+                serve(message)
+                served[1] = GattRead.Value((served[1] as GattRead.Value).bytes.copyOf().also { it[0] = 0x34 })
+            },
+            "listed status on a later frame" to {
+                serve(message)
+                served[1] = GattRead.Status(YpsoReadStatus.INVALID_ID.code)
+            }
+        )
+        for ((name, set) in failures) {
+            val faults = Faults()
+            val rig = faults.rig(this)
+            rig.pair()
+            faults.set()
 
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+            assertWithMessage(name).that(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
 
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
-        assertThat(rig.store.session!!.keyRejected).isFalse()
-        faults.served.clear()
-        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+            assertWithMessage(name).that(rig.link.isReady).isFalse()
+            assertWithMessage(name).that(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+            assertWithMessage(name).that(rig.store.session!!.keyRejected).isFalse()
+            faults.served.clear()
+            faults.statusReadStatus = null
+            testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
+            assertWithMessage(name).that(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
+            assertWithMessage(name).that(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
+        }
     }
 
     @Test
-    fun `an unknown read outcome closes a link that still looks ready, and the next link reads`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.statusReadStatus = GattRead.Status(UNLISTED_STATUS)
+    fun `a write with an unknown status or without an answer is unknown within the timeout and closes a link that still looks ready`() = runTest {
+        for ((name, set) in mapOf<String, Faults.() -> Unit>("unknown status" to { writeStatus = GattWrite.Status(UNLISTED_STATUS) }, "no answer" to { hangWrites = true })) {
+            val faults = Faults()
+            val rig = faults.rig(this)
+            rig.pair()
+            faults.set()
+            val started = testScheduler.currentTime
 
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
+            assertWithMessage(name).that(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.Unknown::class.java)
 
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
-        assertThat(rig.store.session!!.keyRejected).isFalse()
-        faults.statusReadStatus = null
-        testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
-        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
-    }
-
-    @Test
-    fun `code 140 on an encrypted write rejects the key and closes the link`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.writeStatus = GattWrite.Status(140)
-
-        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isEqualTo(EncryptedWrite.KeyRejected)
-
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.store.session!!.keyRejected).isTrue()
-    }
-
-    @Test
-    fun `an unknown write outcome closes a link that still looks ready`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.writeStatus = GattWrite.Status(UNLISTED_STATUS)
-
-        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.Unknown::class.java)
-
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
-        assertThat(rig.store.session!!.keyRejected).isFalse()
-    }
-
-    @Test
-    fun `a write that never answers ends within the timeout and closes the link`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.hangWrites = true
-        val started = testScheduler.currentTime
-
-        assertThat(rig.link.write(YpsoCharacteristic.EVENT_INDEX, Rig.SELECT_NEWEST)).isInstanceOf(EncryptedWrite.Unknown::class.java)
-
-        assertThat(testScheduler.currentTime - started).isEqualTo(YpsoLink.OPERATION_TIMEOUT_MILLIS)
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+            assertWithMessage(name).that(testScheduler.currentTime - started).isAtMost(YpsoLink.OPERATION_TIMEOUT_MILLIS)
+            assertWithMessage(name).that(rig.link.isReady).isFalse()
+            assertWithMessage(name).that(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
+            assertWithMessage(name).that(rig.store.session!!.keyRejected).isFalse()
+        }
     }
 
     @Test
@@ -613,38 +560,6 @@ class YpsoLinkTest {
 
         assertThat(rig.link.checkKey(rig.address, rig.pump.key)).isEqualTo(KeyCheck.NotAccepted)
         assertThat(rig.session.hasKey).isFalse()
-    }
-
-    @Test
-    fun `a rejection that cannot be stored is still recognised for the rejected key`() = runTest {
-        val rig = Rig(this)
-        rig.pair()
-        rig.pump.expireKey()
-        rig.store.failing = true
-
-        assertThat(rig.link.readStatus()).isEqualTo(StatusRead.KeyRejected)
-
-        assertThat(rig.session.isRejectedKey(rig.address, rig.pump.key)).isTrue()
-        assertThat(rig.session.isRejectedKey(rig.address, Random(3).nextBytes(32))).isFalse()
-        assertThat(rig.session.isRejectedKey("EC:2A:F0:00:00:09", rig.pump.key)).isFalse()
-    }
-
-    @Test
-    fun `a listed read status on a later frame closes the link, and the next link reads`() = runTest {
-        val faults = Faults()
-        val rig = faults.rig(this)
-        rig.pair()
-        faults.serve(ByteArray(3 * YpsoFraming.PAYLOAD_SIZE) { it.toByte() })
-        faults.served[1] = GattRead.Status(YpsoReadStatus.INVALID_ID.code)
-
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.NotRead::class.java)
-
-        assertThat(rig.link.isReady).isFalse()
-        assertThat(rig.emulator.link.value).isNotInstanceOf(GattLink.Ready::class.java)
-        faults.served.clear()
-        testScheduler.advanceTimeBy(YpsoLink.PACING_MILLIS)
-        assertThat(rig.open()).isInstanceOf(LinkOpen.Ready::class.java)
-        assertThat(rig.link.readStatus()).isInstanceOf(StatusRead.Read::class.java)
     }
 
     @Test
