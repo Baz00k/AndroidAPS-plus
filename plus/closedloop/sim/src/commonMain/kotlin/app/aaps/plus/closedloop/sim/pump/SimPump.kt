@@ -87,7 +87,10 @@ data class SimPumpRestartSnapshot(
     val appBoluses: List<BS>,
     val appTempBasals: List<TB>,
     val appExtendedBoluses: List<EB>,
-    val nextTempId: Long
+    val nextTempId: Long,
+    val prunedAppBolusUnits: Double = 0.0,
+    val prunedPumpBolusIds: Set<Long> = emptySet(),
+    val prunedPumpTbIds: Set<Long> = emptySet()
 )
 
 class SimPump(
@@ -95,7 +98,10 @@ class SimPump(
     private val profileConfig: ProfileConfig,
     private val effectiveProfile: EffectiveProfile,
     private val pumpSerial: String = "SIM-001",
-    initialReservoirUnits: Double = 200.0
+    initialReservoirUnits: Double = 200.0,
+    private val autoRefillReservoir: Boolean = false,
+    private val autoRefillThresholdUnits: Double = 30.0,
+    private val autoRefillTargetUnits: Double = 300.0
 ) : PumpEmulatorControl {
 
     override var speed: EmulatorSpeed = EmulatorSpeed.FAST
@@ -160,6 +166,9 @@ class SimPump(
 
     private var nextTempId: Long = 1_000L
     private var nextPumpId: Long = 1L
+    private var prunedAppBolusUnits: Double = 0.0
+    private val prunedPumpBolusIds = mutableSetOf<Long>()
+    private val prunedPumpTbIds = mutableSetOf<Long>()
 
     fun requestedLedger(): List<RequestedCommandRecord> = requestedRecords.toList()
     fun deliveredLedger(): List<DeliveredRecord> = deliveredRecords.toList()
@@ -168,6 +177,46 @@ class SimPump(
     fun setReservoirUnits(units: Double) {
         require(units.isFinite() && units >= 0.0) { "reservoir units must be finite non-negative: $units" }
         pumpReservoirUnits = units
+    }
+
+    /**
+     * Prunes confirmed, completed app-visible records strictly older than [cutoffMs] so multi-week
+     * runs stay O(N) while preserving:
+     * - all unconfirmed provisional boluses (`ids.pumpId == null`) so pending reconciliation works,
+     * - the newest valid bolus (for `SmbIntervalGate` / `lastBolusTime`),
+     * - cumulative bolus totals and pruned pump IDs so [reconcileHistory] never resurrects or
+     *   double-counts pruned records.
+     */
+    fun pruneAppLedgerOlderThan(cutoffMs: Long) {
+        val newestValidBolus = appBoluses
+            .filter { it.isValid && it.type != BS.Type.PRIMING && it.amount > 0.0 }
+            .maxByOrNull { it.timestamp }
+        val bolusIter = appBoluses.iterator()
+        while (bolusIter.hasNext()) {
+            val bs = bolusIter.next()
+            val pumpId = bs.ids.pumpId
+            if (bs !== newestValidBolus && pumpId != null && bs.timestamp < cutoffMs) {
+                if (bs.isValid && bs.type != BS.Type.PRIMING) {
+                    prunedAppBolusUnits += bs.amount
+                }
+                if (bs.ids.pumpSerial == pumpSerial) {
+                    prunedPumpBolusIds += pumpId
+                }
+                bolusIter.remove()
+            }
+        }
+        val tbIter = appTempBasals.iterator()
+        while (tbIter.hasNext()) {
+            val tb = tbIter.next()
+            if (tb.end < cutoffMs) {
+                val pumpId = tb.ids.pumpId
+                if (pumpId != null && tb.ids.pumpSerial == pumpSerial) {
+                    prunedPumpTbIds += pumpId
+                }
+                tbIter.remove()
+            }
+        }
+        appExtendedBoluses.removeAll { it.end < cutoffMs }
     }
 
     fun appVisibleLedger(): AppVisibleLedgerSnapshot = AppVisibleLedgerSnapshot(
@@ -179,7 +228,7 @@ class SimPump(
     fun totalGroundTruthBolusUnits(): Double = pumpBolusHistory.sumOf { it.amountUnits }
 
     fun totalAppVisibleBolusUnits(): Double =
-        appBoluses
+        prunedAppBolusUnits + appBoluses
             .filter { it.isValid && it.type != BS.Type.PRIMING }
             .sumOf { it.amount }
 
@@ -457,7 +506,8 @@ class SimPump(
         type: BS.Type = BS.Type.SMB,
         plannedTbrDeviationUnits: Double = 0.0,
         smbIntervalMinutes: Int = 0,
-        commandDeadlineMs: Long? = null
+        commandDeadlineMs: Long? = null,
+        enforceMaxIob: Boolean = true
     ): CommandExecutionResult {
         val nowMs = clock.nowMs
         if (!units.isFinite() || !currentAppIobUnits.isFinite() || !plannedTbrDeviationUnits.isFinite()) {
@@ -475,13 +525,22 @@ class SimPump(
 
         // Positive planned TBR deviation consumes exposure budget; negative planned TBR cannot inflate SMB room.
         val positiveTbrExposure = max(0.0, plannedTbrDeviationUnits)
-        val remainingExposure = max(0.0, profileConfig.maxIobUnits - currentAppIobUnits - positiveTbrExposure)
-        val quantized = quantizeBolusUnits(units, remainingExposure)
+        val quantized = if (enforceMaxIob) {
+            val remainingExposure = max(0.0, profileConfig.maxIobUnits - currentAppIobUnits - positiveTbrExposure)
+            quantizeBolusUnits(units, remainingExposure)
+        } else {
+            // Manual Bolus Wizard meal boluses are capped by maxBolusUnits, not APS maxIobUnits.
+            val clamped = units.coerceIn(0.0, profileConfig.maxBolusUnits)
+            val step = profileConfig.bolusStepUnits
+            if (clamped <= 0.0) 0.0 else if (step <= 0.0) roundTo4(clamped) else roundTo4(quantizeDown(clamped, step))
+        }
         if (quantized <= 0.0) {
             return recordRequest(EmulatedCommand.BOLUS_START, units, 0.0, null, CommandOutcome.REJECTED_CONSTRAINT, false, 0.0, "Bolus capped to 0 (maxIob=${profileConfig.maxIobUnits}, iob=$currentAppIobUnits, tbrDev=$positiveTbrExposure)")
         }
         check(quantized <= profileConfig.maxBolusUnits + 1e-9) { "Bolus $quantized exceeded maxBolus" }
-        check(currentAppIobUnits + positiveTbrExposure + quantized <= profileConfig.maxIobUnits + 1e-9) { "Joint TBR+SMB exposure exceeded maxIob" }
+        if (enforceMaxIob) {
+            check(currentAppIobUnits + positiveTbrExposure + quantized <= profileConfig.maxIobUnits + 1e-9) { "Joint TBR+SMB exposure exceeded maxIob" }
+        }
 
         if (commandDeadlineMs != null && nowMs > commandDeadlineMs) {
             return recordRequest(EmulatedCommand.BOLUS_START, units, quantized, null, CommandOutcome.QUEUE_REJECTED, false, null, "Bolus command deadline expired")
@@ -502,6 +561,9 @@ class SimPump(
         val tempId = addProvisionalBolus(nowMs, quantized, type)
 
         pumpCommandCount += 1
+        if (autoRefillReservoir && pumpReservoirUnits < max(autoRefillThresholdUnits, quantized)) {
+            pumpReservoirUnits = max(pumpReservoirUnits, autoRefillTargetUnits)
+        }
         val partialLimit = if (stopNextBolusAtQueue.isNotEmpty()) stopNextBolusAtQueue.removeFirst() else null
         val reservoirLimit = quantizeDown(pumpReservoirUnits, profileConfig.bolusStepUnits)
         val faultCapped = if (partialLimit != null) {
@@ -637,6 +699,7 @@ class SimPump(
 
         for (entry in pumpBolusHistory) {
             entry.linkedTempId?.let { matchedTempIds += it }
+            if (entry.pumpId in prunedPumpBolusIds) continue
 
             val byPumpId = appBoluses.firstOrNull {
                 it.ids.pumpSerial == pumpSerial && it.ids.pumpId == entry.pumpId
@@ -697,6 +760,7 @@ class SimPump(
         }
 
         for (entry in pumpTempBasalHistory) {
+            if (entry.pumpId in prunedPumpTbIds) continue
             val effectiveEndMs = if (entry.physicalEndMs == Long.MAX_VALUE) nowMs else entry.physicalEndMs
             val expectedDuration = effectiveEndMs - entry.physicalStartMs
             if (expectedDuration <= 0L) continue
@@ -791,6 +855,9 @@ class SimPump(
         }
 
         val desiredRate = (activeTemp?.rateUph ?: effectiveProfile.getBasal(minuteStartMs)) + (activeEb?.rateUph ?: 0.0)
+        if (autoRefillReservoir && pumpReservoirUnits < autoRefillThresholdUnits) {
+            pumpReservoirUnits = max(pumpReservoirUnits, autoRefillTargetUnits)
+        }
         val neededUnits = desiredRate / 60.0
         val deliveredRate = if (neededUnits > 0.0 && pumpReservoirUnits <= neededUnits + 1e-12) {
             val actualRate = roundTo4(pumpReservoirUnits * 60.0)
@@ -815,7 +882,10 @@ class SimPump(
         appBoluses = appBoluses.map { it.copy(ids = it.ids.copy()) },
         appTempBasals = appTempBasals.map { it.copy(ids = it.ids.copy()) },
         appExtendedBoluses = appExtendedBoluses.map { it.copy(ids = it.ids.copy()) },
-        nextTempId = nextTempId
+        nextTempId = nextTempId,
+        prunedAppBolusUnits = prunedAppBolusUnits,
+        prunedPumpBolusIds = prunedPumpBolusIds.toSet(),
+        prunedPumpTbIds = prunedPumpTbIds.toSet()
     )
 
     fun restoreAppState(snapshot: SimPumpRestartSnapshot) {
@@ -826,6 +896,11 @@ class SimPump(
         appExtendedBoluses.clear()
         appExtendedBoluses.addAll(snapshot.appExtendedBoluses.map { it.copy(ids = it.ids.copy()) })
         nextTempId = snapshot.nextTempId
+        prunedAppBolusUnits = snapshot.prunedAppBolusUnits
+        prunedPumpBolusIds.clear()
+        prunedPumpBolusIds.addAll(snapshot.prunedPumpBolusIds)
+        prunedPumpTbIds.clear()
+        prunedPumpTbIds.addAll(snapshot.prunedPumpTbIds)
     }
 
     override fun state(): EmulatedPumpState {

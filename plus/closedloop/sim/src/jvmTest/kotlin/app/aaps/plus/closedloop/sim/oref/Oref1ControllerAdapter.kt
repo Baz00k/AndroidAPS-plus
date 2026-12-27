@@ -19,7 +19,8 @@ class Oref1ControllerAdapter(
     private val profileUtil: FakeProfileUtil = FakeProfileUtil(),
     private val fabricPrivacy: NoOpFabricPrivacy = NoOpFabricPrivacy(),
     private val allowOldData: Boolean = false,
-    private val rerunOnStaleGap: Boolean = false
+    private val rerunOnStaleGap: Boolean = false,
+    private val min5mCarbImpact: Double = 0.0
 ) : ControllerUnderTest {
 
     private val determineBasalSmb = DetermineBasalSMB(profileUtil, fabricPrivacy)
@@ -75,7 +76,7 @@ class Oref1ControllerAdapter(
 
         val oapsProfile = OapsProfile(
             dia = cfg.diaHours,
-            min_5m_carbimpact = 0.0,
+            min_5m_carbimpact = min5mCarbImpact,
             max_iob = cfg.maxIobUnits,
             max_daily_basal = cfg.resolvedMaxDailyBasalUph(),
             max_basal = cfg.maxBasalUph,

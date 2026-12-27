@@ -60,10 +60,10 @@ class SimSensor(
         )
     }
 
-    fun sample(nowMs: Long, plasmaMgdl: Double): SensorSample {
+    fun sample(nowMs: Long, trueGlucoseMgdl: Double): SensorSample {
         currentFutureReading = null
         val noiseDraw = if (noiseStdMgdl > 0.0) nextGaussian() * noiseStdMgdl else 0.0
-        val baseReading = (plasmaMgdl + noiseDraw).coerceIn(floorMgdl, ceilingMgdl)
+        val baseReading = (trueGlucoseMgdl + noiseDraw).coerceIn(floorMgdl, ceilingMgdl)
 
         val active = scheduledPerturbations.lastOrNull { nowMs >= it.startTimeMs && nowMs < it.endTimeMs }
 
@@ -73,7 +73,7 @@ class SimSensor(
                 evaluationTimeMs = nowMs,
                 readingTimeMs = latest?.readingTimeMs ?: 0L,
                 sensorMgdl = latest?.valueMgdl ?: Double.NaN,
-                plasmaMgdl = plasmaMgdl,
+                plasmaMgdl = trueGlucoseMgdl,
                 noise = latest?.noise ?: 0.0,
                 flatBGsDetected = detectFlatBGs(nowMs, scriptedFlat = false),
                 gapActive = true,
@@ -193,7 +193,7 @@ class SimSensor(
             evaluationTimeMs = nowMs,
             readingTimeMs = emitted.readingTimeMs,
             sensorMgdl = emitted.valueMgdl,
-            plasmaMgdl = plasmaMgdl,
+            plasmaMgdl = trueGlucoseMgdl,
             noise = emitted.noise,
             flatBGsDetected = flat,
             gapActive = false,
@@ -216,9 +216,15 @@ class SimSensor(
             )
         }
 
-        val validHistory = arrivedReadings.filter { it.readingTimeMs <= nowMs }
-        val latest = validHistory.maxByOrNull { it.readingTimeMs }
-            ?: return GlucoseStatusSMB(
+        var latest: SensorReading? = null
+        for (i in arrivedReadings.lastIndex downTo 0) {
+            val r = arrivedReadings[i]
+            if (r.readingTimeMs <= nowMs && (latest == null || r.readingTimeMs > latest.readingTimeMs)) {
+                latest = r
+            }
+        }
+        if (latest == null) {
+            return GlucoseStatusSMB(
                 glucose = 0.0,
                 noise = 0.0,
                 delta = 0.0,
@@ -226,17 +232,24 @@ class SimSensor(
                 longAvgDelta = 0.0,
                 date = 0L
             )
+        }
 
         // Matches plugins/aps/.../DeltaCalculator.kt windows, fallbacks, and minBgValue > 39.0 filter.
-        val sortedDesc = validHistory
-            .filter { it !== latest && it.readingTimeMs < latest.readingTimeMs }
-            .sortedByDescending { it.readingTimeMs }
+        val windowStartMs = latest.readingTimeMs - (MAX_LONG_DELTA_MIN * 60_000.0).toLong() - 60_000L
+        val recentDesc = mutableListOf<SensorReading>()
+        for (i in arrivedReadings.lastIndex downTo 0) {
+            val r = arrivedReadings[i]
+            if (r !== latest && r.readingTimeMs < latest.readingTimeMs && r.readingTimeMs >= windowStartMs) {
+                recentDesc += r
+            }
+        }
+        recentDesc.sortByDescending { it.readingTimeMs }
 
         val lastDeltas = mutableListOf<Double>()
         val shortDeltas = mutableListOf<Double>()
         val longDeltas = mutableListOf<Double>()
 
-        for (r in sortedDesc) {
+        for (r in recentDesc) {
             if (r.valueMgdl <= MIN_DELTA_BG_MGDL) continue
             val minutesAgo = (latest.readingTimeMs - r.readingTimeMs) / 60_000.0
             if (minutesAgo > MAX_LONG_DELTA_MIN) break
