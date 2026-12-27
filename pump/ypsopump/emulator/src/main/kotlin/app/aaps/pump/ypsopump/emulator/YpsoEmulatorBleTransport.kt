@@ -19,8 +19,6 @@ import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
-import app.aaps.pump.ypsopump.protocol.ble.NOTIFICATION_CAPACITY
-import app.aaps.pump.ypsopump.protocol.ble.NotificationOverflow
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,21 +27,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Answers as the Android transport does, down to closing the link as [GattLink.Abandoned] when the pump does not
@@ -61,23 +54,11 @@ class YpsoEmulatorBleTransport(
     private val operations = Mutex()
     private val connects = Mutex()
     private var links = 0
-    private var current: Link? = null
+    private var current: Int? = null
     private val _link = MutableStateFlow<GattLink>(GattLink.Closed)
     override val link: StateFlow<GattLink> = _link.asStateFlow()
 
     @Volatile private var outOfRange = false
-
-    init {
-        pump.onChange = { synchronized(lock) { current }?.wake?.trySend(Unit) }
-    }
-
-    private inner class Link(val number: Int, val readyAt: Long) {
-
-        val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
-        val enabled = mutableSetOf<YpsoCharacteristic>()
-        val wake = Channel<Unit>(Channel.CONFLATED)
-        var ticker: Job? = null
-    }
 
     override suspend fun connect(address: String): GattConnect {
         if (!connects.tryLock()) return GattConnect.AlreadyOpen
@@ -101,12 +82,11 @@ class YpsoEmulatorBleTransport(
             }
             return synchronized(lock) {
                 if (_link.value != GattLink.Connecting) return GattConnect.ClosedByCaller
-                val opened = Link(++links, pump.now())
+                val opened = ++links
                 current = opened
                 pump.linkUp()
-                opened.ticker = scope.launch { tick(opened) }
-                _link.value = GattLink.Ready(opened.number)
-                GattConnect.Ready(opened.number)
+                _link.value = GattLink.Ready(opened)
+                GattConnect.Ready(opened)
             }
         } finally {
             connects.unlock()
@@ -131,63 +111,27 @@ class YpsoEmulatorBleTransport(
         } ?: GattWrite.NoCallback
     }
 
-    override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite {
-        if (characteristic != YpsoCharacteristic.BOLUS_NOTIFICATION) return GattWrite.NoCallback
-        return operate { opened ->
-            if (!pump.isUnlocked()) return@operate GattWrite.Status(YpsoPumpEmulator.UNNAMED_REFUSAL)
-            synchronized(lock) { opened.enabled += characteristic }
-            GattWrite.Success
-        } ?: GattWrite.NoCallback
-    }
-
-    override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> =
-        synchronized(lock) { current?.notifications?.getValue(characteristic) }?.receiveAsFlow() ?: emptyFlow()
-
     /** Null when no callback comes. Once started, an operation runs to its answer or its timeout, as on Android. */
-    private suspend fun <T : Any> operate(answer: suspend (Link) -> T?): T? = operations.withLock {
+    private suspend fun <T : Any> operate(answer: suspend (Int) -> T?): T? = operations.withLock {
         val opened = synchronized(lock) { current } ?: return@withLock null
         withContext(NonCancellable) {
             delay(frameMillis)
             when {
-                synchronized(lock) { current !== opened } -> null
-                outOfRange                                -> lost(opened, "operation out of range")
-                else                                      -> answer(opened)
+                synchronized(lock) { current != opened } -> null
+                outOfRange                               -> lost(opened, "operation out of range")
+                else                                     -> answer(opened)
             }
         }
     }
 
-    private suspend fun <T> lost(opened: Link, what: String): T? {
+    private suspend fun <T> lost(opened: Int, what: String): T? {
         delay(callbackTimeoutMillis)
         aapsLogger?.debug(LTag.PUMPEMULATOR, "YpsoPump emulator: $what got no callback; link closed")
-        synchronized(lock) { if (current === opened) closeLink(GattLink.Abandoned) }
+        synchronized(lock) { if (current == opened) closeLink(GattLink.Abandoned) }
         return null
     }
 
-    /** Waits for the operation in flight, so the answer to a write goes out before what the write set off. */
-    private suspend fun tick(opened: Link) {
-        while (true) {
-            val due = pump.takeDueNotifications()
-            if (due.isNotEmpty()) operations.withLock {
-                due.forEach { notification -> deliver(opened, notification) }
-            }
-            val wait = pump.nextEventAt()?.let { (it - pump.now()).coerceAtLeast(1) } ?: Long.MAX_VALUE
-            withTimeoutOrNull(wait) { opened.wake.receive() }
-        }
-    }
-
-    private fun deliver(opened: Link, notification: Notification) = synchronized(lock) {
-        if (current !== opened || outOfRange || notification.dueAt < opened.readyAt) return
-        if (YpsoCharacteristic.BOLUS_NOTIFICATION !in opened.enabled) return
-        val channel = opened.notifications.getValue(YpsoCharacteristic.BOLUS_NOTIFICATION)
-        val sent = channel.trySend(notification.value)
-        if (sent.isFailure && !sent.isClosed) channel.close(NotificationOverflow(YpsoCharacteristic.BOLUS_NOTIFICATION))
-    }
-
     private fun closeLink(next: GattLink) {
-        current?.let { opened ->
-            opened.ticker?.cancel()
-            opened.notifications.values.forEach { it.close() }
-        }
         current = null
         pump.linkDown()
         _link.value = next

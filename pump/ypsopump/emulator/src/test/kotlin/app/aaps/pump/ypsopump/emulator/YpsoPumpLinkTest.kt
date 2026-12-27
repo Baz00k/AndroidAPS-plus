@@ -23,11 +23,9 @@ import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import app.aaps.pump.ypsopump.protocol.ble.readMessage
-import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -296,21 +294,6 @@ class YpsoPumpLinkTest {
         assertThat(phone.transport.connect(phone.pump.address)).isEqualTo(GattConnect.NoCallback(GattStep.CONNECTION))
         phone.transport.setOutOfRange(false)
         phone.connect()
-    }
-
-    @Test
-    fun `notifications cannot be enabled before the access password`() = runTest {
-        val phone = Phone(this)
-        phone.transport.adapter.createBond(phone.pump.address)
-        phone.transport.connect(phone.pump.address)
-        assertThat(phone.transport.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION))
-            .isEqualTo(GattWrite.Status(YpsoPumpEmulator.UNNAMED_REFUSAL))
-        assertThat(phone.transport.writeAccessPassword(phone.pump.address).ok()).isEqualTo(GattWrite.Success)
-        val received = mutableListOf<ByteArray>()
-        backgroundScope.launch { phone.transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
-        assertThat(phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(100).ok())).isEqualTo(MessageWrite.Accepted)
-        delay(3_000)
-        assertThat(received).isEmpty()
     }
 
     @Test

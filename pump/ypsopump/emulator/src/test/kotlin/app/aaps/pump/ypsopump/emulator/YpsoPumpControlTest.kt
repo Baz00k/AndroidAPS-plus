@@ -8,12 +8,10 @@ import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.CounterTail
-import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
-import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
@@ -232,24 +230,5 @@ class YpsoPumpControlTest {
         assertThat(again.code).isEqualTo(139)
         delay(5_000)
         assertThat(phone.transport.state().boluses).containsExactly(1.0)
-    }
-
-    @Test
-    fun `a pump saved between the end of a bolus and its end notification still sends it`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.bolus(100)
-        delay(2_100)
-        assertThat(phone.notifications).hasSize(1)
-        assertThat(phone.transport.state().bolusRunning).isFalse()
-        val saved = phone.transport.saveState()
-        phone.transport.breakLink()
-
-        val next = Phone(this, restored = saved)
-        next.connect()
-        next.listen()
-        delay(1_000)
-        assertThat(next.notifications.map { YpsoStatus.decodeBolusNotification(it).ok().fastState }).containsExactly(NotifiedState.ENDED)
     }
 }

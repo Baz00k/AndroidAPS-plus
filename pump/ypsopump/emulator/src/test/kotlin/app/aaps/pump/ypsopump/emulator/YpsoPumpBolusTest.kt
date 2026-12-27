@@ -3,11 +3,9 @@ package app.aaps.pump.ypsopump.emulator
 import app.aaps.core.interfaces.pump.emulator.EmulatedExtendedBolus
 import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.protocol.BolusBlock
-import app.aaps.pump.ypsopump.protocol.BolusNotification
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.HistoryEvent
 import app.aaps.pump.ypsopump.protocol.HistoryRow
-import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.RunningBolusKind
@@ -15,14 +13,11 @@ import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoChecksum
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
 import app.aaps.pump.ypsopump.protocol.YpsoHistory
-import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -41,8 +36,6 @@ class YpsoPumpBolusTest {
 
     private fun rawBolus(total: Int, minutes: Int, immediate: Int, type: Int): ByteArray =
         YpsoChecksum.append(u32(total.toLong()) + u32(minutes.toLong()) + u32(immediate.toLong()) + type.toByte())
-
-    private fun List<ByteArray>.decoded(): List<BolusNotification> = map { YpsoStatus.decodeBolusNotification(it).ok() }
 
     @Test
     fun `a standard bolus's row becomes a done row with what it gave`() = runTest {
@@ -98,27 +91,6 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `the captured notifications of a square bolus cancelled and a standard bolus come out byte for byte`() = runTest {
-        val phone = Phone(this)
-        phone.pump.configure {
-            nextSequence = 48108
-            notificationCounter = 0x5d
-        }
-        phone.connect()
-        phone.listen()
-        phone.extended(50, 15)
-        delay(60_000)
-        phone.cancel(BolusBlock.SLOW)
-        delay(2_000)
-        phone.bolus(10)
-        delay(2_000)
-        assertThat(phone.notifications.map { it.toHex() }).containsExactly(
-            "000000000001ecbb00005d45f1", "000000000004ecbb00005e543c",
-            "01edbb000000000000005f4fb3", "04edbb000000000000006055ed"
-        ).inOrder()
-    }
-
-    @Test
     fun `the bolus sequence is the history sequence, and other events take numbers in between`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -146,28 +118,6 @@ class YpsoPumpBolusTest {
         phone.cancel(BolusBlock.FAST)
         delay(1_000)
         assertThat(phone.bolusStatus().fast).isEqualTo(completed.fast)
-    }
-
-    @Test
-    fun `the end notification is the same for completion and for a stop, about a second after delivery stops`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.bolus(100)
-        delay(2_500)
-        assertThat(phone.notifications).hasSize(1)
-        delay(1_000)
-        assertThat(phone.notifications).hasSize(2)
-        phone.bolus(500)
-        delay(500)
-        phone.cancel(BolusBlock.FAST)
-        delay(2_000)
-        val (completedStart, completed, stoppedStart, stopped) = phone.notifications.decoded()
-        assertThat(completedStart).isEqualTo(BolusNotification(NotifiedState.STARTED, completedStart.fastSequence, NotifiedState.IDLE, 0))
-        assertThat(completed).isEqualTo(completedStart.copy(fastState = NotifiedState.ENDED))
-        assertThat(stoppedStart).isEqualTo(BolusNotification(NotifiedState.STARTED, stoppedStart.fastSequence, NotifiedState.IDLE, 0))
-        assertThat(stopped).isEqualTo(stoppedStart.copy(fastState = NotifiedState.ENDED))
-        assertThat(phone.notifications).hasSize(4)
     }
 
     @Test
@@ -200,38 +150,6 @@ class YpsoPumpBolusTest {
         assertThat(phone.newestRow().type).isEqualTo(19)
         delay(600)
         assertThat(phone.newestRow().type).isEqualTo(2)
-    }
-
-    @Test
-    fun `the answer to a write goes out before the notification it sets off`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.transport.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION)
-        var answered = false
-        var answeredWhenNotified: Boolean? = null
-        val listener = launch(UnconfinedTestDispatcher(testScheduler)) {
-            phone.transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).first()
-            answeredWhenNotified = answered
-        }
-        phone.bolus(100)
-        answered = true
-        listener.join()
-        assertThat(answeredWhenNotified).isTrue()
-    }
-
-    @Test
-    fun `notifications reach only a phone that enabled them on the link that is up`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.bolus(500)
-        delay(100)
-        phone.transport.breakLink()
-        delay(10_000)
-        phone.connect()
-        phone.listen()
-        delay(1_000)
-        assertThat(phone.notifications).hasSize(1)
     }
 
     @Test
@@ -367,22 +285,19 @@ class YpsoPumpBolusTest {
     }
 
     @Test
-    fun `a bolus on the pump's menu is logged as any bolus and sends no notification`() = runTest {
+    fun `a bolus on the pump's menu is logged as any bolus`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        phone.listen()
         assertThat(phone.transport.bolusOnPump(0.5)).isTrue()
         delay(3_000)
         assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.StandardBolusDone(50))
         assertThat(phone.transport.state().boluses).containsExactly(0.5)
-        assertThat(phone.notifications).isEmpty()
     }
 
     @Test
     fun `square and combination boluses on the pump's menu run in the slow block and finish their rows in place`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        phone.listen()
         assertThat(phone.pump.squareBolusOnPump(1.0, 30)).isTrue()
         val square = phone.newestRow()
         assertThat(YpsoHistory.classify(square).ok()).isEqualTo(HistoryEvent.BolusRunning(RunningBolusKind.EXTENDED))
@@ -398,7 +313,6 @@ class YpsoPumpBolusTest {
         assertThat(done.sequence).isEqualTo(combination.sequence)
         assertThat(done.pumpSeconds).isEqualTo(combination.pumpSeconds)
         assertThat(YpsoHistory.classify(done).ok()).isEqualTo(HistoryEvent.CombinationBolusDone(100, 40, 15))
-        assertThat(phone.notifications).isEmpty()
     }
 
     @Test
@@ -426,34 +340,6 @@ class YpsoPumpBolusTest {
         assertThat(YpsoHistory.classify(stop).ok()).isEqualTo(HistoryEvent.PumpStopped)
         assertThat((YpsoHistory.classify(ended).ok() as HistoryEvent.StandardBolusDone).deliveredCentiUnits).isLessThan(500)
         assertThat(phone.transport.state().bolusRunning).isFalse()
-    }
-
-    @Test
-    fun `a standard bolus stopped on the pump sends its end notification a second later, with no phone traffic`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.bolus(2000)
-        delay(2_000)
-        phone.pump.suspendOnPump(true)
-        delay(900)
-        assertThat(phone.notifications).hasSize(1)
-        delay(200)
-        assertThat(phone.notifications.decoded().map { it.fastState }).containsExactly(NotifiedState.STARTED, NotifiedState.ENDED).inOrder()
-    }
-
-    @Test
-    fun `a square bolus stopped on the pump sends its end notification a second later, with no phone traffic`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.extended(200, 120)
-        delay(60_000)
-        phone.transport.suspendOnPump(true)
-        delay(900)
-        assertThat(phone.notifications).hasSize(1)
-        delay(200)
-        assertThat(phone.notifications.decoded().map { it.slowState }).containsExactly(NotifiedState.STARTED, NotifiedState.ENDED).inOrder()
     }
 
     @Test

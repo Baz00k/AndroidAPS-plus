@@ -155,22 +155,6 @@ class YpsoCapturedPacketsTest {
     }
 
     @Test
-    fun `extended bolus start and cancel notifications decode`() {
-        assertThat(YpsoStatus.decodeBolusNotification(hex("000000000001ecbb00005d45f1")).ok())
-            .isEqualTo(BolusNotification(NotifiedState.IDLE, 0, NotifiedState.STARTED, 48108))
-        assertThat(YpsoStatus.decodeBolusNotification(hex("000000000004ecbb00005e543c")).ok())
-            .isEqualTo(BolusNotification(NotifiedState.IDLE, 0, NotifiedState.ENDED, 48108))
-    }
-
-    @Test
-    fun `immediate bolus start and end notifications decode`() {
-        assertThat(YpsoStatus.decodeBolusNotification(hex("01edbb000000000000005f4fb3")).ok())
-            .isEqualTo(BolusNotification(NotifiedState.STARTED, 48109, NotifiedState.IDLE, 0))
-        assertThat(YpsoStatus.decodeBolusNotification(hex("04edbb000000000000006055ed")).ok())
-            .isEqualTo(BolusNotification(NotifiedState.ENDED, 48109, NotifiedState.IDLE, 0))
-    }
-
-    @Test
     fun `clock change history rows decode and classify`() {
         // Firmware not recorded.
         val setBack = YpsoHistory.decodeRow(hex("4b3970320d020033000000b5d8000003022fe8")).ok()
