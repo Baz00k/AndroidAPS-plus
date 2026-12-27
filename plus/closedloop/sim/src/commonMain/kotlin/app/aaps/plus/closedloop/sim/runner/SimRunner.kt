@@ -17,6 +17,7 @@ import app.aaps.plus.closedloop.sim.plant.Plant
 import app.aaps.plus.closedloop.sim.plant.PlantEvent
 import app.aaps.plus.closedloop.sim.plant.PlantFactory
 import app.aaps.plus.closedloop.sim.profile.SimEffectiveProfile
+import app.aaps.plus.closedloop.sim.pump.AppVisibleLedgerSnapshot
 import app.aaps.plus.closedloop.sim.pump.CommandOutcome
 import app.aaps.plus.closedloop.sim.pump.IobLedgerBuilder
 import app.aaps.plus.closedloop.sim.pump.SimPump
@@ -62,6 +63,11 @@ data class SimRunOptions(
     val mealBolusPolicy: MealBolusPolicy = MealBolusPolicy()
 )
 
+data class AnnouncedCarbEntry(
+    val timeMs: Long,
+    val grams: Double
+)
+
 data class CycleInput(
     val evaluationTimeMs: Long,
     val glucoseStatus: GlucoseStatusSMB,
@@ -78,7 +84,10 @@ data class CycleInput(
     val effectiveProfile: EffectiveProfile,
     val profileConfig: ProfileConfig,
     val controllerConfig: ControllerConfig,
-    val zoneId: String
+    val zoneId: String,
+    val deliveredLedger: AppVisibleLedgerSnapshot? = null,
+    val announcedCarbs: List<AnnouncedCarbEntry> = emptyList(),
+    val historyStartMs: Long? = null
 )
 
 data class ControllerDecision(
@@ -315,6 +324,10 @@ class SimRunner {
                 buildMealData(nowMs, announcedMeals, iobArray[0].lastBolusTime)
             }
 
+            val causalAnnouncedCarbs = announcedMeals
+                .filter { it.timeMs <= nowMs && it.timeMs >= nowMs - 12L * 3_600_000L }
+                .map { AnnouncedCarbEntry(it.timeMs, it.grams) }
+
             val cycleInput = CycleInput(
                 evaluationTimeMs = nowMs,
                 glucoseStatus = glucoseStatus,
@@ -331,7 +344,10 @@ class SimRunner {
                 effectiveProfile = effectiveProfile,
                 profileConfig = scenario.profile,
                 controllerConfig = scenario.controller,
-                zoneId = scenario.clock.zone
+                zoneId = scenario.clock.zone,
+                deliveredLedger = ledgerSnapshot,
+                announcedCarbs = causalAnnouncedCarbs,
+                historyStartMs = startMs
             )
 
             var decision = if (hasNonFiniteInput(cycleInput)) {
@@ -403,9 +419,10 @@ class SimRunner {
                     val shouldFallback = smbResult.outcome in FALLBACK_TRIGGER_OUTCOMES
                     if (shouldFallback && scenario.controller.tempBasalFallbackEnabled) {
                         fallbackTriggered = true
+                        val freshLedger = pump.appVisibleLedger()
                         val freshIob = IobLedgerBuilder.buildIobArray(
                             nowMs = nowMs,
-                            ledger = pump.appVisibleLedger(),
+                            ledger = freshLedger,
                             profile = effectiveProfile,
                             autosensResult = AutosensResult(ratio = scenario.controller.autosensRatio)
                         )
@@ -420,7 +437,8 @@ class SimRunner {
                                 iobArray = freshIob,
                                 mealData = freshMealData,
                                 microBolusAllowed = false,
-                                tempBasalFallback = true
+                                tempBasalFallback = true,
+                                deliveredLedger = freshLedger
                             )
                         )
                         if (hasNonFiniteDecision(fallbackDecision)) {
