@@ -20,6 +20,15 @@ kotlin {
                 implementation(libs.kotlinx.datetime)
             }
         }
+        jvmMain {
+            dependencies {
+                implementation(project(":database:impl"))
+                implementation(project(":database:persistence"))
+                implementation(libs.androidx.sqlite.bundled)
+                implementation(project.dependencies.platform(libs.kotlinx.coroutines.bom))
+                implementation(libs.kotlinx.coroutines.core)
+            }
+        }
         getByName("commonTest") {
             dependencies {
                 implementation(kotlin("test"))
@@ -48,4 +57,14 @@ tasks.named<Test>("jvmTest") {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("aaps.sim.fixturesDir", recordedFixturesDir.absolutePath)
     systemProperty("aaps.sim.resDir", jvmTestResDir.asFile.absolutePath)
+}
+
+// On the test classpath, because that is where oref1 is.
+tasks.register<JavaExec>("replayCli") {
+    group = "verification"
+    description = "Reports on a Nightscout export or an androidaps.db copy, see docs/closed-loop/replay.md"
+    val test = kotlin.jvm().compilations.getByName("test")
+    classpath(test.output.allOutputs, test.runtimeDependencyFiles)
+    mainClass = "app.aaps.plus.closedloop.sim.replay.ReplayCli"
+    workingDir = rootProject.projectDir
 }
