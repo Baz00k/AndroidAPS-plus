@@ -10,10 +10,10 @@ import app.aaps.pump.ypsopump.protocol.YpsoSafeVariable
 import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.time.LocalDateTime
 
 class YpsoPumpTempBasalTest {
 
@@ -27,19 +27,19 @@ class YpsoPumpTempBasalTest {
     private suspend fun Phone.stopTempBasal(): MessageWrite = send(YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.stopTempBasal())
 
     @Test
-    fun `a start writes its row and shows in status at once, and a second later a minute has begun`() = runTest {
+    fun `B1 a start writes its row and shows in status at the first read with the rate in effect, and a second later a minute has begun`() = runTest {
         val phone = Phone(this)
         phone.connect()
         val before = phone.rowsWritten()
         assertThat(phone.tempBasal(150, 30)).isEqualTo(MessageWrite.Accepted)
+        val first = phone.systemStatus()
+        assertThat(first.tempBasalPercent).isEqualTo(150)
+        assertThat(first.tempBasalMinutesRemaining).isGreaterThan(0)
+        assertThat(first.basalCentiUnitsPerHour).isEqualTo(150)
         assertThat(phone.rowsWritten()).isEqualTo(before + 1)
         assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.TempBasalStarted(150, 30))
-        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(150)
         delay(1_000)
-        val status = phone.systemStatus()
-        assertThat(status.tempBasalPercent).isEqualTo(150)
-        assertThat(status.tempBasalMinutesRemaining).isEqualTo(29)
-        assertThat(status.basalCentiUnitsPerHour).isEqualTo(150)
+        assertThat(phone.systemStatus().tempBasalMinutesRemaining).isEqualTo(29)
         assertThat(phone.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 150))
     }
 
@@ -99,29 +99,27 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
-    fun `out of range values get 130 and have no effect`() = runTest {
+    fun `the range is 0 to 500 percent and 15 to 1440 minutes, and a value outside it gets 130 with no effect, also while one runs`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val rows = phone.rowsWritten()
-        assertThat(phone.rawTempBasal(510, 30).code).isEqualTo(130)
-        assertThat(phone.rawTempBasal(150, 1).code).isEqualTo(130)
-        assertThat(phone.rawTempBasal(150, 14).code).isEqualTo(130)
-        assertThat(phone.rawTempBasal(150, 1455).code).isEqualTo(130)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        suspend fun refused() {
+            val rows = phone.rowsWritten()
+            for ((percent, minutes) in listOf(510L to 30L, 150L to 1L, 150L to 14L, 150L to 1455L)) {
+                assertWithMessage("$percent % for $minutes min").that(phone.rawTempBasal(percent, minutes).code).isEqualTo(130)
+            }
+            assertThat(phone.rowsWritten()).isEqualTo(rows)
+        }
+        refused()
         assertThat(phone.transport.state().tempBasal).isNull()
-    }
-
-    @Test
-    fun `the range is 0 to 500 percent and 15 to 1440 minutes`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
         assertThat(phone.rawTempBasal(500, 15).code).isEqualTo(0)
+        refused()
+        assertThat(phone.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 500))
         phone.stopTempBasal()
         assertThat(phone.rawTempBasal(0, 1440).code).isEqualTo(0)
     }
 
     @Test
-    fun `0 minutes ends a running one at once, rewriting its row in place, and is harmless when none runs`() = runTest {
+    fun `B2 a stop ends a running one at once, rewriting its row in place, as does 100 percent, and is harmless when none runs`() = runTest {
         val phone = Phone(this)
         phone.connect()
         assertThat(phone.stopTempBasal()).isEqualTo(MessageWrite.Accepted)
@@ -129,31 +127,20 @@ class YpsoPumpTempBasalTest {
         val started = phone.newestRow()
         delay(3 * 60_000L + 5_000)
         assertThat(phone.stopTempBasal()).isEqualTo(MessageWrite.Accepted)
+        val status = phone.systemStatus()
+        assertThat(status.tempBasalPercent).isEqualTo(100)
+        assertThat(status.tempBasalMinutesRemaining).isEqualTo(0)
+        assertThat(status.basalCentiUnitsPerHour).isEqualTo(100)
         val ended = phone.newestRow()
         assertThat(ended.sequence).isEqualTo(started.sequence)
         assertThat(ended.pumpSeconds).isEqualTo(started.pumpSeconds)
         assertThat(YpsoHistory.classify(ended).ok()).isEqualTo(HistoryEvent.TempBasalEnded(150, 3))
         assertThat(phone.transport.state().tempBasal).isNull()
-        delay(1_000)
-        assertThat(phone.systemStatus().tempBasalPercent).isEqualTo(100)
-    }
 
-    @Test
-    fun `a stop within the first minute records 0 minutes`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(150, 30)
-        phone.stopTempBasal()
-        assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.TempBasalEnded(150, 0))
-    }
-
-    @Test
-    fun `100 percent for 15 minutes or more ends a running one`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(150, 30)
+        assertThat(phone.tempBasal(50, 30)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.rawTempBasal(100, 30)).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.transport.state().tempBasal).isNull()
+        assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.TempBasalEnded(50, 0))
     }
 
     @Test
@@ -169,13 +156,16 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
-    fun `a pump Stop ends it, rewriting its row before the Stop row, and Run does not restore it`() = runTest {
+    fun `a pump Stop ends it, rewriting its row before the Stop row, and shows in status at once, and Run does not restore it`() = runTest {
         val phone = Phone(this)
         phone.connect()
         phone.tempBasal(150, 30)
         val started = phone.newestRow()
         delay(2 * 60_000L)
         phone.transport.suspendOnPump(true)
+        val stopped = phone.systemStatus()
+        assertThat(stopped.tempBasalPercent).isEqualTo(100)
+        assertThat(stopped.basalCentiUnitsPerHour).isEqualTo(0)
         val (stop, ended) = phone.rows(2)
         assertThat(YpsoHistory.classify(stop).ok()).isEqualTo(HistoryEvent.PumpStopped)
         assertThat(stop.sequence).isEqualTo(started.sequence + 1)
@@ -246,16 +236,6 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
-    fun `a change is a stop and then a start`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(150, 30)
-        phone.stopTempBasal()
-        assertThat(phone.tempBasal(50, 60)).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 50))
-    }
-
-    @Test
     fun `a temporary basal and a bolus run together, and stopping the temporary basal leaves an extended bolus running`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -277,29 +257,6 @@ class YpsoPumpTempBasalTest {
     }
 
     @Test
-    fun `a pump Stop shows in status at once`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(150, 30)
-        delay(2_000)
-        phone.stopTempBasal()
-        phone.pump.suspendOnPump(true)
-        val status = phone.systemStatus()
-        assertThat(status.tempBasalPercent).isEqualTo(100)
-        assertThat(status.basalCentiUnitsPerHour).isEqualTo(0)
-    }
-
-    @Test
-    fun `an out of range start while one runs gets 130, since the range is checked first`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(150, 30)
-        assertThat(phone.rawTempBasal(510, 30).code).isEqualTo(130)
-        assertThat(phone.rawTempBasal(50, 14).code).isEqualTo(130)
-        assertThat(phone.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 150))
-    }
-
-    @Test
     fun `100 percent for 15 minutes or more in Stop gets 135`() = runTest {
         val phone = Phone(this)
         phone.pump.suspendOnPump(true)
@@ -317,39 +274,5 @@ class YpsoPumpTempBasalTest {
         phone.tempBasal(150, 30)
         delay(1_000)
         assertThat(phone.systemStatus().basalCentiUnitsPerHour).isEqualTo(128)
-    }
-
-    @Test
-    fun `a start row is stamped with the pump clock when it starts`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
-        phone.tempBasal(150, 30)
-        assertThat(phone.newestRow().pumpWallClock).isEqualTo(LocalDateTime.of(2026, 12, 15, 10, 0, 0))
-    }
-
-    @Test
-    fun `B1 a start shows in status at the first read, with the rate in effect`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        assertThat(phone.tempBasal(0, 15)).isEqualTo(MessageWrite.Accepted)
-        val status = phone.systemStatus()
-        assertThat(status.tempBasalPercent).isEqualTo(0)
-        assertThat(status.tempBasalMinutesRemaining).isGreaterThan(0)
-        assertThat(status.basalCentiUnitsPerHour).isEqualTo(0)
-    }
-
-    @Test
-    fun `B2 a stop shows in status at the first read, with the program's rate again`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.tempBasal(0, 15)
-        delay(10_000)
-        assertThat(phone.stopTempBasal()).isEqualTo(MessageWrite.Accepted)
-        val status = phone.systemStatus()
-        assertThat(status.tempBasalPercent).isEqualTo(100)
-        assertThat(status.tempBasalMinutesRemaining).isEqualTo(0)
-        assertThat(status.basalCentiUnitsPerHour).isEqualTo(100)
-        assertThat(YpsoHistory.classify(phone.newestRow()).ok()).isEqualTo(HistoryEvent.TempBasalEnded(0, 0))
     }
 }

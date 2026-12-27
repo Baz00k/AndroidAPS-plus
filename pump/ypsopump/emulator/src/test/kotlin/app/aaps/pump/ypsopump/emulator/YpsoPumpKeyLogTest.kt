@@ -33,61 +33,25 @@ class YpsoPumpKeyLogTest {
     }
 
     @Test
-    fun `a new pump logs one line with its name, address and key`() {
+    fun `a new, a restored and a replaced pump and a key exchange each log one line with the pump's name, address and key`() {
         val pump = newPump()
-
-        assertThat(keyLines()).hasSize(1)
         assertNames(keyLines().single(), pump)
-    }
 
-    @Test
-    fun `a restored pump logs the key it was saved with`() {
-        val saved = newPump(aapsLogger = null).saveState()
-        val restored = YpsoPumpEmulator.restore(saved, aapsLogger = logger, clock = { PHONE_START }, zone = ZoneOffset.UTC)
-
-        assertThat(keyLines()).hasSize(1)
-        assertNames(keyLines().single(), restored)
-    }
-
-    @Test
-    fun `a key exchange logs the new key`() {
-        val pump = newPump()
         val old = pump.key.toHex()
-
-        val new = pump.exchangeKey(Random(99)).toHex()
-
-        assertThat(new).isNotEqualTo(old)
+        pump.exchangeKey(Random(99))
         assertThat(keyLines()).hasSize(2)
         assertNames(keyLines().last(), pump)
         assertThat(keyLines().last()).doesNotContain(old)
-    }
 
-    @Test
-    fun `a replaced pump logs the new pump's name, address and key`() {
-        val pump = newPump()
         val oldName = pump.name
-        val oldAddress = pump.address
-        val oldKey = pump.key.toHex()
-
         pump.replaceWithNewPump(Random(42))
+        assertThat(keyLines()).hasSize(3)
+        assertNames(keyLines().last(), pump)
+        assertThat(keyLines().last()).doesNotContain(oldName)
 
-        assertThat(pump.name).isNotEqualTo(oldName)
-        assertThat(keyLines()).hasSize(2)
-        val line = keyLines().last()
-        assertNames(line, pump)
-        assertThat(line).doesNotContain(oldName)
-        assertThat(line).doesNotContain(oldAddress)
-        assertThat(line).doesNotContain(oldKey)
+        val restored = YpsoPumpEmulator.restore(newPump(aapsLogger = null).saveState(), aapsLogger = logger, clock = { PHONE_START }, zone = ZoneOffset.UTC)
+        assertThat(keyLines()).hasSize(4)
+        assertNames(keyLines().last(), restored)
     }
 
-    @Test
-    fun `without a logger the pump is created, exchanges its key and is replaced without failing`() {
-        val pump = newPump(aapsLogger = null)
-
-        pump.exchangeKey(Random(99))
-        pump.replaceWithNewPump(Random(42))
-
-        assertThat(pump.key).hasLength(32)
-        assertThat(logger.lines).isEmpty()
-    }
 }

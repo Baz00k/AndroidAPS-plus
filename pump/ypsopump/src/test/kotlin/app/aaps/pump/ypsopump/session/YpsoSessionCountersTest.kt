@@ -447,22 +447,7 @@ class YpsoSessionCountersTest {
     }
 
     @Test
-    fun `a new key replaces the date of the key before, and a new key with no date clears it`() {
-        val store = MemorySessionStore()
-        val session = YpsoSession(store, TestVault())
-        session.install(ADDRESS, Random(1).nextBytes(32), CounterTail(4, 100), createdAt = MADE)
-
-        assertThat(session.install(ADDRESS, Random(2).nextBytes(32), CounterTail(4, 101), createdAt = MADE + 1)).isTrue()
-        assertThat(store.session!!.keyCreatedAt).isEqualTo(MADE + 1)
-        assertThat(session.keyCreatedAt).isEqualTo(MADE + 1)
-
-        assertThat(session.install(ADDRESS, Random(3).nextBytes(32), CounterTail(4, 102))).isTrue()
-        assertThat(store.session!!.keyCreatedAt).isNull()
-        assertThat(session.keyCreatedAt).isNull()
-    }
-
-    @Test
-    fun `the day set for the reminder survives a commit and a restart, and a new key starts without it`() {
+    fun `the day set for the reminder survives a commit and a restart, and a new key starts without it, with its own date or none`() {
         val store = MemorySessionStore()
         val session = YpsoSession(store, TestVault())
         val day = LocalDate.of(2026, 12, 24)
@@ -476,9 +461,13 @@ class YpsoSessionCountersTest {
         assertThat(restarted.keyCreatedAt).isEqualTo(MADE)
         assertThat(restarted.writeCounter).isEqualTo(1L)
 
-        assertThat(restarted.install(ADDRESS, Random(2).nextBytes(32), CounterTail(4, 101), createdAt = MADE + 1)).isTrue()
-        assertThat(restarted.keyReminderDay).isNull()
-        assertThat(store.session!!.keyReminderDay).isNull()
+        for (date in listOf(MADE + 1, null)) {
+            assertThat(restarted.install(ADDRESS, Random(2 + (date ?: 0L)).nextBytes(32), CounterTail(4, 101), createdAt = date)).isTrue()
+            assertThat(restarted.keyReminderDay).isNull()
+            assertThat(store.session!!.keyReminderDay).isNull()
+            assertThat(restarted.keyCreatedAt).isEqualTo(date)
+            assertThat(store.session!!.keyCreatedAt).isEqualTo(date)
+        }
     }
 
     private fun envelope(key: ByteArray, tail: CounterTail): ByteArray =

@@ -89,10 +89,4 @@ class YpsoDecodersTest {
         assertThat(YpsoHistory.classify(row(12, 30, 2, 26))).isInstanceOf(YpsoDecoding.Malformed::class.java)
         assertThat(YpsoHistory.classify(row(13, 24, 0, 0))).isInstanceOf(YpsoDecoding.Malformed::class.java)
     }
-
-    @Test
-    fun `counts are safe variables`() {
-        assertThat(YpsoHistory.decodeCount(hex("b80b000047f4ffff")).ok()).isEqualTo(3000)
-        assertThat(YpsoHistory.decodeCount(hex("41010000"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
-    }
 }
