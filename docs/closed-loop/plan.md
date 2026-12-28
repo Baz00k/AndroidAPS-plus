@@ -215,6 +215,8 @@ Carried here so the plan does not lose them:
   unannounced-meal path, and that machinery is a starting point rather than something to rebuild.
 - **`:plus:closedloop:sim` stays JVM-only (`jvm()`).** The offline test harness does not declare iOS targets,
   keeping `ios/shell` untouched and `settings.gradle` as the sole upstream edit in Stage 0.
+- **The Stage 5 plugin is a plain Android library.** `:plus:closedloop` wraps the pure JVM core and needs only the
+  seven seams in [research/aaps-integration-surface.md §7](research/aaps-integration-surface.md).
 
 ## Open decisions
 
@@ -225,5 +227,3 @@ Carried here so the plan does not lose them:
   Stage 3 has to settle this and it decides how announced and unannounced share one controller.
 - **How body weight and initial TDD are sourced and bounded** in AAPS+ (plugin preferences vs derived profile
   settings, and how TDD feedback from the controller's own delivery is decoupled).
-- **Stage 5 plugin packaging:** plain Android library (`plus/closedloop`, 7 upstream seams) wrapping a pure
-  JVM controller core vs KMP (`kmp-android-library`, adding `ios/shell` and `StringOwnerModules.kt` seams).

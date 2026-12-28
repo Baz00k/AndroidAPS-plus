@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="closedloop_hovorka_mpc">Hovorka MPC</string>
+    <string name="closedloop_hovorka_mpc_description">Experimental Hovorka model predictive closed-loop controller with EKF estimator, UAM disturbance handling, and independent safety supervisor.</string>
+    <string name="closedloop_body_weight">Body weight (kg)</string>
+    <string name="closedloop_body_weight_summary">Scales the glucose and insulin volumes of the model.</string>
+    <string name="closedloop_total_daily_dose">Total daily dose (U)</string>
+    <string name="closedloop_total_daily_dose_summary">Starting point for insulin sensitivity, kept within bounds derived from the profile. 0 means not set.</string>
+    <string name="closedloop_unannounced_meals">Unannounced meals</string>
+    <string name="closedloop_unannounced_meals_summary">React to meals that were not entered as carbs.</string>
+    <string name="closedloop_diagnostics">Diagnostics</string>
+    <string name="closedloop_diagnostics_summary">Record the state of the controller in the log.</string>
+
+    <!-- Status screen -->
+    <string name="closedloop_status_no_run">No Hovorka MPC cycle has run yet. Pull down or tap Refresh to evaluate.</string>
+    <string name="closedloop_action_refresh">Refresh</string>
+    <string name="closedloop_action_set_changed">Infusion Set Changed</string>
+    <string name="closedloop_dialog_set_changed_title">Confirm infusion set change</string>
+    <string name="closedloop_dialog_set_changed_message">Reset occlusion / infusion-set failure detection and resume normal closed-loop dosing?</string>
+    <string name="closedloop_dialog_confirm">Confirm</string>
+    <string name="closedloop_dialog_cancel">Cancel</string>
+    <string name="closedloop_section_decision">Last Decision</string>
+    <string name="closedloop_section_estimator">Estimator &amp; UAM</string>
+    <string name="closedloop_section_safety">Safety Supervisor</string>
+    <string name="closedloop_section_set_failure">Infusion Set</string>
+    <string name="closedloop_label_last_run">Last run</string>
+    <string name="closedloop_label_tbr">Temp basal</string>
+    <string name="closedloop_label_smb">SMB</string>
+    <string name="closedloop_label_limiting_factor">Limiting factor</string>
+    <string name="closedloop_label_reason">Reason</string>
+    <string name="closedloop_label_solver_latency">Solver</string>
+    <string name="closedloop_label_est_bg">Estimated plasma BG</string>
+    <string name="closedloop_label_fc">Flux correction (F_c)</string>
+    <string name="closedloop_label_uam_phase">UAM phase</string>
+    <string name="closedloop_label_deviates">Adaptation (pSens / pAg)</string>
+    <string name="closedloop_label_safety_status">Supervisor</string>
+    <string name="closedloop_label_violations">Violations</string>
+    <string name="closedloop_label_max_iob">Max IOB</string>
+    <string name="closedloop_label_lgs">LGS active</string>
+    <string name="closedloop_label_smb_allowed">SMB permitted</string>
+    <string name="closedloop_label_set_state">State</string>
+    <string name="closedloop_label_unabsorbed">Cumulative unabsorbed</string>
+    <string name="closedloop_value_none">None</string>
+    <string name="closedloop_value_yes">Yes</string>
+    <string name="closedloop_value_no">No</string>
+    <string name="closedloop_value_ok">OK</string>
+    <string name="closedloop_value_overridden">Overridden</string>
+    <string name="closedloop_value_cancel_tbr">Cancel</string>
+    <string name="closedloop_value_solver_fallback">%1$s (fallback)</string>
+    <string name="closedloop_value_smb_fallback">%1$s (temp basal fallback)</string>
+    <string name="closedloop_unit_mgdl">mg/dL</string>
+    <string name="closedloop_unit_mmol">mmol/L</string>
+    <string name="closedloop_set_state_ok">OK</string>
+    <string name="closedloop_set_state_suspected">Suspected</string>
+    <string name="closedloop_set_state_detected">Detected — capped at basal</string>
+</resources>
