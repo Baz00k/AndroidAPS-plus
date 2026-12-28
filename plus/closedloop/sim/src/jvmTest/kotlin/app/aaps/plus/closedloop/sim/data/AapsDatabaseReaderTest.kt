@@ -7,6 +7,7 @@ import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TT
 import app.aaps.database.DATABASE_VERSION
 import app.aaps.database.di.JvmAppDatabaseBuilder
+import app.aaps.database.entities.APSResult
 import app.aaps.database.persistence.converters.toDb
 import app.aaps.database.transactions.InsertOrUpdateApsResultTransaction
 import app.aaps.database.transactions.InsertOrUpdateProfileSwitchTransaction
@@ -145,6 +146,17 @@ class AapsDatabaseReaderTest {
             assertThat(error).hasMessageThat().contains("needs version $DATABASE_VERSION")
             assertThat(error).hasMessageThat().contains(hint)
             assertThat(fingerprints()).isEqualTo(before)
+        }
+    }
+
+    @Test
+    fun `a stored Hovorka MPC result reads back from the database`() = with(fixture) {
+        val stored = apsResult(t0 + 20 * hour).also { it.algorithm = APSResult.Algorithm.HOVORKA_MPC }
+        add(InsertOrUpdateApsResultTransaction(stored))
+        val dataset = read()
+        assertThat(dataset.readerGaps).isEmpty()
+        with(dataset.decisions.single { it.timestampMs == t0 + 20 * hour }) {
+            assertThat(listOf(algorithm, rateUph, durationMinutes, smbUnits, eventualBgMgdl)).containsExactly("HOVORKA_MPC", 1.4, 30, 0.4, 160.0).inOrder()
         }
     }
 
