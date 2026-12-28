@@ -64,7 +64,7 @@ import kotlin.random.Random
 @Config(sdk = [35])
 class YpsoTempBasalPluginTest {
 
-    private val rig = TempBasalRig(RuntimeEnvironment.getApplication(), RATES, FILE)
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), RATES, FILE)
     private val pump get() = rig.pump
 
     @After
@@ -1350,7 +1350,7 @@ class YpsoTempBasalPluginTest {
         rig.checkTempBasal()
         val record = rig.records().single()
         assertThat(record.timestamp).isAtMost(from)
-        assertThat(record.end).isAtMost(TempBasalRig.START + 60 * 60_000L + 60_000L)
+        assertThat(record.end).isAtMost(PluginRig.START + 60 * 60_000L + 60_000L)
     }
 
     @Test
@@ -1401,7 +1401,7 @@ class YpsoTempBasalPluginTest {
                             startRunning = false
                         }
                     }
-                    runBlocking { withTimeout(30_000) { held.await() } }
+                    runBlocking { withTimeout(HANG_MILLIS) { held.await() } }
                     false
                 } else {
                     val afterForgetting = kind == Command.CommandType.TEMPBASAL && rig.plugin.identity?.serial != rig.serial

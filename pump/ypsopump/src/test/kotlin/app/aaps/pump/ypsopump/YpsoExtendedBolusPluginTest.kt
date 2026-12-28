@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 class YpsoExtendedBolusPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
-    private val rig = TempBasalRig(context, List(24) { 80 }, FILE)
+    private val rig = PluginRig(context, List(24) { 80 }, FILE)
     private val pump get() = rig.pump
 
     @After
@@ -200,7 +200,7 @@ class YpsoExtendedBolusPluginTest {
         assertThat(held()!!.amount).isEqualTo(1.0)
     }
 
-    private fun TempBasalRig.bolusWrites(): Int = radio.writesOf(BOLUS_START_STOP)
+    private fun PluginRig.bolusWrites(): Int = radio.writesOf(BOLUS_START_STOP)
 
     private companion object {
 
