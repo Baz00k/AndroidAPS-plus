@@ -33,7 +33,9 @@ data class EstimatorMeasurement(
     val isNewReading: Boolean,
     val gapActive: Boolean,
     val flatBGsDetected: Boolean = false,
-    val readingTimeMs: Long? = null
+    val readingTimeMs: Long? = null,
+    val deltaMgdlPer5Min: Double? = null,
+    val shortAvgDeltaMgdlPer5Min: Double? = null
 )
 
 data class ParameterDeviates(
@@ -73,7 +75,9 @@ data class EstimatorConfig(
     val slowAdaptationEnabled: Boolean = true,
     val slowAdaptationCadenceMinutes: Int = 360,
     val slowAdaptationMinCleanSamples: Int = 36,
-    val slowAdaptationMaxDailyStepSd: Double = 0.35
+    val slowAdaptationMaxDailyStepSd: Double = 0.35,
+    val staleReadingCutoffMinutes: Int = 12,
+    val maxFutureSkewMs: Long = 60_000L
 )
 
 data class EstimatorSnapshot(

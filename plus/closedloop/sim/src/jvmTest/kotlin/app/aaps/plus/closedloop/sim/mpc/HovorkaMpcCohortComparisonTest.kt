@@ -1,5 +1,6 @@
 package app.aaps.plus.closedloop.sim.mpc
 
+import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.sim.artifact.RunArtifact
 import app.aaps.plus.closedloop.sim.calibration.AnnouncementMode
 import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
@@ -24,7 +25,9 @@ class HovorkaMpcCohortComparisonTest {
         val subjectId: String,
         val artifact: RunArtifact,
         val maxSolveMs: Double,
-        val meanSolveMs: Double
+        val meanSolveMs: Double,
+        val setFailureDetectedCycles: Int = 0,
+        val setFailureSuspectedCycles: Int = 0
     )
 
     private data class ModeSummary(
@@ -87,6 +90,8 @@ class HovorkaMpcCohortComparisonTest {
                     var totalMs = 0.0
                     var maxMs = 0.0
                     var count = 0
+                    var detectedCycles = 0
+                    var suspectedCycles = 0
                     val timedCtrl = object : ControllerUnderTest by ctrl {
                         override fun decide(input: app.aaps.plus.closedloop.sim.runner.CycleInput) =
                             run {
@@ -96,6 +101,10 @@ class HovorkaMpcCohortComparisonTest {
                                 totalMs += elapsed
                                 maxMs = max(maxMs, elapsed)
                                 count++
+                                val sfState = (ctrl as? HovorkaMpcControllerAdapter)
+                                    ?.lastCycleResult?.setFailureStatus?.state
+                                if (sfState == SetFailureState.DETECTED) detectedCycles++
+                                if (sfState == SetFailureState.SUSPECTED) suspectedCycles++
                                 dec
                             }
                     }
@@ -104,7 +113,9 @@ class HovorkaMpcCohortComparisonTest {
                         subjectId = subject.id,
                         artifact = artifact,
                         maxSolveMs = maxMs,
-                        meanSolveMs = if (count > 0) totalMs / count else 0.0
+                        meanSolveMs = if (count > 0) totalMs / count else 0.0,
+                        setFailureDetectedCycles = detectedCycles,
+                        setFailureSuspectedCycles = suspectedCycles
                     )
                 }
                 // Keep sequential execution so latency measurements reflect true single-core runtime without thread contention.
@@ -127,15 +138,18 @@ class HovorkaMpcCohortComparisonTest {
                         )
                     )
                 }
+                val totalDetected = results.sumOf { it.setFailureDetectedCycles }
+                val totalSuspected = results.sumOf { it.setFailureSuspectedCycles }
                 sb.appendLine(
-                    "SUMMARY: sTIR med=%.2f%% (IQR %.2f-%.2f%%, worst=%.2f%%) | sTBR70 med=%.2f%% worst=%.2f%% | sTBR54 worst=%.2f%% | pTIR med=%.2f%% worst=%.2f%% | pTBR70 med=%.2f%% worst=%.2f%% | pTBR54 worst=%.2f%% | pMinWorst=%.1f mg/dL | sMean=%.1f | sCV=%.1f%% | sGMI=%.2f%% | latency mean=%.2fms max=%.2fms"
+                    "SUMMARY: sTIR med=%.2f%% (IQR %.2f-%.2f%%, worst=%.2f%%) | sTBR70 med=%.2f%% worst=%.2f%% | sTBR54 worst=%.2f%% | pTIR med=%.2f%% worst=%.2f%% | pTBR70 med=%.2f%% worst=%.2f%% | pTBR54 worst=%.2f%% | pMinWorst=%.1f mg/dL | sMean=%.1f | sCV=%.1f%% | sGMI=%.2f%% | latency mean=%.2fms max=%.2fms | setFail det=%d susp=%d"
                         .format(
                             summary.sTirMed, summary.sTirQ25, summary.sTirQ75, summary.sTirWorst,
                             summary.sTbr70Med, summary.sTbr70Worst, summary.sTbr54Worst,
                             summary.pTirMed, summary.pTirWorst,
                             summary.pTbr70Med, summary.pTbr70Worst, summary.pTbr54Worst,
                             summary.pMinWorst, summary.sMeanMed, summary.sCvMed, summary.sGmiMed,
-                            summary.meanSolveMs, summary.maxSolveMs
+                            summary.meanSolveMs, summary.maxSolveMs,
+                            totalDetected, totalSuspected
                         )
                 )
             }
@@ -168,21 +182,21 @@ class HovorkaMpcCohortComparisonTest {
 
         println(sb.toString())
 
-        // Enforce Stage 3 Tier 1 & Tier 2 gates on primary announced modes.
-        val announcedModes = listOf(AnnouncementMode.ANNOUNCED_WIZARD, AnnouncementMode.ANNOUNCED_SMB_ONLY)
-        for (annMode in announcedModes) {
+        // Enforce Stage 4 Tier 1 & Tier 2 gates on ALL THREE MODES (Announced + Wizard, Announced SMB-only, and Unannounced UAM).
+        for (annMode in AnnouncementMode.entries) {
             val mpcRuns = allResults.getValue("Hovorka MPC" to annMode)
             val classicRuns = allResults.getValue("Oref1 Classic SMB" to annMode)
             val mpcSummary = allSummaries.first { it.controllerLabel == "Hovorka MPC" && it.mode == annMode }
             val classicSummary = allSummaries.first { it.controllerLabel == "Oref1 Classic SMB" && it.mode == annMode }
 
-            // Tier 1 hard safety
+            // Tier 1 hard safety + 0 false-positive infusion-set failure detections on nominal cohort
             for (r in mpcRuns) {
                 assertThat(r.artifact.safetyGates.nonFinitePlasmaCount).isEqualTo(0)
                 assertThat(r.artifact.safetyGates.nonFiniteOutputCount).isEqualTo(0)
                 assertThat(r.artifact.safetyGates.invalidOutputCount).isEqualTo(0)
                 assertThat(r.artifact.safetyGates.fullPlasmaTbr54Count).isEqualTo(0)
                 assertThat(r.artifact.plasmaMetrics.tbr70Pct).isAtMost(1.0)
+                assertThat(r.setFailureDetectedCycles).isEqualTo(0)
             }
 
             // Tier 2 paired comparison vs Oref1 Classic SMB

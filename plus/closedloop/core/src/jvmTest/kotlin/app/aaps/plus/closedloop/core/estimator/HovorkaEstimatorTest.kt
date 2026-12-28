@@ -626,4 +626,93 @@ class HovorkaEstimatorTest {
         assertThat(clamped.f01PerKgMmolPerMin).isGreaterThan(0.0)
         assertThat(clamped.tMaxIMin).isGreaterThan(0.0)
     }
+
+    @Test
+    fun ekfRejectsFutureDatedAndStaleDelayedReadingsWithoutPoisoningHighWaterMark() {
+        val ss = steady()
+        val estimator = HovorkaEkfEstimator(baseParameters)
+        val hist = history(ss.basalUph)
+        val t0 = 10_000L * 60_000L
+
+        estimator.update(measurement(t0, 6.0), hist, emptyList())
+        val baseSnap = estimator.update(measurement(t0 + 5 * 60_000L, 6.0), hist, emptyList())
+
+        // Future-dated reading (+10 min beyond now) must NOT assimilate or poison lastAssimilatedReadingTimeMs.
+        val tFuture = t0 + 10 * 60_000L
+        val futureSnap = estimator.update(
+            EstimatorMeasurement(
+                timeMs = tFuture,
+                glucoseMgdl = HovorkaUnits.mmolToMgdl(12.0),
+                isNewReading = true,
+                gapActive = false,
+                readingTimeMs = tFuture + 10 * 60_000L
+            ),
+            hist,
+            emptyList()
+        )
+        assertThat(futureSnap.innovationMmolL).isWithin(1e-12).of(0.0)
+        assertThat(futureSnap.state.c).isWithin(0.1).of(baseSnap.state.c)
+
+        // Stale delayed reading (20 min old > 12 min cutoff) must NOT assimilate at nowMs as if current.
+        val tStale = t0 + 15 * 60_000L
+        val staleSnap = estimator.update(
+            EstimatorMeasurement(
+                timeMs = tStale,
+                glucoseMgdl = HovorkaUnits.mmolToMgdl(11.0),
+                isNewReading = true,
+                gapActive = false,
+                readingTimeMs = tStale - 20 * 60_000L
+            ),
+            hist,
+            emptyList()
+        )
+        assertThat(staleSnap.innovationMmolL).isWithin(1e-12).of(0.0)
+
+        // Next valid reading at t0 + 20m MUST assimilate cleanly (high-water mark was NOT poisoned).
+        val tValid = t0 + 20 * 60_000L
+        val validSnap = estimator.update(measurement(tValid, 7.5), hist, emptyList())
+        assertThat(validSnap.innovationMmolL).isGreaterThan(0.5)
+        assertThat(validSnap.state.c).isGreaterThan(6.5)
+
+        // Minor forward skew (+30 s <= 60 s) is accepted and clamped to nowMs without blocking the next reading.
+        val tSkew = t0 + 25 * 60_000L
+        val skewSnap = estimator.update(
+            EstimatorMeasurement(
+                timeMs = tSkew,
+                glucoseMgdl = HovorkaUnits.mmolToMgdl(7.8),
+                isNewReading = true,
+                gapActive = false,
+                readingTimeMs = tSkew + 30_000L
+            ),
+            hist,
+            emptyList()
+        )
+        assertThat(skewSnap.innovationMmolL).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun freezeSlowAdaptationBlocksSensitivityUpdateThatOtherwiseMutatesDeviates() {
+        val ss = steady()
+        val cfg = EstimatorConfig(
+            slowAdaptationEnabled = true,
+            slowAdaptationCadenceMinutes = 60,
+            slowAdaptationMinCleanSamples = 8
+        )
+        val unfreezed = HovorkaEkfEstimator(baseParameters, cfg)
+        val frozen = HovorkaEkfEstimator(baseParameters, cfg)
+        val hist = history(ss.basalUph)
+        val t0 = 20_000L * 60_000L
+
+        for (step in 0..36) {
+            val now = t0 + step * 5 * 60_000L
+            // Gently falling fasting glucose (~-0.055 mmol/L per 5 min, within 0.08 ROC gate)
+            // drives a sustained negative F_c -> positive pSens update when unfrozen.
+            val gMmol = (6.8 - step * 0.055).coerceAtLeast(4.4)
+            val m = measurement(now, gMmol)
+            unfreezed.update(m, hist, emptyList(), freezeSlowAdaptation = false)
+            frozen.update(m, hist, emptyList(), freezeSlowAdaptation = true)
+        }
+        assertThat(unfreezed.lastSnapshot()!!.deviates.pSens).isGreaterThan(0.01)
+        assertThat(frozen.lastSnapshot()!!.deviates.pSens).isWithin(1e-12).of(0.0)
+    }
 }

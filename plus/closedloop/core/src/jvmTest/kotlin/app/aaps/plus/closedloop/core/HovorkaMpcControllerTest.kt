@@ -307,4 +307,124 @@ class HovorkaMpcControllerTest {
             assertThat(res.command.limitingFactor).isEqualTo("NON_FINITE_INPUT")
         }
     }
+
+    @Test
+    fun identityChangeResetsSetFailureDetectorUamTrackerAndLastKnownCgm() {
+        val controller = HovorkaMpcController(
+            HovorkaControllerConfig(
+                setFailure = app.aaps.plus.closedloop.core.safety.SetFailureConfig(
+                    minEpisodeMinutesForSuspected = 10,
+                    minEpisodeMinutesForDetected = 20,
+                    minSuspectedUnabsorbedUnits = 0.5,
+                    minDetectedUnabsorbedUnits = 1.0
+                )
+            ),
+            nanoTimeProvider = { 0L }
+        )
+        val t0 = 50_000L * 60_000L
+        val persA = basePersonalization()
+        val heavyHistory = DeliveredInsulinHistory(
+            boluses = listOf(
+                app.aaps.plus.closedloop.core.estimator.DeliveredBolus(t0 + 5 * 60_000L, 4.0, isSmb = true)
+            ),
+            basalSegments = listOf(
+                app.aaps.plus.closedloop.core.estimator.DeliveredBasalSegment(t0, t0 + 60 * 60_000L, 3.0)
+            ),
+            scheduledBasalLookup = { 1.0 }
+        )
+        for (step in 0..5) {
+            val now = t0 + step * 5 * 60_000L
+            controller.step(
+                HovorkaCycleRequest(
+                    nowMs = now,
+                    personalization = persA,
+                    measurement = EstimatorMeasurement(now, 245.0 + step * 4.0, true, false, readingTimeMs = now),
+                    insulinHistory = heavyHistory,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = baseConstraints()
+                )
+            )
+        }
+        assertThat(controller.currentSetFailureStatus().state)
+            .isEqualTo(app.aaps.plus.closedloop.core.safety.SetFailureState.DETECTED)
+        assertThat(controller.currentUamStatus().phase)
+            .isEqualTo(app.aaps.plus.closedloop.core.uam.UamPhase.INACTIVE)
+
+        // Change IdentityKey (bodyWeightKg 75 -> 85 kg): must reset SetFailureDetector, UamTracker, and lastKnownCgm.
+        val persB = persA.copy(bodyWeightKg = 85.0)
+        val tNew = t0 + 30 * 60_000L
+        val afterIdentityChange = controller.step(
+            HovorkaCycleRequest(
+                nowMs = tNew,
+                personalization = persB,
+                measurement = EstimatorMeasurement(tNew, null, isNewReading = false, gapActive = true),
+                insulinHistory = history(),
+                announcedCarbs = emptyList(),
+                targetMinMgdl = 100.0,
+                targetMaxMgdl = 110.0,
+                constraints = baseConstraints()
+            )
+        )
+        assertThat(afterIdentityChange.setFailureStatus!!.state)
+            .isEqualTo(app.aaps.plus.closedloop.core.safety.SetFailureState.OK)
+        assertThat(afterIdentityChange.uamStatus!!.phase)
+            .isEqualTo(app.aaps.plus.closedloop.core.uam.UamPhase.INACTIVE)
+        // Because lastKnownCgm was cleared (no high lastKnownCgm from persA), stale fallback uses persB's state cleanly.
+        assertThat(afterIdentityChange.safetyResult!!.violations)
+            .contains(app.aaps.plus.closedloop.core.safety.SafetyViolation.STALE_OR_MISSING_CGM)
+    }
+
+    @Test
+    fun occlusionDetectedDeactivatesPriorRisingUamStatusCleanly() {
+        val controller = HovorkaMpcController(
+            HovorkaControllerConfig(
+                setFailure = app.aaps.plus.closedloop.core.safety.SetFailureConfig(
+                    minEpisodeMinutesForSuspected = 10,
+                    minEpisodeMinutesForDetected = 15,
+                    minSuspectedUnabsorbedUnits = 0.5,
+                    minDetectedUnabsorbedUnits = 1.0
+                )
+            ),
+            nanoTimeProvider = { 0L }
+        )
+        val t0 = 60_000L * 60_000L
+        val pers = basePersonalization()
+        val heavyHistory = DeliveredInsulinHistory(
+            boluses = listOf(
+                app.aaps.plus.closedloop.core.estimator.DeliveredBolus(t0 + 10 * 60_000L, 4.0, isSmb = true)
+            ),
+            basalSegments = listOf(
+                app.aaps.plus.closedloop.core.estimator.DeliveredBasalSegment(t0, t0 + 60 * 60_000L, 3.0)
+            ),
+            scheduledBasalLookup = { 1.0 }
+        )
+        val bgs = listOf(120.0, 145.0, 180.0, 220.0, 240.0, 255.0, 270.0, 285.0)
+        var sawRising = false
+        var sawDetected = false
+        bgs.forEachIndexed { idx, bg ->
+            val now = t0 + idx * 5 * 60_000L
+            val res = controller.step(
+                HovorkaCycleRequest(
+                    nowMs = now,
+                    personalization = pers,
+                    measurement = EstimatorMeasurement(now, bg, true, false, readingTimeMs = now),
+                    insulinHistory = heavyHistory,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = baseConstraints()
+                )
+            )
+            if (res.uamStatus!!.phase == app.aaps.plus.closedloop.core.uam.UamPhase.RISING) sawRising = true
+            if (res.setFailureStatus!!.state == app.aaps.plus.closedloop.core.safety.SetFailureState.DETECTED) {
+                sawDetected = true
+                assertThat(controller.currentUamStatus().phase)
+                    .isEqualTo(app.aaps.plus.closedloop.core.uam.UamPhase.INACTIVE)
+            }
+        }
+        assertThat(sawRising).isTrue()
+        assertThat(sawDetected).isTrue()
+    }
 }
