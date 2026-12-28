@@ -76,8 +76,10 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         clockNow = now
         whenever(dateUtil.now()).thenAnswer { clockNow }
         testProfile = object : EffectiveProfile by effectiveProfile {
-            override fun getIsfMgdl(caller: String): Double = 54.0
-            override fun getIc(): Double = 30.0
+            override fun getProfileIsfMgdl(): Double = 54.0
+            override fun getIcTimeFromMidnight(timeAsSeconds: Int): Double = 30.0
+            override fun getIsfMgdl(caller: String): Double = throw AssertionError("HovorkaMpc must use static getProfileIsfMgdl(), not dynamic getIsfMgdl($caller)")
+            override fun getIc(): Double = throw AssertionError("HovorkaMpc must use static getIcTimeFromMidnight(), not dynamic getIc()")
         }
         glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0)
         stubBase()
@@ -758,13 +760,15 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         val samePumpDiag = (plugin.lastAPSResult!!.rawData() as RT).consoleError!!.joinToString("\n")
         assertThat(samePumpDiag).contains("rebuilt=false")
 
-        // Switch pump serial -> controller must reset and rebuild from history.
+        // Switch pump serial while keeping the EXACT same glucose timestamp: reset must run before
+        // isNewReading is computed so the first post-switch cycle still processes the reading as new.
         whenever(pump.serialNumber()).thenReturn("SIM-2")
-        clockNow += 5 * 60_000L
-        glucoseStatus = validGlucose(date = clockNow)
+        val sameReadingDate = glucoseStatus!!.date
+        glucoseStatus = validGlucose(glucose = 240.0, delta = 15.0, date = sameReadingDate)
         plugin.invoke("pump-b", false)
         val switchedDiag = (plugin.lastAPSResult!!.rawData() as RT).consoleError!!.joinToString("\n")
         assertThat(switchedDiag).contains("rebuilt=true")
+        assertThat(switchedDiag).contains("estBg=240.0")
     }
 
     @Test
