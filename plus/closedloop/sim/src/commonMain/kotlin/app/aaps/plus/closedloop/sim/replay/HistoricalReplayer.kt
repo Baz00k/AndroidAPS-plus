@@ -18,6 +18,7 @@ import app.aaps.plus.closedloop.sim.data.lastStarted
 import app.aaps.plus.closedloop.sim.profile.SimEffectiveProfile
 import app.aaps.plus.closedloop.sim.pump.AppVisibleLedgerSnapshot
 import app.aaps.plus.closedloop.sim.pump.IobLedgerBuilder
+import app.aaps.plus.closedloop.sim.runner.AnnouncedCarbEntry
 import app.aaps.plus.closedloop.sim.runner.ControllerDecision
 import app.aaps.plus.closedloop.sim.runner.ControllerUnderTest
 import app.aaps.plus.closedloop.sim.runner.CycleInput
@@ -178,6 +179,25 @@ class HistoricalReplayer(private val config: ReplayConfig = ReplayConfig()) {
             val iob = IobLedgerBuilder.buildIobArray(nowMs, ledger, profile, AutosensResult(ratio = controllerConfig.autosensRatio), isTempTarget = target != null)
             val sensor = SimSensor(noiseSeed = 0L, floorMgdl = HistoricalDataset.MIN_GLUCOSE_MGDL, ceilingMgdl = HistoricalDataset.MAX_GLUCOSE_MGDL)
             val flat = recentReadings(readingIndex).map { sensor.sample(it.timestamp, it.value) }.last().flatBGsDetected
+            val replayCarbs = startedBetween(dataset.usableCarbs, nowMs - CARBS_WINDOW_MS, nowMs).flatMap { ca ->
+                if (ca.duration <= 0L) {
+                    listOf(AnnouncedCarbEntry(ca.timestamp, ca.amount))
+                } else {
+                    // Emit immutable causal 5-minute slices for extended carbs so each slice enters
+                    // gut absorption at its true arrival time without retroactively rewriting ca.timestamp.
+                    val slices = mutableListOf<AnnouncedCarbEntry>()
+                    val endMs = minOf(nowMs, ca.timestamp + ca.duration)
+                    var t = ca.timestamp
+                    while (t < endMs) {
+                        val next = minOf(endMs, t + MAX_CYCLE_MS)
+                        val frac = (next - t).toDouble() / ca.duration.toDouble()
+                        val sliceGrams = ca.amount * frac
+                        if (sliceGrams > 0.0) slices += AnnouncedCarbEntry(t, sliceGrams)
+                        t = next
+                    }
+                    slices
+                }
+            }
             return CycleInput(
                 evaluationTimeMs = nowMs,
                 glucoseStatus = glucoseStatus(sensor, readings[readingIndex]),
@@ -192,7 +212,10 @@ class HistoricalReplayer(private val config: ReplayConfig = ReplayConfig()) {
                 effectiveProfile = profile,
                 profileConfig = profileConfig,
                 controllerConfig = controllerConfig,
-                zoneId = dataset.zoneId
+                zoneId = dataset.zoneId,
+                deliveredLedger = ledger,
+                announcedCarbs = replayCarbs,
+                historyStartMs = dataset.historyStartMs
             )
         }
 

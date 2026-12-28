@@ -1,0 +1,592 @@
+package app.aaps.plus.closedloop.core.mpc
+
+import app.aaps.plus.closedloop.core.HovorkaUnits
+import app.aaps.plus.closedloop.core.model.HovorkaIntegrator
+import app.aaps.plus.closedloop.core.model.HovorkaParameters
+import app.aaps.plus.closedloop.core.model.HovorkaState
+import app.aaps.plus.closedloop.core.model.Rk4Scratch
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+
+class MoveBlockedMpcSolver(
+    private val config: MpcConfig = MpcConfig(),
+    private val nanoTimeProvider: () -> Long = { System.nanoTime() }
+) {
+
+    private val scratch = Rk4Scratch()
+    private val rolloutState = DoubleArray(HovorkaState.STATE_DIM)
+    private var lastOptimalBlockRates: DoubleArray? = null
+
+    fun reset() {
+        lastOptimalBlockRates = null
+    }
+
+    fun solve(
+        initialState: HovorkaState,
+        params: HovorkaParameters,
+        glucoseFluxCorrectionMmolPerMin: Double,
+        targetGlucoseMmolL: Double,
+        targetHighMmolL: Double,
+        isfMgdlPerU: Double,
+        carbRatioGPerU: Double,
+        constraints: MpcConstraints,
+        nowMs: Long,
+        safetyGlucoseMmolL: Double? = null
+    ): MpcSolveResult {
+        val startNano = nanoTimeProvider()
+        if (!isInputFinite(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                targetGlucoseMmolL, targetHighMmolL, isfMgdlPerU, carbRatioGPerU, constraints
+            ) || (safetyGlucoseMmolL != null && !safetyGlucoseMmolL.isFinite())
+        ) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "NON_FINITE_INPUT", 0.0, safetyGlucoseMmolL
+            )
+        }
+        if (!isConfigUsable()) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "NON_FINITE_CONFIG", 0.0, safetyGlucoseMmolL
+            )
+        }
+        if (isTimedOut(startNano)) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "TIMEOUT", elapsedMs(startNano), safetyGlucoseMmolL
+            )
+        }
+
+        val steps = config.predictionSteps
+        val stepMinutes = config.stepMinutes
+        val scheduled = constraints.scheduledBasalUph
+        val lgs = constraints.maxIobUnits <= 0.0
+        val maxSafeBasal = AapsActuationMapper.maxSafeBasalUph(constraints)
+        if (!maxSafeBasal.isFinite()) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "NON_FINITE_INPUT", elapsedMs(startNano)
+            )
+        }
+
+        val currentGlucose = initialState.plasmaGlucoseMmol(params)
+        val trajectory = TargetTrajectory.build(currentGlucose, targetGlucoseMmolL, steps, stepMinutes)
+
+        val exposureRoom = if (lgs) {
+            0.0
+        } else {
+            val remainingIobRoom = max(0.0, constraints.maxIobUnits - constraints.currentAppIobUnits)
+            val gutInsulinUnits = (initialState.d1 + initialState.d2) /
+                (params.aG * HovorkaUnits.M0_MMOL_PER_G * max(1.0, carbRatioGPerU))
+            // Ellingsen (2009) dynamic IOB ceiling: remaining meal insulin plus exact correction
+            // insulin and half-hour basal headroom prevents stacking extra SMBs onto full boluses.
+            val currentMgdl = HovorkaUnits.mmolToMgdl(currentGlucose)
+            val targetMgdl = HovorkaUnits.mmolToMgdl(targetGlucoseMmolL)
+            val correctionRoom = max(
+                0.0,
+                (currentMgdl - targetMgdl) / max(1.0, isfMgdlPerU)
+            )
+            val basalHeadroom = 0.5 * max(0.0, scheduled)
+            val dynamicCeiling = min(
+                constraints.maxIobUnits,
+                max(basalHeadroom, correctionRoom + gutInsulinUnits + basalHeadroom)
+            )
+            val effectiveIobRoom = max(0.0, dynamicCeiling - constraints.currentAppIobUnits)
+            min(remainingIobRoom, effectiveIobRoom)
+        }
+
+        val upper = DoubleArray(4)
+        if (lgs) {
+            val cap = max(0.0, min(maxSafeBasal, scheduled))
+            for (i in 0 until 4) upper[i] = cap
+        } else {
+            upper[0] = if (constraints.smbAllowed && !constraints.tempBasalFallback) {
+                val maxSmbFromBasal = if (constraints.maxSmbBasalMinutes > 0) {
+                    max(0.0, scheduled) * constraints.maxSmbBasalMinutes.toDouble() / 60.0
+                } else {
+                    max(0.0, constraints.maxBolusUnits)
+                }
+                val smbCap = min(max(0.0, constraints.maxBolusUnits), maxSmbFromBasal)
+                val frac = config.smbDoseFraction.coerceAtLeast(0.25)
+                maxSafeBasal + (smbCap / frac) * (60.0 / stepMinutes.toDouble())
+            } else {
+                maxSafeBasal
+            }
+            upper[1] = maxSafeBasal
+            upper[2] = maxSafeBasal
+            upper[3] = maxSafeBasal
+        }
+        for (i in 0 until 4) {
+            if (!upper[i].isFinite() || upper[i] < 0.0) {
+                return fallbackResult(
+                    initialState, params, glucoseFluxCorrectionMmolPerMin,
+                    constraints, "NON_FINITE_CONFIG", elapsedMs(startNano), safetyGlucoseMmolL
+                )
+            }
+        }
+
+        val previousRate = lastOptimalBlockRates?.get(1) ?: scheduled
+
+        val candidateSource = DoubleArray(4)
+        val projected = DoubleArray(4)
+        val bestRates = DoubleArray(4)
+        val workPred = DoubleArray(steps)
+        val bestPred = DoubleArray(steps)
+        var bestCost = Double.POSITIVE_INFINITY
+        var found = false
+
+        for (candidate in 0 until 4) {
+            if (isTimedOut(startNano)) {
+                return fallbackResult(
+                    initialState, params, glucoseFluxCorrectionMmolPerMin,
+                    constraints, "TIMEOUT", elapsedMs(startNano), safetyGlucoseMmolL
+                )
+            }
+            when (candidate) {
+                0 -> {
+                    val previous = lastOptimalBlockRates
+                    if (previous != null && previous.size >= 4) {
+                        previous.copyInto(candidateSource, endIndex = 4)
+                    } else {
+                        candidateSource.fill(scheduled)
+                    }
+                }
+                1 -> candidateSource.fill(scheduled)
+                2 -> candidateSource.fill(0.0)
+                else -> {
+                    candidateSource[0] = upper[0] * 0.6
+                    candidateSource[1] = max(scheduled, maxSafeBasal * 0.5)
+                    candidateSource[2] = scheduled
+                    candidateSource[3] = scheduled
+                }
+            }
+            project(candidateSource, projected, upper, scheduled, exposureRoom, lgs)
+            val cost = evaluateCandidate(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+            )
+            if (cost.isFinite() && cost < bestCost) {
+                bestCost = cost
+                projected.copyInto(bestRates)
+                workPred.copyInto(bestPred)
+                found = true
+            }
+        }
+        if (!found) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "NON_FINITE_ROLLOUT", elapsedMs(startNano), safetyGlucoseMmolL
+            )
+        }
+
+        if (isTimedOut(startNano)) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "TIMEOUT", elapsedMs(startNano), safetyGlucoseMmolL
+            )
+        }
+
+        val precond = doubleArrayOf(8.0, 2.0, 1.0, 0.7)
+        val fdSteps = doubleArrayOf(2e-2, 2e-3, 1e-3, 1e-3)
+        val grad = DoubleArray(4)
+        val prevGrad = DoubleArray(4)
+        val prevV = DoubleArray(4)
+        val perturbed = DoubleArray(4)
+        val trial = DoubleArray(4)
+        var havePrev = false
+        var iterations = 0
+        var converged = false
+        var timedOut = false
+
+        optimize@ while (iterations < config.maxIterations) {
+            if (isTimedOut(startNano)) {
+                timedOut = true
+                break
+            }
+            for (i in 0 until 4) {
+                if (isTimedOut(startNano)) {
+                    timedOut = true
+                    break@optimize
+                }
+                if (upper[i] <= 1e-12) {
+                    grad[i] = 0.0
+                    continue
+                }
+                val vi = bestRates[i]
+                val eps = fdSteps[i]
+                val h = when {
+                    vi + eps <= upper[i] -> eps
+                    vi - eps >= 0.0 -> -eps
+                    vi < upper[i] -> upper[i] - vi
+                    else -> -vi
+                }
+                if (abs(h) < 1e-12) {
+                    grad[i] = 0.0
+                    continue
+                }
+                bestRates.copyInto(perturbed)
+                perturbed[i] = (vi + h).coerceIn(0.0, upper[i])
+                val delta = perturbed[i] - vi
+                if (abs(delta) < 1e-12) {
+                    grad[i] = 0.0
+                    continue
+                }
+                val perturbedCost = evaluateCandidate(
+                    initialState, params, glucoseFluxCorrectionMmolPerMin,
+                    trajectory, perturbed, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+                )
+                grad[i] = if (perturbedCost.isFinite()) (perturbedCost - bestCost) / delta else 0.0
+                if (!grad[i].isFinite()) grad[i] = 0.0
+            }
+
+            var gradNormSq = 0.0
+            var maxScaledGrad = 0.0
+            for (i in 0 until 4) {
+                gradNormSq += grad[i] * grad[i]
+                maxScaledGrad = max(maxScaledGrad, abs(precond[i] * grad[i]))
+            }
+            if (gradNormSq <= 1e-16) {
+                converged = true
+                break
+            }
+
+            var alpha = if (havePrev) {
+                var sDotS = 0.0
+                var sDotY = 0.0
+                for (i in 0 until 4) {
+                    val s = (bestRates[i] - prevV[i]) / precond[i]
+                    val y = grad[i] - prevGrad[i]
+                    sDotS += s * s * precond[i]
+                    sDotY += s * y * precond[i]
+                }
+                if (sDotY > 1e-12 && sDotS > 1e-16) sDotS / sDotY else 0.5 / max(maxScaledGrad, 1e-6)
+            } else {
+                0.5 / max(maxScaledGrad, 1e-6)
+            }
+            alpha = if (alpha.isFinite()) alpha.coerceIn(1e-8, 1e3) else 1e-3
+
+            var acceptedThisIteration = false
+            for (backtrack in 0 until 10) {
+                if (isTimedOut(startNano)) {
+                    timedOut = true
+                    break@optimize
+                }
+                for (i in 0 until 4) {
+                    trial[i] = bestRates[i] - alpha * precond[i] * grad[i]
+                }
+                project(trial, projected, upper, scheduled, exposureRoom, lgs)
+                var directionalDerivative = 0.0
+                var maxStep = 0.0
+                for (i in 0 until 4) {
+                    val d = projected[i] - bestRates[i]
+                    directionalDerivative += grad[i] * d
+                    maxStep = max(maxStep, abs(d))
+                }
+                if (maxStep <= 1e-6) {
+                    converged = true
+                    break
+                }
+                if (directionalDerivative >= -1e-12) {
+                    converged = true
+                    break
+                }
+                val trialCost = evaluateCandidate(
+                    initialState, params, glucoseFluxCorrectionMmolPerMin,
+                    trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+                )
+                if (trialCost.isFinite() && trialCost <= bestCost + 1e-4 * directionalDerivative) {
+                    bestRates.copyInto(prevV)
+                    grad.copyInto(prevGrad)
+                    havePrev = true
+                    projected.copyInto(bestRates)
+                    workPred.copyInto(bestPred)
+                    bestCost = trialCost
+                    acceptedThisIteration = true
+                    if (maxStep <= 1e-4) converged = true
+                    break
+                }
+                alpha *= 0.5
+                if (alpha < 1e-9) break
+            }
+
+            iterations++
+            if (timedOut) break
+            if (converged) break
+            if (!acceptedThisIteration) break
+        }
+
+        if (timedOut) {
+            return fallbackResult(
+                initialState, params, glucoseFluxCorrectionMmolPerMin,
+                constraints, "TIMEOUT", elapsedMs(startNano), safetyGlucoseMmolL
+            )
+        }
+
+        var bestMinPredicted = Double.POSITIVE_INFINITY
+        for (g in bestPred) {
+            if (g < bestMinPredicted) bestMinPredicted = g
+        }
+        val result = MpcSolveResult(
+            optimalBlockRatesUph = bestRates.copyOf(),
+            predictedPlasmaMmol = bestPred.copyOf(),
+            minPredictedPlasmaMmol = bestMinPredicted,
+            finalPredictedPlasmaMmol = bestPred[steps - 1],
+            cost = bestCost,
+            iterations = iterations,
+            elapsedMs = elapsedMs(startNano),
+            converged = converged && !timedOut,
+            usedFallback = false,
+            fallbackReason = null
+        )
+        lastOptimalBlockRates = result.optimalBlockRatesUph.copyOf()
+        return result
+    }
+
+    private fun evaluateCandidate(
+        initialState: HovorkaState,
+        params: HovorkaParameters,
+        glucoseFluxCorrectionMmolPerMin: Double,
+        trajectory: DoubleArray,
+        rates: DoubleArray,
+        previousRateUph: Double,
+        constraints: MpcConstraints,
+        targetGlucoseMmolL: Double,
+        targetHighMmolL: Double,
+        predictionOut: DoubleArray
+    ): Double {
+        if (!rollout(initialState, params, glucoseFluxCorrectionMmolPerMin, rates, predictionOut)) {
+            return Double.NaN
+        }
+        val cost = TargetTrajectory.evaluateCost(
+            predictedPlasmaMmol = predictionOut,
+            targetTrajectoryMmol = trajectory,
+            blockRatesUph = rates,
+            previousRateUph = previousRateUph,
+            scheduledBasalUph = constraints.scheduledBasalUph,
+            currentAppIobUnits = constraints.currentAppIobUnits,
+            targetHighMmolL = targetHighMmolL,
+            config = config,
+            steadyTargetMmolL = targetGlucoseMmolL
+        )
+        return if (cost.isFinite()) cost else Double.NaN
+    }
+
+    private fun rollout(
+        initialState: HovorkaState,
+        params: HovorkaParameters,
+        glucoseFluxCorrectionMmolPerMin: Double,
+        rates: DoubleArray,
+        predictionOut: DoubleArray
+    ): Boolean {
+        initialState.toDoubleArray(rolloutState)
+        val stepMinutes = config.stepMinutes.toDouble()
+        val decay = exp(-stepMinutes / config.fcPredictionTauMinutes)
+        var flux = glucoseFluxCorrectionMmolPerMin
+        for (k in predictionOut.indices) {
+            val rate = when {
+                k == 0 -> rates[0]
+                k < 6 -> rates[1]
+                k < 18 -> rates[2]
+                else -> rates[3]
+            }
+            if (!rate.isFinite() || !flux.isFinite()) return false
+            try {
+                HovorkaIntegrator.stepInPlace(
+                    state = rolloutState,
+                    params = params,
+                    durationMinutes = stepMinutes,
+                    uMuPerMin = HovorkaUnits.uPerHourToMuPerMin(rate),
+                    glucoseFluxCorrectionMmolPerMin = flux,
+                    subSteps = config.rk4SubStepsPerCycle,
+                    scratch = scratch
+                )
+            } catch (e: RuntimeException) {
+                return false
+            }
+            val g = rolloutState[HovorkaState.IDX_Q1] / params.vGL
+            if (!g.isFinite()) return false
+            predictionOut[k] = g
+            flux *= decay
+        }
+        return true
+    }
+
+    private fun project(
+        source: DoubleArray,
+        destination: DoubleArray,
+        upper: DoubleArray,
+        scheduled: Double,
+        exposureRoom: Double,
+        lgs: Boolean
+    ) {
+        for (i in 0 until 4) {
+            val cap = max(0.0, upper[i])
+            destination[i] = if (source[i].isFinite()) source[i].coerceIn(0.0, cap) else 0.0
+        }
+        if (lgs) return
+        val base = max(0.0, scheduled)
+        val e0 = max(0.0, destination[0] - scheduled)
+        val e1 = max(0.0, destination[1] - scheduled)
+        val w0 = config.stepMinutes / 60.0
+        val w1 = 5.0 * config.stepMinutes / 60.0
+        val exposure = w0 * e0 + w1 * e1
+        if (exposure > exposureRoom + 1e-12 && exposure > 0.0) {
+            val scale = max(0.0, exposureRoom) / exposure
+            if (destination[0] > scheduled) {
+                destination[0] = (base + e0 * scale).coerceIn(0.0, max(0.0, upper[0]))
+            }
+            if (destination[1] > scheduled) {
+                destination[1] = (base + e1 * scale).coerceIn(0.0, max(0.0, upper[1]))
+            }
+        }
+    }
+
+    private fun fallbackResult(
+        initialState: HovorkaState,
+        params: HovorkaParameters,
+        glucoseFluxCorrectionMmolPerMin: Double,
+        constraints: MpcConstraints,
+        reason: String,
+        elapsedMs: Double,
+        safetyGlucoseMmolL: Double? = null
+    ): MpcSolveResult {
+        val steps = config.predictionSteps.coerceAtLeast(1)
+        val predictions = DoubleArray(steps)
+        val estimatedGlucose = if (initialState.allFinite()) {
+            val g = initialState.plasmaGlucoseMmol(params)
+            if (g.isFinite()) g else Double.NaN
+        } else {
+            Double.NaN
+        }
+        val currentGlucose = when {
+            estimatedGlucose.isFinite() && safetyGlucoseMmolL != null && safetyGlucoseMmolL.isFinite() ->
+                min(estimatedGlucose, safetyGlucoseMmolL)
+            safetyGlucoseMmolL != null && safetyGlucoseMmolL.isFinite() -> safetyGlucoseMmolL
+            else -> estimatedGlucose
+        }
+        var rate = 0.0
+        var rolledOut = false
+        val maxSafe = AapsActuationMapper.maxSafeBasalUph(constraints)
+        val currentUsable = currentGlucose.isFinite() &&
+            maxSafe.isFinite() &&
+            constraints.scheduledBasalUph.isFinite() &&
+            config.fallbackSuspendGlucoseMmolL.isFinite()
+        val modelUsable = initialState.allFinite() &&
+            params.vGL.isFinite() && params.vGL > 0.0 &&
+            params.aG.isFinite() && params.aG > 0.0 &&
+            glucoseFluxCorrectionMmolPerMin.isFinite() &&
+            config.predictionSteps > 0 &&
+            config.stepMinutes > 0 &&
+            config.rk4SubStepsPerCycle > 0 &&
+            config.fcPredictionTauMinutes.isFinite() && config.fcPredictionTauMinutes > 0.0
+
+        if (currentUsable) {
+            if (currentGlucose <= config.fallbackSuspendGlucoseMmolL) {
+                rate = 0.0
+            } else {
+                val proposed = max(0.0, min(constraints.scheduledBasalUph, maxSafe))
+                if (modelUsable) {
+                    val rates = doubleArrayOf(proposed, proposed, proposed, proposed)
+                    rolledOut = rollout(initialState, params, glucoseFluxCorrectionMmolPerMin, rates, predictions)
+                    if (rolledOut) {
+                        var minPredicted = Double.POSITIVE_INFINITY
+                        for (g in predictions) {
+                            if (g < minPredicted) minPredicted = g
+                        }
+                        rate = if (minPredicted <= config.fallbackSuspendGlucoseMmolL) 0.0 else proposed
+                    } else {
+                        rate = proposed
+                    }
+                } else {
+                    rate = proposed
+                }
+            }
+        }
+        if (!rolledOut) {
+            val fill = if (currentGlucose.isFinite()) currentGlucose else 0.0
+            predictions.fill(fill)
+        }
+        var minPredicted = Double.POSITIVE_INFINITY
+        for (g in predictions) {
+            if (g < minPredicted) minPredicted = g
+        }
+        val safeRate = if (rate.isFinite()) max(0.0, rate) else 0.0
+        return MpcSolveResult(
+            optimalBlockRatesUph = doubleArrayOf(safeRate, safeRate, safeRate, safeRate),
+            predictedPlasmaMmol = predictions,
+            minPredictedPlasmaMmol = if (minPredicted.isFinite()) minPredicted else 0.0,
+            finalPredictedPlasmaMmol = predictions[steps - 1],
+            cost = 0.0,
+            iterations = 0,
+            elapsedMs = if (elapsedMs.isFinite()) max(0.0, elapsedMs) else 0.0,
+            converged = false,
+            usedFallback = true,
+            fallbackReason = reason
+        )
+    }
+
+    private fun isInputFinite(
+        initialState: HovorkaState,
+        params: HovorkaParameters,
+        glucoseFluxCorrectionMmolPerMin: Double,
+        targetGlucoseMmolL: Double,
+        targetHighMmolL: Double,
+        isfMgdlPerU: Double,
+        carbRatioGPerU: Double,
+        constraints: MpcConstraints
+    ): Boolean {
+        if (!initialState.allFinite()) return false
+        if (!glucoseFluxCorrectionMmolPerMin.isFinite()) return false
+        if (!targetGlucoseMmolL.isFinite() || !targetHighMmolL.isFinite()) return false
+        if (!isfMgdlPerU.isFinite() || !carbRatioGPerU.isFinite()) return false
+        if (!params.vGL.isFinite() || params.vGL <= 0.0 || !params.aG.isFinite() || params.aG <= 0.0) return false
+        val c = constraints
+        if (!c.scheduledBasalUph.isFinite() ||
+            !c.maxBasalUph.isFinite() ||
+            !c.maxDailyBasalUph.isFinite() ||
+            !c.maxDailySafetyMultiplier.isFinite() ||
+            !c.currentBasalSafetyMultiplier.isFinite() ||
+            !c.maxBolusUnits.isFinite() ||
+            !c.maxIobUnits.isFinite() ||
+            !c.currentAppIobUnits.isFinite() ||
+            !c.basalStepUph.isFinite() ||
+            !c.bolusStepUnits.isFinite() ||
+            !c.currentTempRateUph.isFinite()
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun isConfigUsable(): Boolean {
+        val cfg = config
+        if (cfg.predictionSteps <= 0 || cfg.stepMinutes <= 0 || cfg.rk4SubStepsPerCycle <= 0) return false
+        val values = doubleArrayOf(
+            cfg.kAgr, cfg.weightAboveTarget, cfg.weightBelowTarget,
+            cfg.hypoFloorMmolL, cfg.weightHypoFloor,
+            cfg.severeHypoFloorMmolL, cfg.weightSevereHypo,
+            cfg.fallbackSuspendGlucoseMmolL, cfg.smbMinGlucoseMmolL,
+            cfg.smbMinPredictedGlucoseMmolL, cfg.smbDoseFraction,
+            cfg.fcPredictionTauMinutes, cfg.rocFallingAttenuation, cfg.lowIobHyperBoost
+        )
+        for (v in values) {
+            if (!v.isFinite()) return false
+        }
+        if (cfg.fcPredictionTauMinutes <= 0.0) return false
+        if (cfg.maxIterations < 0) return false
+        return true
+    }
+
+    private fun isTimedOut(startNano: Long): Boolean {
+        if (config.maxWallClockMs <= 0L) return true
+        val elapsed = (nanoTimeProvider() - startNano).toDouble() / 1_000_000.0
+        return elapsed >= config.maxWallClockMs.toDouble()
+    }
+
+    private fun elapsedMs(startNano: Long): Double {
+        val elapsed = (nanoTimeProvider() - startNano).toDouble() / 1_000_000.0
+        return if (elapsed.isFinite()) max(0.0, elapsed) else 0.0
+    }
+}
