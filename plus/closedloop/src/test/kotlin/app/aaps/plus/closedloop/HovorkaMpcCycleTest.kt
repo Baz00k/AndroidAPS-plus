@@ -1,0 +1,810 @@
+package app.aaps.plus.closedloop
+
+import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.CA
+import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.TB
+import app.aaps.core.data.pump.defs.PumpDescription
+import app.aaps.core.data.pump.defs.PumpType
+import app.aaps.plus.closedloop.core.mpc.ActuationCommand
+import app.aaps.plus.closedloop.core.mpc.MpcConstraints
+import app.aaps.core.interfaces.aps.APSResult
+import app.aaps.core.interfaces.aps.GlucoseStatusSMB
+import app.aaps.core.interfaces.aps.IobTotal
+import app.aaps.core.interfaces.aps.MealData
+import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
+import app.aaps.core.interfaces.constraints.Constraint
+import app.aaps.core.interfaces.db.PersistenceLayer
+import app.aaps.core.data.plugin.PluginType
+import app.aaps.core.interfaces.profile.EffectiveProfile
+import app.aaps.core.interfaces.pump.PumpRate
+import app.aaps.core.interfaces.pump.PumpWithConcentration
+import app.aaps.core.interfaces.rx.bus.RxBus
+import app.aaps.core.interfaces.rx.events.EventAPSCalculationFinished
+import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.DoubleKey
+import app.aaps.core.keys.IntKey
+import app.aaps.core.keys.StringKey
+import app.aaps.core.objects.constraints.ConstraintObject
+import app.aaps.database.Converters
+import app.aaps.database.persistence.converters.fromDb
+import app.aaps.database.persistence.converters.toDb
+import app.aaps.plugins.aps.events.EventOpenAPSUpdateGui
+import app.aaps.plugins.aps.openAPSSMB.GlucoseStatusCalculatorSMB
+import app.aaps.plus.closedloop.core.safety.SetFailureState
+import app.aaps.shared.tests.TestBaseWithProfile
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.mockito.Mock
+import org.mockito.kotlin.any
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.round
+import app.aaps.database.entities.APSResult as StoredResult
+
+internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
+
+    @Mock lateinit var persistenceLayer: PersistenceLayer
+    @Mock lateinit var bgQualityCheck: BgQualityCheck
+    @Mock lateinit var glucoseStatusCalculator: GlucoseStatusCalculatorSMB
+    @Mock lateinit var pump: PumpWithConcentration
+    @Mock lateinit var hovorkaRxBus: RxBus
+
+    private lateinit var plugin: HovorkaMpcPlugin
+    private lateinit var testProfile: EffectiveProfile
+    private var clockNow: Long = 0L
+    private var glucoseStatus: GlucoseStatusSMB? = null
+
+    @BeforeEach
+    fun prepare() = runTest {
+        clockNow = now
+        whenever(dateUtil.now()).thenAnswer { clockNow }
+        testProfile = object : EffectiveProfile by effectiveProfile {
+            override fun getIsfMgdl(caller: String): Double = 54.0
+            override fun getIc(): Double = 30.0
+        }
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0)
+        stubBase()
+        plugin = newEnabledPlugin()
+    }
+
+    private fun validGlucose(
+        glucose: Double = 220.0,
+        delta: Double = 12.0,
+        date: Long = clockNow
+    ) = GlucoseStatusSMB(
+        glucose = glucose,
+        delta = delta,
+        shortAvgDelta = delta * 0.8,
+        longAvgDelta = delta * 0.6,
+        noise = 0.0,
+        date = date
+    )
+
+    private suspend fun stubBase() {
+        whenever(config.APS).thenReturn(true)
+        whenever(config.isDev()).thenReturn(true)
+        whenever(config.isEngineeringMode()).thenReturn(true)
+        whenever(profileFunction.getProfile()).thenReturn(testProfile)
+        whenever(bgQualityCheck.state).thenReturn(BgQualityCheck.State.FIVE_MIN_DATA)
+        whenever(processedTbrEbData.getTempBasalIncludingConvertedExtended(any())).thenReturn(null)
+        whenever(iobCobCalculator.calculateFromTreatmentsAndTemps(any(), any()))
+            .thenReturn(IobTotal(time = clockNow, iob = 0.0, activity = 0.0))
+        whenever(iobCobCalculator.getMealDataWithWaitingForCalculationFinish())
+            .thenReturn(MealData(carbs = 0.0, mealCOB = 0.0))
+        whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(5.0, aapsLogger))
+        whenever(constraintsChecker.getMaxBasalAllowed(any())).thenReturn(ConstraintObject(10.0, aapsLogger))
+        whenever(constraintsChecker.isSMBModeEnabled(any<Constraint<Boolean>>()))
+            .thenAnswer { it.getArgument<Constraint<Boolean>>(0) }
+        whenever(constraintsChecker.applyBolusConstraints(any()))
+            .thenAnswer { it.getArgument<Constraint<Double>>(0) }
+        whenever(preferences.get(DoubleKey.ApsSmbMaxIob)).thenReturn(5.0)
+        whenever(preferences.get(DoubleKey.ApsMaxBasal)).thenReturn(10.0)
+        whenever(preferences.get(DoubleKey.SafetyMaxBolus)).thenReturn(5.0)
+        whenever(preferences.get(DoubleKey.ApsMaxDailyMultiplier)).thenReturn(10.0)
+        whenever(preferences.get(DoubleKey.ApsMaxCurrentBasalMultiplier)).thenReturn(10.0)
+        whenever(preferences.get(IntKey.ApsMaxSmbFrequency)).thenReturn(3)
+        whenever(preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb)).thenReturn(30)
+        whenever(preferences.get(BooleanKey.ApsUseSmb)).thenReturn(true)
+        whenever(preferences.get(ClosedLoopDoubleKey.BodyWeight)).thenReturn(75.0)
+        whenever(preferences.get(ClosedLoopDoubleKey.TotalDailyDose)).thenReturn(30.0)
+        whenever(preferences.get(ClosedLoopBooleanKey.UnannouncedMeals)).thenReturn(false)
+        whenever(preferences.get(ClosedLoopBooleanKey.Diagnostics)).thenReturn(false)
+        whenever(preferences.get(StringKey.SafetyAge)).thenReturn("adult")
+        whenever(profileFunction.getUnits()).thenReturn(GlucoseUnit.MGDL)
+        whenever(activePlugin.activePump).thenReturn(pump)
+        whenever(pump.model()).thenReturn(PumpType.GENERIC_AAPS)
+        whenever(pump.serialNumber()).thenReturn("SIM-1")
+        whenever(pump.baseBasalRate).thenReturn(PumpRate(1.0))
+        whenever(pump.pumpDescription).thenReturn(
+            PumpDescription().apply {
+                tempAbsoluteStep = 0.05
+                bolusStep = 0.05
+            }
+        )
+        whenever(ch.fromPump(any<PumpRate>())).thenAnswer { it.getArgument<PumpRate>(0).cU }
+        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).thenReturn(null)
+        whenever(persistenceLayer.getBolusesFromTime(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTemporaryBasalsActiveAt(any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getExtendedBolusesActiveAt(any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getExtendedBolusesStartingFromTime(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getCarbsFromTimeNotExpanded(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getEffectiveProfileSwitchActiveAt(any())).thenReturn(null)
+        whenever(persistenceLayer.getEffectiveProfileSwitchesFromTime(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getOldestBolus()).thenReturn(null)
+        whenever(persistenceLayer.getOldestTemporaryBasalRecord()).thenReturn(null)
+        whenever(persistenceLayer.getOldestExtendedBolusRecord()).thenReturn(null)
+        whenever(persistenceLayer.getOldestEffectiveProfileSwitch())
+            .thenReturn(effectiveProfileSwitch.copy(timestamp = clockNow - 8 * 3_600_000L))
+        whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer { glucoseStatus }
+    }
+
+    private fun newPlugin(): HovorkaMpcPlugin = HovorkaMpcPlugin(
+        aapsLogger = aapsLogger,
+        rh = baseText,
+        preferences = preferences,
+        notificationManager = notificationManager,
+        config = config,
+        hardLimits = hardLimits,
+        glucoseStatusCalculator = glucoseStatusCalculator,
+        constraintsChecker = constraintsChecker,
+        profileFunction = profileFunction,
+        activePlugin = activePlugin,
+        iobCobCalculator = iobCobCalculator,
+        dateUtil = dateUtil,
+        processedTbrEbData = processedTbrEbData,
+        persistenceLayer = persistenceLayer,
+        bgQualityCheck = bgQualityCheck,
+        rxBus = hovorkaRxBus,
+        apsResultProvider = apsResultProvider,
+        ch = ch,
+        historyReader = AapsHistoryReader(persistenceLayer)
+    )
+
+    private suspend fun newEnabledPlugin(): HovorkaMpcPlugin = newPlugin().also {
+        it.setPluginEnabled(PluginType.APS, true)?.join()
+        assertThat(it.isEnabled()).isTrue()
+    }
+
+    private fun seedStaleResult() {
+        plugin.lastAPSResult = apsResultProvider().with(
+            RT(
+                algorithm = APSResult.Algorithm.HOVORKA_MPC,
+                runningDynamicIsf = false,
+                rate = 3.0,
+                duration = 30,
+                units = 1.0
+            )
+        )
+    }
+
+    private suspend fun invokeAndAssertCleared(message: String) {
+        seedStaleResult()
+        plugin.invoke("test", false)
+        assertWithMessage(message).that(plugin.lastAPSResult).isNull()
+    }
+
+    private fun StoredResult.throughItsColumns(): StoredResult =
+        with(Converters()) { copy(algorithm = toAlgorithm(fromAlgorithm(algorithm))!!) }
+
+    private fun APSResult.throughTheDatabase(): APSResult =
+        toDb().throughItsColumns().fromDb { apsResultProvider() }
+
+    private fun assertOnPumpStep(value: Double, step: Double) {
+        val ratio = value / step
+        assertThat(abs(ratio - round(ratio))).isAtMost(1e-6)
+    }
+
+    @Test
+    fun `happy path produces Hovorka MPC decision, ui state, events and storage round trip`() = runTest {
+        plugin.invoke("test", false)
+
+        val result = plugin.lastAPSResult
+        assertThat(result).isNotNull()
+        val aps = result!!
+        val rt = aps.rawData() as RT
+        assertThat(aps.algorithm).isEqualTo(APSResult.Algorithm.HOVORKA_MPC)
+        assertThat(rt.algorithm).isEqualTo(APSResult.Algorithm.HOVORKA_MPC)
+        assertThat(rt.runningDynamicIsf).isFalse()
+        assertThat(aps.variableSens).isNull()
+        assertThat(rt.variable_sens).isNull()
+        assertThat(rt.eventualBG).isNotNull()
+        assertThat(rt.eventualBG!!.isFinite()).isTrue()
+        assertThat(rt.targetBG).isNotNull()
+        assertThat(rt.targetBG!!.isFinite()).isTrue()
+        val iobPrediction = rt.predBGs?.IOB
+        assertThat(iobPrediction).isNotNull()
+        val iobPoints = iobPrediction!!
+        assertThat(iobPoints.first()).isEqualTo(220)
+        assertThat(iobPoints.size).isGreaterThan(1)
+
+        assertThat(aps.isTempBasalRequested).isTrue()
+        assertThat(aps.rate.isFinite()).isTrue()
+        assertThat(aps.rate).isGreaterThan(1.0)
+        assertThat(aps.duration).isGreaterThan(0)
+        assertThat(aps.smb).isGreaterThan(0.0)
+        assertThat(aps.isBolusRequested).isTrue()
+        assertThat(rt.consoleError).isNull()
+        assertThat(aps.scriptDebug).isNull()
+
+        val ui = plugin.uiState.value
+        assertThat(ui.lastRunTimeMs).isEqualTo(clockNow)
+        val decision = checkNotNull(ui.decision)
+        assertThat(decision.rateUph).isEqualTo(aps.rate)
+        assertThat(decision.durationMinutes).isEqualTo(aps.duration)
+        assertThat(decision.smbUnits).isEqualTo(rt.units)
+        assertThat(ui.estimator).isNotNull()
+        assertThat(ui.safety).isNotNull()
+        assertThat(ui.safety!!.lgsActive).isFalse()
+        assertThat(ui.setFailure.state).isEqualTo(SetFailureState.OK)
+        assertThat(ui.statusMessage).isNull()
+
+        verify(hovorkaRxBus).send(any<EventAPSCalculationFinished>())
+        verify(hovorkaRxBus).send(any<EventOpenAPSUpdateGui>())
+
+        val clone = aps.newAndClone()
+        assertThat(clone.algorithm).isEqualTo(APSResult.Algorithm.HOVORKA_MPC)
+        assertThat(clone.variableSens).isNull()
+        assertThat(clone.rate).isEqualTo(aps.rate)
+        assertThat(clone.duration).isEqualTo(aps.duration)
+        assertThat(clone.smb).isEqualTo(aps.smb)
+
+        val stored = aps.throughTheDatabase()
+        assertThat(stored.algorithm).isEqualTo(APSResult.Algorithm.HOVORKA_MPC)
+        assertThat(stored.variableSens).isNull()
+        assertThat(stored.rate).isEqualTo(aps.rate)
+        assertThat(stored.duration).isEqualTo(aps.duration)
+        assertThat(stored.smb).isEqualTo(aps.smb)
+    }
+
+    @Test
+    fun `diagnostics preference emits non-empty diagnostic lines only when enabled`() = runTest {
+        whenever(preferences.get(ClosedLoopBooleanKey.Diagnostics)).thenReturn(true)
+        plugin.invoke("test", false)
+
+        val aps = plugin.lastAPSResult!!
+        val rt = aps.rawData() as RT
+        val lines = rt.consoleError
+        assertThat(lines).isNotNull()
+        val diagnosticLines = lines!!
+        assertThat(diagnosticLines).isNotEmpty()
+        assertThat(diagnosticLines.all { it.isNotBlank() }).isTrue()
+        assertThat(aps.scriptDebug).isEqualTo(diagnosticLines)
+    }
+
+    @Test
+    fun `disabled plugin clears stale result`() = runTest {
+        plugin.setPluginEnabled(PluginType.APS, false)?.join()
+        assertThat(plugin.isEnabled()).isFalse()
+        invokeAndAssertCleared("disabled")
+    }
+
+    @Test
+    fun `missing profile clears stale result`() = runTest {
+        whenever(profileFunction.getProfile()).thenReturn(null)
+        invokeAndAssertCleared("missing profile")
+    }
+
+    @Test
+    fun `missing stale and future cgm clear stale result`() = runTest {
+        glucoseStatus = null
+        invokeAndAssertCleared("missing cgm")
+
+        glucoseStatus = validGlucose(date = clockNow - 8 * 60_000L)
+        invokeAndAssertCleared("stale cgm")
+
+        glucoseStatus = validGlucose(date = clockNow + 61_000L)
+        invokeAndAssertCleared("future cgm")
+    }
+
+    @Test
+    fun `invalid and throwing cgm fail closed without crashing`() = runTest {
+        for (value in listOf(0.0, -5.0, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN)) {
+            glucoseStatus = validGlucose(glucose = value)
+            whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer { glucoseStatus }
+            assertWithMessage("getGlucoseStatusData($value)").that(plugin.getGlucoseStatusData(false)).isNull()
+            invokeAndAssertCleared("invalid glucose $value")
+        }
+
+        whenever(glucoseStatusCalculator.getGlucoseStatusData(any()))
+            .thenThrow(IllegalArgumentException("non-finite glucose"))
+        assertThat(plugin.getGlucoseStatusData(false)).isNull()
+        invokeAndAssertCleared("throwing glucose status")
+    }
+
+    @Test
+    fun `non-finite and invalid inputs abort before ConstraintObject clamping`() = runTest {
+        val nonFinite = listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)
+
+        suspend fun expectAbort(name: String, mutate: suspend () -> Unit) {
+            glucoseStatus = validGlucose()
+            stubBase()
+            mutate()
+            invokeAndAssertCleared(name)
+        }
+
+        for (bad in nonFinite) {
+            expectAbort("maxIob=$bad") {
+                whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(bad, aapsLogger))
+            }
+            expectAbort("maxBasal=$bad") {
+                whenever(constraintsChecker.getMaxBasalAllowed(any())).thenReturn(ConstraintObject(bad, aapsLogger))
+            }
+            expectAbort("maxBolus=$bad") {
+                whenever(constraintsChecker.applyBolusConstraints(any())).thenReturn(ConstraintObject(bad, aapsLogger))
+            }
+            expectAbort("safetyMaxBolusPreference=$bad") {
+                whenever(preferences.get(DoubleKey.SafetyMaxBolus)).thenReturn(bad)
+            }
+            expectAbort("bodyWeight=$bad") {
+                whenever(preferences.get(ClosedLoopDoubleKey.BodyWeight)).thenReturn(bad)
+            }
+            expectAbort("tdd=$bad") {
+                whenever(preferences.get(ClosedLoopDoubleKey.TotalDailyDose)).thenReturn(bad)
+            }
+            expectAbort("iob=$bad") {
+                whenever(iobCobCalculator.calculateFromTreatmentsAndTemps(any(), any()))
+                    .thenReturn(IobTotal(time = clockNow, iob = bad, activity = 0.0))
+            }
+            expectAbort("mealCOB=$bad") {
+                whenever(iobCobCalculator.getMealDataWithWaitingForCalculationFinish())
+                    .thenReturn(MealData(carbs = 0.0, mealCOB = bad))
+            }
+            expectAbort("pumpBaseBasal=$bad") {
+                whenever(ch.fromPump(any<PumpRate>())).thenReturn(bad)
+            }
+        }
+
+        expectAbort("negative safetyMaxBolusPreference") {
+            whenever(preferences.get(DoubleKey.SafetyMaxBolus)).thenReturn(-1.0)
+        }
+        expectAbort("zero bodyWeight") {
+            whenever(preferences.get(ClosedLoopDoubleKey.BodyWeight)).thenReturn(0.0)
+        }
+        expectAbort("negative bodyWeight") {
+            whenever(preferences.get(ClosedLoopDoubleKey.BodyWeight)).thenReturn(-1.0)
+        }
+        expectAbort("negative tdd") {
+            whenever(preferences.get(ClosedLoopDoubleKey.TotalDailyDose)).thenReturn(-1.0)
+        }
+        expectAbort("negative maxBasal") {
+            whenever(constraintsChecker.getMaxBasalAllowed(any())).thenReturn(ConstraintObject(-1.0, aapsLogger))
+        }
+        expectAbort("negative maxBolus") {
+            whenever(constraintsChecker.applyBolusConstraints(any())).thenReturn(ConstraintObject(-1.0, aapsLogger))
+        }
+    }
+
+    @Test
+    fun `concurrent invokes serialize under cycle mutex without overlapping`() = runTest {
+        val firstEntered = CompletableDeferred<Unit>()
+        val secondEntered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+
+        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).doSuspendableAnswer {
+            val call = calls.incrementAndGet()
+            val current = active.incrementAndGet()
+            maxActive.accumulateAndGet(current) { left, right -> max(left, right) }
+            if (call == 1) firstEntered.complete(Unit) else secondEntered.complete(Unit)
+            release.await()
+            active.decrementAndGet()
+            null
+        }
+
+        val first = launch { plugin.invoke("loop", false) }
+        firstEntered.await()
+        val secondStarted = CompletableDeferred<Unit>()
+        val second = launch {
+            secondStarted.complete(Unit)
+            plugin.invoke("ui", false)
+        }
+        secondStarted.await()
+        val enteredWhileFirstHeld = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(250) { secondEntered.await() } != null
+        }
+        assertThat(enteredWhileFirstHeld).isFalse()
+
+        release.complete(Unit)
+        first.join()
+        second.join()
+
+        assertThat(calls.get()).isEqualTo(2)
+        assertThat(maxActive.get()).isEqualTo(1)
+        assertThat(plugin.lastAPSResult).isNotNull()
+    }
+
+    @Test
+    fun `markInfusionSetChanged serializes after a running cycle`() = runTest {
+        val cycleEntered = CompletableDeferred<Unit>()
+        val releaseCycle = CompletableDeferred<Unit>()
+        val markDone = CompletableDeferred<Unit>()
+
+        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).doSuspendableAnswer {
+            cycleEntered.complete(Unit)
+            releaseCycle.await()
+            null
+        }
+
+        val cycle = launch { plugin.invoke("loop", false) }
+        cycleEntered.await()
+        val mark = launch {
+            plugin.markInfusionSetChanged()
+            markDone.complete(Unit)
+        }
+        val ranWhileCycleHeld = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(250) { markDone.await() } != null
+        }
+        assertThat(ranWhileCycleHeld).isFalse()
+
+        releaseCycle.complete(Unit)
+        cycle.join()
+        mark.join()
+
+        assertThat(markDone.isCompleted).isTrue()
+        assertThat(plugin.lastAPSResult).isNotNull()
+    }
+
+    @Test
+    fun `lgs suppresses smb and caps tbr at scheduled basal`() = runTest {
+        whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(0.0, aapsLogger))
+        plugin.invoke("test", false)
+
+        val aps = plugin.lastAPSResult
+        assertThat(aps).isNotNull()
+        val result = aps!!
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(plugin.uiState.value.safety!!.lgsActive).isTrue()
+    }
+
+    @Test
+    fun `smb disabled suppresses smb while still producing tbr`() = runTest {
+        whenever(constraintsChecker.isSMBModeEnabled(any<Constraint<Boolean>>()))
+            .thenReturn(ConstraintObject(false, aapsLogger))
+        plugin.invoke("test", false)
+
+        val aps = plugin.lastAPSResult
+        assertThat(aps).isNotNull()
+        val result = aps!!
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.isTempBasalRequested).isTrue()
+        assertThat(result.rate.isFinite()).isTrue()
+        assertThat(result.rate).isAtLeast(0.0)
+        assertThat(result.duration).isGreaterThan(0)
+        assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+    }
+
+    @Test
+    fun `tempBasalFallback passes false to smb permission and suppresses smb`() = runTest {
+        var capturedStart: Boolean? = null
+        whenever(constraintsChecker.isSMBModeEnabled(any<Constraint<Boolean>>())).thenAnswer {
+            val constraint = it.getArgument<Constraint<Boolean>>(0)
+            capturedStart = constraint.value()
+            ConstraintObject(true, aapsLogger)
+        }
+
+        plugin.invoke("test", true)
+
+        assertThat(capturedStart).isFalse()
+        val aps = plugin.lastAPSResult
+        assertThat(aps).isNotNull()
+        val result = aps!!
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate.isFinite()).isTrue()
+        assertThat(result.duration).isGreaterThan(0)
+        assertThat(plugin.uiState.value.safety!!.tempBasalFallback).isTrue()
+        assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+    }
+
+    @Test
+    fun `post-quantisation joint tbr and smb exposure stays within remaining max iob`() = runTest {
+        whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(2.0, aapsLogger))
+        whenever(iobCobCalculator.calculateFromTreatmentsAndTemps(any(), any()))
+            .thenReturn(IobTotal(time = clockNow, iob = 1.6, activity = 0.0))
+        plugin.invoke("test", false)
+
+        val aps = plugin.lastAPSResult
+        assertThat(aps).isNotNull()
+        val result = aps!!
+        assertThat(result.isTempBasalRequested).isTrue()
+        val durationHours = result.duration / 60.0
+        val positiveTbrDeviation = max(0.0, (result.rate - 1.0) * durationHours)
+        assertThat(positiveTbrDeviation + result.smb).isAtMost(0.4 + 1e-6)
+        assertOnPumpStep(result.rate, 0.05)
+        assertOnPumpStep(result.smb, 0.05)
+    }
+
+    private suspend fun lgsCappedRate(pumpBaseBasal: Double, insulinBasal: Double): Double {
+        glucoseStatus = validGlucose(glucose = 300.0, delta = 15.0)
+        stubBase()
+        whenever(pump.baseBasalRate).thenReturn(PumpRate(pumpBaseBasal))
+        whenever(ch.fromPump(any<PumpRate>())).thenReturn(insulinBasal)
+        whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(0.0, aapsLogger))
+        val fresh = newEnabledPlugin()
+        fresh.invoke("test", false)
+        val result = fresh.lastAPSResult
+        assertThat(result).isNotNull()
+        return result!!.rate
+    }
+
+    @Test
+    fun `base basal is scaled into insulin units through ConcentrationHelper`() = runTest {
+        assertThat(lgsCappedRate(pumpBaseBasal = 0.5, insulinBasal = 1.0)).isWithin(1e-6).of(1.0)
+        assertThat(lgsCappedRate(pumpBaseBasal = 2.0, insulinBasal = 1.0)).isWithin(1e-6).of(1.0)
+        assertThat(lgsCappedRate(pumpBaseBasal = 1.0, insulinBasal = 2.0)).isWithin(1e-6).of(2.0)
+    }
+
+    @Test
+    fun `sustained hyperglycaemia detects set failure caps delivery and site change clears it`() = runTest {
+        val deliveredBoluses = mutableListOf<BS>()
+        val deliveredTemps = mutableListOf<TB>()
+        whenever(persistenceLayer.getBolusesFromTime(any(), any()))
+            .doSuspendableAnswer { deliveredBoluses.toList() }
+        whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any()))
+            .doSuspendableAnswer { deliveredTemps.toList() }
+        whenever(persistenceLayer.getTemporaryBasalsActiveAt(any()))
+            .doSuspendableAnswer { emptyList<TB>() }
+
+        val start = clockNow
+        val stepMs = 5 * 60_000L
+        var detectedStep = -1
+        for (step in 0 until 60) {
+            clockNow = start + step * stepMs
+            glucoseStatus = validGlucose(glucose = 280.0, delta = 0.0, date = clockNow)
+            plugin.invoke("loop", false)
+            val result = plugin.lastAPSResult
+            assertWithMessage("step=$step").that(result).isNotNull()
+            val aps = result!!
+            if (aps.smb > 0.0) {
+                deliveredBoluses += BS(
+                    timestamp = clockNow,
+                    utcOffset = 0L,
+                    amount = aps.smb,
+                    type = BS.Type.SMB,
+                    iCfg = someICfg
+                )
+            }
+            if (aps.isTempBasalRequested && aps.rate > 0.0 && aps.duration > 0) {
+                deliveredTemps += TB(
+                    timestamp = clockNow,
+                    utcOffset = 0L,
+                    type = TB.Type.NORMAL,
+                    isAbsolute = true,
+                    rate = aps.rate,
+                    duration = aps.duration * 60_000L
+                )
+            }
+            if (plugin.uiState.value.setFailure.state == SetFailureState.DETECTED) {
+                detectedStep = step
+                break
+            }
+        }
+        assertThat(detectedStep).isAtLeast(0)
+        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.DETECTED)
+
+        clockNow = start + (detectedStep + 1) * stepMs
+        glucoseStatus = validGlucose(glucose = 280.0, delta = 0.0, date = clockNow)
+        plugin.invoke("loop", false)
+        val capped = plugin.lastAPSResult
+        assertThat(capped).isNotNull()
+        val bounded = capped!!
+        assertThat(bounded.smb).isEqualTo(0.0)
+        assertThat(bounded.rate).isAtMost(1.0 + 1e-6)
+        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.DETECTED)
+
+        plugin.markInfusionSetChanged()
+        val cleared = plugin.uiState.value.setFailure
+        assertThat(cleared.state).isEqualTo(SetFailureState.OK)
+        assertThat(cleared.cumulativeUnabsorbedUnits).isEqualTo(0.0)
+
+        // New site starts from an empty delivered-history window for this controlled cycle.
+        deliveredBoluses.clear()
+        deliveredTemps.clear()
+        clockNow += stepMs
+        glucoseStatus = validGlucose(glucose = 300.0, delta = 12.0, date = clockNow)
+        plugin.invoke("loop", false)
+        val afterChange = plugin.lastAPSResult
+        assertThat(afterChange).isNotNull()
+        val resumed = afterChange!!
+        assertThat(resumed.rate > 1.0 + 1e-6 || resumed.smb > 0.0).isTrue()
+        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.OK)
+    }
+
+    @Test
+    fun `unannounced meals toggle skips or reads announced carbs`() = runTest {
+        val carb = CA(timestamp = clockNow - 10 * 60_000L, utcOffset = 0L, duration = 0L, amount = 30.0)
+        whenever(persistenceLayer.getCarbsFromTimeNotExpanded(any(), any())).thenReturn(listOf(carb))
+        whenever(preferences.get(ClosedLoopBooleanKey.UnannouncedMeals)).thenReturn(true)
+        clearInvocations(persistenceLayer)
+        plugin.invoke("test", false)
+        assertThat(plugin.lastAPSResult).isNotNull()
+        verify(persistenceLayer, never()).getCarbsFromTimeNotExpanded(any(), any())
+
+        clearInvocations(persistenceLayer)
+        whenever(preferences.get(ClosedLoopBooleanKey.UnannouncedMeals)).thenReturn(false)
+        clockNow += 5 * 60_000L
+        glucoseStatus = validGlucose(date = clockNow)
+        plugin.invoke("test", false)
+        assertThat(plugin.lastAPSResult).isNotNull()
+        verify(persistenceLayer, times(1)).getCarbsFromTimeNotExpanded(any(), any())
+    }
+
+    @Test
+    fun `empty or fresh history enforces cold-start cap until coverage matures`() = runTest {
+        whenever(persistenceLayer.getOldestEffectiveProfileSwitch()).thenReturn(null)
+        plugin.invoke("cold-empty", false)
+        val emptyResult = checkNotNull(plugin.lastAPSResult)
+        assertThat(emptyResult.smb).isEqualTo(0.0)
+        assertThat(emptyResult.rate).isAtMost(1.0 + 1e-6)
+
+        clockNow += 5 * 60_000L
+        glucoseStatus = validGlucose(date = clockNow)
+        whenever(persistenceLayer.getOldestEffectiveProfileSwitch())
+            .thenReturn(effectiveProfileSwitch.copy(timestamp = clockNow - 60 * 60_000L))
+        plugin.invoke("cold-fresh", false)
+        val freshResult = checkNotNull(plugin.lastAPSResult)
+        assertThat(freshResult.smb).isEqualTo(0.0)
+        assertThat(freshResult.rate).isAtMost(1.0 + 1e-6)
+
+        clockNow += 5 * 60_000L
+        glucoseStatus = validGlucose(date = clockNow)
+        whenever(persistenceLayer.getOldestEffectiveProfileSwitch())
+            .thenReturn(effectiveProfileSwitch.copy(timestamp = clockNow - 240 * 60_000L))
+        plugin.invoke("cold-mature", false)
+        val matureResult = checkNotNull(plugin.lastAPSResult)
+        assertThat(matureResult.rate > 1.0 + 1e-6 || matureResult.smb > 0.0).isTrue()
+    }
+
+    @Test
+    fun `unconstrained Double MAX_VALUE sentinels and non-finite max iob or max basal preferences abort cleanly`() = runTest {
+        suspend fun expectAbort(name: String, mutate: suspend () -> Unit) {
+            glucoseStatus = validGlucose()
+            stubBase()
+            mutate()
+            invokeAndAssertCleared(name)
+        }
+
+        expectAbort("unconstrained maxIob sentinel") {
+            whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(Double.MAX_VALUE, aapsLogger))
+        }
+        expectAbort("unconstrained maxBasal sentinel") {
+            whenever(constraintsChecker.getMaxBasalAllowed(any())).thenReturn(ConstraintObject(Double.MAX_VALUE, aapsLogger))
+        }
+        expectAbort("unconstrained maxBolus sentinel") {
+            whenever(constraintsChecker.applyBolusConstraints(any())).thenReturn(ConstraintObject(Double.MAX_VALUE, aapsLogger))
+        }
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -1.0)) {
+            expectAbort("ApsSmbMaxIob=$bad") {
+                whenever(preferences.get(DoubleKey.ApsSmbMaxIob)).thenReturn(bad)
+            }
+        }
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0.0, -1.0)) {
+            expectAbort("ApsMaxBasal=$bad") {
+                whenever(preferences.get(DoubleKey.ApsMaxBasal)).thenReturn(bad)
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling caller during markInfusionSetChanged still completes reset once mutex releases`() = runTest {
+        val cycleEntered = CompletableDeferred<Unit>()
+        val releaseCycle = CompletableDeferred<Unit>()
+        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).doSuspendableAnswer {
+            cycleEntered.complete(Unit)
+            releaseCycle.await()
+            null
+        }
+
+        val cycle = launch { plugin.invoke("loop", false) }
+        cycleEntered.await()
+
+        val markStarted = CompletableDeferred<Unit>()
+        val markJob = launch {
+            markStarted.complete(Unit)
+            plugin.markInfusionSetChanged()
+        }
+        markStarted.await()
+        // Cancel the caller while markInfusionSetChanged is queued on cycleMutex.
+        markJob.cancel()
+        releaseCycle.complete(Unit)
+        cycle.join()
+        markJob.join()
+
+        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.OK)
+        assertThat(plugin.uiState.value.setFailure.cumulativeUnabsorbedUnits).isEqualTo(0.0)
+    }
+
+    @Test
+    fun `onStop clears lastAPSResult and resets controller state`() = runTest {
+        plugin.invoke("before-stop", false)
+        assertThat(plugin.lastAPSResult).isNotNull()
+
+        plugin.onStop()
+
+        assertThat(plugin.lastAPSResult).isNull()
+        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.OK)
+    }
+
+    @Test
+    fun `switching active pump resets controller state cleanly`() = runTest {
+        whenever(preferences.get(ClosedLoopBooleanKey.Diagnostics)).thenReturn(true)
+        plugin.invoke("pump-a", false)
+        val firstDiag = (plugin.lastAPSResult!!.rawData() as RT).consoleError!!.joinToString("\n")
+        assertThat(firstDiag).contains("rebuilt=true")
+
+        clockNow += 5 * 60_000L
+        glucoseStatus = validGlucose(date = clockNow)
+        plugin.invoke("pump-a-next", false)
+        val samePumpDiag = (plugin.lastAPSResult!!.rawData() as RT).consoleError!!.joinToString("\n")
+        assertThat(samePumpDiag).contains("rebuilt=false")
+
+        // Switch pump serial -> controller must reset and rebuild from history.
+        whenever(pump.serialNumber()).thenReturn("SIM-2")
+        clockNow += 5 * 60_000L
+        glucoseStatus = validGlucose(date = clockNow)
+        plugin.invoke("pump-b", false)
+        val switchedDiag = (plugin.lastAPSResult!!.rawData() as RT).consoleError!!.joinToString("\n")
+        assertThat(switchedDiag).contains("rebuilt=true")
+    }
+
+    @Test
+    fun `validateCommand rejects smb exceeding remaining iob on no-change and cancel tbr`() {
+        val constraints = MpcConstraints(
+            scheduledBasalUph = 1.0,
+            maxBasalUph = 5.0,
+            maxDailyBasalUph = 1.0,
+            maxBolusUnits = 5.0,
+            maxIobUnits = 2.0,
+            currentAppIobUnits = 1.8,
+            smbAllowed = true
+        )
+        val noChangeExcessSmb = ActuationCommand(
+            rateUph = null,
+            durationMinutes = null,
+            bolusUnits = 0.35,
+            eventualBgMgdl = 130.0,
+            targetBgMgdl = 110.0,
+            valid = true
+        )
+        val cancelExcessSmb = ActuationCommand(
+            rateUph = 0.0,
+            durationMinutes = 0,
+            bolusUnits = 0.35,
+            eventualBgMgdl = 130.0,
+            targetBgMgdl = 110.0,
+            valid = true
+        )
+        val allowedSmb = ActuationCommand(
+            rateUph = null,
+            durationMinutes = null,
+            bolusUnits = 0.15,
+            eventualBgMgdl = 130.0,
+            targetBgMgdl = 110.0,
+            valid = true
+        )
+
+        assertThat(plugin.validateCommand(noChangeExcessSmb, constraints, tempBasalFallback = false)).isNotNull()
+        assertThat(plugin.validateCommand(cancelExcessSmb, constraints, tempBasalFallback = false)).isNotNull()
+        assertThat(plugin.validateCommand(allowedSmb, constraints, tempBasalFallback = false)).isNull()
+    }
+}
