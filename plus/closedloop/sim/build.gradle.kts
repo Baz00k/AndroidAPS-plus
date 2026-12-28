@@ -15,6 +15,7 @@ kotlin {
                 implementation(project(":core:data"))
                 implementation(project(":core:interfaces"))
                 implementation(project(":core:objects"))
+                implementation(project(":plus:closedloop:core"))
                 implementation(project.dependencies.platform(libs.kotlinx.serialization.bom))
                 implementation(libs.kotlinx.serialization.json)
                 implementation(libs.kotlinx.datetime)
@@ -59,7 +60,7 @@ tasks.named<Test>("jvmTest") {
     systemProperty("aaps.sim.fixturesDir", recordedFixturesDir.absolutePath)
     systemProperty("aaps.sim.resDir", jvmTestResDir.asFile.absolutePath)
     systemProperty("aaps.sim.toolsDir", simToolsDir.asFile.absolutePath)
-    listOf("aaps.sim.fullCalibration", "aaps.sim.simglucoseCrossCheck", "aaps.sim.uvBin").forEach { prop ->
+    listOf("aaps.sim.fullCalibration", "aaps.sim.mpcComparison", "aaps.sim.simglucoseCrossCheck", "aaps.sim.uvBin").forEach { prop ->
         System.getProperty(prop)?.let { systemProperty(prop, it) }
     }
 }
