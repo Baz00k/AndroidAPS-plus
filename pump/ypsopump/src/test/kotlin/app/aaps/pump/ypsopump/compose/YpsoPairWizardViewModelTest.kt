@@ -18,6 +18,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -31,11 +32,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.verifyNoInteractions
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -291,18 +289,12 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.plugin.driver.address).isNull()
     }
 
-    /** The emulator advertises from its own thread, so the listing is waited for. */
-    private fun TestScope.scan(wizard: YpsoPairWizardViewModel) {
+    private suspend fun scan(wizard: YpsoPairWizardViewModel) {
         wizard.startScan()
-        val deadline = System.nanoTime() + 5_000_000_000
-        while (wizard.uiState.value.devices.isEmpty()) {
-            check(System.nanoTime() < deadline) { "the scan listed no pump" }
-            Thread.sleep(5)
-            runCurrent()
-        }
+        wizard.uiState.first { it.devices.isNotEmpty() }
     }
 
-    private fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
+    private suspend fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
         wizard.begin(YpsoWizardMode.PAIR)
         scan(wizard)
         wizard.selectDevice(wizard.uiState.value.devices.single())
@@ -363,13 +355,10 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.store.session!!.keyCreatedAt).isNull()
     }
 
-    private suspend fun TestScope.submitAndAwaitCheck(wizard: YpsoPairWizardViewModel, text: String) {
+    private suspend fun submitAndAwaitCheck(wizard: YpsoPairWizardViewModel, text: String) {
         wizard.submitKey(text)
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.CHECK)
-        withContext(Dispatchers.Default) {
-            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
-        }
-        runCurrent()
+        wizard.uiState.first { it.step != YpsoPairStep.CHECK }
     }
 
     @Test
@@ -382,10 +371,7 @@ class YpsoPairWizardViewModelTest {
         pairToKeyStep(wizard)
 
         wizard.submitKey(fixture.pump.key.hex())
-        withContext(Dispatchers.Default) {
-            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
-        }
-        runCurrent()
+        wizard.uiState.first { it.step != YpsoPairStep.CHECK }
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
 
         wizard.end()
@@ -504,13 +490,12 @@ class YpsoPairWizardViewModelTest {
 
         wizard.end()
         release.complete(Unit)
-        withContext(Dispatchers.Default) { withTimeout(10_000) { ran.await() } }
+        ran.await()
 
         assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
         assertThat(fixture.plugin.driver.address).isNull()
         assertThat(fixture.store.session).isNull()
     }
 }
-
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }

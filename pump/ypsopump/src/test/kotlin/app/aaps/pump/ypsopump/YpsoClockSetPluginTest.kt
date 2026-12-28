@@ -30,7 +30,7 @@ class YpsoClockSetPluginTest {
 
     @get:Rule val expect: Expect = Expect.create()
 
-    private val rig = TempBasalRig(RuntimeEnvironment.getApplication(), RATES, FILE)
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), RATES, FILE)
     private val pump get() = rig.pump
 
     @After

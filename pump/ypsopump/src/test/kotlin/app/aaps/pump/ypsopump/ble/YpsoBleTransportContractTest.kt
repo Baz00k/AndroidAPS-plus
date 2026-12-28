@@ -19,6 +19,8 @@ import android.os.Looper
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.pump.ble.BleTransport
 import app.aaps.core.utils.extensions.connectGattCompat
+import app.aaps.pump.ypsopump.HANG_MILLIS
+import app.aaps.pump.ypsopump.awaitAThreadBlockedOnALockHeldHere
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
@@ -35,20 +37,22 @@ import app.aaps.shared.tests.ble.BleTransportContract
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -283,7 +287,7 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             RecordingShadowBluetoothGatt.onCallbackSet = null
             pump.attach()
             early += thread { pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED) }
-            Thread.sleep(EARLY_CALLBACK_HEAD_START_MILLIS)
+            awaitAThreadBlockedOnALockHeldHere()
         }
         try {
             val connect = connecting()
@@ -335,7 +339,7 @@ class YpsoBleTransportContractTest : BleTransportContract() {
 
         pump.connectionChanged(133, BluetoothProfile.STATE_DISCONNECTED)
 
-        await("the generic connect closed") { ypso.link.value == GattLink.Closed }
+        runBlocking { withTimeout(HANG_MILLIS) { ypso.link.first { it == GattLink.Closed } } }
         assertTrue(shadowOf(pump.gatt).isClosed)
     }
 
@@ -1026,7 +1030,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         const val OTHER_SERVICE = "0000feda-0000-1000-8000-00805f9b34fb"
         const val READ_AND_NOTIFY = BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY
         const val PERMISSIONS = BluetoothGattCharacteristic.PERMISSION_READ or BluetoothGattCharacteristic.PERMISSION_WRITE
-        const val EARLY_CALLBACK_HEAD_START_MILLIS = 50L
 
         fun uuid(characteristic: YpsoCharacteristic): UUID = UUID.fromString(characteristic.uuid)
     }

@@ -33,14 +33,14 @@ class YpsoDstPluginTest {
 
     @get:Rule val expect: Expect = Expect.create()
 
-    private var made: TempBasalRig? = null
+    private var made: PluginRig? = null
     private val rig get() = made!!
     private lateinit var zone: ZoneId
 
     /** Ready 10 min before [change] in [zone], the pump's clock the phone's. */
     private fun readyBefore(change: Instant, zone: ZoneId) {
         this.zone = zone
-        made = TempBasalRig(RuntimeEnvironment.getApplication(), RATES, FILE, start = change.toEpochMilli() - 10 * MINUTE_MILLIS, zone = zone)
+        made = PluginRig(RuntimeEnvironment.getApplication(), RATES, FILE, start = change.toEpochMilli() - 10 * MINUTE_MILLIS, zone = zone)
         rig.ready()
     }
 

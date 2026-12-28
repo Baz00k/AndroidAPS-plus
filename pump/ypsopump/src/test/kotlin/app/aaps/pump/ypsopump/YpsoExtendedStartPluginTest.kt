@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 class YpsoExtendedStartPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
-    private val rig = TempBasalRig(context, List(24) { 80 }, FILE)
+    private val rig = PluginRig(context, List(24) { 80 }, FILE)
     private val pump get() = rig.pump
 
     @After

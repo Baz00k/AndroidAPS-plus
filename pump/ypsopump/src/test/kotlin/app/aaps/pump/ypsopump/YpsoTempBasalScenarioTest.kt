@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class YpsoTempBasalScenarioTest {
 
-    private val rig = TempBasalRig(RuntimeEnvironment.getApplication(), List(24) { BASE }, FILE)
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), List(24) { BASE }, FILE)
 
     @After
     fun tearDown() = rig.close()
