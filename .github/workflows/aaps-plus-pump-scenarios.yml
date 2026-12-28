@@ -36,7 +36,8 @@ env:
   DEV: emulator-5554
   PKG: info.nightscout.androidaps
   RUNNER_CLASS: info.nightscout.androidaps.test/app.aaps.runners.AapsTestRunner
-  SYSTEM_IMAGE: system-images;android-31;google_apis_playstore;x86_64
+  # Not upstream's google_apis_playstore: Play Store updates Google Play services after boot, which kills the app under test.
+  SYSTEM_IMAGE: system-images;android-31;google_apis;x86_64
 
 jobs:
   find-classes:
