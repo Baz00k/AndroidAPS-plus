@@ -43,6 +43,10 @@ class HovorkaMpcControllerAdapter(
         core.onRestart()
     }
 
+    fun onInfusionSetChanged() {
+        core.onInfusionSetChanged()
+    }
+
     override fun decide(input: CycleInput): ControllerDecision {
         if (!isInputFinite(input)) {
             return ControllerDecision(
@@ -54,7 +58,9 @@ class HovorkaMpcControllerAdapter(
 
         val nowMs = input.evaluationTimeMs
         val ageMs = nowMs - input.glucoseStatus.date
-        val staleReading = !allowOldData && (input.glucoseStatus.date <= 0L || ageMs > PROVIDER_STALE_CUTOFF_MS)
+        val futureDated = input.glucoseStatus.date > nowMs + config.safety.maxFutureSkewMs
+        val staleReading = !allowOldData && !rerunOnStaleGap &&
+            (input.glucoseStatus.date <= 0L || ageMs > PROVIDER_STALE_CUTOFF_MS || futureDated)
         val noNewBg = !rerunOnStaleGap && (input.gapActive || !input.isNewReading)
 
         if (noNewBg) {
@@ -96,6 +102,7 @@ class HovorkaMpcControllerAdapter(
 
         val lastBolusTime = input.iobArray.firstOrNull()?.lastBolusTime ?: 0L
         val currentAppIob = input.iobArray.firstOrNull()?.iob ?: 0.0
+        val currentAppIobActivity = input.iobArray.firstOrNull()?.activity ?: 0.0
         val smbEnabled = input.microBolusAllowed &&
             !input.tempBasalFallback &&
             (ctrl.enableSmbAlways ||
@@ -123,7 +130,9 @@ class HovorkaMpcControllerAdapter(
                 isNewReading = input.isNewReading,
                 gapActive = input.gapActive,
                 flatBGsDetected = input.flatBGsDetected,
-                readingTimeMs = input.glucoseStatus.date.takeIf { it > 0L }
+                readingTimeMs = input.glucoseStatus.date.takeIf { it > 0L },
+                deltaMgdlPer5Min = if (input.gapActive) null else input.glucoseStatus.delta,
+                shortAvgDeltaMgdlPer5Min = if (input.gapActive) null else input.glucoseStatus.shortAvgDelta
             ),
             insulinHistory = insulinHistory,
             announcedCarbs = carbs,
@@ -148,7 +157,8 @@ class HovorkaMpcControllerAdapter(
                 currentTempRateUph = input.currentTemp.rate,
                 currentTempRemainingMinutes = input.currentTemp.duration
             ),
-            unknownPriorHistory = unknownPriorHistory
+            unknownPriorHistory = unknownPriorHistory,
+            appIobActivityUPerMin = currentAppIobActivity
         )
 
         val result = core.step(request)

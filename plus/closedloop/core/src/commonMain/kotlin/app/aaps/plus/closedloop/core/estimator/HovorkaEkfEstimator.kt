@@ -68,10 +68,23 @@ class HovorkaEkfEstimator(
     fun update(
         measurement: EstimatorMeasurement,
         insulinHistory: DeliveredInsulinHistory,
-        announcedCarbs: List<AnnouncedCarb>
+        announcedCarbs: List<AnnouncedCarb>,
+        processNoiseFcMultiplier: Double = 1.0,
+        fcMaxPerKgOverride: Double? = null,
+        freezeSlowAdaptation: Boolean = false
     ): EstimatorSnapshot {
         val nowMs = measurement.timeMs
         val params = slowAdapter.currentParameters()
+        val effectiveFcQMult = if (processNoiseFcMultiplier.isFinite() && processNoiseFcMultiplier >= 1.0) {
+            processNoiseFcMultiplier
+        } else {
+            1.0
+        }
+        val effectiveFcMaxPerKg = if (fcMaxPerKgOverride != null && fcMaxPerKgOverride.isFinite() && fcMaxPerKgOverride > 0.0) {
+            max(config.fcMaxPerKgMmolPerMin, fcMaxPerKgOverride)
+        } else {
+            config.fcMaxPerKgMmolPerMin
+        }
 
         if (!initialized || nowMs < lastTimeMs) {
             if (nowMs < lastTimeMs) {
@@ -80,7 +93,7 @@ class HovorkaEkfEstimator(
                 consecutiveLowOutliers = 0
                 lastAssimilatedReadingTimeMs = Long.MIN_VALUE
             }
-            return coldStart(measurement, insulinHistory, announcedCarbs, params)
+            return coldStart(measurement, insulinHistory, announcedCarbs, params, effectiveFcMaxPerKg, freezeSlowAdaptation)
         }
 
         var rebuiltHistory = false
@@ -89,7 +102,7 @@ class HovorkaEkfEstimator(
         val carbRebuilt = carbTracker.prepareAt(lastTimeMs, announcedCarbs, params)
         if (carbRebuilt) rebuiltHistory = true
 
-        val fcMax = config.fcMaxPerKgMmolPerMin * params.bwKg
+        val fcMax = effectiveFcMaxPerKg * params.bwKg
         var cursor = lastTimeMs
         while (cursor < nowMs) {
             var chunkEndMs = minOf(nowMs, cursor + MAX_PREDICTION_CHUNK_MS)
@@ -113,7 +126,8 @@ class HovorkaEkfEstimator(
                 dtMinutes = dtMinutes,
                 uMuPerMin = uMuPerMin,
                 params = params,
-                fcMax = fcMax
+                fcMax = fcMax,
+                processNoiseFcMultiplier = effectiveFcQMult
             )
 
             val nextInsulin = insulinPropagator.propagateTo(chunkEndMs, insulinHistory, params)
@@ -123,21 +137,24 @@ class HovorkaEkfEstimator(
             insulinResult = nextInsulin
         }
 
-        val effectiveReadingTimeMs = measurement.readingTimeMs ?: nowMs
+        val rawReadingTimeMs = measurement.readingTimeMs ?: nowMs
+        val effectiveReadingTimeMs = minOf(rawReadingTimeMs, nowMs)
         val duplicateTrigger = nowMs == lastTimeMs || effectiveReadingTimeMs <= lastAssimilatedReadingTimeMs
 
         var innovation = 0.0
         lastOutlierDownweighted = false
-        if (!duplicateTrigger && eligibleForMeasurementUpdate(measurement)) {
-            innovation = measurementUpdate(measurement, params)
+        if (!duplicateTrigger && eligibleForMeasurementUpdate(measurement, nowMs)) {
+            innovation = measurementUpdate(measurement, params, fcMax)
             lastAssimilatedReadingTimeMs = effectiveReadingTimeMs
-            clampState(x, params)
-            feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+            clampState(x, params, fcMax)
+            if (!freezeSlowAdaptation) {
+                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+            }
         } else {
             if (measurement.gapActive) {
                 consecutiveLowOutliers = 0
             }
-            clampState(x, params)
+            clampState(x, params, fcMax)
         }
 
         initialized = true
@@ -157,11 +174,14 @@ class HovorkaEkfEstimator(
         measurement: EstimatorMeasurement,
         insulinHistory: DeliveredInsulinHistory,
         announcedCarbs: List<AnnouncedCarb>,
-        params: HovorkaParameters
+        params: HovorkaParameters,
+        effectiveFcMaxPerKg: Double,
+        freezeSlowAdaptation: Boolean
     ): EstimatorSnapshot {
         val nowMs = measurement.timeMs
         val insulinResult = insulinPropagator.propagateTo(nowMs, insulinHistory, params)
         carbTracker.rebuildTo(nowMs, announcedCarbs, params)
+        val fcMax = effectiveFcMaxPerKg * params.bwKg
 
         val y = validGlucoseMmol(measurement) ?: DEFAULT_GLUCOSE_MMOL_L
         val vG = params.vGL
@@ -170,19 +190,21 @@ class HovorkaEkfEstimator(
         val q2Denom = params.k12PerMin + insulin.x2
         val q2 = if (q2Denom > 1e-9) insulin.x1 * q1 / q2Denom else 0.0
         x = doubleArrayOf(q1, q2, y, 0.0)
-        clampState(x, params)
+        clampState(x, params, fcMax)
         p = initialCovariance(params)
         consecutiveLowOutliers = 0
         lastOutlierDownweighted = false
 
         var innovation = 0.0
-        if (eligibleForMeasurementUpdate(measurement)) {
-            innovation = measurementUpdate(measurement, params)
-            lastAssimilatedReadingTimeMs = measurement.readingTimeMs ?: nowMs
-            clampState(x, params)
-            feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+        if (eligibleForMeasurementUpdate(measurement, nowMs)) {
+            innovation = measurementUpdate(measurement, params, fcMax)
+            lastAssimilatedReadingTimeMs = minOf(measurement.readingTimeMs ?: nowMs, nowMs)
+            clampState(x, params, fcMax)
+            if (!freezeSlowAdaptation) {
+                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+            }
         } else {
-            clampState(x, params)
+            clampState(x, params, fcMax)
         }
 
         initialized = true
@@ -207,7 +229,8 @@ class HovorkaEkfEstimator(
         dtMinutes: Double,
         uMuPerMin: Double,
         params: HovorkaParameters,
-        fcMax: Double
+        fcMax: Double,
+        processNoiseFcMultiplier: Double = 1.0
     ) {
         val baseOut = transition(z, insulin, d1, d2, dtMinutes, uMuPerMin, params, fcMax)
         val f = DoubleArray(STATE_DIM * STATE_DIM)
@@ -221,7 +244,7 @@ class HovorkaEkfEstimator(
             probe[column] = z[column]
         }
         for (i in 0 until STATE_DIM) z[i] = baseOut[i]
-        clampState(z, params)
+        clampState(z, params, fcMax)
 
         val fp = DoubleArray(STATE_DIM * STATE_DIM)
         for (i in 0 until STATE_DIM) {
@@ -244,7 +267,7 @@ class HovorkaEkfEstimator(
             config.processNoiseQ1Mmol * config.processNoiseQ1Mmol,
             config.processNoiseQ2Mmol * config.processNoiseQ2Mmol,
             config.processNoiseCMmolL * config.processNoiseCMmolL,
-            (config.processNoiseFcPerKgMmolPerMin * params.bwKg).pow(2)
+            (config.processNoiseFcPerKgMmolPerMin * processNoiseFcMultiplier * params.bwKg).pow(2)
         )
         for (i in 0 until STATE_DIM) next[i * STATE_DIM + i] += qNoise[i] * qScale
         storeSymmetrized(next, covariance)
@@ -290,7 +313,7 @@ class HovorkaEkfEstimator(
         )
     }
 
-    private fun measurementUpdate(measurement: EstimatorMeasurement, params: HovorkaParameters): Double {
+    private fun measurementUpdate(measurement: EstimatorMeasurement, params: HovorkaParameters, fcMax: Double): Double {
         val y = validGlucoseMmol(measurement)!!
         val nu = y - x[2]
         val r = config.measurementNoiseStdMmolL * config.measurementNoiseStdMmolL
@@ -351,7 +374,7 @@ class HovorkaEkfEstimator(
             }
         }
         storeSymmetrized(updatedP, p, diagonalFloor = 1e-9)
-        clampState(x, params)
+        clampState(x, params, fcMax)
         lastOutlierDownweighted = outlier
         return nu
     }
@@ -388,9 +411,8 @@ class HovorkaEkfEstimator(
         }
     }
 
-    private fun clampState(z: DoubleArray, params: HovorkaParameters) {
+    private fun clampState(z: DoubleArray, params: HovorkaParameters, fcMax: Double = config.fcMaxPerKgMmolPerMin * params.bwKg) {
         val vG = params.vGL
-        val fcMax = config.fcMaxPerKgMmolPerMin * params.bwKg
         z[0] = if (z[0].isFinite()) max(z[0], 0.5 * vG) else 0.5 * vG
         z[1] = if (z[1].isFinite()) max(z[1], 0.0) else 0.0
         z[2] = if (z[2].isFinite()) max(z[2], 0.5) else 0.5
@@ -400,10 +422,17 @@ class HovorkaEkfEstimator(
     private fun clampFc(value: Double, fcMax: Double): Double =
         if (!value.isFinite()) 0.0 else value.coerceIn(-fcMax, fcMax)
 
-    private fun eligibleForMeasurementUpdate(measurement: EstimatorMeasurement): Boolean =
-        measurement.isNewReading &&
-            !measurement.gapActive &&
-            validGlucoseMmol(measurement) != null
+    private fun eligibleForMeasurementUpdate(measurement: EstimatorMeasurement, nowMs: Long): Boolean {
+        if (!measurement.isNewReading || measurement.gapActive || validGlucoseMmol(measurement) == null) {
+            return false
+        }
+        val explicitReadingTime = measurement.readingTimeMs
+        if (explicitReadingTime != null && explicitReadingTime <= 0L) return false
+        val readingTimeMs = explicitReadingTime ?: nowMs
+        if (readingTimeMs > nowMs + config.maxFutureSkewMs) return false
+        if ((nowMs - readingTimeMs) > config.staleReadingCutoffMinutes.toLong() * 60_000L) return false
+        return true
+    }
 
     private fun validGlucoseMmol(measurement: EstimatorMeasurement): Double? {
         val glucoseMgdl = measurement.glucoseMgdl ?: return null

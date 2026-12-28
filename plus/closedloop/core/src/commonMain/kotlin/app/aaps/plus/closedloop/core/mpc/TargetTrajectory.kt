@@ -39,10 +39,14 @@ object TargetTrajectory {
         currentAppIobUnits: Double,
         targetHighMmolL: Double,
         config: MpcConfig,
-        steadyTargetMmolL: Double = targetTrajectoryMmol.lastOrNull() ?: 6.0
+        steadyTargetMmolL: Double = targetTrajectoryMmol.lastOrNull() ?: 6.0,
+        upperWeightMultiplier: Double = 1.0,
+        hyperZoneShiftMmolL: Double = 0.0,
+        fallingAttenuationBoost: Double = 0.0
     ): Double {
         var cost = 0.0
         var gPrev = predictedPlasmaMmol.getOrNull(0) ?: 0.0
+        val effectiveFallingAttenuation = (config.rocFallingAttenuation + fallingAttenuationBoost).coerceIn(0.0, 0.90)
         for (k in predictedPlasmaMmol.indices) {
             val g = predictedPlasmaMmol[k]
             val rocMmolPer5m = g - gPrev
@@ -50,7 +54,7 @@ object TargetTrajectory {
             val ref = targetTrajectoryMmol[k]
             if (g >= steadyTargetMmolL) {
                 val rocFactor = if (rocMmolPer5m < 0.0) {
-                    1.0 - config.rocFallingAttenuation * ((-rocMmolPer5m) / 0.35).coerceIn(0.0, 1.0)
+                    1.0 - effectiveFallingAttenuation * ((-rocMmolPer5m) / 0.35).coerceIn(0.0, 1.0)
                 } else {
                     1.0
                 }
@@ -61,14 +65,15 @@ object TargetTrajectory {
                 }
                 val errSteady = g - steadyTargetMmolL
                 val errRef = maxOf(0.0, g - ref)
-                val hyperZoneStart = maxOf(targetHighMmolL + 1.2, steadyTargetMmolL + 1.7)
+                val baseHyperZoneStart = maxOf(targetHighMmolL + 1.2, steadyTargetMmolL + 1.7)
+                val hyperZoneStart = maxOf(steadyTargetMmolL + 0.5, baseHyperZoneStart - hyperZoneShiftMmolL)
                 val hyperExcess = maxOf(0.0, g - hyperZoneStart)
                 // Gentle inside the normal postprandial zone so full wizard boluses are not stacked on;
                 // strong above hyperZoneStart (~136 mg/dL) to resolve real hyperglycaemic excursions promptly.
                 val highErrSq = 0.15 * errSteady * errSteady +
                     0.25 * errRef * errRef +
                     2.8 * hyperExcess * hyperExcess
-                cost += config.weightAboveTarget * rocFactor * lowIobBoost * highErrSq
+                cost += config.weightAboveTarget * upperWeightMultiplier * rocFactor * lowIobBoost * highErrSq
             } else {
                 val errLow = steadyTargetMmolL - g
                 cost += config.weightBelowTarget * errLow * errLow

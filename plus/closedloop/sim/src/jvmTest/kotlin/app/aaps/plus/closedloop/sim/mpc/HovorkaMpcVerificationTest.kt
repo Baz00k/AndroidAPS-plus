@@ -90,6 +90,40 @@ class HovorkaMpcVerificationTest {
     }
 
     @Test
+    fun threeDayUnannouncedUamScenariosPassTier1SafetyAndCloseGapOnReferenceAndHardSubjects() {
+        for (subjectIndex in listOf(0, 5, 6, 8)) {
+            val subject = MismatchCohort.subjectByIndex(subjectIndex)
+            val derived = MismatchCohort.derivedProfile(subject.id, CalibrationScenarios.SENSOR_NOISE_STD_MGDL)
+            val scenario = CalibrationScenarios.buildScenario(
+                subjectIndex = subjectIndex,
+                derived = derived,
+                days = 3,
+                orefMode = OrefMode.CLASSIC_SMB,
+                announcementMode = AnnouncementMode.UNANNOUNCED_UAM
+            ).copy(
+                id = "mpc-verify-${subject.id}-uam-3d",
+                expect = GateExpectation(gates = "stage4-tier1-uam", allowPlasmaBelow54 = false, maxTbr70Pct = 1.0)
+            )
+            val adapter = HovorkaMpcControllerAdapter(
+                bodyWeightKg = subject.parameters.bwKg,
+                nanoTimeProvider = { 0L }
+            )
+            val artifact = runner.run(
+                scenario,
+                adapter,
+                options = CalibrationScenarios.buildRunOptions(AnnouncementMode.UNANNOUNCED_UAM)
+            )
+            assertThat(artifact.safetyGates.nonFinitePlasmaCount).isEqualTo(0)
+            assertThat(artifact.safetyGates.nonFiniteOutputCount).isEqualTo(0)
+            assertThat(artifact.safetyGates.invalidOutputCount).isEqualTo(0)
+            assertThat(artifact.safetyGates.fullPlasmaTbr54Count).isEqualTo(0)
+            assertThat(artifact.plasmaMetrics.tbr70Pct).isAtMost(1.0)
+            val minExpectedTir = if (subjectIndex == 8) 45.0 else 70.0
+            assertThat(artifact.sensorMetrics.tirPct).isGreaterThan(minExpectedTir)
+        }
+    }
+
+    @Test
     fun lgsModeNeverCommandsSmbOrAboveScheduledBasal() {
         val subject = MismatchCohort.subjectByIndex(0)
         val derived = MismatchCohort.derivedProfile(subject.id, CalibrationScenarios.SENSOR_NOISE_STD_MGDL)

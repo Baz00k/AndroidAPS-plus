@@ -5,6 +5,7 @@ import app.aaps.plus.closedloop.core.model.HovorkaIntegrator
 import app.aaps.plus.closedloop.core.model.HovorkaParameters
 import app.aaps.plus.closedloop.core.model.HovorkaState
 import app.aaps.plus.closedloop.core.model.Rk4Scratch
+import app.aaps.plus.closedloop.core.uam.UamStatus
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -18,6 +19,8 @@ class MoveBlockedMpcSolver(
     private val scratch = Rk4Scratch()
     private val rolloutState = DoubleArray(HovorkaState.STATE_DIM)
     private var lastOptimalBlockRates: DoubleArray? = null
+    private var conservativeWorkPred: DoubleArray = DoubleArray(0)
+    private val conservativeRates = DoubleArray(4)
 
     fun reset() {
         lastOptimalBlockRates = null
@@ -33,7 +36,8 @@ class MoveBlockedMpcSolver(
         carbRatioGPerU: Double,
         constraints: MpcConstraints,
         nowMs: Long,
-        safetyGlucoseMmolL: Double? = null
+        safetyGlucoseMmolL: Double? = null,
+        uamStatus: UamStatus? = null
     ): MpcSolveResult {
         val startNano = nanoTimeProvider()
         if (!isInputFinite(
@@ -71,6 +75,29 @@ class MoveBlockedMpcSolver(
             )
         }
 
+        val effectiveFcTau = uamStatus?.effectiveFcPredictionTauMinutes
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: config.fcPredictionTauMinutes
+        val uamRising = uamStatus?.phase == app.aaps.plus.closedloop.core.uam.UamPhase.RISING &&
+            effectiveFcTau > config.fcPredictionTauMinutes + 1e-6
+        val conservativeFluxMmolPerMin = if (uamRising) {
+            min(glucoseFluxCorrectionMmolPerMin, CONSERVATIVE_GUARD_FC_PER_KG * params.bwKg)
+        } else {
+            glucoseFluxCorrectionMmolPerMin
+        }
+        val uamMealInsulinRoom = uamStatus?.estimatedRemainingMealInsulinUnits
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 0.0
+        val uamUpperWeightMult = uamStatus?.upperWeightMultiplier
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 1.0
+        val uamHyperZoneShift = uamStatus?.hyperZoneShiftMmolL
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: 0.0
+        val uamFallingBoost = uamStatus?.fallingAttenuationBoost
+            ?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: 0.0
+
         val currentGlucose = initialState.plasmaGlucoseMmol(params)
         val trajectory = TargetTrajectory.build(currentGlucose, targetGlucoseMmolL, steps, stepMinutes)
 
@@ -80,8 +107,8 @@ class MoveBlockedMpcSolver(
             val remainingIobRoom = max(0.0, constraints.maxIobUnits - constraints.currentAppIobUnits)
             val gutInsulinUnits = (initialState.d1 + initialState.d2) /
                 (params.aG * HovorkaUnits.M0_MMOL_PER_G * max(1.0, carbRatioGPerU))
-            // Ellingsen (2009) dynamic IOB ceiling: remaining meal insulin plus exact correction
-            // insulin and half-hour basal headroom prevents stacking extra SMBs onto full boluses.
+            // Ellingsen (2009) dynamic IOB ceiling: remaining meal insulin (announced or bounded UAM
+            // rising-limb estimate) plus exact correction insulin and half-hour basal headroom.
             val currentMgdl = HovorkaUnits.mmolToMgdl(currentGlucose)
             val targetMgdl = HovorkaUnits.mmolToMgdl(targetGlucoseMmolL)
             val correctionRoom = max(
@@ -89,9 +116,16 @@ class MoveBlockedMpcSolver(
                 (currentMgdl - targetMgdl) / max(1.0, isfMgdlPerU)
             )
             val basalHeadroom = 0.5 * max(0.0, scheduled)
+            val diaTailFactor = (REFERENCE_KA1_PER_MIN / max(1e-4, params.kA1PerMin)).coerceIn(1.0, 1.50)
+            val uamCorrectionScale = if (uamRising || (currentGlucose >= 10.0 && initialState.d1 + initialState.d2 < 12.0)) {
+                diaTailFactor
+            } else {
+                1.0
+            }
+            val uamMealRoom = if (uamRising) uamMealInsulinRoom * (0.75 + 0.35 * (diaTailFactor - 1.0) / 0.50) else 0.0
             val dynamicCeiling = min(
                 constraints.maxIobUnits,
-                max(basalHeadroom, correctionRoom + gutInsulinUnits + basalHeadroom)
+                max(basalHeadroom, uamCorrectionScale * correctionRoom + gutInsulinUnits + uamMealRoom + basalHeadroom)
             )
             val effectiveIobRoom = max(0.0, dynamicCeiling - constraints.currentAppIobUnits)
             min(remainingIobRoom, effectiveIobRoom)
@@ -165,7 +199,8 @@ class MoveBlockedMpcSolver(
             project(candidateSource, projected, upper, scheduled, exposureRoom, lgs)
             val cost = evaluateCandidate(
                 initialState, params, glucoseFluxCorrectionMmolPerMin,
-                trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+                trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred,
+                effectiveFcTau, uamUpperWeightMult, uamHyperZoneShift, uamFallingBoost
             )
             if (cost.isFinite() && cost < bestCost) {
                 bestCost = cost
@@ -235,7 +270,8 @@ class MoveBlockedMpcSolver(
                 }
                 val perturbedCost = evaluateCandidate(
                     initialState, params, glucoseFluxCorrectionMmolPerMin,
-                    trajectory, perturbed, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+                    trajectory, perturbed, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred,
+                    effectiveFcTau, uamUpperWeightMult, uamHyperZoneShift, uamFallingBoost
                 )
                 grad[i] = if (perturbedCost.isFinite()) (perturbedCost - bestCost) / delta else 0.0
                 if (!grad[i].isFinite()) grad[i] = 0.0
@@ -294,7 +330,8 @@ class MoveBlockedMpcSolver(
                 }
                 val trialCost = evaluateCandidate(
                     initialState, params, glucoseFluxCorrectionMmolPerMin,
-                    trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred
+                    trajectory, projected, previousRate, constraints, targetGlucoseMmolL, targetHighMmolL, workPred,
+                    effectiveFcTau, uamUpperWeightMult, uamHyperZoneShift, uamFallingBoost
                 )
                 if (trialCost.isFinite() && trialCost <= bestCost + 1e-4 * directionalDerivative) {
                     bestRates.copyInto(prevV)
@@ -328,6 +365,50 @@ class MoveBlockedMpcSolver(
         for (g in bestPred) {
             if (g < bestMinPredicted) bestMinPredicted = g
         }
+        // When clearly hyperglycaemic, do not let hypothetical future above-basal blocks (v2, v3)
+        // at t = 30..240 min falsely trigger HYPO_SUSPEND on THIS cycle's immediate SMB: evaluate the
+        // safety floor of the committed (v0, v1) command with scheduled-capped future blocks.
+        if (bestMinPredicted < config.smbMinPredictedGlucoseMmolL &&
+            currentGlucose > config.smbMinGlucoseMmolL + 1.0
+        ) {
+            val tailCap = if (currentGlucose >= 11.5) 0.0 else scheduled
+            if (bestRates[2] > tailCap + 1e-6 || bestRates[3] > tailCap + 1e-6) {
+                if (conservativeWorkPred.size != steps) conservativeWorkPred = DoubleArray(steps)
+                conservativeRates[0] = bestRates[0]
+                conservativeRates[1] = bestRates[1]
+                conservativeRates[2] = min(bestRates[2], tailCap)
+                conservativeRates[3] = min(bestRates[3], tailCap)
+                if (rollout(initialState, params, glucoseFluxCorrectionMmolPerMin, conservativeRates, conservativeWorkPred, effectiveFcTau)) {
+                    var committedMin = Double.POSITIVE_INFINITY
+                    for (g in conservativeWorkPred) {
+                        if (g < committedMin) committedMin = g
+                    }
+                    if (committedMin.isFinite()) {
+                        bestMinPredicted = max(bestMinPredicted, committedMin)
+                    }
+                }
+            }
+        }
+        if (uamRising) {
+            if (conservativeWorkPred.size != steps) conservativeWorkPred = DoubleArray(steps)
+            val guardTau = max(config.fcPredictionTauMinutes, 0.55 * effectiveFcTau)
+            val activeGuardSevere = if (currentGlucose >= 11.5) 3.50 else CONSERVATIVE_GUARD_SEVERE_MMOL_L
+            // Zero-temp tail (v2=0, v3=0) tests safety of THIS cycle's committed (v0, v1) command
+            // without assuming future cycles blindly keep pumping high basal if the meal ends early.
+            conservativeRates[0] = bestRates[0]
+            conservativeRates[1] = bestRates[1]
+            conservativeRates[2] = 0.0
+            conservativeRates[3] = 0.0
+            if (rollout(initialState, params, conservativeFluxMmolPerMin, conservativeRates, conservativeWorkPred, guardTau)) {
+                var guardMin = Double.POSITIVE_INFINITY
+                for (g in conservativeWorkPred) {
+                    if (g < guardMin) guardMin = g
+                }
+                if (guardMin < activeGuardSevere) {
+                    bestMinPredicted = min(bestMinPredicted, guardMin)
+                }
+            }
+        }
         val result = MpcSolveResult(
             optimalBlockRatesUph = bestRates.copyOf(),
             predictedPlasmaMmol = bestPred.copyOf(),
@@ -354,12 +435,16 @@ class MoveBlockedMpcSolver(
         constraints: MpcConstraints,
         targetGlucoseMmolL: Double,
         targetHighMmolL: Double,
-        predictionOut: DoubleArray
+        predictionOut: DoubleArray,
+        fcPredictionTauMinutes: Double = config.fcPredictionTauMinutes,
+        upperWeightMultiplier: Double = 1.0,
+        hyperZoneShiftMmolL: Double = 0.0,
+        fallingAttenuationBoost: Double = 0.0
     ): Double {
-        if (!rollout(initialState, params, glucoseFluxCorrectionMmolPerMin, rates, predictionOut)) {
+        if (!rollout(initialState, params, glucoseFluxCorrectionMmolPerMin, rates, predictionOut, fcPredictionTauMinutes)) {
             return Double.NaN
         }
-        val cost = TargetTrajectory.evaluateCost(
+        var cost = TargetTrajectory.evaluateCost(
             predictedPlasmaMmol = predictionOut,
             targetTrajectoryMmol = trajectory,
             blockRatesUph = rates,
@@ -368,8 +453,40 @@ class MoveBlockedMpcSolver(
             currentAppIobUnits = constraints.currentAppIobUnits,
             targetHighMmolL = targetHighMmolL,
             config = config,
-            steadyTargetMmolL = targetGlucoseMmolL
+            steadyTargetMmolL = targetGlucoseMmolL,
+            upperWeightMultiplier = upperWeightMultiplier,
+            hyperZoneShiftMmolL = hyperZoneShiftMmolL,
+            fallingAttenuationBoost = fallingAttenuationBoost
         )
+        // Dual-trajectory UAM hypo guard: evaluate hypoglycaemia barriers for THIS cycle's committed
+        // (v0, v1) command with zero-temp tail (v2=0, v3=0) under fast-gut decay (0.55 * tau),
+        // matching receding-horizon suspension capability if an unannounced meal finishes early.
+        if (cost.isFinite() && fcPredictionTauMinutes > config.fcPredictionTauMinutes + 1e-6) {
+            if (conservativeWorkPred.size != predictionOut.size) {
+                conservativeWorkPred = DoubleArray(predictionOut.size)
+            }
+            val conservativeFlux = min(glucoseFluxCorrectionMmolPerMin, CONSERVATIVE_GUARD_FC_PER_KG * params.bwKg)
+            val guardTau = max(config.fcPredictionTauMinutes, 0.55 * fcPredictionTauMinutes)
+            conservativeRates[0] = rates[0]
+            conservativeRates[1] = rates[1]
+            conservativeRates[2] = 0.0
+            conservativeRates[3] = 0.0
+            if (rollout(initialState, params, conservativeFlux, conservativeRates, conservativeWorkPred, guardTau)) {
+                val initG = initialState.plasmaGlucoseMmol(params)
+                val guardFloor = if (initG >= 11.5) 3.70 else CONSERVATIVE_GUARD_FLOOR_MMOL_L
+                val guardSevere = if (initG >= 11.5) 3.50 else CONSERVATIVE_GUARD_SEVERE_MMOL_L
+                for (g in conservativeWorkPred) {
+                    if (g < guardFloor) {
+                        val d = guardFloor - g
+                        cost += config.weightHypoFloor * d * d
+                    }
+                    if (g < guardSevere) {
+                        val d = guardSevere - g
+                        cost += config.weightSevereHypo * d * d
+                    }
+                }
+            }
+        }
         return if (cost.isFinite()) cost else Double.NaN
     }
 
@@ -378,11 +495,12 @@ class MoveBlockedMpcSolver(
         params: HovorkaParameters,
         glucoseFluxCorrectionMmolPerMin: Double,
         rates: DoubleArray,
-        predictionOut: DoubleArray
+        predictionOut: DoubleArray,
+        fcPredictionTauMinutes: Double = config.fcPredictionTauMinutes
     ): Boolean {
         initialState.toDoubleArray(rolloutState)
         val stepMinutes = config.stepMinutes.toDouble()
-        val decay = exp(-stepMinutes / config.fcPredictionTauMinutes)
+        val decay = exp(-stepMinutes / fcPredictionTauMinutes)
         var flux = glucoseFluxCorrectionMmolPerMin
         for (k in predictionOut.indices) {
             val rate = when {
@@ -588,5 +706,12 @@ class MoveBlockedMpcSolver(
     private fun elapsedMs(startNano: Long): Double {
         val elapsed = (nanoTimeProvider() - startNano).toDouble() / 1_000_000.0
         return if (elapsed.isFinite()) max(0.0, elapsed) else 0.0
+    }
+
+    private companion object {
+        const val REFERENCE_KA1_PER_MIN = 0.006
+        const val CONSERVATIVE_GUARD_FC_PER_KG = 0.036
+        const val CONSERVATIVE_GUARD_FLOOR_MMOL_L = 4.25
+        const val CONSERVATIVE_GUARD_SEVERE_MMOL_L = 4.05
     }
 }
