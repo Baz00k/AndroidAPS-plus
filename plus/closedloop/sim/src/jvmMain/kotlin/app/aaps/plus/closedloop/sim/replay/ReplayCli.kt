@@ -7,6 +7,7 @@ import app.aaps.plus.closedloop.sim.data.DatasetCorpus
 import app.aaps.plus.closedloop.sim.data.HistoricalDataset
 import app.aaps.plus.closedloop.sim.data.LocalCorpora
 import app.aaps.plus.closedloop.sim.data.ProfileJson
+import app.aaps.plus.closedloop.sim.outsideGitCheckout
 import app.aaps.plus.closedloop.sim.runner.ControllerUnderTest
 import app.aaps.plus.closedloop.sim.scenario.ControllerConfig
 import java.io.File
@@ -112,13 +113,8 @@ object ReplayCli {
         return options
     }
 
-    /** What is written is as personal as its history, so it may not land where the next `git add` would pick it up. */
-    private fun outputDirectory(option: String, path: String): File {
-        val directory = File(path).canonicalFile
-        val repository = generateSequence(directory) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
-        require(repository == null) { "--$option is inside the git checkout $repository; choose a directory outside it" }
-        return directory.also { check(it.isDirectory || it.mkdirs()) { "Cannot create $it" } }
-    }
+    private fun outputDirectory(option: String, path: String): File =
+        outsideGitCheckout(option, path).also { check(it.isDirectory || it.mkdirs()) { "Cannot create $it" } }
 
     private fun open(options: Map<String, String>): DatasetCorpus {
         val source = listOf("nightscout", "aaps-db", "corpus").filter { it in options }.let {

@@ -26,8 +26,10 @@ class AapsHistoryReader(
         nowMs: Long,
         profile: EffectiveProfile,
         lookbackMinutes: Int,
-        includeAnnouncedCarbs: Boolean
+        includeAnnouncedCarbs: Boolean,
+        maxFutureSkewMs: Long = MAX_CLOCK_SKEW_MS
     ): AapsHistorySnapshot {
+        require(maxFutureSkewMs >= 0L) { "maxFutureSkewMs must be non-negative" }
         val lookbackStartMs = nowMs - (lookbackMinutes.toLong() + EXTRA_LOOKBACK_MINUTES) * MS_PER_MINUTE
 
         val profileTimeline = loadProfileTimeline(lookbackStartMs, nowMs)
@@ -43,7 +45,7 @@ class AapsHistoryReader(
             } else {
                 when {
                     bs.timestamp <= nowMs -> bs
-                    bs.timestamp <= nowMs + MAX_CLOCK_SKEW_MS -> bs.copy(timestamp = nowMs)
+                    bs.timestamp <= nowMs + maxFutureSkewMs -> bs.copy(timestamp = nowMs)
                     else -> null
                 }
             }
@@ -76,7 +78,7 @@ class AapsHistoryReader(
         val deduplicatedTempBasals = validTempBasals.filterNot { tb ->
             tb.type == TB.Type.FAKE_EXTENDED && tb.timestamp in emulatingEbTimestamps
         }
-        val clampedTempBasals = clampTempBasals(nowMs, lookbackStartMs, deduplicatedTempBasals)
+        val clampedTempBasals = clampTempBasals(nowMs, lookbackStartMs, deduplicatedTempBasals, maxFutureSkewMs)
         val clampedExtendedBoluses = clampExtendedBoluses(nowMs, lookbackStartMs, validExtendedBoluses)
 
         val basalSegments = buildBasalSegments(
@@ -154,11 +156,16 @@ class AapsHistoryReader(
         return resolved ?: fallback
     }
 
-    private fun clampTempBasals(nowMs: Long, lookbackStartMs: Long, tempBasals: List<TB>): List<TB> {
+    private fun clampTempBasals(
+        nowMs: Long,
+        lookbackStartMs: Long,
+        tempBasals: List<TB>,
+        maxFutureSkewMs: Long
+    ): List<TB> {
         val result = mutableListOf<TB>()
         for (tb in tempBasals) {
             val skewMs = if (tb.timestamp > nowMs) tb.timestamp - nowMs else 0L
-            if (skewMs > MAX_CLOCK_SKEW_MS) continue
+            if (skewMs > maxFutureSkewMs) continue
             val shiftedStart = tb.timestamp - skewMs
             val shiftedEnd = tb.end - skewMs
             val start = maxOf(shiftedStart, lookbackStartMs)
@@ -306,7 +313,7 @@ class AapsHistoryReader(
         return timeMs - remainder + MS_PER_MINUTE
     }
 
-    private companion object {
+    internal companion object {
 
         const val MS_PER_MINUTE = 60_000L
         const val FIVE_MINUTES_MS = 5 * MS_PER_MINUTE
