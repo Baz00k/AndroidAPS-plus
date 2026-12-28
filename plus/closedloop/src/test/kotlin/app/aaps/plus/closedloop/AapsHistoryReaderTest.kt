@@ -116,6 +116,37 @@ internal class AapsHistoryReaderTest : TestBaseWithProfile() {
     }
 
     @Test
+    fun `zero maxFutureSkewMs excludes post-decision boluses and temp basals stamped after nowMs`() = runTest {
+        val nowMs = base + 2 * HOUR
+        val priorBolus = BS(timestamp = nowMs - 10 * MINUTE, utcOffset = 0L, amount = 0.8, type = BS.Type.SMB, iCfg = someICfg)
+        val postDecisionSmb = BS(timestamp = nowMs + 500L, utcOffset = 0L, amount = 0.35, type = BS.Type.SMB, iCfg = someICfg)
+        val postDecisionTbr = TB(
+            timestamp = nowMs + 500L,
+            utcOffset = 0L,
+            type = TB.Type.NORMAL,
+            isAbsolute = true,
+            rate = 2.5,
+            duration = 30 * MINUTE
+        )
+        whenever(persistenceLayer.getBolusesFromTime(any(), any())).thenReturn(listOf(priorBolus, postDecisionSmb))
+        whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any())).thenReturn(listOf(postDecisionTbr))
+
+        val snapshot = reader.read(
+            nowMs = nowMs,
+            profile = profileWithBasal { 1.0 },
+            lookbackMinutes = 600,
+            includeAnnouncedCarbs = false,
+            maxFutureSkewMs = 0L
+        )
+
+        assertThat(snapshot.insulinHistory.boluses).containsExactly(
+            DeliveredBolus(priorBolus.timestamp, 0.8, isSmb = true)
+        )
+        assertThat(snapshot.lastBolusTimeMs).isEqualTo(priorBolus.timestamp)
+        assertThat(snapshot.insulinHistory.basalSegments).isEmpty()
+    }
+
+    @Test
     fun `emulating extended bolus is counted once and deduplicates fake extended tbr`() = runTest {
         val nowMs = base + 2 * HOUR
         val startMs = nowMs - 60 * MINUTE

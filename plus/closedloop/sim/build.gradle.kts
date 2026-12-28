@@ -74,3 +74,12 @@ tasks.register<JavaExec>("replayCli") {
     mainClass = "app.aaps.plus.closedloop.sim.replay.ReplayCli"
     workingDir = rootProject.projectDir
 }
+
+tasks.register<JavaExec>("shadowReportCli") {
+    group = "verification"
+    description = "Reports how the shadow controller's logged decisions differ from the live ones, --args='--help' lists the options"
+    val main = kotlin.jvm().compilations.getByName("main")
+    classpath(main.output.allOutputs, main.runtimeDependencyFiles)
+    mainClass = "app.aaps.plus.closedloop.sim.shadow.ShadowReportCli"
+    workingDir = rootProject.projectDir
+}
