@@ -6,7 +6,6 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
@@ -29,8 +28,6 @@ import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
-import app.aaps.pump.ypsopump.protocol.ble.NOTIFICATION_CAPACITY
-import app.aaps.pump.ypsopump.protocol.ble.NotificationOverflow
 import app.aaps.pump.ypsopump.protocol.ble.OPTIONAL_CHARACTERISTICS
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import app.aaps.shared.tests.ble.BleTransportContract
@@ -661,7 +658,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     fun anOperationWhileDisconnectedIsNoCallbackAndSendsNothing() = runTest {
         assertEquals(GattWrite.NoCallback, ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)))
         assertEquals(GattRead.NoCallback, ypso.read(YpsoCharacteristic.SYSTEM_STATUS))
-        assertEquals(GattWrite.NoCallback, ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION))
 
         val pump = ready()
         pump.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
@@ -804,112 +800,9 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         assertArrayEquals(byteArrayOf(4), (next.await() as GattRead.Value).bytes)
     }
 
-    // ---- Notifications ----------------------------------------------------------------------------
-
-    @Test
-    fun enablingNotificationsWritesTheDescriptorAndReportsItsCallback() = runTest {
-        val pump = ready()
-        val enable = async { ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION) }
-        runCurrent()
-
-        val sent = pump.requests.single()
-        assertEquals(Request(Op.DESCRIPTOR, YpsoCharacteristic.BOLUS_NOTIFICATION), sent.request)
-        assertArrayEquals(byteArrayOf(1, 0), sent.value)
-        pump.answerDescriptor(YpsoCharacteristic.BOLUS_NOTIFICATION, 5)
-        runCurrent()
-
-        assertEquals(GattWrite.Status(5), enable.await())
-    }
-
-    @Test
-    fun eachNotificationReachesOnlyItsCharacteristicsReaders() = runTest {
-        val pump = ready()
-        val bolus = CopyOnWriteArrayList<ByteArray>()
-        val status = CopyOnWriteArrayList<ByteArray>()
-        val readers = listOf(
-            launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { bolus += it } },
-            launch { ypso.notifications(YpsoCharacteristic.SYSTEM_STATUS).collect { status += it } }
-        )
-        runCurrent()
-
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1, 2))
-        pump.notify(YpsoCharacteristic.SYSTEM_STATUS, byteArrayOf(3))
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(4))
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(1, 2), listOf<Byte>(4)), bolus.map { it.toList() })
-        assertEquals(listOf(listOf<Byte>(3)), status.map { it.toList() })
-        readers.forEach { it.cancel() }
-    }
-
-    @Test
-    fun notificationsBeforeAnyCollectorAreKept() = runTest {
-        val pump = ready()
-        val enable = async { ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION) }
-        runCurrent()
-        pump.answerDescriptor(YpsoCharacteristic.BOLUS_NOTIFICATION, BluetoothGatt.GATT_SUCCESS)
-        runCurrent()
-        assertEquals(GattWrite.Success, enable.await())
-
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1))
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(2))
-        val received = async { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).toList() }
-        runCurrent()
-        pump.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(1), listOf<Byte>(2)), received.await().map { it.toList() })
-    }
-
-    @Test
-    fun theNotificationFlowEndsWithItsLink() = runTest {
-        val first = ready()
-        val received = CopyOnWriteArrayList<ByteArray>()
-        val reader = launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
-        runCurrent()
-
-        first.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        runCurrent()
-        assertTrue("the flow of the dropped link ended", reader.isCompleted)
-
-        val second = ready()
-        second.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(7))
-        runCurrent()
-        assertTrue(received.isEmpty())
-    }
-
-    @Test
-    fun aNotificationFromAClientThatIsNotTheLinkIsNotDelivered() = runTest {
-        val first = ready()
-        first.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        val second = ready()
-        val received = CopyOnWriteArrayList<ByteArray>()
-        val reader = launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
-        runCurrent()
-
-        first.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1))
-        second.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(2))
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(2)), received.map { it.toList() })
-        reader.cancel()
-    }
-
-    @Test
-    fun anOverflowOfWaitingNotificationsIsVisible() = runTest {
-        val pump = ready()
-        repeat(NOTIFICATION_CAPACITY + 1) { pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(it.toByte())) }
-
-        var failure: Throwable? = null
-        val received = ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).catch { failure = it }.toList()
-
-        assertEquals(NOTIFICATION_CAPACITY, received.size)
-        assertTrue("failure was $failure", failure is NotificationOverflow)
-    }
-
     // ---- The fake pump ----------------------------------------------------------------------------
 
-    private enum class Op { READ, WRITE, DESCRIPTOR }
+    private enum class Op { READ, WRITE }
 
     private data class Request(val op: Op, val characteristic: YpsoCharacteristic)
 
@@ -965,19 +858,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             }
         }
 
-        fun answerDescriptor(characteristic: YpsoCharacteristic, status: Int) =
-            real.onDescriptorWrite(gatt, characteristics.getValue(characteristic).getDescriptor(CCCD), status)
-
-        @Suppress("DEPRECATION")
-        fun notify(characteristic: YpsoCharacteristic, value: ByteArray) {
-            val target = characteristics.getValue(characteristic)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) real.onCharacteristicChanged(gatt, target, value)
-            else {
-                target.value = value
-                real.onCharacteristicChanged(gatt, target)
-            }
-        }
-
         private fun record(op: Op, uuid: UUID, value: ByteArray?) {
             requests += Sent(Request(op, YpsoCharacteristic.entries.single { uuid(it) == uuid }), value ?: ByteArray(0))
         }
@@ -991,9 +871,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
 
             override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) =
                 record(Op.WRITE, characteristic.uuid, shadowOf(gatt).latestWrittenBytes)
-
-            override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
-                record(Op.DESCRIPTOR, descriptor.characteristic.uuid, descriptor.value)
 
             override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
                 record(Op.READ, characteristic.uuid, null)
@@ -1010,7 +887,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             (YpsoCharacteristic.entries - absent).forEach { wanted ->
                 val properties = if (wanted in unwritable) READ_AND_NOTIFY else READ_AND_NOTIFY or BluetoothGattCharacteristic.PROPERTY_WRITE
                 val characteristic = BluetoothGattCharacteristic(uuid(wanted), properties, PERMISSIONS)
-                characteristic.addDescriptor(BluetoothGattDescriptor(CCCD, PERMISSIONS))
                 // Robolectric hands a read to the callback only when the characteristic holds a value.
                 characteristic.value = ByteArray(0)
                 characteristics[wanted] = characteristic
@@ -1019,7 +895,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
                     YpsoCharacteristic.EXTENDED_READ                                                                       -> extended
                     else                                                                                                    -> other
                 }.addCharacteristic(characteristic)
-                shadowOf(gatt).allowCharacteristicNotification(characteristic)
             }
             return listOf(control, extended, other)
         }

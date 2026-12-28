@@ -14,6 +14,7 @@ enum class YpsoCharacteristic(val uuid: String, val framed: Boolean = true) {
     BOLUS_STATUS(pump("fcbee28b7bc5")),
     BOLUS_START_STOP(pump("fcbee18b7bc5")),
     TEMP_BASAL_START_STOP(pump("fcbee38b7bc5")),
+    /** Nothing listens to it, but a pump that does not offer it is refused at connect. */
     BOLUS_NOTIFICATION(pump("fcbee58b7bc5"), framed = false),
     SETTING_ID(pump("fcbeb3147bc5")),
     SETTING_VALUE(pump("fcbeb4147bc5")),
@@ -32,8 +33,6 @@ enum class YpsoCharacteristic(val uuid: String, val framed: Boolean = true) {
 
         const val CONTROL_SERVICE = "fb349b5f-8000-0080-0010-0000feda0000"
         const val EXTENDED_READ_SERVICE = "fb349b5f-8000-0080-0010-0000feda0002"
-        const val CLIENT_CHARACTERISTIC_CONFIG = "00002902-0000-1000-8000-00805f9b34fb"
-        val ENABLE_NOTIFICATION: ByteArray get() = byteArrayOf(0x01, 0x00)
     }
 }
 

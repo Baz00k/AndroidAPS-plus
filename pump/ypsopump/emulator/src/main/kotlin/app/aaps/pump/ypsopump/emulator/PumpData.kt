@@ -29,7 +29,6 @@ internal class RunningBolus(
     val minutes: Int,
     val startedAt: Long,
     val msPerUnit: Long,
-    val notifies: Boolean,
     val deliverable: Int = immediate
 ) : Serializable {
 
@@ -73,9 +72,6 @@ internal class TempBasal(val sequence: Long, val percent: Int, val minutes: Int,
     fun elapsedMinutes(at: Long): Int = min(minutes.toLong(), (at - startedAt).coerceAtLeast(0) / MS_PER_MINUTE).toInt()
 }
 
-/** [dueAt] is on the phone clock. Lost if no phone listens then. */
-internal class Notification(val dueAt: Long, val value: ByteArray) : Serializable
-
 internal class PumpData(
     val serial: String,
     val address: String,
@@ -109,12 +105,10 @@ internal class PumpData(
     var tempBasal: TempBasal?,
     var fastEnded: EndedBolus?,
     var settledAt: Long,
-    var notificationCounter: Int,
     val delivered: ArrayList<Double>,
     var commands: Int,
     val extendedRead: ArrayList<ByteArray>,
-    var speed: EmulatorSpeed,
-    val outbox: ArrayList<Notification>
+    var speed: EmulatorSpeed
 ) : Serializable {
 
     fun program(program: BasalProgram): IntArray = if (program == BasalProgram.A) programA else programB

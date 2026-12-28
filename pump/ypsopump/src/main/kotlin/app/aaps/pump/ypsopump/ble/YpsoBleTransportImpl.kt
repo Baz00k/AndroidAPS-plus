@@ -7,7 +7,6 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
@@ -36,8 +35,6 @@ import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
-import app.aaps.pump.ypsopump.protocol.ble.NOTIFICATION_CAPACITY
-import app.aaps.pump.ypsopump.protocol.ble.NotificationOverflow
 import app.aaps.pump.ypsopump.protocol.ble.OPTIONAL_CHARACTERISTICS
 import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import kotlinx.coroutines.CancellationException
@@ -47,15 +44,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,10 +93,9 @@ internal class YpsoBleTransportImpl(
 
         var ended: GattConnect? = null
         var found: Map<YpsoCharacteristic, BluetoothGattCharacteristic> = emptyMap()
-        val notifications = YpsoCharacteristic.entries.associateWith { Channel<ByteArray>(NOTIFICATION_CAPACITY) }
     }
 
-    private enum class Kind { READ, WRITE, DESCRIPTOR }
+    private enum class Kind { READ, WRITE }
 
     private class Answer(val status: Int, val value: ByteArray?)
 
@@ -254,15 +246,6 @@ internal class YpsoBleTransportImpl(
         return operate(Kind.WRITE, characteristic) { gatt, target -> startWrite(gatt, target, bytes) }.toGattWrite()
     }
 
-    override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite =
-        operate(Kind.DESCRIPTOR, characteristic) { gatt, target ->
-            val descriptor = target.getDescriptor(UUID.fromString(YpsoCharacteristic.CLIENT_CHARACTERISTIC_CONFIG))
-            descriptor != null && gatt.setCharacteristicNotification(target, true) && startDescriptorWrite(gatt, descriptor)
-        }.toGattWrite()
-
-    override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> =
-        synchronized(lock) { current?.notifications?.getValue(characteristic) }?.receiveAsFlow() ?: emptyFlow()
-
     private fun Answer?.toGattWrite(): GattWrite = when {
         this == null                         -> GattWrite.NoCallback
         status == BluetoothGatt.GATT_SUCCESS -> GattWrite.Success
@@ -318,7 +301,6 @@ internal class YpsoBleTransportImpl(
             }
             connection.connected.complete(Phase.Closed)
             connection.discovered.complete(Phase.Closed)
-            connection.notifications.values.forEach { it.close() }
         }
         current = null
         pending?.answer?.complete(null)
@@ -334,15 +316,6 @@ internal class YpsoBleTransportImpl(
             target.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             target.value = value
             gatt.writeCharacteristic(target)
-        }
-
-    @Suppress("DEPRECATION")
-    private fun startDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-            gatt.writeDescriptor(descriptor, YpsoCharacteristic.ENABLE_NOTIFICATION) == BluetoothStatusCodes.SUCCESS
-        else {
-            descriptor.value = YpsoCharacteristic.ENABLE_NOTIFICATION
-            gatt.writeDescriptor(descriptor)
         }
 
     private fun settle(gatt: BluetoothGatt, kind: Kind, uuid: UUID, answer: Answer) {
@@ -398,28 +371,6 @@ internal class YpsoBleTransportImpl(
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) =
             settle(gatt, Kind.WRITE, characteristic.uuid, Answer(status, null))
-
-        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
-            settle(gatt, Kind.DESCRIPTOR, descriptor.characteristic.uuid, Answer(status, null))
-
-        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) =
-            notify(gatt, characteristic.uuid, value)
-
-        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) =
-            notify(gatt, characteristic.uuid, characteristic.value ?: ByteArray(0))
-    }
-
-    private fun notify(gatt: BluetoothGatt, uuid: UUID, value: ByteArray) {
-        synchronized(lock) {
-            val connection = current?.takeIf { it.gatt === gatt } ?: return
-            val source = connection.found.entries.firstOrNull { it.value.uuid == uuid }?.key ?: return
-            val channel = connection.notifications.getValue(source)
-            val sent = channel.trySend(value.copyOf())
-            if (sent.isFailure && !sent.isClosed) {
-                channel.close(NotificationOverflow(source))
-                aapsLogger.error(LTag.PUMPBTCOMM, "YpsoPump notifications of $source overflowed")
-            }
-        }
     }
 
     private fun characteristicsOf(gatt: BluetoothGatt): Map<YpsoCharacteristic, BluetoothGattCharacteristic> = try {
@@ -545,7 +496,7 @@ internal class YpsoBleTransportImpl(
 
         override fun findCharacteristics(): Boolean = synchronized(lock) { current?.ready == true }
 
-        /** The pump has no single notifying characteristic: use [YpsoBleTransport.enableNotifications]. */
+        /** The driver takes no notifications: it learns what the pump did from status and history. */
         override fun enableNotifications() {
             aapsLogger.warn(LTag.PUMPBTCOMM, "YpsoPump generic enableNotifications ignored")
         }

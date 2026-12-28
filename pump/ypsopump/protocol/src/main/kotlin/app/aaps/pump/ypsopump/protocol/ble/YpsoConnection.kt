@@ -58,10 +58,3 @@ val OPTIONAL_CHARACTERISTICS: Set<YpsoCharacteristic> = setOf(
     YpsoCharacteristic.SYSTEM_HISTORY_COUNT,
     YpsoCharacteristic.SYSTEM_HISTORY_INDEX
 )
-
-/** Per characteristic and link, while no collector takes them. */
-const val NOTIFICATION_CAPACITY = 64
-
-/** Later notifications of that link are lost. */
-class NotificationOverflow(val characteristic: YpsoCharacteristic) :
-    IllegalStateException("more than $NOTIFICATION_CAPACITY notifications of $characteristic were waiting")

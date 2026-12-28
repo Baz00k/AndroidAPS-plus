@@ -4,7 +4,6 @@ import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.HistoryRow
-import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import java.time.Duration
 import java.time.LocalDate
@@ -119,17 +118,16 @@ internal class PumpRules(private val d: PumpData) {
     }
 
     /** The caller checked [bolusRefusal]. */
-    fun startBolus(at: Long, kind: BolusKind, total: Int, immediate: Int, minutes: Int, notifies: Boolean) {
+    fun startBolus(at: Long, kind: BolusKind, total: Int, immediate: Int, minutes: Int) {
         val sequence = when (kind) {
             BolusKind.STANDARD    -> append(at, STANDARD_RUNNING, total)
             BolusKind.SQUARE      -> append(at, SQUARE_RUNNING, total, minutes)
             BolusKind.COMBINATION -> append(at, COMBINATION_RUNNING, total, immediate, minutes)
         }
         val deliverable = if (kind == BolusKind.STANDARD) minOf(immediate.toLong(), reservoirNow(at) ?: 0).toInt() else immediate
-        val bolus = RunningBolus(sequence, kind, total, immediate, minutes, at, msPerUnit(), notifies, deliverable)
+        val bolus = RunningBolus(sequence, kind, total, immediate, minutes, at, msPerUnit(), deliverable)
         if (kind == BolusKind.STANDARD) d.fast = bolus else d.slow = bolus
         d.dayTotal += bolus.given(at)
-        if (notifies) notify(at, bolus, NotifiedState.STARTED)
     }
 
     private fun msPerUnit(): Long = when (d.speed) {
@@ -158,7 +156,6 @@ internal class PumpRules(private val d: PumpData) {
         }
         if (bolus === d.slow) d.slow = null
         if (bolus.kind == BolusKind.STANDARD) d.delivered += given / CENTI.toDouble()
-        if (bolus.notifies) notify(at + END_NOTIFICATION_DELAY_MS, bolus, NotifiedState.ENDED)
         if (bolus.empties && given >= bolus.deliverable) stopAtEmptyCount(at)
     }
 
@@ -177,19 +174,6 @@ internal class PumpRules(private val d: PumpData) {
         d.tempBasal?.let { endTempBasal(it, at) }
         d.reservoir = 0.0
         d.mode = PumpMode.STOPPED
-    }
-
-    private fun notify(dueAt: Long, bolus: RunningBolus, state: NotifiedState) {
-        val fast = bolus.kind == BolusKind.STANDARD
-        val value = Bodies.notification(
-            fastState = if (fast) state.wire else NotifiedState.IDLE.wire,
-            fastSequence = if (fast) bolus.sequence else 0,
-            slowState = if (fast) NotifiedState.IDLE.wire else state.wire,
-            slowSequence = if (fast) 0 else bolus.sequence,
-            counter = d.notificationCounter
-        )
-        d.notificationCounter = (d.notificationCounter + 1) and 0xFF
-        d.outbox += Notification(dueAt, value)
     }
 
     fun tempBasal(at: Long, percent: Long, minutes: Long): Int {
@@ -359,8 +343,6 @@ internal class PumpRules(private val d: PumpData) {
 
         // 2 U, the scenarios' bolus that is stopped or loses its link, still runs for a second.
         const val FAST_MS_PER_UNIT = 500L
-
-        const val END_NOTIFICATION_DELAY_MS = 1_000L
 
         // Fitted to a bench pump: a 0.1 U bolus read delivering 0.55 s after its answer, and 2 U read 192 cU at 4.07 s.
         const val FAST_STATUS_LAG_MS = 600L

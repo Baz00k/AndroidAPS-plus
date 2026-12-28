@@ -38,16 +38,6 @@ class YpsoDecodersTest {
     }
 
     @Test
-    fun `notification status 3 is not understood and a bad checksum is malformed`() {
-        assertThat(YpsoStatus.decodeBolusNotification(withChecksum("000000000003ecbb00005e")))
-            .isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
-        assertThat(YpsoStatus.decodeBolusNotification(withChecksum("030000000000ecbb00005e")))
-            .isInstanceOf(YpsoDecoding.NotUnderstood::class.java)
-        assertThat(YpsoStatus.decodeBolusNotification(hex("000000000003ecbb00005e543c"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
-        assertThat(YpsoStatus.decodeBolusNotification(hex("000000000004ecbb"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
-    }
-
-    @Test
     fun `history rows decode every field little endian`() {
         // Synthetic row, packed with Python struct.
         assertThat(YpsoHistory.decodeRow(hex("785634129abc00efbe3412efcdab8988774ead")).ok())
