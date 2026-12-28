@@ -20,7 +20,6 @@ import app.aaps.pump.ypsopump.protocol.ble.readMessage
 import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertWithMessage
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import java.time.Duration
 import java.time.LocalDateTime
@@ -75,7 +74,6 @@ internal class Phone(private val test: TestScope, seed: Int = 7, restored: ByteA
     var counter: Long = pump.inspect { writeCounter } + 1
 
     var lastTail: CounterTail? = null
-    val notifications = mutableListOf<ByteArray>()
 
     fun now(): Long = PHONE_START + test.testScheduler.currentTime
 
@@ -83,12 +81,6 @@ internal class Phone(private val test: TestScope, seed: Int = 7, restored: ByteA
         transport.adapter.createBond(pump.address)
         assertWithMessage("connect").that(transport.connect(pump.address)).isInstanceOf(GattConnect.Ready::class.java)
         assertWithMessage("password").that(transport.writeAccessPassword(pump.address).ok()).isEqualTo(GattWrite.Success)
-    }
-
-    suspend fun listen() {
-        assertWithMessage("enable").that(transport.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION)).isEqualTo(GattWrite.Success)
-        val flow = transport.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION)
-        test.backgroundScope.launch { flow.collect { notifications += it } }
     }
 
     suspend fun read(characteristic: YpsoCharacteristic): ByteArray {

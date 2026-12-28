@@ -3,7 +3,6 @@ package app.aaps.pump.ypsopump.protocol.ble
 import app.aaps.core.interfaces.pump.ble.BleTransport
 import app.aaps.core.interfaces.pump.ble.ScannedDevice
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 sealed interface GattRead {
@@ -44,20 +43,13 @@ interface YpsoBleTransport : BleTransport {
     /** Requires an existing bond. It never retries and never reconnects later. */
     suspend fun connect(address: String): GattConnect
 
-    /** Lets a caller that waits for a notification learn of a drop without starting an operation. */
+    /** Tells of a drop without an operation. */
     val link: StateFlow<GattLink>
 
     suspend fun read(characteristic: YpsoCharacteristic): GattRead
 
     /** The pump reports a command's result as the status of the final frame's write callback. */
     suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite
-
-    suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite
-
-    // Of the link that is connecting or ready when this is called; the flow ends with that link, so it never carries a
-    // value of another. Up to [NOTIFICATION_CAPACITY] are kept while nobody collects; one more makes the flow fail with
-    // [NotificationOverflow]. Concurrent collectors would split the notifications between them.
-    fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray>
 
     /** Empty also when Android does not say. */
     fun bondedDevices(): List<ScannedDevice>

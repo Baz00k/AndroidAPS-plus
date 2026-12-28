@@ -17,10 +17,8 @@ import app.aaps.pump.ypsopump.protocol.ble.readMessage
 import app.aaps.pump.ypsopump.protocol.ble.writeAccessPassword
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -53,8 +51,6 @@ class YpsoMessagesTest {
             return writes.removeFirst().also { afterEach() }
         }
 
-        override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
-        override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
         override fun bondedDevices(): List<ScannedDevice> = emptyList()
         override suspend fun connect(address: String): GattConnect = error("unused")
         override val link: StateFlow<GattLink> = linkState
