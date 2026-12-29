@@ -23,6 +23,7 @@ import app.aaps.plus.closedloop.core.safety.SafetySupervisorConfig
 import app.aaps.plus.closedloop.core.safety.SafetyViolation
 import app.aaps.plus.closedloop.core.safety.SetFailureConfig
 import app.aaps.plus.closedloop.core.safety.SetFailureDetector
+import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.core.safety.SetFailureStatus
 import app.aaps.plus.closedloop.core.uam.UamConfig
 import app.aaps.plus.closedloop.core.uam.UamDisturbanceTracker
@@ -107,6 +108,7 @@ class HovorkaMpcController(
     fun onInfusionSetChanged() {
         setFailureDetector.onSiteChanged()
         uamTracker.deactivate()
+        estimator?.onInfusionSetChanged()
     }
 
     fun lastSnapshot(): EstimatorSnapshot? = estimator?.lastSnapshot()
@@ -157,11 +159,18 @@ class HovorkaMpcController(
         )
 
         val suppressUamForOcclusion = setFailureStatus.capsDeliveryAtScheduledBasal
+        val suppressPersistentFlux = setFailureStatus.state != SetFailureState.OK
         val effectiveFcQMult = if (suppressUamForOcclusion) 1.0 else preUamHint.processNoiseFcMultiplier
         val effectiveFcMaxPerKg = if (suppressUamForOcclusion) null else preUamHint.effectiveFcMaxPerKgMmolPerMin
         val freezeSlowAdaptation = setFailureStatus.freezesSlowAdaptation ||
+            setFailureStatus.state != SetFailureState.OK ||
             uamTracker.currentStatus().suppressesSlowAdaptation ||
             effectiveFcQMult > 1.0
+        val allowElevatedPlateauAdaptation = !freezeSlowAdaptation &&
+            setFailureStatus.state == SetFailureState.OK
+
+        val freezePersistentFluxUpward = effectiveFcQMult > 1.0 ||
+            uamTracker.currentStatus().phase != UamPhase.INACTIVE
 
         val snapshot = activeEstimator.update(
             measurement = request.measurement,
@@ -169,7 +178,10 @@ class HovorkaMpcController(
             announcedCarbs = request.announcedCarbs,
             processNoiseFcMultiplier = effectiveFcQMult,
             fcMaxPerKgOverride = effectiveFcMaxPerKg,
-            freezeSlowAdaptation = freezeSlowAdaptation
+            freezeSlowAdaptation = freezeSlowAdaptation,
+            allowElevatedPlateauAdaptation = allowElevatedPlateauAdaptation,
+            suppressPersistentFlux = suppressPersistentFlux,
+            freezePersistentFluxUpward = freezePersistentFluxUpward
         )
 
         if (!snapshot.state.allFinite() || !snapshot.glucoseFluxCorrectionMmolPerMin.isFinite()) {
@@ -286,10 +298,25 @@ class HovorkaMpcController(
             estimatedPlasmaMmol
         }
 
+        val cgmDeltaMmol = request.measurement.deltaMgdlPer5Min?.let { HovorkaUnits.mgdlToMmol(it) }
+            ?: derivedDeltaMmol
+        val cgmShortAvgDeltaMmol = request.measurement.shortAvgDeltaMgdlPer5Min?.let { HovorkaUnits.mgdlToMmol(it) }
+            ?: cgmDeltaMmol
+
         val effectiveSolverFluxMmolPerMin = if (uamStatus.phase == UamPhase.RISING) {
             maxOf(snapshot.glucoseFluxCorrectionMmolPerMin, uamStatus.projectedUamFluxMmolPerMin)
         } else {
             snapshot.glucoseFluxCorrectionMmolPerMin
+        }
+        val measuredFallingFast = (cgmShortAvgDeltaMmol ?: cgmDeltaMmol ?: 0.0) <= -0.06
+        val effectivePersistentFluxMmolPerMin = if (suppressPersistentFlux ||
+            measuredFallingFast ||
+            uamStatus.phase == UamPhase.RISING ||
+            (uamStatus.phase == UamPhase.PEAK_OR_FALLING && estimatedPlasmaMmol < 9.0)
+        ) {
+            0.0
+        } else {
+            minOf(maxOf(0.0, effectiveSolverFluxMmolPerMin), snapshot.persistentPositiveFcMmolPerMin)
         }
 
         val solveResult = solver.solve(
@@ -303,7 +330,8 @@ class HovorkaMpcController(
             constraints = effectiveConstraints,
             nowMs = request.nowMs,
             safetyGlucoseMmolL = safetyGlucoseMmol,
-            uamStatus = uamStatus
+            uamStatus = uamStatus,
+            persistentPositiveFluxMmolPerMin = effectivePersistentFluxMmolPerMin
         )
 
         val candidateCommand = AapsActuationMapper.map(
@@ -314,11 +342,6 @@ class HovorkaMpcController(
             config = config.mpc,
             nowMs = request.nowMs
         )
-
-        val cgmDeltaMmol = request.measurement.deltaMgdlPer5Min?.let { HovorkaUnits.mgdlToMmol(it) }
-            ?: derivedDeltaMmol
-        val cgmShortAvgDeltaMmol = request.measurement.shortAvgDeltaMgdlPer5Min?.let { HovorkaUnits.mgdlToMmol(it) }
-            ?: cgmDeltaMmol
 
         // Independent modular safety supervisor (Patek/Kovatchev 2012): mandatory final verification stage.
         val safetyResult = safetySupervisor.supervise(

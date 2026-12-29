@@ -37,8 +37,10 @@ data class MpcConfig(
     val smbDoseFraction: Double = 0.85,
     val fcPredictionTauMinutes: Double = 22.0,
     val negativeFcPredictionTauMinutes: Double = 40.0,
+    val persistentFcPredictionTauMinutes: Double = 85.0,
     val rocFallingAttenuation: Double = 0.50,
     val lowIobHyperBoost: Double = 0.40,
+    val stickyHyperBoost: Double = 0.35,
     val maxIterations: Int = 18,
     val maxWallClockMs: Long = 250L,
     val tbrDurationMinutes: Int = 30

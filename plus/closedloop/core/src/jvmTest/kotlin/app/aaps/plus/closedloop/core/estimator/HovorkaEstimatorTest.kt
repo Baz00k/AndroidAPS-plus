@@ -524,7 +524,7 @@ class HovorkaEstimatorTest {
         }
         assertThat(unannouncedAdapter.currentDeviates().pSens).isAtLeast(-0.02)
 
-        // After a 5-day gap, the single-update step must still respect the 1-day max step cap (<= 0.35 SD).
+        // After a 5-day gap, the single-update step must still respect the 1-day max step cap (<= 0.50 SD).
         val gapAdapter = SlowParameterAdapter(base, config)
         val t0 = 5_000L * 60_000L
         gapAdapter.recordCycle(t0, -0.20, 0.0, 6.0, isCleanMeasurement = true)
@@ -688,6 +688,206 @@ class HovorkaEstimatorTest {
             emptyList()
         )
         assertThat(skewSnap.innovationMmolL).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun persistentPositiveFluxAccumulatesSmoothlyFreezesUpwardAndDecaysRapidly() {
+        val params = baseParameters
+        val delivered = history(steady().basalUph)
+        val t0 = 30_000L * 60_000L
+
+        fun risingGlucose(step: Int): Double = when {
+            step == 0 -> 6.0
+            step <= 6 -> 6.0 + step * 0.35
+            else -> 8.1 + (step - 6) * 0.14
+        }
+
+        val estimator = HovorkaEkfEstimator(params, estimatorConfig)
+        val snapshots = mutableListOf<EstimatorSnapshot>()
+        for (step in 0..18) {
+            snapshots += estimator.update(
+                measurement(t0 + step * 5 * 60_000L, risingGlucose(step)),
+                delivered,
+                emptyList()
+            )
+        }
+        val elevatedPositive = snapshots.filter {
+            it.state.c > 7.2 && it.glucoseFluxCorrectionMmolPerMin > 0.05
+        }
+        assertThat(elevatedPositive.size).isAtLeast(8)
+        assertThat(elevatedPositive.zipWithNext().all { (a, b) ->
+            b.persistentPositiveFcMmolPerMin >= a.persistentPositiveFcMmolPerMin
+        }).isTrue()
+        assertThat(elevatedPositive.last().persistentPositiveFcMmolPerMin).isGreaterThan(0.02)
+
+        val freezeA = HovorkaEkfEstimator(params, estimatorConfig)
+        val freezeB = HovorkaEkfEstimator(params, estimatorConfig)
+        var warmSnapshot: EstimatorSnapshot? = null
+        for (step in 0..12) {
+            val now = t0 + step * 5 * 60_000L
+            val g = risingGlucose(step)
+            freezeA.update(measurement(now, g), delivered, emptyList())
+            warmSnapshot = freezeB.update(measurement(now, g), delivered, emptyList())
+        }
+        val startPersistent = warmSnapshot!!.persistentPositiveFcMmolPerMin
+        assertThat(startPersistent).isGreaterThan(0.01)
+        var frozenSnapshot: EstimatorSnapshot? = null
+        var unfrozenSnapshot: EstimatorSnapshot? = null
+        for (step in 13..18) {
+            val now = t0 + step * 5 * 60_000L
+            val g = risingGlucose(step)
+            frozenSnapshot = freezeA.update(
+                measurement(now, g), delivered, emptyList(), freezePersistentFluxUpward = true
+            )
+            unfrozenSnapshot = freezeB.update(measurement(now, g), delivered, emptyList())
+        }
+        assertThat(frozenSnapshot!!.persistentPositiveFcMmolPerMin).isWithin(1e-12).of(startPersistent)
+        assertThat(unfrozenSnapshot!!.persistentPositiveFcMmolPerMin).isGreaterThan(startPersistent)
+
+        val decayEstimator = HovorkaEkfEstimator(params, estimatorConfig)
+        var last = decayEstimator.update(measurement(t0, risingGlucose(0)), delivered, emptyList())
+        for (step in 1..16) {
+            last = decayEstimator.update(
+                measurement(t0 + step * 5 * 60_000L, risingGlucose(step)),
+                delivered,
+                emptyList()
+            )
+        }
+        val peakPersistent = last.persistentPositiveFcMmolPerMin
+        assertThat(peakPersistent).isGreaterThan(0.02)
+        val startDecayGlucose = risingGlucose(16)
+        var decayed = last
+        for (step in 1..4) {
+            decayed = decayEstimator.update(
+                measurement(t0 + (16 + step) * 5 * 60_000L, startDecayGlucose - step * 0.25),
+                delivered,
+                emptyList()
+            )
+        }
+        assertThat(decayed.glucoseFluxCorrectionMmolPerMin).isAtMost(0.0)
+        assertThat(decayed.persistentPositiveFcMmolPerMin).isLessThan(peakPersistent * 0.45)
+        assertThat(decayed.persistentPositiveFcMmolPerMin).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun persistentPositiveFluxResetsOnSuppressionOrLowGlucose() {
+        val params = baseParameters
+        val delivered = history(steady().basalUph)
+        val t0 = 32_000L * 60_000L
+
+        fun warm(estimator: HovorkaEkfEstimator): EstimatorSnapshot {
+            var last: EstimatorSnapshot? = null
+            for (step in 0..16) {
+                val g = if (step == 0) 6.0 else 6.0 + step * 0.28
+                last = estimator.update(
+                    measurement(t0 + step * 5 * 60_000L, g),
+                    delivered,
+                    emptyList()
+                )
+            }
+            return last!!
+        }
+
+        val suppressedEstimator = HovorkaEkfEstimator(params, estimatorConfig)
+        val beforeSuppress = warm(suppressedEstimator)
+        assertThat(beforeSuppress.persistentPositiveFcMmolPerMin).isGreaterThan(0.02)
+        val suppressed = suppressedEstimator.update(
+            measurement(t0 + 17 * 5 * 60_000L, 6.0 + 17 * 0.28),
+            delivered,
+            emptyList(),
+            suppressPersistentFlux = true
+        )
+        assertThat(suppressed.persistentPositiveFcMmolPerMin).isEqualTo(0.0)
+
+        val lowDemonstrator = HovorkaEkfEstimator(params, estimatorConfig)
+        var lowSnap = lowDemonstrator.update(measurement(t0, 6.0), delivered, emptyList())
+        for (step in 1..20) {
+            val g = if (step <= 10) 6.0 + step * 0.20 else 8.0
+            lowSnap = lowDemonstrator.update(
+                measurement(t0 + step * 5 * 60_000L, g),
+                delivered,
+                emptyList()
+            )
+        }
+        for (step in 1..16) {
+            val g = 8.0 - step * 0.15
+            lowSnap = lowDemonstrator.update(
+                measurement(t0 + (20 + step) * 5 * 60_000L, g),
+                delivered,
+                emptyList()
+            )
+        }
+        assertThat(lowSnap.persistentPositiveFcMmolPerMin).isGreaterThan(1e-4)
+        val reset = lowDemonstrator.update(
+            measurement(t0 + 37 * 5 * 60_000L, 5.2),
+            delivered,
+            emptyList()
+        )
+        assertThat(reset.state.c).isAtMost(5.5)
+        assertThat(reset.persistentPositiveFcMmolPerMin).isEqualTo(0.0)
+    }
+
+    @Test
+    fun slowAdapterElevatedPlateauAdaptationIsCautiousAndOptIn() {
+        val config = EstimatorConfig(
+            slowAdaptationCadenceMinutes = 30,
+            slowAdaptationMinCleanSamples = 6
+        )
+        val startMs = 40_000L * 60_000L
+        val allowed = SlowParameterAdapter(baseParameters, config)
+        val blocked = SlowParameterAdapter(baseParameters, config)
+        for (step in 0..23) {
+            val now = startMs + step * 5 * 60_000L
+            allowed.recordCycle(now, 0.10, 0.0, 11.0, isCleanMeasurement = true, allowElevatedPlateau = true)
+            blocked.recordCycle(now, 0.10, 0.0, 11.0, isCleanMeasurement = true, allowElevatedPlateau = false)
+        }
+        assertThat(allowed.currentDeviates().pSens).isLessThan(-0.01)
+        assertThat(blocked.currentDeviates()).isEqualTo(ParameterDeviates())
+
+        val risingMeal = SlowParameterAdapter(baseParameters, config)
+        for (step in 0..23) {
+            risingMeal.recordCycle(
+                timeMs = startMs + step * 5 * 60_000L,
+                fcMmolPerMin = 0.30,
+                gutMassMmol = 0.0,
+                glucoseMmolL = 10.0 + step * 0.15,
+                isCleanMeasurement = true,
+                allowElevatedPlateau = true
+            )
+        }
+        assertThat(risingMeal.currentDeviates()).isEqualTo(ParameterDeviates())
+
+        // After a >20 min gap, the elevated-plateau streak must reset instead of assuming rocPer5m = 0.0.
+        val gapped = SlowParameterAdapter(baseParameters, config.copy(slowAdaptationMinCleanSamples = 2, slowAdaptationCadenceMinutes = 10))
+        for (step in 0..3) {
+            gapped.recordCycle(startMs + step * 5 * 60_000L, 0.10, 0.0, 11.0, isCleanMeasurement = true, allowElevatedPlateau = true)
+        }
+        val afterGap = startMs + 60 * 60_000L
+        gapped.recordCycle(afterGap, 0.10, 0.0, 11.0, isCleanMeasurement = true, allowElevatedPlateau = true)
+        assertThat(gapped.currentDeviates()).isEqualTo(ParameterDeviates())
+    }
+
+    @Test
+    fun onInfusionSetChangedZeroesPersistentPositiveFlux() {
+        val params = baseParameters
+        val delivered = history(steady().basalUph)
+        val t0 = 33_000L * 60_000L
+        val estimator = HovorkaEkfEstimator(params, estimatorConfig)
+        var last: EstimatorSnapshot? = null
+        for (step in 0..16) {
+            val g = if (step == 0) 6.0 else 6.0 + step * 0.25
+            last = estimator.update(measurement(t0 + step * 5 * 60_000L, g), delivered, emptyList())
+        }
+        assertThat(last!!.persistentPositiveFcMmolPerMin).isGreaterThan(0.02)
+        estimator.onInfusionSetChanged()
+        // Next cycle at the same elevated glucose starts from 0 persistent flux instead of latched peak.
+        val afterChange = estimator.update(
+            measurement(t0 + 17 * 5 * 60_000L, 6.0 + 17 * 0.25),
+            delivered,
+            emptyList(),
+            freezePersistentFluxUpward = true
+        )
+        assertThat(afterChange.persistentPositiveFcMmolPerMin).isEqualTo(0.0)
     }
 
     @Test

@@ -21,8 +21,10 @@ class UamDisturbanceTracker(
     private val history = ArrayDeque<BgSample>()
     private var lastTimeMs = Long.MIN_VALUE
     private var lastReadingTimeMs = Long.MIN_VALUE
+    private var lastEvaluatedReadingTimeMs = Long.MIN_VALUE
     private var risingConsecutiveTicks = 0
     private var nonRisingConsecutiveTicks = 0
+    private var peakOrFallingFlatTicks = 0
     private var activePhase = UamPhase.INACTIVE
     private var lastStatus = defaultInactiveStatus()
 
@@ -30,8 +32,10 @@ class UamDisturbanceTracker(
         history.clear()
         lastTimeMs = Long.MIN_VALUE
         lastReadingTimeMs = Long.MIN_VALUE
+        lastEvaluatedReadingTimeMs = Long.MIN_VALUE
         risingConsecutiveTicks = 0
         nonRisingConsecutiveTicks = 0
+        peakOrFallingFlatTicks = 0
         activePhase = UamPhase.INACTIVE
         lastStatus = defaultInactiveStatus()
     }
@@ -39,6 +43,7 @@ class UamDisturbanceTracker(
     fun deactivate() {
         risingConsecutiveTicks = 0
         nonRisingConsecutiveTicks = 0
+        peakOrFallingFlatTicks = 0
         activePhase = UamPhase.INACTIVE
         lastStatus = defaultInactiveStatus()
     }
@@ -221,13 +226,26 @@ class UamDisturbanceTracker(
             hasPositiveFluxEvidence &&
             ((!clearlyTurningDown && roc5m >= config.sustainedRocMmolPer5Min) || highPlateauStillAbsorbing)
 
+        val latestReadingTimeMs = history.last().timeMs
+        val freshEval = latestReadingTimeMs > lastEvaluatedReadingTimeMs
         val nextPhase = when {
             canEnterRising || canContinueRising -> UamPhase.RISING
             activePhase == UamPhase.RISING && (fcPerKg > 0.0 || currentBg > 7.0) -> UamPhase.PEAK_OR_FALLING
             activePhase == UamPhase.PEAK_OR_FALLING &&
                 (fcPerKg >= config.minPositiveFcPerKgMmolPerMin || (currentBg > 6.5 && roc5m <= 0.0)) &&
-                currentBg > 5.8 -> UamPhase.PEAK_OR_FALLING
+                currentBg > 5.8 &&
+                (roc5m <= -0.05 || peakOrFallingFlatTicks < MAX_PEAK_OR_FALLING_FLAT_TICKS) -> UamPhase.PEAK_OR_FALLING
             else -> UamPhase.INACTIVE
+        }
+        if (freshEval) {
+            if (nextPhase == UamPhase.PEAK_OR_FALLING) {
+                if (roc5m > -0.05) peakOrFallingFlatTicks++ else peakOrFallingFlatTicks = 0
+            } else {
+                peakOrFallingFlatTicks = 0
+            }
+            lastEvaluatedReadingTimeMs = latestReadingTimeMs
+        } else if (nextPhase != UamPhase.PEAK_OR_FALLING) {
+            peakOrFallingFlatTicks = 0
         }
         activePhase = nextPhase
 
@@ -391,5 +409,6 @@ class UamDisturbanceTracker(
         const val SINGLE_TICK_BOUNCE_MMOL_L = 1.3
         const val HYPO_RECOVERY_FLOOR_MMOL_L = 4.9
         const val MAX_PLAUSIBLE_ROC_PER_5M = 1.2
+        const val MAX_PEAK_OR_FALLING_FLAT_TICKS = 12
     }
 }
