@@ -56,7 +56,6 @@ internal sealed interface CyclePreparationResult {
 internal data class PreparedHovorkaCycle(
     val nowMs: Long,
     val glucoseStatus: GlucoseStatusSMB,
-    val pumpIdentity: Pair<PumpType?, String?>?,
     val scheduledBasalUph: Double,
     val targetBgMgdl: Double,
     val currentTemp: CurrentTemp,
@@ -134,7 +133,6 @@ internal class HovorkaCyclePreparer(
         }
 
         val pump = activePlugin.activePump
-        val currentPumpIdentity = runCatching { pump.model() to pump.serialNumber() }.getOrNull()
 
         val pumpBaseBasalUph = ch.fromPump(pump.baseBasalRate)
         // Always read static profile ISF and IC so shadow mode never invokes live OpenAPSSMBPlugin dynamic ISF/IC paths.
@@ -335,7 +333,6 @@ internal class HovorkaCyclePreparer(
             PreparedHovorkaCycle(
                 nowMs = now,
                 glucoseStatus = glucoseStatus,
-                pumpIdentity = currentPumpIdentity,
                 scheduledBasalUph = pumpBaseBasalUph,
                 targetBgMgdl = targetBg,
                 currentTemp = currentTemp,

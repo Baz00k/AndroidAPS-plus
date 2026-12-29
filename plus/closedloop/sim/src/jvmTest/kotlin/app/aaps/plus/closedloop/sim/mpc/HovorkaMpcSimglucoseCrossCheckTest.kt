@@ -5,21 +5,17 @@ import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.simglucose.SimglucoseStdioPlant
+import app.aaps.plus.closedloop.sim.plant.simglucose.resolveSimglucoseToolsScript
+import app.aaps.plus.closedloop.sim.plant.simglucose.simglucoseProfile
 import app.aaps.plus.closedloop.sim.runner.SimRunner
 import app.aaps.plus.closedloop.sim.scenario.ClockConfig
 import app.aaps.plus.closedloop.sim.scenario.ControllerConfig
 import app.aaps.plus.closedloop.sim.scenario.GateExpectation
 import app.aaps.plus.closedloop.sim.scenario.PlantSpec
-import app.aaps.plus.closedloop.sim.scenario.ProfileConfig
 import app.aaps.plus.closedloop.sim.scenario.Scenario
-import app.aaps.plus.closedloop.sim.scenario.ScheduleEntry
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
-import java.io.File
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.round
 
 /**
  * Opt-in 3-day paired out-of-process `simglucose==0.2.11` cross-check
@@ -28,12 +24,6 @@ import kotlin.math.round
  */
 class HovorkaMpcSimglucoseCrossCheckTest {
 
-    private fun resolveToolsScript(): File {
-        val fromProp = System.getProperty("aaps.sim.toolsDir")
-        val dir = if (fromProp != null) File(fromProp) else File("tools")
-        return File(dir, "simglucose_stdio_plant.py")
-    }
-
     @Test
     fun crossCheckHovorkaMpcAgainstOref1OnSimglucoseAdults() {
         assumeTrue(
@@ -41,7 +31,7 @@ class HovorkaMpcSimglucoseCrossCheckTest {
             "Set -Daaps.sim.simglucoseCrossCheck=true to run paired simglucose cross-check"
         )
 
-        val scriptFile = resolveToolsScript()
+        val scriptFile = resolveSimglucoseToolsScript()
         assertThat(scriptFile.isFile).isTrue()
 
         val days = 3
@@ -70,25 +60,9 @@ class HovorkaMpcSimglucoseCrossCheckTest {
                         seed = 1
                     ).use { plant ->
                         val meta = plant.metadata
-                        val schedBasal = roundTo05(meta.basalUph).coerceAtLeast(0.10)
-                        val ic = meta.cr ?: 12.0
-                        val isf = meta.cf ?: 40.0
-                        val tdd = meta.tdi ?: (24.0 * schedBasal + 180.0 / ic)
-                        val profile = ProfileConfig(
-                            basalSchedule = listOf(ScheduleEntry(0, schedBasal)),
-                            isfMgdl = round(isf * 10.0) / 10.0,
-                            carbRatio = round(ic * 10.0) / 10.0,
-                            targetMinMgdl = 100.0,
-                            targetMaxMgdl = 110.0,
-                            diaHours = 6.0,
-                            peakMinutes = 75,
-                            maxBasalUph = min(10.0, max(3.0, roundTo05(4.0 * schedBasal))),
-                            maxIobUnits = min(22.0, max(7.0, roundTo05(0.35 * tdd))),
-                            maxBolusUnits = min(17.0, max(8.0, roundTo05(120.0 / ic))),
-                            basalStepUph = 0.05,
-                            bolusStepUnits = 0.05,
-                            sensorNoiseStdMgdl = CalibrationScenarios.SENSOR_NOISE_STD_MGDL
-                        )
+                        val profile = simglucoseProfile(meta)
+                        val schedBasal = profile.basalSchedule.first().value
+                        val tdd = meta.tdi ?: (24.0 * schedBasal + 180.0 / profile.carbRatio)
                         val scenario = Scenario(
                             id = "simglucose-paired-$patientName-${controllerName.lowercase().replace(' ', '-')}-${annMode.name.lowercase()}-${days}d",
                             plant = PlantSpec(id = plant.id),
@@ -150,6 +124,4 @@ class HovorkaMpcSimglucoseCrossCheckTest {
 
         println(sb.toString())
     }
-
-    private fun roundTo05(v: Double): Double = round(v * 20.0) / 20.0
 }

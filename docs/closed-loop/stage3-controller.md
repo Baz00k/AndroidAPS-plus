@@ -10,7 +10,9 @@ Engineering record for Stage 3 (#222) of the offline closed-loop simulation prog
 
 ## 2. Architecture & Design Decisions
 
-### 2.1 Physiological Predictor (`core/model/`)
+All core sources live under `plus/closedloop/core/src/commonMain/kotlin/app/aaps/plus/closedloop/core/`.
+
+### 2.1 Physiological Predictor
 
 - **11-state Hovorka 2004 ODEs (`HovorkaModel`):**
   - Subcutaneous insulin chain (`EQ-PUB-MATH-0002`): `S1 -> S2 -> I` (`dS1/dt = u - S1/t_maxI`, `dS2/dt = (S1 - S2)/t_maxI`, `dI/dt = S2/(t_maxI * V_I) - k_e * I`).
@@ -34,7 +36,7 @@ Engineering record for Stage 3 (#222) of the offline closed-loop simulation prog
   3. 50 g meal balance paired with `50 / carbRatio` U bolus via physical bioavailability `A_G in [0.70, 0.88]` — applying a single-step `V_G/BW` adjustment (`0.80×` or `1.25×` of `0.15`, clamped to `[0.105, 0.23] L/kg`) and refitting if `A_G` saturates with `|residual| > 0.35 mmol/L`.
   - In `HovorkaMpcController`, identity/formulation changes (`bwKg`, `configuredTdd`, `peak`, `DIA`, `concentration`) recreate the estimator, while diurnal schedule/target transitions (`scheduledBasalUph`, `ISF`, `IC`, `targetGlucoseMgdl`) update the base parameters **in-place** without wiping EKF states, covariance `P`, or `SlowParameterAdapter` deviates/accumulators.
 
-### 2.3 Estimator, Carb Reconciliation & Timescale Separation (`core/estimator/`)
+### 2.3 Estimator, Carb Reconciliation & Timescale Separation
 
 - **Delivered-insulin history propagator (`InsulinHistoryPropagator`, `EQ-PUB-MATH-0014`):** Integrates app-visible delivered boluses (`NORMAL`, `SMB`; excluding invalid and `PRIMING`), temp basals (absolute, percentage split across diurnal basal boundaries, emulated suspend), and extended boluses (both normal additive and TBR-emulating) chronologically at sub-minute segment-boundary resolution into `(S1, S2, I, x1, x2, x3)`. Pure scheduled-basal gaps between TBRs stay delegated to `scheduledBasalLookup` so multi-hour diurnal basal schedules are preserved. Every delivered unit enters `S1` exactly once; no separate IOB-derived glucose effect is subtracted from prediction. A lookback-scoped canonical fingerprint (including segment duration sums and `(startMs, endMs, rateBits)` content hashes so `0.0 U/h` suspend edits are always caught) detects retroactive history changes (`LOSE_ANSWER`, `STOP_NEXT_BOLUS_AT`, `BOLUS_ON_PUMP`, clock-skew normalization) and triggers a deterministic rebuild over the 10-hour lookback window without double-counting. On cold start with unknown prior history (`unknownPriorHistory = true`), above-basal insulin is suppressed until history coverage reaches `coldStartWindowMinutes` (`180 min`).
 - **Fast 5-minute 4-state EKF (`HovorkaEkfEstimator`):** Estimates `z = [Q1, Q2, C, F_c]` with Joseph-form symmetric PSD 4×4 covariance updates and finite-difference Jacobians. `F_c` (mmol/min) follows a bounded Ornstein-Uhlenbeck decay (`tau = 45 min` in estimation, `tau = 22 min` in MPC forward projection, clamped to `±0.028 * BW` mmol/min) so transient disturbances cannot extrapolate across 4 hours and cause insulin stacking.
@@ -45,7 +47,7 @@ Engineering record for Stage 3 (#222) of the offline closed-loop simulation prog
 - **Announced-carb entry & reconciliation (resolving the `plan.md` open decision):** Unified hybrid feed-forward + bounded residual model. Causal announced carbs enter `D1 -> D2 -> U_G` once per event (with extended carbs in historical replay emitted as immutable causal 5-minute slices rather than rewritten early impulses) to provide 4-hour feed-forward meal prediction; the fast EKF disturbance `F_c` continuously reconciles carb-counting errors, gut flux-ceiling mismatch, and unannounced meals (`D1 = D2 = 0`) within the same controller.
 - **Slow bounded T1D parameter adaptation (`SlowParameterAdapter`):** Standardised deviates `p = (pSens, pEgp, pF01, pTmaxI, pAg)` hard-boxed to `[-2.5, +2.5]` SD (Hovorka 2004 §3.2) mapped via strictly positive log-normal transforms centered on the subject's personalized T1D prior (not Hovorka 2002's lean non-diabetic males). Stage 3 actively adapts `pSens` (from fasting windows) and `pAg` (from postprandial windows) while holding `pEgp, pF01, pTmaxI` fixed at `0.0`. Enforces multi-day timescale separation (`>= 6 h` cadence, `>= 36` clean samples, fasting gated on `D1 + D2 < 2 mmol`, `glucose in 3.8..9.5 mmol/L`, low glucose ROC `<= 0.08 mmol/L per 5 min`, and bounded `F_c/BW in [-6.0e-3, +4.5e-3]` so unannounced meals/snacks cannot masquerade as insulin resistance; flux deadbands `4e-4` fasting / `2.5e-3` postprandial; L2 prior regularisation; single-update step capped at `slowAdaptationMaxDailyStepSd * min(elapsedDays, 1.0) <= 0.35 SD`). Slow adaptation never loosens any hard safety limit.
 
-### 2.4 Receding-Horizon Move-Blocked MPC & AAPS Actuation Mapper (`core/mpc/`)
+### 2.4 Receding-Horizon Move-Blocked MPC & AAPS Actuation Mapper
 
 - **Horizon & move blocking (`MoveBlockedMpcSolver`):** 4-hour prediction horizon (`N = 48` at 5-min steps) with 4 move blocks:
   - Block 0 (`0–5 min`, `v0`): immediate rate covering TBR + optional discrete SMB equivalent,
@@ -147,8 +149,11 @@ Genuine non-Hovorka structural mismatch (UVA/Padova S2008 family, `adult#001..ad
 
 All 9 Hovorka MPC runs on `simglucose==0.2.11` (including `UNANNOUNCED_UAM`) pass Tier 1 (`0` plasma `< 54 mg/dL`, `<= 0.37%` plasma TBR `< 70 mg/dL`, `98.7%–100.0%` sTIR).
 
-## 5. What Remains for Stage 4
+## 5. Hand-off to Stage 4 (implemented)
 
-- Independent safety supervisor module outside the optimiser (Patek/Kovatchev modular separation), including infusion-set / occlusion failure detection and cumulative unabsorbed-insulin caps.
-- Dedicated unannounced-meal (UAM) disturbance detector/estimator tuning to close the remaining `-5.8 pp` median UAM TIR gap vs Oref1 while preserving `0.00%` TBR<70.
-- Stress testing under scripted multi-day sensitivity shifts, exercise drops, autocorrelated CGM drift, and larger carb-counting errors (`20–25%`).
+Stage 4 implements all three remaining items in `:plus:closedloop:core` and `:plus:closedloop:sim`
+([stage4-safety-and-uam.md](stage4-safety-and-uam.md)):
+
+- Independent post-optimizer safety supervisor (`SafetySupervisor`), sliding-window infusion-set / occlusion failure detector (`SetFailureDetector`), and cumulative unabsorbed-insulin caps.
+- Proactive unannounced-meal disturbance layer (`UamDisturbanceTracker`) closing and surpassing the `-5.8 pp` median UAM TIR gap vs Oref1 while preserving `0.00%` plasma TBR<70.
+- Adversarial stress suite (`HovorkaMpcSafetyStressTest` + `OccludedPlant`) covering scripted sensitivity shifts, exercise drops, CGM gaps/compression lows/future-dated readings, large unannounced meals, overestimated TDD, and occlusion.

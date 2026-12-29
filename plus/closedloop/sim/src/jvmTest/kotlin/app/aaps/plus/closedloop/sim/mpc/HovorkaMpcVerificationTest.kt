@@ -1,6 +1,5 @@
 package app.aaps.plus.closedloop.sim.mpc
 
-import app.aaps.core.data.configuration.Constants
 import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.data.Block
@@ -9,7 +8,6 @@ import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
-import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.profile.SimEffectiveProfile
 import app.aaps.plus.closedloop.sim.pump.AppVisibleLedgerSnapshot
@@ -49,12 +47,6 @@ import org.junit.jupiter.api.Test
 class HovorkaMpcVerificationTest {
 
     private val runner = SimRunner()
-
-    @Test
-    fun unitBoundaryMatchesAapsConstantsExactly() {
-        assertThat(HovorkaUnits.MMOLL_TO_MGDL).isEqualTo(Constants.MMOLL_TO_MGDL)
-        assertThat(HovorkaUnits.M0_MMOL_PER_G).isWithin(1e-12).of(1000.0 / (10.0 * Constants.MMOLL_TO_MGDL))
-    }
 
     @Test
     fun threeDayAnnouncedScenariosPassTier1SafetyOnReferenceAndHardSubject() {

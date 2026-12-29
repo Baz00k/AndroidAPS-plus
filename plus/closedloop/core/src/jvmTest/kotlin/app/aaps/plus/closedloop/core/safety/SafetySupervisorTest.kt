@@ -201,7 +201,6 @@ class SafetySupervisorTest {
         assertRejected(base, SafetySupervisor(SafetySupervisorConfig(staleCgmCutoffMinutes = 0)))
         assertRejected(base, SafetySupervisor(SafetySupervisorConfig(staleSuspendGlucoseMmolL = 0.0)))
         assertRejected(base, SafetySupervisor(SafetySupervisorConfig(minInterBolusLockoutMs = -1L)))
-        assertRejected(base, SafetySupervisor(SafetySupervisorConfig(defaultTbrDurationMinutes = 0)))
     }
 
     @Test
@@ -265,16 +264,6 @@ class SafetySupervisorTest {
         assertThat(result.overridden).isTrue()
         assertThat(result.violations).contains(SafetyViolation.NON_FINITE_OR_INVALID_COMMAND)
         assertClose(result.command.rateUph, 0.0)
-        assertThat(result.command.bolusUnits).isNull()
-    }
-
-    @Test
-    fun `non-finite candidate duration uses default tbr duration`() {
-        val result = SafetySupervisor().supervise(
-            input(candidate = candidate(rateUph = 1.5, durationMinutes = 0, bolusUnits = 0.3))
-        )
-        assertThat(result.violations).contains(SafetyViolation.NON_FINITE_OR_INVALID_COMMAND)
-        assertThat(result.command.durationMinutes).isEqualTo(SafetySupervisorConfig().defaultTbrDurationMinutes)
         assertThat(result.command.bolusUnits).isNull()
     }
 

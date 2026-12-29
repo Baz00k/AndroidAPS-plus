@@ -15,13 +15,7 @@ class JaebLoopSubject(
     val wizard: List<DelimitedTable>
 )
 
-/**
- * Reads the Loop Observational Study (https://public.jaeb.org/dataset/560, "Loop study public dataset 2023-01-31").
- *
- * The archive is handed out against a form with name and terms, so names and units come from projects that parsed it and quote its
- * DataGlossary.rtf, not from its bytes: github.com/nudgebg/babelbetes `docs/data_sets/LOOP.md` and
- * `babelbetes/studies/loop.py`, and github.com/Center-for-Diabetes-Technology/DIAX `scripts/loop.py`.
- */
+/** Reads the Loop Observational Study (public.jaeb.org/dataset/560) using the column conventions of babelbetes and DIAX. */
 object JaebLoopReader {
 
     fun read(subject: JaebLoopSubject, label: String): HistoricalDataset {

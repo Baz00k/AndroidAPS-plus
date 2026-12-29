@@ -4,6 +4,10 @@ The third AAPS+ goal: an insulin-only closed-loop algorithm in the style of the 
 (Hovorka MPC, the algorithm in CamAPS FX), as its own APS plugin, with a harness that verifies it on
 simulations and on real data.
 
+**Status:** Stages 0–6 are implemented on `feat/closed-loop-mpc`. Each stage record and the maintainer entry point
+are indexed in [README.md](README.md); the Stage 1 maintainer personal baseline remains to be recorded
+([replay.md](replay.md#personal-baseline)). Neither simulation nor replay is clinical validation.
+
 Research behind this plan is in [research/](research/); the specification inherited from the legacy fork is
 in [inherited/SPEC.md](inherited/SPEC.md) (whose AAPS integration section is superseded by
 [research/aaps-integration-surface.md §8](research/aaps-integration-surface.md)). Findings below carry a
@@ -40,9 +44,11 @@ about its algorithm. The 70% and 80% targets stand as what we are aiming at.
 
 They are still unusable as an engineering gate. A TIR figure cannot tell us whether the algorithm was good or
 the week was easy, and an absolute TIR out of a simulator says almost nothing, because it is set mostly by
-the simulated patient. **The real-world benchmark is the maintainer's own recorded history**, measured from it
-in stage 1, against the same periods: what oref1 actually achieved for this user is what a new controller has
-to beat. Trial numbers stay as context for how hard the unannounced-meal case is, nothing more.
+the simulated patient. **The real-world benchmark is the maintainer's own recorded history** against the same
+periods: what oref1 actually achieved for this user is what a new controller has to beat (the reader and replay
+tooling is implemented; the personal baseline is still to be recorded — see
+[replay.md § Personal baseline](replay.md#personal-baseline)). Trial numbers stay as context for how hard the
+unannounced-meal case is, nothing more.
 
 ## How we will know it works
 
@@ -159,27 +165,26 @@ hyperglycaemia episodes, mostly set failures — noting an open-label device-rel
 *Gate: every Tier 1 safety property (including occlusion detection) holds; Tier 2 paired comparison passes on
 both announced and unannounced scenarios.*
 
-**Stage 5 — AAPS plugin.** Its own module (`:plus:closedloop` — either a plain Android `plus/` library wrapping
-the pure JVM core, using the seven upstream seams in
-[research/aaps-integration-surface.md](research/aaps-integration-surface.md), or a KMP module which also adds
-the mandatory `ios/shell/build.gradle.kts`, `ShellInfo.LINKED_MODULES`, and `StringOwnerModules.kt` seams).
-Max IOB, LGS, SMB permission, joint TBR+SMB exposure bounds, `tempBasalFallback`, and non-finite rejection are
-all enforced inside the plugin because shared code does not enforce them. Happy-path loop wiring and Android
-timing are verified on an emulator against `VirtualPumpPlugin` (`LoopTest`); composed delivery failure paths
-are verified against a fault-injectable emulated pump (`PumpEmulatorControl` / YpsoPump or DanaRS emulator
-rig), because `VirtualPumpPlugin` has no failure modes.
+**Stage 5 — AAPS plugin (implemented).** Implemented as `:plus:closedloop`, a plain Android `plus/` library
+wrapping the pure JVM core and using the seven upstream seams in
+[research/aaps-integration-surface.md](research/aaps-integration-surface.md); see
+[stage5-plugin.md](stage5-plugin.md). Max IOB, LGS, SMB permission, joint TBR+SMB exposure bounds,
+`tempBasalFallback`, and non-finite rejection are all enforced inside the plugin because shared code does not
+enforce them. Happy-path loop wiring and Android timing are verified on an emulator against
+`VirtualPumpPlugin` (`LoopTest`); composed delivery failure paths are verified against a fault-injectable
+emulated pump (`PumpEmulatorControl` / DanaRS emulator rig), because `VirtualPumpPlugin` has no failure modes.
 *Gate: happy-path wiring passes on `VirtualPumpPlugin` and all composed delivery failure paths pass on a
 fault-injectable pump emulator.*
 
-**Stage 6 — Shadow, then supervised.** Shadow mode runs out-of-band alongside oref1 on the maintainer's phone
-with a bounded timeout and its own dedicated file/log store — **never writing to `apsResults`,
+**Stage 6 — Shadow, then supervised (implemented).** Shadow mode runs out-of-band alongside oref1 on the
+maintainer's phone with a bounded timeout and its own dedicated file/log store — **never writing to `apsResults`,
 `LoopPlugin.lastRun`, or `devicestatus`** (because `IsfForCarbs` reads all `apsResults` rows regardless of
-algorithm, so a shadow row with `variable_sens = null` silently alters live COB and Bolus Wizard ISF).
-Decisions are compared on live data for weeks. Before any row with a new `APSResult.Algorithm` enum is ever
-written to a real phone's `androidaps.db`, establish and test a rollback procedure, because
-`Converters.toAlgorithm` decodes with `valueOf` and older or stock AAPS builds will crash reading unknown
-enum rows. Only after shadow review and rollback verification: supervised live use with carbs announced, and
-only then without.
+algorithm, so a shadow row with `variable_sens = null` silently alters live COB and Bolus Wizard ISF). See
+[stage6-shadow-and-rollback.md](stage6-shadow-and-rollback.md) for the log schema, report CLI, rollback
+procedure, and supervised transition protocol. Decisions are compared on live data for weeks. A backup-and-purge
+rollback procedure is implemented and tested because `Converters.toAlgorithm` decodes with `valueOf` and older
+or stock AAPS builds will crash reading unknown enum rows. Only after shadow review and rollback verification:
+supervised live use with carbs announced, and only then without.
 *Gate: the maintainer's judgement on shadow divergence they have read, plus a verified database rollback path.*
 
 Stages 0–2 are independent of which controller we build and are worth doing whatever the algorithm turns out
@@ -218,12 +223,17 @@ Carried here so the plan does not lose them:
 - **The Stage 5 plugin is a plain Android library.** `:plus:closedloop` wraps the pure JVM core and needs only the
   seven seams in [research/aaps-integration-surface.md §7](research/aaps-integration-surface.md).
 
-## Open decisions
+## Resolved and open questions
+
+Resolved by Stage 3 ([stage3-controller.md](stage3-controller.md)):
+
+- **Carb entry** enters as causal announced-carb feed-forward plus a bounded EKF disturbance `F_c` that
+  reconciles counting errors, gut mismatch, and unannounced meals within the same controller.
+- **Body weight and initial TDD** come from explicit body weight (75 kg adapter fallback, clamped 10–300 kg)
+  and bounded TDD against profile-implied TDD and closed-loop feedback (`FSCA ET4929` guard).
+
+Remaining open question:
 
 - **Whether the glucose target band widens** while unannounced-meal behaviour is immature, trading time in
-  range for time below range.
-- **How carb entry enters the model.** As a known meal input to the predictor, as a prior on an estimated
-  meal flux that the estimator may override when the response disagrees, or both depending on confidence.
-  Stage 3 has to settle this and it decides how announced and unannounced share one controller.
-- **How body weight and initial TDD are sourced and bounded** in AAPS+ (plugin preferences vs derived profile
-  settings, and how TDD feedback from the controller's own delivery is decoupled).
+  range for time below range. Supervised rollout in [stage6-shadow-and-rollback.md](stage6-shadow-and-rollback.md)
+  gates when unannounced meals are enabled.

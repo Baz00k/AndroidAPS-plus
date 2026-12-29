@@ -14,8 +14,8 @@ AndroidAPS.
 | Rotating NDJSON log store | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/shadow/ShadowLogStore.kt` | Writes UTC daily files `shadow-YYYY-MM-DD.ndjson` under `<filesDir>/closedloop/shadow/` with 30-day / 32 MiB bounded retention, atomic bundle export, and clear |
 | Wire contracts & UI state | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/shadow/ShadowContracts.kt` | Wire-compatible `aapsplus-shadow-v1` DTOs with `StrictFiniteDoubleSerializer`, `ShadowArchiveStats`, `HovorkaShadowUiState`, and `HovorkaShadowControlSurface` |
 | Database rollback engine | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/rollback/HovorkaDatabaseRollback.kt` | Inspects `apsResults` for non-stock algorithm rows, exports all `HOVORKA_MPC` rows to an archival NDJSON backup first, clears self-referential `referenceId` links and deletes `WHERE algorithm = 'HOVORKA_MPC'` in a single SQLite transaction, and verifies post-purge stock-enum compatibility |
-| Shadow status & rollback UI | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/compose/HovorkaShadowComposeContent.kt`, `HovorkaShadowViewModel.kt` | Displays shadow status, latest paired live-vs-shadow cycle in the user's `GlucoseUnit`, archive stats, **Export Shadow Logs**, confirmed **Clear Shadow Logs** dialog, and confirmed **Purge HOVORKA_MPC Rows for Rollback** dialog |
-| Offline analyzer & CLI | `plus/closedloop/sim/src/commonMain/kotlin/app/aaps/plus/closedloop/sim/shadow/`, `ShadowReportCli.kt` | Streaming `ShadowLogCodec`, multi-file `ShadowLogArchive`, constant-memory `ShadowDivergenceAnalyzer`, Markdown renderer, and `:plus:closedloop:sim:shadowReportCli` |
+| Shadow status & rollback UI | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/compose/HovorkaShadowComposeContent.kt`, `HovorkaShadowViewModel.kt` | Native Material3 `PullToRefreshBox` screen (pull-to-refresh matching `plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/compose/OpenAPSScreen.kt`; the redundant top **Refresh** button is removed on both `HovorkaMpcComposeContent` and `HovorkaShadowComposeContent`) displaying shadow status, latest paired live-vs-shadow cycle in the user's `GlucoseUnit`, archive stats, **Export Shadow Logs**, confirmed **Clear Shadow Logs** dialog, and confirmed **Purge HOVORKA_MPC Rows for Rollback** dialog |
+| Offline analyzer & CLI | `plus/closedloop/sim/src/commonMain/kotlin/app/aaps/plus/closedloop/sim/shadow/`, `plus/closedloop/sim/src/jvmMain/kotlin/app/aaps/plus/closedloop/sim/shadow/ShadowReportCli.kt` | Streaming `ShadowLogCodec`, multi-file `ShadowLogArchive`, constant-memory `ShadowDivergenceAnalyzer`, Markdown renderer, and `:plus:closedloop:sim:shadowReportCli` |
 
 Zero production upstream files were edited in Stage 6 (only `app/src/test/kotlin/app/aaps/di/metro/ContributedPluginsTest.kt`
 added order key `905`).
@@ -109,18 +109,8 @@ Never uninstall AAPS or downgrade below `DATABASE_VERSION = 36` on a physical de
 
 ### Automated Unit Tests & Builds
 
-Command run inside `/home/dev/.t3/worktrees/AndroidAPS-plus/t3-17cd803f-b6635a491a41b6ef`:
-
-```bash
-./gradlew :plus:closedloop:testDebugUnitTest \
-  :plus:closedloop:core:jvmTest \
-  :plus:closedloop:sim:jvmTest \
-  :app:testFullDebugUnitTest \
-  :app:assembleFullDebug \
-  :app:assembleFullDebugAndroidTest \
-  :ios:shell:checkMigratedModules \
-  --no-daemon
-```
+Canonical Gradle commands are in [README.md](README.md#verification). Totals recorded at Stage 6 verification
+(test counts can change as suites evolve):
 
 | Module / Check | Result |
 |---|---|
@@ -143,8 +133,8 @@ Command run inside `/home/dev/.t3/worktrees/AndroidAPS-plus/t3-17cd803f-b6635a49
    - `realRoomSqliteDatabaseRollback_exportsAndPurgesHovorkaRows_preservingSmbAndTherapyData`: built a real file-backed Room database (`PRAGMA user_version == 36`) on `Compat_API33` with `SMB` + a versioned same-timestamp `HOVORKA_MPC` `referenceId` foreign-key chain + `Bolus`/`TemporaryBasal`/`GlucoseValue` therapy rows; confirmed pre-rollback rejection by stock enum set `{UNKNOWN, AMA, SMB, AUTO_ISF}`; executed rollback via `HovorkaMpcShadowPlugin.purgeHovorkaDatabaseRows()` while the WAL-mode Room `AppRepository` remained **open**; verified archival NDJSON backup contained both purged `HOVORKA_MPC` rows (including the versioned child row with non-null `referenceId`), `0` `HOVORKA_MPC` rows remained, post-rollback DB decoded cleanly under stock enum set, and both the still-open and freshly reopened Room `AppRepository` preserved the `SMB` row and all therapy rows intact.
 
 2. **Live UI Visual Inspection (`Compat_API33`, 1080×2400 via bound `agent-device` + `device_screenshot`):**
-   - Enabled **Hovorka MPC Shadow** under **Configuration → General**, opened the status screen (`/tmp/opencode/stage6-shadow-status.png`), opened the **Purge HOVORKA_MPC rows?** confirmation dialog (`/tmp/opencode/stage6-shadow-rollback-dialog.png`), and confirmed execution against the live `androidaps.db`.
-   - Verified clean Material3 dark layout, proper disabled states for empty log export/clear actions, live `HOVORKA_MPC` DB count (`0`, `Compatible`), clean rollback feedback banner and summary rows, and zero overlap, clipping, or crashes.
+   - Enabled **Hovorka MPC Shadow** under **Configuration → General**, opened the status screen, pulled to refresh through the native Material3 `PullToRefreshBox` (matching `OpenAPSScreen.kt`; no top **Refresh** button), opened the **Purge HOVORKA_MPC rows?** confirmation dialog, and confirmed execution against the live `androidaps.db`.
+   - Verified clean Material3 dark layout, pull-to-refresh indicator without a redundant top **Refresh** button, proper disabled states for empty log export/clear actions, live `HOVORKA_MPC` DB count (`0`, `Compatible`), clean rollback feedback banner and summary rows, and zero overlap, clipping, or crashes.
 
 ## Supervised Maintainer Transition Protocol
 

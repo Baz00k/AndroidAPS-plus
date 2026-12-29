@@ -4,7 +4,7 @@ Engineering record for the Stage 2 structurally mismatched physiological patient
 
 ## 1. Model Equations & Structural Mismatch Axis
 
-`WilinskaMismatchPlant` (`id = "aapsplus-mismatch-v1"`, `plus/closedloop/sim/src/commonMain/kotlin/app/aaps/plus/closedloop/sim/plant/mismatch/`) implements the 12-state variant system pinned in [inherited/equations.jsonl](inherited/equations.jsonl), deliberately diverging from the 2004 two-compartment Hovorka predictor planned for Stage 3:
+`WilinskaMismatchPlant` (`id = "aapsplus-mismatch-v1"`, `plus/closedloop/sim/src/commonMain/kotlin/app/aaps/plus/closedloop/sim/plant/mismatch/`) implements the 12-state variant system pinned in [inherited/equations.jsonl](inherited/equations.jsonl), deliberately diverging from the 2004 two-compartment Hovorka predictor implemented in Stage 3 ([stage3-controller.md](stage3-controller.md)):
 
 | Submodel | Ledger ID | Implemented Equations (Basis A units) | Structural Difference vs 2004 Predictor |
 |---|---|---|---|
@@ -128,18 +128,19 @@ All runs use pre-committed seeds (`sensorNoise=4201`, `mealJitter=4202`, `delive
 ### Interpretation of Calibration Findings
 
 - **Classic SMB** achieves `0.00%` TBR<54 across all 11 subjects and all 3 modes (462 patient-days), with realistic mild TBR<70 on the hardest subject (`adult-08`: `0.55%` Wizard, `1.26%` SMB-only, `1.71%` UAM; `pMin = 64.6–67.7 mg/dL`) and clean monotonic TIR progression (`99.2%` Wizard → `85.0%` SMB-only → `79.9%` UAM) with realistic mean glucose (`122.5 / 130.9 / 132.5 mg/dL`, GMI `6.24%–6.48%`).
-- **Why static-sensitivity Announced + Wizard TIR (`99.2%`) exceeds clinical trial means (`69–75%`):** In a deterministic simulation with exact basal/ISF/IC profiles, zero diurnal or exercise sensitivity drift, `3.0 mg/dL` white CGM noise, `12%` carb-estimation SD, and 100% bolused meals, both `aapsplus-mismatch-v1` and `simglucose` yield ~95–100% TIR. Real-world clinical cohorts include unmodelled sensitivity swings, late/missed meal boluses, autocorrelated CGM error, and larger carb-counting errors; Stage 3+ paired comparisons will include scripted sensitivity shifts and fault scenarios.
+- **Why static-sensitivity Announced + Wizard TIR (`99.2%`) exceeds clinical trial means (`69–75%`):** In a deterministic simulation with exact basal/ISF/IC profiles, zero diurnal or exercise sensitivity drift, `3.0 mg/dL` white CGM noise, `12%` carb-estimation SD, and 100% bolused meals, both `aapsplus-mismatch-v1` and `simglucose` yield ~95–100% TIR. Real-world clinical cohorts include unmodelled sensitivity swings, late/missed meal boluses, autocorrelated CGM error, and larger carb-counting errors; Stage 3/4 paired comparisons and the Stage 4 stress suite cover scripted sensitivity shifts and fault scenarios ([stage3-controller.md](stage3-controller.md), [stage4-safety-and-uam.md](stage4-safety-and-uam.md)).
 - **Why `dynIsfMode = true` induces late postprandial hypo on `adult-08` and `adult-04`:** Untuned logarithmic dynISF (`variable_sens = 1800 / (TDD * ln(BG / 55 + 1))`) ignores profile ISF and compresses `adult-08`'s sensitivity down to `~31 mg/dL/U` during transient `250 mg/dL` postprandial spikes (caused by small `V_G = 7.27 L` + fast gut `t_maxG = 33.3 min`), stacking SMBs on top of slow dual-channel absorption (`T90 = 360 min`). On the other 9 subjects, dynISF keeps `0.00%` TBR<70 in Announced + Wizard.
 
 ## 7. Out-of-Process `simglucose` Cross-Check
 
 `SimglucoseStdioPlant` (`plus/closedloop/sim/src/jvmMain/kotlin/app/aaps/plus/closedloop/sim/plant/simglucose/SimglucoseStdioPlant.kt`) communicates over newline-delimited JSON stdio with `plus/closedloop/sim/tools/simglucose_stdio_plant.py` (with daemon stderr draining, bounded startup/step read timeouts, and fail-fast `UnsupportedOperationException` on `PlantEvent.SensitivityShift`). Neither `simglucose` nor `vpatient_params.csv` is vendored in this repository (MIT code vs unresolved UVA/Padova S2008 cohort provenance, `CLM-PUB-MATH-0071/0072`). The bridge bypasses `simglucose`'s pmol/min pump actuator bug by feeding harness-quantized delivery directly in `U/min` to `T1DPatient`.
 
-Run recipe (pinned to Python `<= 3.11`, `setuptools < 81`, and verified `simglucose==0.2.11`):
+Run recipe (uses `uv` with Python `3.11`, `setuptools<81`, and verified `simglucose==0.2.11`; override `uv` with
+`-Daaps.sim.uvBin=<path>`):
 
 ```bash
 ./gradlew :plus:closedloop:sim:jvmTest \
-  --tests "*SimglucoseCrossCheckTest*" \
+  --tests "*plant.simglucose.SimglucoseCrossCheckTest*" \
   -Daaps.sim.simglucoseCrossCheck=true --no-daemon
 ```
 
@@ -164,6 +165,6 @@ Qualitative finding: `simglucose` S2008's linear `-kp2 * Gp` hepatic glucose-eff
 
 ## 8. Residual Bias & Limitations
 
-- **Shared model family:** Although `aapsplus-mismatch-v1` swaps insulin absorption, `F01c`, renal clearance, gut flux ceiling, and interstitial dynamics relative to the 2004 Hovorka predictor, it remains inside the Hovorka two-compartment glucose / three-action-state model family (`CLM-PUB-MATH-0076`). Passing on `aapsplus-mismatch-v1` alone cannot rule out shared-family bias; Stage 3+ acceptance still requires paired comparison against Oref1 and out-of-process `simglucose` cross-checks.
+- **Shared model family:** Although `aapsplus-mismatch-v1` swaps insulin absorption, `F01c`, renal clearance, gut flux ceiling, and interstitial dynamics relative to the 2004 Hovorka predictor, it remains inside the Hovorka two-compartment glucose / three-action-state model family (`CLM-PUB-MATH-0076`). Passing on `aapsplus-mismatch-v1` alone cannot rule out shared-family bias; acceptance relies on paired comparisons against Oref1 and out-of-process `simglucose` cross-checks ([stage3-controller.md](stage3-controller.md), [stage4-safety-and-uam.md](stage4-safety-and-uam.md)).
 - **Not clinically validated:** Neither `aapsplus-mismatch-v1` nor `simglucose` is FDA-accepted or clinically validated for human dosing decisions.
 - **Static baseline physiology:** Unless scenarios explicitly schedule `PlantEvent.SensitivityShift`, circadian sensitivity oscillations, dawn phenomenon, exercise, fat/protein delayed absorption, and infusion-set degradation are absent.

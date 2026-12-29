@@ -17,10 +17,8 @@ import kotlin.math.round
 internal data class BasalSpan(val startMs: Long, val endMs: Long, val rateUph: Double, val scheduledUph: Double? = null)
 
 /**
- * Collects one subject of a study that recorded delivery but no profile, and turns it into a [HistoricalDataset].
- *
- * Each day gets a profile estimated from the seven days before it, never from later ones. A day whose predecessor has
- * too little basal on record gets none, so its cycles are skipped instead of replayed with a guess.
+ * Collects a study subject without a profile. Each day's profile uses only the previous seven days; a day whose
+ * predecessor has too little basal gets none, so its cycles are skipped rather than guessed.
  */
 internal class DeliveryRecord(private val source: DatasetSource, private val label: String, private val zoneId: String, private val utcOffsetMs: Long) {
 

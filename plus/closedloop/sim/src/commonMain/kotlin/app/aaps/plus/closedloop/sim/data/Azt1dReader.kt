@@ -4,13 +4,7 @@ import app.aaps.core.data.model.BS
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
-/**
- * Reads `CGM Records/Subject N/Subject N.csv` of AZT1D 2025 (doi:10.17632/gk9m674wcx.1, CC BY 4.0): 25 adults on
- * Tandem Control-IQ.
- *
- * Columns and units: arXiv:2506.14789 section III-B. Time zone: the README.txt in the archive. Checked against all 25
- * files, see docs/closed-loop/replay.md.
- */
+/** Reads `CGM Records/Subject N/Subject N.csv` of AZT1D 2025 (doi:10.17632/gk9m674wcx.1, CC BY 4.0). */
 object Azt1dReader {
 
     /** "All times are in local time (Arizona)", which has no daylight saving. */

@@ -74,6 +74,7 @@ internal class HovorkaMpcPluginTest : TestBaseWithProfile() {
     fun `only an engineering dev build can select it`() = runTest {
         select()
         assertThat(plugin.enforcedState()).isNull()
+        assertThat(plugin.isDefault()).isFalse()
         listOf(false to false, true to false, false to true).forEach { (dev, engineering) ->
             build(dev, engineering)
             assertThat(plugin.enforcedState()).isEqualTo(EnforcedState.Disabled)
@@ -87,11 +88,6 @@ internal class HovorkaMpcPluginTest : TestBaseWithProfile() {
         assertThat(plugin.showInList()).isTrue()
         whenever(config.APS).thenReturn(false)
         assertThat(plugin.showInList()).isFalse()
-    }
-
-    @Test
-    fun `it never becomes the APS by default`() {
-        assertThat(plugin.isDefault()).isFalse()
     }
 
     @Test

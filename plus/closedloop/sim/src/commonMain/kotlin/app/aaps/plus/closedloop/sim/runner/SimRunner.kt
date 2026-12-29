@@ -282,8 +282,7 @@ class SimRunner {
             }
 
             val deadlineMs = nowMs + scenario.clock.commandDeadlineOffsetMs
-            // Deliver manual wizard meal bolus causally at exact announceMinute == cycleMinute here;
-            // meals landing on offsetMin 1..4 are bolused inside the 1-minute delivery loop at exact stepMinute.
+            // Cycle-start meals fire here; offset 1..4 meals fire in the minute loop below.
             if (options.mealBolusPolicy.enabled && options.mealBolusPolicy.carbCoverFraction > 0.0) {
                 val mealsAtCycleStart = announcedMealsByMinute[cycleMinute]
                 if (!mealsAtCycleStart.isNullOrEmpty()) {

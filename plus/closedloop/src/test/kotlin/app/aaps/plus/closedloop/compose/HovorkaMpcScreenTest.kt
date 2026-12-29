@@ -4,13 +4,14 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.plus.closedloop.HovorkaMpcControlSurface
@@ -52,14 +53,12 @@ class HovorkaMpcScreenTest {
 
     private lateinit var context: Context
     private lateinit var noRunMessage: String
-    private lateinit var refreshLabel: String
     private lateinit var setChangedLabel: String
 
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
         noRunMessage = context.getString(R.string.closedloop_status_no_run)
-        refreshLabel = context.getString(R.string.closedloop_action_refresh)
         setChangedLabel = context.getString(R.string.closedloop_action_set_changed)
     }
 
@@ -155,6 +154,7 @@ class HovorkaMpcScreenTest {
         assertTextShown("1.4 ms (fallback)")
 
         assertTextShown("186 mg/dL")
+        compose.onNodeWithText("10.3 mmol/L").assertDoesNotExist()
         assertTextShown("0.0123 mmol/min")
         assertTextShown("RISING (72%)")
         assertTextShown("pSens -0.31 / pAg 0.12")
@@ -180,19 +180,14 @@ class HovorkaMpcScreenTest {
     }
 
     @Test
-    fun refreshButton_invokesOnRefresh_andIsDisabledWhileRefreshing() {
+    fun pullToRefresh_invokesOnRefresh_andNoRefreshButtonShown() {
         var refreshed = 0
         setScreen(populatedState(), onRefresh = { refreshed++ })
 
-        compose.onNodeWithText(refreshLabel).assertIsEnabled().performClick()
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
         assertThat(refreshed).isEqualTo(1)
-    }
-
-    @Test
-    fun refreshButton_isDisabledWhileRefreshing() {
-        setScreen(populatedState().copy(isRefreshing = true))
-
-        compose.onNodeWithText(refreshLabel).assertIsNotEnabled()
     }
 
     @Test
@@ -233,22 +228,6 @@ class HovorkaMpcScreenTest {
 
         assertTextShown("10.0 mmol/L")
         compose.onNodeWithText("180 mg/dL").assertDoesNotExist()
-    }
-
-    @Test
-    fun plasmaBg_rendersInMgPerDl_whenUnitIsMgdl() {
-        val base = populatedState()
-        setScreen(
-            base.copy(
-                pluginState = base.pluginState.copy(
-                    glucoseUnit = GlucoseUnit.MGDL,
-                    estimator = base.pluginState.estimator!!.copy(estimatedPlasmaBgMgdl = 180.1559)
-                )
-            )
-        )
-
-        assertTextShown("180 mg/dL")
-        compose.onNodeWithText("10.0 mmol/L").assertDoesNotExist()
     }
 
     @Test

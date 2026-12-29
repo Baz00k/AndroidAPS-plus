@@ -125,8 +125,9 @@ class HistoricalBaselineAnalyzerTest {
     fun `sensor error codes and invalid readings never reach the metrics`() {
         val readings = glucose(1) { 120.0 } + gv(start + 60_000L, 5.0) + gv(start + 120_000L, 900.0) + gv(start + 180_000L, 40.0, valid = false)
         val report = HistoricalBaselineAnalyzer.analyzeByDay(dataset(1, readings))
-        assertThat(report.window.metrics!!.minMgdl).isEqualTo(120.0)
-        assertThat(report.window.metrics!!.maxMgdl).isEqualTo(120.0)
+        val metrics = report.window.metrics!!
+        assertThat(metrics.minMgdl).isEqualTo(120.0)
+        assertThat(metrics.maxMgdl).isEqualTo(120.0)
         assertThat(report.audit.gaps(DataGapKind.CGM_OUT_OF_RANGE_EXCLUDED).single().count).isEqualTo(2)
     }
 

@@ -69,12 +69,8 @@ internal data class SimglucoseStateResponse(
 )
 
 /**
- * Out-of-process `simglucose` [Plant] bridge using newline-delimited JSON over stdio.
- *
- * Keeps `simglucose` and its UVA/Padova S2008 parameter CSV completely external to the repository
- * (MIT code vs unresolved S2008 cohort provenance; Python <= 3.11 + `setuptools<81` + pinned
- * `simglucose==0.2.11`). Passes harness-quantised delivery directly in U/min to `T1DPatient`,
- * bypassing `simglucose`'s pmol/min pump actuator quantisation bug.
+ * Out-of-process `simglucose` [Plant] bridge over NDJSON stdio, keeping simglucose and its UVA/Padova CSV external.
+ * Delivery goes directly in U/min to `T1DPatient`, bypassing simglucose's pmol/min actuator quantisation bug.
  */
 class SimglucoseStdioPlant private constructor(
     startTimeMs: Long,

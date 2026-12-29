@@ -57,12 +57,7 @@ object MismatchProfileDeriver {
     private const val MEAL_TEST_CARBS_G: Double = 50.0
     private const val MEAL_TEST_DURATION_MIN: Int = 480
 
-    /**
-     * Control-subtracted free-fall 1.0 U bolus ISF experiment holding fasting basal `u_b(105)`:
-     * starts two identical plants below renal threshold (`G0 <= 180 mg/dL, < R_thr`), holds both
-     * at `u_b(105)`, gives `1.0 U` to the treated plant, and measures `max_t (BG_0U(t) - BG_1U(t))`.
-     * Captures true Q2 distribution and glucose-effectiveness damping without `u_b(G0)` rebound bias.
-     */
+    /** Control-subtracted free-fall 1 U bolus ISF at fasting basal, avoiding `u_b(G0)` rebound bias. */
     private fun measureControlSubtractedFreeFallIsf(
         params: WilinskaMismatchParameters,
         targetSs: FastingSteadyState
@@ -93,11 +88,7 @@ object MismatchProfileDeriver {
         val remainingFractionByMin: DoubleArray
     )
 
-    /**
-     * Exact euglycaemic clamp at `G = G*` after a `1.0 U` bolus above fasting basal `u_b(G*)`.
-     * Holds `Q1 = Q1*` fixed and records the glucose infusion rate `GIR(t) [mmol/min]` needed to
-     * maintain `dQ1/dt = 0`, giving the undistorted insulin pharmacodynamic (PD) curve and ISF.
-     */
+    /** Exact euglycaemic clamp recording GIR needed to hold `Q1 = Q1*`, giving undistorted PD and ISF. */
     private fun runEuglycaemicClamp1U(
         params: WilinskaMismatchParameters,
         ss: FastingSteadyState
@@ -200,7 +191,6 @@ object MismatchProfileDeriver {
         val params = subject.parameters
         val feasibility = WilinskaSteadyStateSolver.evaluateFeasibilityScreen(params)
 
-        // 1. Exact fasting basal at target midpoint (105 mg/dL = 5.83 mmol/L).
         val targetSs = WilinskaSteadyStateSolver.solveForTargetGlucose(
             params = params,
             targetGlucoseMmol = MismatchUnits.mgdlToMmol(DEFAULT_TARGET_MID_MGDL)
@@ -208,14 +198,9 @@ object MismatchProfileDeriver {
         val exactBasalUph = targetSs.basalUph
         val scheduledBasalUph = roundTo05(exactBasalUph).coerceAtLeast(0.10)
 
-        // 2a. Open-loop 1.0 U euglycaemic clamp at G* = 105 mg/dL for undistorted insulin PD shape
-        // (EmpPeak, T90, and AAPS exponential (peak, DIA) curve fit).
         val clamp = runEuglycaemicClamp1U(params, targetSs)
         val bestPeakMin = clamp.empiricalPeakActionMin
         val t90Min = clamp.empiricalT90Min
-
-        // 2b. Control-subtracted free-fall 1.0 U bolus at fasting basal u_b(105) for realistic ISF
-        // (captures Q2 distribution & glucose-effectiveness damping without u_b(G0) rebound truncation).
         val empiricalIsf = measureControlSubtractedFreeFallIsf(params, targetSs)
 
         val fitGridMinutes = (0..CLAMP_DURATION_MIN step 5).toList()
@@ -250,7 +235,6 @@ object MismatchProfileDeriver {
             diaCandidate += 0.5
         }
 
-        // 3. Open-loop 50 g meal balance at target G* to derive exact empirical IC [g/U].
         fun postMealFinalBg(bolusU: Double): Double {
             val plant = WilinskaMismatchPlant(
                 startTimeMs = 0L,
@@ -340,11 +324,7 @@ object MismatchProfileDeriver {
         )
     }
 
-    /**
-     * Checks both raw unclamped physiological derivations ([DerivedSubjectProfile.empiricalIsfMgdlPerU],
-     * [DerivedSubjectProfile.empiricalCarbRatioGPerU]) and the resulting [ProfileConfig] against
-     * AAPS adult [HardLimits] (non-tautological admission check).
-     */
+    /** Checks raw derivations and the resulting [ProfileConfig] against adult AAPS [HardLimits]. */
     fun satisfiesAdultHardLimits(derived: DerivedSubjectProfile): Boolean {
         val icLimits = HardLimits.LIMIT_IC.getValue(HardLimits.AgeType.ADULT)
         return derived.empiricalIsfMgdlPerU in HardLimits.LIMIT_ISF &&
@@ -371,22 +351,9 @@ object MismatchProfileDeriver {
 }
 
 /**
- * Pre-committed 11-subject adult virtual cohort (`jacobs-ref` + `adult-01`..`adult-10`) drawn
- * deterministically from [COHORT_SEED] using documented priors in
- * `docs/closed-loop/inherited/equations.jsonl` (EQ-PUB-MATH-0002 through EQ-PUB-MATH-0009).
- *
- * Documented prior interpretations and truncation rules:
- * - `exp(x) ~ N(...)` in Wilinska 2010 Table 2 (`V_G`, `1/t_maxG`, `k_a_int`) is read as
- *   `ln(x) ~ N(...)` per `docs/closed-loop/research/hovorka-and-camaps.md §2.1`.
- * - Renal clearance prior `R_cl ~ N(0.01, 0.025^2)` (34% negative mass, CLM-PUB-MATH-REVIEW-0010)
- *   is resampled until `R_cl in [0.001, 0.035] min^-1` (strictly positive).
- * - Bioavailability `A_G` is sampled from `U(0.70, 1.00)` (capped at 100% physical conservation).
- * - Sensitivities `(S_IT, S_ID, S_IE)` are correlated lognormal (`r ≈ 0.65`) around Wilinska 2010
- *   Table 1 T1D population means (`18.41e-4`, `5.05e-4`, `0.019`).
- * - Dual-channel absorption rates `(k_ia1, k_ia2)` span Jacobs (`0.0113, 0.0197`) through rapid-acting
- *   aspart PK variability (CV 25%, `SRC-PUB-MATH-0020`).
- * - Candidate draws are screened ONLY on physiological feasibility (`G_ss(0) > 300`, `G_ss(15) < 100`),
- *   fasting basal in `[0.25, 2.8] U/h`, and adult AAPS `HardLimits` — NEVER on controller performance.
+ * Pre-committed 11-subject adult cohort (`jacobs-ref` + `adult-01`..`adult-10`) drawn deterministically from
+ * [COHORT_SEED] using the priors in `docs/closed-loop/inherited/equations.jsonl`. Candidates are screened only on
+ * physiological feasibility, fasting basal and adult AAPS HardLimits, never on controller performance.
  */
 object MismatchCohort {
 
@@ -407,10 +374,6 @@ object MismatchCohort {
             subject.id to MismatchProfileDeriver.derive(subject)
         }
     }
-
-    fun subjectById(id: String): MismatchSubject =
-        allSubjects.firstOrNull { it.id == id }
-            ?: throw IllegalArgumentException("Unknown mismatch cohort subject: $id")
 
     /**
      * Index lookup for `PlantSpec.parameters["subjectIndex"]`: `0` -> `jacobs-ref`, `1..10` -> `adult-01..adult-10`.

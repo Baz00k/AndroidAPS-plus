@@ -6,17 +6,8 @@ import app.aaps.plus.closedloop.sim.plant.PlantEvent
 import app.aaps.plus.closedloop.sim.plant.PlantState
 
 /**
- * Structurally mismatched physiological T1D patient plant (`id = "aapsplus-mismatch-v1"`), built
- * from the variant equations pinned in `docs/closed-loop/inherited/equations.jsonl`:
- * - EQ-PUB-MATH-0003: Wilinska 2005 dual-channel s.c. insulin absorption with Michaelis-Menten local degradation
- * - EQ-PUB-MATH-0004: Remote insulin action (`x1, x2, x3`) with sensitivity shift `s`
- * - EQ-PUB-MATH-0005: Two-compartment glucose kinetics with `EGP >= 0` clamp and corrected `EGP0`
- * - EQ-PUB-MATH-0006: Cambridge-simulator / Wilinska 2010 `F01c` and `F_R`
- * - EQ-PUB-MATH-0007: Gut absorption with Wilinska 2010 mass-conserving flux ceiling
- * - EQ-PUB-MATH-0008: Interstitial glucose compartment (`dC/dt = k_a_int * (G - C)`)
- * - EQ-PUB-MATH-0009: Exact nonlinear fasting steady-state initialization
- *
- * Integrated with sub-stepped classical RK4 (default 5 sub-steps of `0.2 min` per 1-minute step).
+ * Structurally mismatched physiological T1D patient plant (`id = "aapsplus-mismatch-v1"`), following
+ * EQ-PUB-MATH-0003 through EQ-PUB-MATH-0009 in `docs/closed-loop/inherited/equations.jsonl`.
  */
 class WilinskaMismatchPlant(
     startTimeMs: Long,
@@ -70,7 +61,6 @@ class WilinskaMismatchPlant(
             "bolusUnits must be finite and >= 0: ${delivery.bolusUnits}"
         }
 
-        // Apply instantaneous meal impulses and register sensitivity shifts at step start.
         var d1AddMmol = 0.0
         for (event in events) {
             when (event) {
@@ -93,7 +83,6 @@ class WilinskaMismatchPlant(
             }
         }
 
-        // Split bolus impulse [mU] across slow (K) and fast (1-K) s.c. channels.
         val bolusMu = MismatchUnits.bolusUnitsToMu(delivery.bolusUnits)
         if (bolusMu > 0.0 || d1AddMmol > 0.0) {
             odeState = odeState.copy(

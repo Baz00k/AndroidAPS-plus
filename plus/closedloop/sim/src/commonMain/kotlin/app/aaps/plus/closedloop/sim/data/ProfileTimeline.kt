@@ -89,7 +89,6 @@ class ProfileTimeline(dataset: HistoricalDataset) {
 
     private val static = dataset.staticProfiles.filter { it.schedule.isUsable }
 
-    val firstEffectiveMs: Long? = effective.firstOrNull()?.startMs
     val firstStaticMs: Long? = static.firstOrNull()?.startMs
 
     private val minutesWithChange: Set<Long> =

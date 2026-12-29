@@ -7,7 +7,7 @@ Engineering record for Stage 4 (#223) of the offline closed-loop simulation prog
 - **Pure JVM core (`:plus:closedloop:core`):** Remains `jvm()` only, depending solely on `:core:data` (for `Constants.MMOLL_TO_MGDL = 18.01559`), with zero Android/Compose dependencies.
 - **Zero upstream edits:** All Stage 4 production, test, and documentation changes live strictly under `plus/closedloop/` and `docs/closed-loop/`; `:ios:shell:checkMigratedModules` remains green.
 
-## 2. Independent Modular Safety Supervisor (`core/safety/SafetySupervisor.kt`)
+## 2. Independent Modular Safety Supervisor (`plus/closedloop/core/src/commonMain/kotlin/app/aaps/plus/closedloop/core/safety/SafetySupervisor.kt`)
 
 Following Patek & Kovatchev (2012, `PMC4607512`), `SafetySupervisor` is architecturally decoupled from `MoveBlockedMpcSolver` and `AapsActuationMapper` and runs as the mandatory final stage inside `HovorkaMpcController.step()`. It consumes raw `MpcConstraints` and raw glucose/IOB evidence (`SafetyGlucoseEvidence`), never relies on optimizer feasibility alone, and never lets `SlowParameterAdapter` loosen any hard safety limit.
 
@@ -22,7 +22,7 @@ Following Patek & Kovatchev (2012, `PMC4607512`), `SafetySupervisor` is architec
 7. **Inter-bolus lock-out & spacing:** Enforces a strict **1-minute minimum inter-bolus lock-out** (`60_000L`, zero tolerance — CamAPS FSCA `ET5604`, `MIN_INTER_BOLUS_LOCKOUT`, including `elapsedMs <= 0L` even if `smbIntervalMinutes == 0`) plus `SmbIntervalGate` (`SMB_INTERVAL_GATE`, matching AAPS `TOLERANCE_MS = 6_000L` when `smbIntervalMinutes >= 2`, floored at `60_000L`).
 8. **Independent rate, bolus, SMB-minute, and joint TBR + SMB exposure bounds:** Recomputes `maxSafeBasal = min(maxBasal, maxDailyMult * maxDailyBasal, currentBasalMult * scheduledBasal)` directly from raw `MpcConstraints`, enforces `maxBolusUnits` and `maxSmbBasalMinutes`, quantises rates and boluses to pump steps (including flagging sub-`1e-9` positive candidate boluses as `QUANTIZATION_NON_CONFORMANT`), and enforces `max(0.0, (rate - scheduledBasal) * durationHours) + bolus <= max(0.0, maxIob - currentAppIob)` — ensuring below-basal TBR (negative basal deviation) **never** inflates SMB budget. A final post-quantisation invariant check suspends delivery if any bound could ever fail.
 
-## 3. Infusion-Set / Occlusion Failure Detector (`core/safety/SetFailureDetector.kt`)
+## 3. Infusion-Set / Occlusion Failure Detector (`plus/closedloop/core/src/commonMain/kotlin/app/aaps/plus/closedloop/core/safety/SetFailureDetector.kt`)
 
 Removing manual meal boluses removes the user's cross-check that a bolus failed to absorb (iLet pivotal trial: 214 vs 2 hyperglycaemia events, mostly set failures). `SetFailureDetector` implements a 3-hour sliding-window non-absorption state machine (`OK -> SUSPECTED -> DETECTED`):
 
@@ -35,7 +35,7 @@ Removing manual meal boluses removes the user's cross-check that a bolus failed 
 - **Recovery & fault semantics:** Clears automatically to `OK` once `BG <= 9.5 mmol/L` or sustained downward drop occurs after site replacement (`dropFromPeak >= 1.4 mmol/L` with `drop30m >= 0.8 mmol/L` or 3 consecutive drops with `drop15m >= 0.4 mmol/L`); holds state across CGM gaps, future-dated ticks, and duplicate `readingTimeMs`; resets cleanly on `onRestart()`, `onSiteChanged()`, `IdentityKey` change, and backwards clock steps.
 - **Calibration outcome:** **0 false-positive `DETECTED` triggers** across all 462 patient-days (11 subjects × 14 days × all 3 modes), while detecting both full (`0%`) and severe partial (`25%`) occlusions within `<= 4 h` in `HovorkaMpcSafetyStressTest`.
 
-## 4. Proactive Unannounced-Meal (UAM) Disturbance Layer (`core/uam/UamDisturbanceTracker.kt`)
+## 4. Proactive Unannounced-Meal (UAM) Disturbance Layer (`plus/closedloop/core/src/commonMain/kotlin/app/aaps/plus/closedloop/core/uam/UamDisturbanceTracker.kt`)
 
 Stage 3 Hovorka MPC trailed Oref1 Classic SMB on Unannounced UAM (`74.07%` vs `79.87%`) while holding `0.00%` pTBR<70 and `pMinWorst = 93.8 mg/dL`. Root-cause analysis identified four structural bottlenecks in unannounced operation (`D1 + D2 = 0`), each resolved cleanly without altering announced-meal performance:
 
@@ -139,6 +139,6 @@ All 16 deterministic PR tests (`nanoTimeProvider = { 0L }`) pass in `:plus:close
 5. **Large unannounced meals & exercise:** `85 g` and `100 g` unannounced meals trigger `RISING -> PEAK_OR_FALLING` proactively and pass Tier 1; `+50%` 3-hour `SensitivityEvent` suspends safely and direct model-free PLGS suspends on high active IOB.
 6. **Full (`0%`) and severe partial (`25%`) infusion-set occlusion (`OccludedPlant`):** Both transition to `SetFailureState.DETECTED` within `<= 4 h`, command strictly less insulin during the occlusion window than an unguarded controller (`> 0.5 U` bounded reduction), freeze `SlowParameterAdapter.deviates.pSens` throughout `DETECTED` (with `freezeSlowAdaptation` directly unit-tested in `HovorkaEstimatorTest`), and automatically clear to `OK` and recover plasma glucose `< 200 mg/dL` after site change with `0` plasma samples `< 54 mg/dL`.
 
-## 8. Ready for Stage 5
+## 8. Hand-off to Stage 5 (implemented)
 
-Stage 4 completes the offline pure-JVM controller, safety supervisor, occlusion detector, and UAM disturbance stack. Stage 5 will wrap `:plus:closedloop:core` in the AAPS plugin module, enforce the same safety invariants at the live `APS` plugin boundary, and verify happy-path and composed pump-emulator fault flows on an Android emulator.
+Stage 4 completes the offline pure-JVM controller, safety supervisor, occlusion detector, and UAM disturbance stack. Stage 5 wraps `:plus:closedloop:core` in the `:plus:closedloop` AAPS plugin module, enforces the same safety invariants at the live `APS` plugin boundary, and verifies happy-path and composed pump-emulator fault flows on an Android emulator ([stage5-plugin.md](stage5-plugin.md)). Stage 6 adds out-of-band shadow mode and database rollback ([stage6-shadow-and-rollback.md](stage6-shadow-and-rollback.md)).

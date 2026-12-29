@@ -3,11 +3,8 @@ package app.aaps.plus.closedloop.sim.shadow
 import kotlin.math.abs
 
 /**
- * Compares the live and the shadow decisions of a log, one record at a time and in constant memory. Records come in
- * chronological order, each timestamp once.
- *
- * A decision that leaves the running basal alone is compared by the basal that then runs, for both sides the last live
- * temporary basal in the log. That it was enacted as commanded is an assumption: the log does not say.
+ * Compares live and shadow decisions in chronological order, once per timestamp. An unchanged basal is compared by
+ * the last logged live temporary basal, which assumes it was enacted as commanded.
  */
 class ShadowDivergenceAnalyzer(private val topN: Int = DEFAULT_TOP) {
 

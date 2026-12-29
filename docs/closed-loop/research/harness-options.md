@@ -1,7 +1,9 @@
 # Test harness for the new closed-loop controller: options and recommendation
 
 Research only. No code was written into the repository for this document; the measurements of external tools in
-section 4 were made in a throwaway directory under `/tmp`.
+section 4 were made in a throwaway directory under `/tmp`. **Status update:** the recommendation below is
+implemented as `:plus:closedloop:sim` and `:plus:closedloop:core` (Stages 0–6 on `feat/closed-loop-mpc`); see
+[../README.md](../README.md) for the current module map and verification commands.
 
 The question: what harness can verify a model-predictive controller on real data and in simulation, with
 reproducible scenarios, before anything reaches a pump. `docs/closed-loop/inherited/SPEC.md:143-153` ("Evaluation")
