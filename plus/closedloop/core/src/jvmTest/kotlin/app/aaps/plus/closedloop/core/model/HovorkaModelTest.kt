@@ -556,6 +556,69 @@ class HovorkaModelTest {
     }
 
     @Test
+    fun personalizationUsesScaledLinearFreeFallProbeForHighIsfLeanSubject() {
+        val input = SubjectPersonalizationInput(
+            bodyWeightKg = 38.0,
+            configuredTddUnits = 11.7,
+            scheduledBasalUph = 0.30,
+            isfMgdlPerU = 128.0,
+            carbRatioGPerU = 45.0,
+            targetGlucoseMgdl = 110.0,
+            insulinFormulation = lispro
+        )
+        val prior = HovorkaPersonalization.personalize(input)
+        val params = prior.baseParameters
+        assertThat(params.egp0PerKgMmolPerMin).isGreaterThan(0.011)
+        assertThat(params.egp0PerKgMmolPerMin).isLessThan(0.022)
+        assertThat(abs(prior.fastingSteadyState.basalUph - 0.30)).isLessThan(1e-4)
+
+        val targetMmol = HovorkaUnits.mgdlToMmol(110.0)
+        val steady = HovorkaSteadyStateSolver.solveForTargetGlucose(params, targetMmol)
+        val startMmol = minOf(params.renalThresholdMmolL - 0.3, maxOf(targetMmol + 2.5, 8.5))
+        val probeUnits = (45.0 / 128.0).coerceIn(0.20, 1.0)
+        val control = HovorkaSteadyStateSolver
+            .solveEquilibriumForBasalAndGlucose(params, steady.basalUph, startMmol)
+            .toDoubleArray()
+        val treated = control.copyOf()
+        treated[HovorkaState.IDX_S1] += HovorkaUnits.bolusUnitsToMu(probeUnits)
+        val scratch = Rk4Scratch()
+        var maxDropMmol = 0.0
+        repeat(108) {
+            HovorkaIntegrator.stepInPlace(control, params, 5.0, steady.basalMuPerMin, 0.0, 1, scratch)
+            HovorkaIntegrator.stepInPlace(treated, params, 5.0, steady.basalMuPerMin, 0.0, 1, scratch)
+            val drop = (control[HovorkaState.IDX_Q1] - treated[HovorkaState.IDX_Q1]) / params.vGL
+            if (drop > maxDropMmol) maxDropMmol = drop
+        }
+        val modelIsf = maxDropMmol * HovorkaUnits.MMOLL_TO_MGDL / probeUnits
+        assertThat(modelIsf).isWithin(8.0).of(128.0)
+    }
+
+    @Test
+    fun personalizationBisectsVgBelowPointOneTwoForHighIsfToCarbRatioProfile() {
+        val input = SubjectPersonalizationInput(
+            bodyWeightKg = 125.0,
+            configuredTddUnits = 118.0,
+            scheduledBasalUph = 2.70,
+            isfMgdlPerU = 12.1,
+            carbRatioGPerU = 3.4,
+            targetGlucoseMgdl = 110.0,
+            insulinFormulation = lispro
+        )
+        val prior = HovorkaPersonalization.personalize(input)
+        val params = prior.baseParameters
+        assertThat(params.vGPerKgL).isAtLeast(0.095)
+        assertThat(params.vGPerKgL).isLessThan(0.12)
+        assertThat(abs(prior.fastingSteadyState.basalUph - 2.70)).isLessThan(1e-4)
+        assertThat(prior.fastingSteadyState.maxStateResidual).isLessThan(1e-11)
+        assertThat(prior.fastingSteadyState.glucoseFluxResidualMmolPerMin).isLessThan(1e-11)
+
+        val targetMmol = HovorkaUnits.mgdlToMmol(110.0)
+        val direct = HovorkaSteadyStateSolver.solveForTargetGlucose(params, targetMmol)
+        assertThat(abs(direct.basalUph - 2.70)).isLessThan(1e-4)
+        assertThat(direct.state.plasmaGlucoseMmol(params)).isWithin(1e-10).of(targetMmol)
+    }
+
+    @Test
     fun derivativesMatchAnalyticFluxesAndGlucoseFluxCorrection() {
         val params = defaultParams()
         val state = HovorkaState(

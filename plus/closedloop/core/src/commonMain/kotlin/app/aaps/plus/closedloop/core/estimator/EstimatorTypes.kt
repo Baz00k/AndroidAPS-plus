@@ -75,7 +75,11 @@ data class EstimatorConfig(
     val slowAdaptationEnabled: Boolean = true,
     val slowAdaptationCadenceMinutes: Int = 360,
     val slowAdaptationMinCleanSamples: Int = 36,
-    val slowAdaptationMaxDailyStepSd: Double = 0.35,
+    val slowAdaptationMaxDailyStepSd: Double = 0.50,
+    val persistentFcRiseTauMinutes: Double = 75.0,
+    val persistentFcFallTauMinutes: Double = 15.0,
+    val persistentFcMaxPerKgMmolPerMin: Double = 0.015,
+    val persistentFcMinGlucoseMmolL: Double = 7.8,
     val staleReadingCutoffMinutes: Int = 12,
     val maxFutureSkewMs: Long = 60_000L
 )
@@ -90,5 +94,6 @@ data class EstimatorSnapshot(
     val innovationMmolL: Double,
     val outlierDownweighted: Boolean,
     val historyCoverageMinutes: Double,
-    val rebuiltHistory: Boolean
+    val rebuiltHistory: Boolean,
+    val persistentPositiveFcMmolPerMin: Double = 0.0
 )

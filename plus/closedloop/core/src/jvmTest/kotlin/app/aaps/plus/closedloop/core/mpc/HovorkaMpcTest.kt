@@ -209,6 +209,87 @@ class HovorkaMpcTest {
     }
 
     @Test
+    fun costBasalNormalizedMovePenaltyReducesOnlyAboveOnePointFiveUphBasal() {
+        val config = MpcConfig()
+        val predicted = doubleArrayOf(6.0)
+        val trajectory = doubleArrayOf(6.0)
+        val blocks = doubleArrayOf(1.0, 1.0, 1.0, 1.0)
+        fun costAtScheduled(scheduled: Double): Double = TargetTrajectory.evaluateCost(
+            predictedPlasmaMmol = predicted,
+            targetTrajectoryMmol = trajectory,
+            blockRatesUph = blocks,
+            previousRateUph = 3.0,
+            scheduledBasalUph = scheduled,
+            currentAppIobUnits = 0.0,
+            targetHighMmolL = 10.0,
+            config = config
+        )
+        val atOne = costAtScheduled(1.0)
+        val atOnePointFive = costAtScheduled(1.5)
+        val atThree = costAtScheduled(3.0)
+        val atFourPointFive = costAtScheduled(4.5)
+        assertThat(atOne).isWithin(1e-12).of(atOnePointFive)
+        assertThat(atThree).isWithin(1e-12).of(atOnePointFive / 2.0)
+        assertThat(atFourPointFive).isWithin(1e-12).of(atOnePointFive / 3.0)
+        assertThat(atThree).isLessThan(atOnePointFive)
+    }
+
+    @Test
+    fun costStickyHyperBoostAppliesAboveNinePointFiveOnlyWithInsufficientIobAndNoFall() {
+        val config = MpcConfig()
+        val noSticky = config.copy(stickyHyperBoost = 0.0)
+        val target = doubleArrayOf(6.0, 6.0, 6.0)
+        val blocks = doubleArrayOf(1.0, 1.0, 1.0, 1.0)
+        fun stickyDelta(predicted: DoubleArray, iob: Double): Double {
+            val withSticky = TargetTrajectory.evaluateCost(
+                predicted, target, blocks, 1.0, 1.0, iob, 10.0, config
+            )
+            val without = TargetTrajectory.evaluateCost(
+                predicted, target, blocks, 1.0, 1.0, iob, 10.0, noSticky
+            )
+            return withSticky - without
+        }
+        val flatDelta = stickyDelta(doubleArrayOf(9.4, 10.4, 10.4), 0.0)
+        val fallingDelta = stickyDelta(doubleArrayOf(9.4, 10.4, 10.1), 0.0)
+        assertThat(flatDelta).isGreaterThan(0.0)
+        assertThat(fallingDelta).isLessThan(flatDelta)
+        assertThat(stickyDelta(doubleArrayOf(10.5, 10.5, 10.5), 3.0)).isWithin(1e-12).of(0.0)
+    }
+
+    @Test
+    fun solverPersistsPositiveFluxWithSlowTauAndIgnoresWhenFluxNonPositive() {
+        val state = steadyState(12.0, insulinMuPerL = 0.0)
+        fun run(flux: Double, persistent: Double): MpcSolveResult = MoveBlockedMpcSolver().solve(
+            initialState = state,
+            params = params,
+            glucoseFluxCorrectionMmolPerMin = flux,
+            targetGlucoseMmolL = targetMmol,
+            targetHighMmolL = targetHighMmol,
+            isfMgdlPerU = isfMgdlPerU,
+            carbRatioGPerU = carbRatioGPerU,
+            constraints = defaultConstraints(),
+            nowMs = 1_000_000L,
+            persistentPositiveFluxMmolPerMin = persistent
+        )
+        val transientOnly = run(0.25, 0.0)
+        val persistent = run(0.25, 0.25)
+        assertThat(persistent.usedFallback).isFalse()
+        assertThat(persistent.predictedPlasmaMmol.max())
+            .isGreaterThan(transientOnly.predictedPlasmaMmol.max())
+        assertThat(persistent.optimalBlockRatesUph.sum())
+            .isGreaterThan(transientOnly.optimalBlockRatesUph.sum())
+
+        for (flux in listOf(-0.15, 0.0)) {
+            val withoutPersistent = run(flux, 0.0)
+            val withPersistent = run(flux, 0.25)
+            assertThat(withPersistent.optimalBlockRatesUph.toList())
+                .isEqualTo(withoutPersistent.optimalBlockRatesUph.toList())
+            assertThat(withPersistent.predictedPlasmaMmol.toList())
+                .isEqualTo(withoutPersistent.predictedPlasmaMmol.toList())
+        }
+    }
+
+    @Test
     fun solverSuspendsOnLowGlucose() {
         val result = solve(MoveBlockedMpcSolver(), lowState(3.4))
         assertThat(result.usedFallback).isFalse()

@@ -14,8 +14,8 @@ object HovorkaPersonalization {
     private const val POPULATION_S_IE: Double = 0.019
     private const val POPULATION_EGP0: Double = 0.0169
     private const val POPULATION_VG_PER_KG: Double = 0.15
-    private const val MIN_VG_PER_KG: Double = 0.105
-    private const val MAX_VG_PER_KG: Double = 0.23
+    private const val MIN_VG_PER_KG: Double = 0.095
+    private const val MAX_VG_PER_KG: Double = 0.1875
     private const val MIN_EGP0: Double = 0.008
     private const val MAX_EGP0: Double = 0.022
     private const val PREFERRED_MIN_EGP0: Double = 0.011
@@ -109,7 +109,7 @@ object HovorkaPersonalization {
                 val reqEgp = requiredEgp0PerKg(alignedScale, baseRef, targetMmol, input.scheduledBasalUph)
                     .coerceIn(PREFERRED_MIN_EGP0, PREFERRED_MAX_EGP0)
                 val candidate = baseRef.withSensitivityScale(alignedScale).copy(egp0PerKgMmolPerMin = reqEgp)
-                val modelDrop = oneUnitFreeFallDropMgdl(candidate, targetMmol)
+                val modelDrop = oneUnitFreeFallDropMgdl(candidate, targetMmol, input.isfMgdlPerU)
                 val ratio = input.isfMgdlPerU / maxOf(modelDrop, 1e-6)
                 val step = sqrt(ratio).coerceIn(0.65, 1.55)
                 alignedScale = (alignedScale * step).coerceIn(minAligned, maxAligned)
@@ -156,8 +156,9 @@ object HovorkaPersonalization {
             return baseRef.withSensitivityScale(finalScale).copy(egp0PerKgMmolPerMin = egp0)
         }
 
-        // First align fasting basal and 1-U ISF; then align meal bioavailability A_G (and V_G if A_G
-        // saturates) so 50 g CHO paired with 50/IC U returns near target instead of falsely predicting hypo.
+        // First align fasting basal and 1-U ISF; then align meal bioavailability A_G (and bisect V_G if A_G
+        // saturates) so 50 g CHO paired with 50/IC U returns near target instead of falsely predicting hypo
+        // or under-predicting postprandial excursions on low-V_G/kg or high-(ISF/IC) subjects.
         var effectiveParams = fitBasalAndIsf(referenceParams)
         var fittedAg = fitAgForMealBalance(effectiveParams, targetMmol, input.carbRatioGPerU)
         if (fittedAg >= MAX_AG - 1e-4 || fittedAg <= MIN_AG + 1e-4) {
@@ -166,10 +167,38 @@ object HovorkaPersonalization {
                 targetMmol,
                 input.carbRatioGPerU
             ) - targetMmol
-            if (residualAtDefault < -0.35 || residualAtDefault > 0.35) {
-                // Smaller V_G increases glucose excursion per gram CHO; larger V_G damps it.
-                val vgScale = if (residualAtDefault < 0.0) 0.80 else 1.25
-                val adjustedVg = (POPULATION_VG_PER_KG * vgScale).coerceIn(MIN_VG_PER_KG, MAX_VG_PER_KG)
+            if (residualAtDefault < -0.35) {
+                var loVg = MIN_VG_PER_KG
+                var hiVg = POPULATION_VG_PER_KG
+                var bestParams = effectiveParams
+                var bestAg = fittedAg
+                var bestAbsErr = kotlin.math.abs(residualAtDefault)
+                repeat(5) {
+                    val midVg = 0.5 * (loVg + hiVg)
+                    val candParams = fitBasalAndIsf(referenceParams.copy(vGPerKgL = midVg))
+                    val err = postMealEndGlucoseMmol(
+                        candParams.copy(aG = MAX_AG),
+                        targetMmol,
+                        input.carbRatioGPerU
+                    ) - targetMmol
+                    if (kotlin.math.abs(err) < bestAbsErr) {
+                        bestAbsErr = kotlin.math.abs(err)
+                        bestParams = candParams
+                        bestAg = MAX_AG
+                    }
+                    // Smaller V_G raises post-meal glucose; larger V_G lowers it.
+                    if (err < 0.0) hiVg = midVg else loVg = midVg
+                }
+                effectiveParams = bestParams
+                fittedAg = fitAgForMealBalance(effectiveParams, targetMmol, input.carbRatioGPerU)
+                if (kotlin.math.abs(
+                        postMealEndGlucoseMmol(effectiveParams.copy(aG = fittedAg), targetMmol, input.carbRatioGPerU) - targetMmol
+                    ) > bestAbsErr
+                ) {
+                    fittedAg = bestAg
+                }
+            } else if (residualAtDefault > 0.35) {
+                val adjustedVg = (POPULATION_VG_PER_KG * 1.25).coerceIn(MIN_VG_PER_KG, MAX_VG_PER_KG)
                 effectiveParams = fitBasalAndIsf(referenceParams.copy(vGPerKgL = adjustedVg))
                 fittedAg = fitAgForMealBalance(effectiveParams, targetMmol, input.carbRatioGPerU)
             }
@@ -231,16 +260,21 @@ object HovorkaPersonalization {
         return 0.5 * (low + high)
     }
 
-    // Control-subtracted 1 U free-fall drop from hyperglycaemia below renal threshold, matching
-    // clinical correction ISF without F01c-floor compression below 4.5 mmol/L.
-    private fun oneUnitFreeFallDropMgdl(params: HovorkaParameters, targetMmol: Double): Double {
+    // Control-subtracted free-fall drop scaled so high-ISF lean subjects stay above the 4.5 mmol/L
+    // F01c-floor compression zone and below the renal threshold.
+    private fun oneUnitFreeFallDropMgdl(
+        params: HovorkaParameters,
+        targetMmol: Double,
+        targetIsfMgdlPerU: Double
+    ): Double {
         val steady = HovorkaSteadyStateSolver.solveForTargetGlucose(params, targetMmol)
         val basal = steady.basalMuPerMin
         val startMmol = minOf(params.renalThresholdMmolL - 0.3, maxOf(targetMmol + 2.5, 8.5))
+        val probeUnits = (45.0 / maxOf(1.0, targetIsfMgdlPerU)).coerceIn(0.10, 1.0)
         val initCtrl = HovorkaSteadyStateSolver.solveEquilibriumForBasalAndGlucose(params, steady.basalUph, startMmol)
             .toDoubleArray()
         val initTreated = initCtrl.copyOf()
-        initTreated[HovorkaState.IDX_S1] += HovorkaUnits.bolusUnitsToMu(1.0)
+        initTreated[HovorkaState.IDX_S1] += HovorkaUnits.bolusUnitsToMu(probeUnits)
         val scratch = Rk4Scratch()
         var maxDropMmol = 0.0
         repeat(FREE_FALL_STEPS) {
@@ -249,7 +283,7 @@ object HovorkaPersonalization {
             val diff = (initCtrl[HovorkaState.IDX_Q1] - initTreated[HovorkaState.IDX_Q1]) / params.vGL
             if (diff > maxDropMmol) maxDropMmol = diff
         }
-        return maxDropMmol * HovorkaUnits.MMOLL_TO_MGDL
+        return (maxDropMmol * HovorkaUnits.MMOLL_TO_MGDL) / probeUnits
     }
 
     private fun postMealEndGlucoseMmol(params: HovorkaParameters, targetMmol: Double, carbRatioGPerU: Double): Double {
