@@ -2,6 +2,10 @@
 
 Read-only source snapshot (captured Dec 2026; treat `:line` references as point-in-time pointers and re-verify against current source after rebases). All paths are repo-relative. No Gradle builds or git operations were run.
 
+**Status update:** `:plus:closedloop` (Android library, `testDebugUnitTest`) and the JVM-only KMP modules
+`:plus:closedloop:core` and `:plus:closedloop:sim` (`jvmTest` each) are now included in `settings.gradle`; see
+[../README.md](../README.md) for the closed-loop module map and canonical commands.
+
 ## 1. Gradle module layout and unit-test tasks
 
 Source of module list: `settings.gradle:13-75`. Task mapping: `AGENTS.md:41-43`. CI task comments: `unit-tests.yml:120-129`.

@@ -5,12 +5,8 @@ import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
 /**
- * Finds the collections of an export by file name: `entries`, `treatments`, `devicestatus` and `profile`, as `.json` or
- * `.json.gz`, split over several files or not.
- *
- * The OpenAPS and Nightscout Data Commons hold `<member id>/direct-sharing-31/entries.json.gz` and the like, and the
- * project's own scripts unpack them to `<member id>_entries.json`:
- * github.com/danamlewis/OpenHumansDataTools `bin/unzip-split-csvify-OpenHumans-data.sh`.
+ * Finds `entries`, `treatments`, `devicestatus` and `profile` files as `.json`/`.json.gz`. Handles both Data Commons
+ * upload folders and unpacked `<member id>_entries.json` layouts.
  */
 object NightscoutExportFiles {
 

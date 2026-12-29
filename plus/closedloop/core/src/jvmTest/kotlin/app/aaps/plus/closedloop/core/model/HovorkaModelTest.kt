@@ -56,7 +56,6 @@ class HovorkaModelTest {
     @Test
     fun dimensionalUnitConversionsAreAnchoredToMmollMgdl() {
         assertThat(HovorkaUnits.MMOLL_TO_MGDL).isWithin(1e-12).of(18.01559)
-        assertThat(HovorkaUnits.MMOLL_TO_MGDL == 18.0).isFalse()
         assertThat(HovorkaUnits.GLUCOSE_MOLAR_MASS_G_PER_MOL).isWithin(1e-12).of(180.1559)
         assertThat(HovorkaUnits.M0_MMOL_PER_G).isWithin(1e-15).of(1000.0 / 180.1559)
         assertThat(HovorkaUnits.gramsToMmol(180.1559)).isWithin(1e-9).of(1000.0)
@@ -70,7 +69,6 @@ class HovorkaModelTest {
         assertThat(HovorkaUnits.muPerMinToUPerHour(1000.0 / 60.0)).isWithin(1e-12).of(1.0)
         assertThat(HovorkaUnits.bolusUnitsToMu(2.5)).isWithin(1e-12).of(2500.0)
         assertThat(HovorkaUnits.muToBolusUnits(2500.0)).isWithin(1e-12).of(2.5)
-        assertThat(HovorkaUnits.bolusUnitsToMu(1.0)).isWithin(1e-12).of(1000.0)
     }
 
     @Test

@@ -4,6 +4,10 @@ Read-only map of this checkout, for a model-predictive closed-loop controller in
 code does, not what the controller should do. Nothing was built or run; every statement comes from reading source,
 except where section 9 says otherwise.
 
+**Status update:** the Stage 5 plugin and Stage 6 shadow mode are implemented in `:plus:closedloop`
+([../stage5-plugin.md](../stage5-plugin.md), [../stage6-shadow-and-rollback.md](../stage6-shadow-and-rollback.md));
+see [../README.md](../README.md) for the current module map.
+
 A citation gives the full repo-relative path the first time on a line or table row, then the file name only.
 "Clone" means the copy of the APS result that the Loop constrains and enacts.
 

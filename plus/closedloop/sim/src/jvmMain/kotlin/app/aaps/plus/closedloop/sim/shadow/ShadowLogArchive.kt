@@ -8,10 +8,8 @@ import java.util.PriorityQueue
 import java.util.zip.GZIPInputStream
 
 /**
- * The shadow logs in a file or a directory and the folders below it, `.ndjson` or `.ndjson.gz`, read as one log.
- *
- * Files are merged by time and may overlap, as rotated logs and repeated exports do. Only those that overlap are open
- * at once, each with [reorderWindow] records in memory, within which a file may be out of order.
+ * Merges `.ndjson` and `.ndjson.gz` shadow logs from a file or directory tree by time. Overlapping files are open
+ * together, each with [reorderWindow] records in memory.
  */
 class ShadowLogArchive(path: File, private val reorderWindow: Int = 512, private val maxLineLength: Int = 1 shl 20) : Closeable {
 
@@ -103,7 +101,7 @@ class ShadowLogArchive(path: File, private val reorderWindow: Int = 512, private
 
         init {
             open += this
-            while (window.size < reorderWindow && readOne()) Unit
+            while (window.size < reorderWindow && readOne()) {}
         }
 
         fun take(): ShadowCycleRecord = window.remove().value.also { readOne() }

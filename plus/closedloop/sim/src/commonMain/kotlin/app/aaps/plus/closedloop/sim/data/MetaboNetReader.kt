@@ -3,13 +3,7 @@ package app.aaps.plus.closedloop.sim.data
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
 
-/**
- * Reads one subject of MetaboNet (Wolff et al. 2026, arXiv:2601.11505), exported from its Parquet file to CSV as
- * docs/closed-loop/replay.md describes.
- *
- * Column names, units and the 5-minute convention: the data dictionary on https://metabo-net.org, which matches
- * `expected_order` in github.com/replicahealth/metabonet_processor `run.py`.
- */
+/** Reads a MetaboNet CSV export (Wolff et al. 2026, arXiv:2601.11505); conventions from metabo-net.org. */
 object MetaboNetReader {
 
     /** What the export has to select. */

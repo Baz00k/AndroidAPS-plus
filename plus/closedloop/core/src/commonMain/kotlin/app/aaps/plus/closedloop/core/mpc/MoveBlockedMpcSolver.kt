@@ -5,6 +5,7 @@ import app.aaps.plus.closedloop.core.model.HovorkaIntegrator
 import app.aaps.plus.closedloop.core.model.HovorkaParameters
 import app.aaps.plus.closedloop.core.model.HovorkaState
 import app.aaps.plus.closedloop.core.model.Rk4Scratch
+import app.aaps.plus.closedloop.core.uam.UamPhase
 import app.aaps.plus.closedloop.core.uam.UamStatus
 import kotlin.math.abs
 import kotlin.math.exp
@@ -78,7 +79,7 @@ class MoveBlockedMpcSolver(
         val effectiveFcTau = uamStatus?.effectiveFcPredictionTauMinutes
             ?.takeIf { it.isFinite() && it > 0.0 }
             ?: config.fcPredictionTauMinutes
-        val uamRising = uamStatus?.phase == app.aaps.plus.closedloop.core.uam.UamPhase.RISING &&
+        val uamRising = uamStatus?.phase == UamPhase.RISING &&
             effectiveFcTau > config.fcPredictionTauMinutes + 1e-6
         val conservativeFluxMmolPerMin = if (uamRising) {
             min(glucoseFluxCorrectionMmolPerMin, CONSERVATIVE_GUARD_FC_PER_KG * params.bwKg)

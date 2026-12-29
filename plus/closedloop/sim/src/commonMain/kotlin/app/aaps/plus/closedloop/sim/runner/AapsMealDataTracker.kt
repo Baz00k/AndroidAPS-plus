@@ -7,12 +7,8 @@ import kotlin.math.min
 import kotlin.math.round
 
 /**
- * AAPS-faithful deviation-based COB and deviation-slope calculator mirroring
- * `PrepareGraphDataRunner.runIobCobOref1` (lines 371-460) and `openaps/oref0 cob-autosens.js`.
- *
- * Computes 5-minute `BGI = -activity * sens * 5`, `deviation = delta - BGI`,
- * `avgDeviation = avgDelta - BGI`, 60-minute `slopeFromMaxDeviation` and `slopeFromMinDeviation`,
- * and FIFO deviation-driven COB absorption floored by [min5mCarbImpactMgdl].
+ * Mirrors `PrepareGraphDataRunner.runIobCobOref1` (lines 371-460) and `openaps/oref0 cob-autosens.js`:
+ * deviation-based COB and 60-minute slopes, with absorption floored by [min5mCarbImpactMgdl].
  */
 class AapsMealDataTracker(
     private val min5mCarbImpactMgdl: Double = 8.0,
@@ -131,7 +127,6 @@ class AapsMealDataTracker(
                 }
             }
 
-            // Deduct this 5-minute absorption from previously active COB before adding newly arrived carbs.
             if (activeCarbs.isNotEmpty()) {
                 val ci = max(deviation, min5mCarbImpactMgdl)
                 deductCarbAbsorption(max(0.0, ci * safeCr / safeSens))

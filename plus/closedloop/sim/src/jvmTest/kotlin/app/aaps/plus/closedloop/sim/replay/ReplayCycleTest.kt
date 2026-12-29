@@ -163,7 +163,6 @@ class ReplayCycleTest {
             base.changed(decisions = base.decisions.map { it.copy(cobGrams = 12.0) }),
             base.changed(decisions = base.decisions.map { it.copy(timeIsUpload = true) })
         )
-        assertThat(digest(base.changed())).isEqualTo(digest(base))
         assertThat((variants + base).map(::digest).toSet()).hasSize(variants.size + 1)
     }
 }

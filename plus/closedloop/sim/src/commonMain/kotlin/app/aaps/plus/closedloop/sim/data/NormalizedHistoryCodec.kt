@@ -8,11 +8,9 @@ import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.PS
-import app.aaps.core.data.model.SourceSensor
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.model.TT
-import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.model.data.Block
 import app.aaps.core.data.model.data.TargetBlock
 import app.aaps.core.interfaces.aps.MealData
@@ -145,11 +143,8 @@ private data class TargetStep(val durationMs: Long, val low: Double, val high: D
 private data class Schedule(val name: String = "", val units: String, val basal: List<Step>, val isf: List<Step>, val ic: List<Step>, val target: List<TargetStep>, val insulin: Insulin)
 
 /**
- * One person's history as NDJSON: a header line, then one record per line in any order. This is the format other tools
- * should convert into; docs/closed-loop/replay.md describes it for them.
- *
- * The reader refuses what it does not know, by line number: a misspelt optional field would otherwise change the
- * therapy without a word. Database, Nightscout and pump identifiers are not written.
+ * One person's history as NDJSON, documented in docs/closed-loop/replay.md. The reader refuses unknown fields by line
+ * number; database, Nightscout and pump identifiers are not written.
  */
 object NormalizedHistoryCodec {
 

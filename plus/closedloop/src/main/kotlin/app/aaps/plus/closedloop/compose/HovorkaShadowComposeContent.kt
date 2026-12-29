@@ -3,7 +3,6 @@ package app.aaps.plus.closedloop.compose
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,7 +45,6 @@ import app.aaps.plus.closedloop.R
 import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.rollback.RollbackReport
 import app.aaps.plus.closedloop.shadow.HovorkaShadowControlSurface
-import app.aaps.plus.closedloop.shadow.HovorkaShadowUiState
 import java.util.Locale
 
 class HovorkaShadowComposeContent(
@@ -131,22 +129,6 @@ fun HovorkaShadowScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = !state.isBusy
-                ) {
-                    Text(
-                        text = stringResource(R.string.closedloop_action_refresh),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
             val statusText = state.feedbackMessage ?: pluginState.statusMessage
             if (statusText != null) {
                 AapsCard(modifier = Modifier.fillMaxWidth()) {

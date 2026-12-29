@@ -39,9 +39,8 @@ data class ReplayTolerances(
 )
 
 /**
- * [limits] carries max basal, max IOB and pump steps; its schedule and targets are replaced by the history's in every
- * cycle. The recorded controller's own limits, sensitivity ratio and COB win over it where `apsResults` or
- * devicestatus kept them, unless [useRecordedInputs] is off.
+ * [limits] carries max basal, max IOB and pump steps; schedules and targets come from history. Recorded controller
+ * inputs win unless [useRecordedInputs] is off.
  */
 data class ReplayConfig(
     val controller: ControllerConfig = ControllerConfig(),
@@ -58,10 +57,8 @@ data class ReplayConfig(
 }
 
 /**
- * Asks a controller, once per recorded reading, what it would command given the recorded history up to that moment.
- *
- * Every cycle starts from the recorded history, never from the controller's own earlier commands, so the result is a
- * series of one-step comparisons. It says nothing about the glucose the controller would have produced.
+ * Asks a controller once per recorded reading, given history only up to that moment. Every cycle is an independent
+ * one-step comparison; it says nothing about glucose the controller would have produced.
  */
 class HistoricalReplayer(private val config: ReplayConfig = ReplayConfig()) {
 

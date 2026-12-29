@@ -12,8 +12,7 @@
     <string name="closedloop_diagnostics_summary">Record the state of the controller in the log.</string>
 
     <!-- Status screen -->
-    <string name="closedloop_status_no_run">No Hovorka MPC cycle has run yet. Pull down or tap Refresh to evaluate.</string>
-    <string name="closedloop_action_refresh">Refresh</string>
+    <string name="closedloop_status_no_run">No Hovorka MPC cycle has run yet. Pull down to evaluate.</string>
     <string name="closedloop_action_set_changed">Infusion Set Changed</string>
     <string name="closedloop_dialog_set_changed_title">Confirm infusion set change</string>
     <string name="closedloop_dialog_set_changed_message">Reset occlusion / infusion-set failure detection and resume normal closed-loop dosing?</string>

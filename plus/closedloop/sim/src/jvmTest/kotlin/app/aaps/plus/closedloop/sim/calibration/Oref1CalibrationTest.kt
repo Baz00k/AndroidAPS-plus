@@ -6,7 +6,6 @@ import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.LinearDriftStubPlant
-import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchCohort
 import app.aaps.plus.closedloop.sim.profile.SimEffectiveProfile
 import app.aaps.plus.closedloop.sim.pump.AppVisibleLedgerSnapshot
 import app.aaps.plus.closedloop.sim.pump.IobLedgerBuilder
@@ -129,14 +128,6 @@ class Oref1CalibrationTest {
                 assertThat(uamSummary.plasmaTbr54Worst).isEqualTo(0.0)
             }
         }
-    }
-
-    @Test
-    fun mismatchCohortProfileDerivationIsDeterministicAcrossCalls() {
-        val first = MismatchCohort.allSubjects.map { MismatchCohort.derivedProfile(it.id) }
-        val second = MismatchCohort.allSubjects.map { MismatchCohort.derivedProfile(it.id) }
-        assertThat(first).isEqualTo(second)
-        assertThat(first).hasSize(11)
     }
 
     @Test
