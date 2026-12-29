@@ -156,6 +156,8 @@ class HovorkaMpcShadowPlugin(
     private var lastCycleJob: Job? = null
     private var lastProcessedGlucoseDateMs: Long = Long.MIN_VALUE
     private var lastPumpIdentity: Pair<PumpType?, String?>? = null
+    private var siteChangeWatermarkInitialized: Boolean = false
+    private var lastHandledSiteChangeMs: Long = Long.MIN_VALUE
 
     private val defaultLogStore: ShadowLogStore by lazy {
         ShadowLogStore(ShadowLogStore.defaultDir(context.filesDir))
@@ -228,6 +230,8 @@ class HovorkaMpcShadowPlugin(
                 controller.onRestart()
                 lastProcessedGlucoseDateMs = Long.MIN_VALUE
                 lastPumpIdentity = null
+                siteChangeWatermarkInitialized = false
+                lastHandledSiteChangeMs = Long.MIN_VALUE
                 _uiState.update { current ->
                     current.copy(
                         isActive = false,
@@ -279,7 +283,7 @@ class HovorkaMpcShadowPlugin(
     override suspend fun purgeHovorkaDatabaseRows(): RollbackReport = withContext(NonCancellable + Dispatchers.IO) {
         if (activePlugin.activeAPS is HovorkaMpcPlugin) {
             throw IllegalStateException(
-                "Switch active APS away from Hovorka MPC before purging HOVORKA_MPC database rows."
+                "Switch active APS away from Hovorka MPC before removing its saved history."
             )
         }
         val dbFile = resolveDbFile()
@@ -354,6 +358,8 @@ class HovorkaMpcShadowPlugin(
                         aapsLogger.info(LTag.APS, "HovorkaMpcShadow resetting controller after pump change $lastPumpIdentity -> $currentPumpIdentity")
                         controller.onRestart()
                         lastProcessedGlucoseDateMs = Long.MIN_VALUE
+                        siteChangeWatermarkInitialized = false
+                        lastHandledSiteChangeMs = Long.MIN_VALUE
                     }
                     lastPumpIdentity = currentPumpIdentity
 
@@ -382,6 +388,8 @@ class HovorkaMpcShadowPlugin(
                             glucoseMgdl = prepared.glucoseStatus.glucose
                             iobUnits = prepared.iobTotal.iob
                             cobGrams = prepared.mealData.mealCOB
+
+                            handleSiteChangeLocked(prepared.latestSiteChangeMs, prepared.nowMs)
 
                             beforeStepHook?.invoke()
                             val stepResult = controllerStepOverride?.invoke(prepared.request)
@@ -503,6 +511,30 @@ class HovorkaMpcShadowPlugin(
                     archiveStats = archiveStats
                 )
             }
+        }
+    }
+
+    private fun handleSiteChangeLocked(latestSiteChangeMs: Long?, nowMs: Long) {
+        if (!siteChangeWatermarkInitialized) {
+            siteChangeWatermarkInitialized = true
+            lastHandledSiteChangeMs = latestSiteChangeMs ?: Long.MIN_VALUE
+            return
+        }
+        val lookbackStartMs = nowMs - 600L * 60_000L
+        if (latestSiteChangeMs == null) {
+            if (lastHandledSiteChangeMs > lookbackStartMs) {
+                lastHandledSiteChangeMs = lookbackStartMs
+            }
+            return
+        }
+        if (latestSiteChangeMs < lastHandledSiteChangeMs) {
+            lastHandledSiteChangeMs = latestSiteChangeMs
+            return
+        }
+        if (latestSiteChangeMs > lastHandledSiteChangeMs) {
+            controller.onInfusionSetChanged()
+            lastHandledSiteChangeMs = latestSiteChangeMs
+            aapsLogger.info(LTag.APS, "HovorkaMpcShadow detected AAPS Site Change event at $latestSiteChangeMs; reset infusion set failure state")
         }
     }
 

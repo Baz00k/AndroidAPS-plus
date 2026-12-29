@@ -60,7 +60,13 @@ tasks.named<Test>("jvmTest") {
     systemProperty("aaps.sim.fixturesDir", recordedFixturesDir.absolutePath)
     systemProperty("aaps.sim.resDir", jvmTestResDir.asFile.absolutePath)
     systemProperty("aaps.sim.toolsDir", simToolsDir.asFile.absolutePath)
-    listOf("aaps.sim.fullCalibration", "aaps.sim.mpcComparison", "aaps.sim.simglucoseCrossCheck", "aaps.sim.uvBin").forEach { prop ->
+    listOf(
+        "aaps.sim.fullCalibration",
+        "aaps.sim.mpcComparison",
+        "aaps.sim.extremeStress",
+        "aaps.sim.simglucoseCrossCheck",
+        "aaps.sim.uvBin"
+    ).forEach { prop ->
         System.getProperty(prop)?.let { systemProperty(prop, it) }
     }
 }

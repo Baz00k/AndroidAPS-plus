@@ -3,8 +3,10 @@ package app.aaps.plus.closedloop
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.EB
+import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.IDs
 import app.aaps.core.data.model.TB
+import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.plus.closedloop.core.estimator.DeliveredBasalSegment
@@ -35,6 +37,8 @@ internal class AapsHistoryReaderTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getExtendedBolusesActiveAt(any())).thenReturn(emptyList())
         whenever(persistenceLayer.getExtendedBolusesStartingFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getCarbsFromTimeNotExpanded(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), any()))
+            .thenReturn(emptyList())
         whenever(persistenceLayer.getOldestBolus()).thenReturn(null)
         whenever(persistenceLayer.getOldestTemporaryBasalRecord()).thenReturn(null)
         whenever(persistenceLayer.getOldestExtendedBolusRecord()).thenReturn(null)
@@ -371,6 +375,50 @@ internal class AapsHistoryReaderTest : TestBaseWithProfile() {
         ).inOrder()
         assertThat(snapshot.insulinHistory.scheduledBasalLookup(switchTime - 30 * MINUTE)).isWithin(1e-9).of(1.5)
         assertThat(snapshot.insulinHistory.scheduledBasalLookup(switchTime + 30 * MINUTE)).isWithin(1e-9).of(1.0)
+    }
+
+    @Test
+    fun `latest valid cannula change within skew window is reported while invalid and far-future events are ignored`() = runTest {
+        val nowMs = base + 3 * HOUR
+        val olderSiteChange = TE(
+            timestamp = nowMs - 90 * MINUTE,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val latestValid = TE(
+            timestamp = nowMs - 15 * MINUTE,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val invalidNewer = TE(
+            timestamp = nowMs - 5 * MINUTE,
+            isValid = false,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val wrongType = TE(
+            timestamp = nowMs - 2 * MINUTE,
+            type = TE.Type.INSULIN_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val farFuture = TE(
+            timestamp = nowMs + 30 * MINUTE,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val postDecision = TE(
+            timestamp = nowMs + 500L,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), eq(false)))
+            .thenReturn(listOf(farFuture, postDecision, wrongType, invalidNewer, latestValid, olderSiteChange))
+
+        val liveSnapshot = reader.read(nowMs, profileWithBasal { 1.0 }, 600, false)
+        assertThat(liveSnapshot.latestSiteChangeMs).isEqualTo(postDecision.timestamp)
+
+        val shadowSnapshot = reader.read(nowMs, profileWithBasal { 1.0 }, 600, false, maxFutureSkewMs = 0L)
+        assertThat(shadowSnapshot.latestSiteChangeMs).isEqualTo(latestValid.timestamp)
     }
 
     private companion object {

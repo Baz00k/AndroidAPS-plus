@@ -695,4 +695,108 @@ class HovorkaMpcTest {
         assertThat(badConstraints.valid).isFalse()
         assertThat(badConstraints.limitingFactor).isEqualTo("NON_FINITE")
     }
+
+    @Test
+    fun solverDoesNotStackBasalOnUnconfirmedAnnouncedMealWithHighIobAndNegativeFlux() {
+        val bolusState = steadyState(glucoseMmol = 5.6, insulinMuPerL = 35.0, gutMmol = 110.0)
+        val highIobConstraints = defaultConstraints().copy(
+            scheduledBasalUph = 1.0,
+            maxIobUnits = 8.0,
+            currentAppIobUnits = 4.6
+        )
+        val result = MoveBlockedMpcSolver().solve(
+            initialState = bolusState,
+            params = params,
+            glucoseFluxCorrectionMmolPerMin = -0.8,
+            targetGlucoseMmolL = targetMmol,
+            targetHighMmolL = targetHighMmol,
+            isfMgdlPerU = isfMgdlPerU,
+            carbRatioGPerU = carbRatioGPerU,
+            constraints = highIobConstraints,
+            nowMs = 1_000_000L
+        )
+        assertThat(result.usedFallback).isFalse()
+        assertThat(result.optimalBlockRatesUph[0]).isLessThan(0.25)
+        assertThat(result.optimalBlockRatesUph[1]).isLessThan(0.25)
+    }
+
+    @Test
+    fun solverPersistsNegativeFluxLongerThanPositiveFluxInPredictionRollout() {
+        val euglycaemic = steadyState(glucoseMmol = 6.5, insulinMuPerL = 10.0, gutMmol = 0.0)
+        val shortNegSolver = MoveBlockedMpcSolver(
+            MpcConfig(fcPredictionTauMinutes = 22.0, negativeFcPredictionTauMinutes = 22.0)
+        )
+        val longNegSolver = MoveBlockedMpcSolver(
+            MpcConfig(fcPredictionTauMinutes = 22.0, negativeFcPredictionTauMinutes = 60.0)
+        )
+        val shortRes = shortNegSolver.solve(
+            initialState = euglycaemic,
+            params = params,
+            glucoseFluxCorrectionMmolPerMin = -0.35,
+            targetGlucoseMmolL = targetMmol,
+            targetHighMmolL = targetHighMmol,
+            isfMgdlPerU = isfMgdlPerU,
+            carbRatioGPerU = carbRatioGPerU,
+            constraints = defaultConstraints(),
+            nowMs = 1_000_000L
+        )
+        val longRes = longNegSolver.solve(
+            initialState = euglycaemic,
+            params = params,
+            glucoseFluxCorrectionMmolPerMin = -0.35,
+            targetGlucoseMmolL = targetMmol,
+            targetHighMmolL = targetHighMmol,
+            isfMgdlPerU = isfMgdlPerU,
+            carbRatioGPerU = carbRatioGPerU,
+            constraints = defaultConstraints(),
+            nowMs = 1_000_000L
+        )
+        assertThat(longRes.minPredictedPlasmaMmol).isLessThan(shortRes.minPredictedPlasmaMmol)
+    }
+
+    @Test
+    fun announcedMealHypoGuardScalesByIsfForLeanSensitiveSubjectsBelowOnePointFiveUnitsIob() {
+        val leanParams = params.copy(
+            bwKg = 38.0,
+            sItPerMinPerMuL = params.sItPerMinPerMuL * 3.0,
+            sIdPerMinPerMuL = params.sIdPerMinPerMuL * 3.0,
+            sIePerMuL = params.sIePerMuL * 2.5
+        )
+        // 60 g phantom meal at 1.3 U wizard bolus (ISF = 128 mg/dL/U -> ~166 mg/dL drop, IOB < 1.5 U)
+        val leanState = HovorkaState(
+            s1 = 750.0,
+            s2 = 550.0,
+            i = 18.0,
+            x1 = leanParams.sItPerMinPerMuL * 14.0,
+            x2 = leanParams.sIdPerMinPerMuL * 14.0,
+            x3 = (leanParams.sIePerMuL * 14.0).coerceAtMost(0.95),
+            q1 = 7.4 * leanParams.vGL,
+            q2 = 1.2,
+            d1 = 160.0,
+            d2 = 90.0,
+            c = 7.4
+        )
+        val leanConstraints = defaultConstraints().copy(
+            scheduledBasalUph = 0.25,
+            maxBasalUph = 1.5,
+            maxDailyBasalUph = 0.30,
+            maxIobUnits = 4.0,
+            currentAppIobUnits = 1.30
+        )
+        val result = MoveBlockedMpcSolver().solve(
+            initialState = leanState,
+            params = leanParams,
+            glucoseFluxCorrectionMmolPerMin = -0.35,
+            targetGlucoseMmolL = targetMmol,
+            targetHighMmolL = targetHighMmol,
+            isfMgdlPerU = 128.0,
+            carbRatioGPerU = 45.0,
+            constraints = leanConstraints,
+            nowMs = 1_000_000L
+        )
+        assertThat(result.usedFallback).isFalse()
+        assertThat(result.optimalBlockRatesUph[0]).isLessThan(0.10)
+        assertThat(result.optimalBlockRatesUph[1]).isLessThan(0.10)
+        assertThat(result.minPredictedPlasmaMmol).isLessThan(3.95)
+    }
 }

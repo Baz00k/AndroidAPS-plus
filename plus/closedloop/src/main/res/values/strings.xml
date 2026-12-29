@@ -13,9 +13,6 @@
 
     <!-- Status screen -->
     <string name="closedloop_status_no_run">No Hovorka MPC cycle has run yet. Pull down to evaluate.</string>
-    <string name="closedloop_action_set_changed">Infusion Set Changed</string>
-    <string name="closedloop_dialog_set_changed_title">Confirm infusion set change</string>
-    <string name="closedloop_dialog_set_changed_message">Reset occlusion / infusion-set failure detection and resume normal closed-loop dosing?</string>
     <string name="closedloop_dialog_confirm">Confirm</string>
     <string name="closedloop_dialog_cancel">Cancel</string>
     <string name="closedloop_section_decision">Last Decision</string>
@@ -52,6 +49,7 @@
     <string name="closedloop_set_state_ok">OK</string>
     <string name="closedloop_set_state_suspected">Suspected</string>
     <string name="closedloop_set_state_detected">Detected — capped at basal</string>
+    <string name="closedloop_set_failure_guidance">Check your infusion site and log a Site Change in AAPS once replaced.</string>
 
     <!-- Shadow mode & DB rollback -->
     <string name="closedloop_shadow_name">Hovorka MPC Shadow</string>
@@ -88,20 +86,20 @@
     <string name="closedloop_shadow_action_clear_logs">Clear Shadow Logs</string>
     <string name="closedloop_shadow_dialog_clear_title">Clear shadow logs?</string>
     <string name="closedloop_shadow_dialog_clear_message">Delete all locally stored shadow log files? Exported copies are not affected.</string>
-    <string name="closedloop_shadow_label_hovorka_rows">HOVORKA_MPC rows in apsResults</string>
+    <string name="closedloop_shadow_label_hovorka_rows">Saved Hovorka MPC entries</string>
     <string name="closedloop_shadow_label_rollback_status">Stock AAPS compatibility</string>
-    <string name="closedloop_shadow_value_stock_compatible">Compatible (0 HOVORKA_MPC rows)</string>
-    <string name="closedloop_shadow_value_stock_incompatible">Purge required before installing stock AAPS</string>
+    <string name="closedloop_shadow_value_stock_compatible">Compatible with stock AAPS</string>
+    <string name="closedloop_shadow_value_stock_incompatible">Cleanup required before installing stock AAPS</string>
     <string name="closedloop_shadow_value_db_unavailable">Unavailable (in-memory DB)</string>
-    <string name="closedloop_shadow_action_purge_db">Purge HOVORKA_MPC Rows for Rollback</string>
-    <string name="closedloop_shadow_dialog_purge_title">Purge HOVORKA_MPC rows?</string>
-    <string name="closedloop_shadow_dialog_purge_message">Export all HOVORKA_MPC rows from apsResults to a backup NDJSON file and delete them from the database so stock AAPS can open it cleanly? Boluses, temp basals, carbs, glucose values, profiles, and Oref1 rows are not modified.</string>
+    <string name="closedloop_shadow_action_purge_db">Prepare database for stock AAPS</string>
+    <string name="closedloop_shadow_dialog_purge_title">Remove Hovorka MPC history?</string>
+    <string name="closedloop_shadow_dialog_purge_message">Export Hovorka MPC decision history to a backup file and remove those entries so stock AAPS can open the database cleanly? Boluses, temp basals, carbs, glucose values, profiles, and Oref1 history are untouched.</string>
     <string name="closedloop_shadow_label_backup_file">Backup file</string>
-    <string name="closedloop_shadow_label_purged_rows">Purged rows</string>
-    <string name="closedloop_shadow_label_remaining_rows">Remaining apsResults</string>
+    <string name="closedloop_shadow_label_purged_rows">Removed entries</string>
+    <string name="closedloop_shadow_label_remaining_rows">Remaining saved decisions</string>
     <string name="closedloop_shadow_export_success">Exported shadow logs to %1$s</string>
     <string name="closedloop_shadow_clear_success">Cleared all shadow logs.</string>
-    <string name="closedloop_shadow_rollback_success">Purged %1$d HOVORKA_MPC row(s). Database is compatible with stock AAPS.</string>
-    <string name="closedloop_shadow_rollback_noop">No HOVORKA_MPC rows found. Database is already compatible with stock AAPS.</string>
-    <string name="closedloop_shadow_rollback_incompatible">Purged %1$d row(s), but non-stock algorithms remain in apsResults.</string>
+    <string name="closedloop_shadow_rollback_success">Removed %1$d Hovorka MPC entry(ies). Database is compatible with stock AAPS.</string>
+    <string name="closedloop_shadow_rollback_noop">No Hovorka MPC entries found. Database is already compatible with stock AAPS.</string>
+    <string name="closedloop_shadow_rollback_incompatible">Removed %1$d entry(ies), but other non-stock entries remain in the database.</string>
 </resources>

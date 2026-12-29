@@ -4,6 +4,7 @@ import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.EB
 import app.aaps.core.data.model.TB
+import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.profile.EffectiveProfile
 import app.aaps.core.objects.profile.ProfileSealed
@@ -95,6 +96,16 @@ class AapsHistoryReader(
             emptyList()
         }
 
+        val latestSiteChangeMs = persistenceLayer
+            .getTherapyEventDataFromTime(lookbackStartMs, TE.Type.CANNULA_CHANGE, ascending = false)
+            .asSequence()
+            .filter { te ->
+                te.isValid &&
+                    te.type == TE.Type.CANNULA_CHANGE &&
+                    te.timestamp in lookbackStartMs..(nowMs + maxFutureSkewMs)
+            }
+            .maxOfOrNull { it.timestamp }
+
         // Fail closed on empty/fresh DBs: coverage starts at nowMs until >= coldStartWindowMinutes accumulate.
         val oldestKnownMs = listOfNotNull(
             persistenceLayer.getOldestBolus()?.timestamp,
@@ -114,7 +125,8 @@ class AapsHistoryReader(
             ),
             announcedCarbs = announcedCarbs,
             lastBolusTimeMs = lastBolusTimeMs,
-            unknownPriorHistory = unknownPriorHistory
+            unknownPriorHistory = unknownPriorHistory,
+            latestSiteChangeMs = latestSiteChangeMs
         )
     }
 

@@ -22,6 +22,9 @@ class MoveBlockedMpcSolver(
     private var lastOptimalBlockRates: DoubleArray? = null
     private var conservativeWorkPred: DoubleArray = DoubleArray(0)
     private val conservativeRates = DoubleArray(4)
+    private var announcedGuardActive = false
+    private var announcedGuardInitialState: HovorkaState? = null
+    private var announcedGuardFlux = 0.0
 
     fun reset() {
         lastOptimalBlockRates = null
@@ -124,9 +127,13 @@ class MoveBlockedMpcSolver(
                 1.0
             }
             val uamMealRoom = if (uamRising) uamMealInsulinRoom * (0.75 + 0.35 * (diaTailFactor - 1.0) / 0.50) else 0.0
+            val wizardBolusCoveringMealAtTarget = gutInsulinUnits > 0.0 &&
+                constraints.currentAppIobUnits >= gutInsulinUnits * 0.85 &&
+                correctionRoom < basalHeadroom
+            val ceilingHeadroom = if (wizardBolusCoveringMealAtTarget) 0.0 else basalHeadroom
             val dynamicCeiling = min(
                 constraints.maxIobUnits,
-                max(basalHeadroom, uamCorrectionScale * correctionRoom + gutInsulinUnits + uamMealRoom + basalHeadroom)
+                max(basalHeadroom, uamCorrectionScale * correctionRoom + gutInsulinUnits + uamMealRoom + ceilingHeadroom)
             )
             val effectiveIobRoom = max(0.0, dynamicCeiling - constraints.currentAppIobUnits)
             min(remainingIobRoom, effectiveIobRoom)
@@ -163,6 +170,39 @@ class MoveBlockedMpcSolver(
         }
 
         val previousRate = lastOptimalBlockRates?.get(1) ?: scheduled
+
+        // Precompute cycle-invariant announced-meal hypo guard state once per solve.
+        val gutTotalMmol = initialState.d1 + initialState.d2
+        val currentBgMmol = initialState.plasmaGlucoseMmol(params)
+        val announcedGuardMinIobU = min(
+            ANNOUNCED_GUARD_MIN_IOB_U,
+            ANNOUNCED_GUARD_MIN_IOB_DROP_MGDL / max(1.0, isfMgdlPerU)
+        )
+        val negativeFluxUnconfirmed = glucoseFluxCorrectionMmolPerMin < -ANNOUNCED_GUARD_NEG_FC_PER_KG * params.bwKg &&
+            currentBgMmol < ANNOUNCED_GUARD_MAX_BG_MMOL_L
+        val preRisePostBolus = currentBgMmol < ANNOUNCED_GUARD_PRERISE_BG_MMOL_L &&
+            glucoseFluxCorrectionMmolPerMin <= 0.0
+        announcedGuardActive = !uamRising &&
+            gutTotalMmol > ANNOUNCED_GUARD_MIN_GUT_MMOL &&
+            constraints.currentAppIobUnits > announcedGuardMinIobU &&
+            (negativeFluxUnconfirmed || preRisePostBolus)
+        if (announcedGuardActive) {
+            val expectedGutFlux = gutTotalMmol / max(1.0, 2.0 * params.tMaxGMin)
+            val deficitFraction = if (glucoseFluxCorrectionMmolPerMin < 0.0 && expectedGutFlux > 1e-6) {
+                (-glucoseFluxCorrectionMmolPerMin / expectedGutFlux).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            val carbScale = (ANNOUNCED_GUARD_BASE_CARB_SCALE * (1.0 - deficitFraction)).coerceIn(0.0, 1.0)
+            announcedGuardInitialState = initialState.copy(
+                d1 = initialState.d1 * carbScale,
+                d2 = initialState.d2 * carbScale
+            )
+            announcedGuardFlux = min(0.0, glucoseFluxCorrectionMmolPerMin) * (1.0 - 0.5 * deficitFraction)
+        } else {
+            announcedGuardInitialState = null
+            announcedGuardFlux = 0.0
+        }
 
         val candidateSource = DoubleArray(4)
         val projected = DoubleArray(4)
@@ -410,6 +450,25 @@ class MoveBlockedMpcSolver(
                 }
             }
         }
+        if (announcedGuardActive) {
+            val guardState = announcedGuardInitialState
+            if (guardState != null) {
+                if (conservativeWorkPred.size != steps) conservativeWorkPred = DoubleArray(steps)
+                conservativeRates[0] = bestRates[0]
+                conservativeRates[1] = bestRates[1]
+                conservativeRates[2] = 0.0
+                conservativeRates[3] = 0.0
+                if (rollout(guardState, params, announcedGuardFlux, conservativeRates, conservativeWorkPred, effectiveFcTau)) {
+                    var guardMin = Double.POSITIVE_INFINITY
+                    for (g in conservativeWorkPred) {
+                        if (g < guardMin) guardMin = g
+                    }
+                    if (guardMin < ANNOUNCED_GUARD_SEVERE_MMOL_L) {
+                        bestMinPredicted = min(bestMinPredicted, guardMin)
+                    }
+                }
+            }
+        }
         val result = MpcSolveResult(
             optimalBlockRatesUph = bestRates.copyOf(),
             predictedPlasmaMmol = bestPred.copyOf(),
@@ -488,6 +547,30 @@ class MoveBlockedMpcSolver(
                 }
             }
         }
+        if (cost.isFinite() && announcedGuardActive) {
+            val guardState = announcedGuardInitialState
+            if (guardState != null) {
+                if (conservativeWorkPred.size != predictionOut.size) {
+                    conservativeWorkPred = DoubleArray(predictionOut.size)
+                }
+                conservativeRates[0] = rates[0]
+                conservativeRates[1] = rates[1]
+                conservativeRates[2] = 0.0
+                conservativeRates[3] = 0.0
+                if (rollout(guardState, params, announcedGuardFlux, conservativeRates, conservativeWorkPred, fcPredictionTauMinutes)) {
+                    for (g in conservativeWorkPred) {
+                        if (g < ANNOUNCED_GUARD_FLOOR_MMOL_L) {
+                            val d = ANNOUNCED_GUARD_FLOOR_MMOL_L - g
+                            cost += config.weightHypoFloor * d * d
+                        }
+                        if (g < ANNOUNCED_GUARD_SEVERE_MMOL_L) {
+                            val d = ANNOUNCED_GUARD_SEVERE_MMOL_L - g
+                            cost += config.weightSevereHypo * d * d
+                        }
+                    }
+                }
+            }
+        }
         return if (cost.isFinite()) cost else Double.NaN
     }
 
@@ -501,7 +584,12 @@ class MoveBlockedMpcSolver(
     ): Boolean {
         initialState.toDoubleArray(rolloutState)
         val stepMinutes = config.stepMinutes.toDouble()
-        val decay = exp(-stepMinutes / fcPredictionTauMinutes)
+        val effectiveTau = if (glucoseFluxCorrectionMmolPerMin < 0.0) {
+            max(fcPredictionTauMinutes, config.negativeFcPredictionTauMinutes)
+        } else {
+            fcPredictionTauMinutes
+        }
+        val decay = exp(-stepMinutes / effectiveTau)
         var flux = glucoseFluxCorrectionMmolPerMin
         for (k in predictionOut.indices) {
             val rate = when {
@@ -599,7 +687,8 @@ class MoveBlockedMpcSolver(
             config.predictionSteps > 0 &&
             config.stepMinutes > 0 &&
             config.rk4SubStepsPerCycle > 0 &&
-            config.fcPredictionTauMinutes.isFinite() && config.fcPredictionTauMinutes > 0.0
+            config.fcPredictionTauMinutes.isFinite() && config.fcPredictionTauMinutes > 0.0 &&
+            config.negativeFcPredictionTauMinutes.isFinite() && config.negativeFcPredictionTauMinutes > 0.0
 
         if (currentUsable) {
             if (currentGlucose <= config.fallbackSuspendGlucoseMmolL) {
@@ -688,12 +777,13 @@ class MoveBlockedMpcSolver(
             cfg.severeHypoFloorMmolL, cfg.weightSevereHypo,
             cfg.fallbackSuspendGlucoseMmolL, cfg.smbMinGlucoseMmolL,
             cfg.smbMinPredictedGlucoseMmolL, cfg.smbDoseFraction,
-            cfg.fcPredictionTauMinutes, cfg.rocFallingAttenuation, cfg.lowIobHyperBoost
+            cfg.fcPredictionTauMinutes, cfg.negativeFcPredictionTauMinutes,
+            cfg.rocFallingAttenuation, cfg.lowIobHyperBoost
         )
         for (v in values) {
             if (!v.isFinite()) return false
         }
-        if (cfg.fcPredictionTauMinutes <= 0.0) return false
+        if (cfg.fcPredictionTauMinutes <= 0.0 || cfg.negativeFcPredictionTauMinutes <= 0.0) return false
         if (cfg.maxIterations < 0) return false
         return true
     }
@@ -714,5 +804,14 @@ class MoveBlockedMpcSolver(
         const val CONSERVATIVE_GUARD_FC_PER_KG = 0.036
         const val CONSERVATIVE_GUARD_FLOOR_MMOL_L = 4.25
         const val CONSERVATIVE_GUARD_SEVERE_MMOL_L = 4.05
+        const val ANNOUNCED_GUARD_MIN_GUT_MMOL = 5.0
+        const val ANNOUNCED_GUARD_MIN_IOB_U = 1.5
+        const val ANNOUNCED_GUARD_MIN_IOB_DROP_MGDL = 45.0
+        const val ANNOUNCED_GUARD_NEG_FC_PER_KG = 0.001
+        const val ANNOUNCED_GUARD_MAX_BG_MMOL_L = 8.5
+        const val ANNOUNCED_GUARD_PRERISE_BG_MMOL_L = 7.2
+        const val ANNOUNCED_GUARD_BASE_CARB_SCALE = 0.50
+        const val ANNOUNCED_GUARD_FLOOR_MMOL_L = 4.35
+        const val ANNOUNCED_GUARD_SEVERE_MMOL_L = 3.95
     }
 }

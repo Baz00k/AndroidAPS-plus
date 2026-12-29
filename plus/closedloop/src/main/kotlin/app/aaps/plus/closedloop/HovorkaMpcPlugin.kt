@@ -138,6 +138,8 @@ class HovorkaMpcPlugin(
     private val cycleMutex = Mutex()
     private var lastProcessedGlucoseDateMs: Long = Long.MIN_VALUE
     private var lastPumpIdentity: Pair<PumpType?, String?>? = null
+    private var siteChangeWatermarkInitialized: Boolean = false
+    private var lastHandledSiteChangeMs: Long = Long.MIN_VALUE
 
     private val _uiState = MutableStateFlow(HovorkaMpcUiState())
     override val uiState: StateFlow<HovorkaMpcUiState> = _uiState.asStateFlow()
@@ -196,6 +198,8 @@ class HovorkaMpcPlugin(
             val currentTemp = prepared.currentTemp
             val inputConstraints = prepared.inputConstraints
             val targetBg = prepared.targetBgMgdl
+
+            handleSiteChangeLocked(prepared.latestSiteChangeMs, now)
 
             val cycleResult = controller.step(request)
             lastProcessedGlucoseDateMs = glucoseStatus.date
@@ -260,20 +264,6 @@ class HovorkaMpcPlugin(
         }
     }
 
-    override suspend fun markInfusionSetChanged() {
-        // NonCancellable ensures a user-initiated site reset completes even if the Compose screen leaves composition.
-        withContext(NonCancellable + Dispatchers.Default) {
-            cycleMutex.withLock {
-                controller.onInfusionSetChanged()
-                val setStatus = controller.currentSetFailureStatus()
-                _uiState.update { current ->
-                    current.copy(setFailure = setStatus.toUiState())
-                }
-                aapsLogger.info(LTag.APS, "HovorkaMpc infusion set marked changed")
-            }
-        }
-    }
-
     suspend fun onControllerRestart() {
         withContext(NonCancellable + Dispatchers.Default) {
             cycleMutex.withLock {
@@ -282,9 +272,35 @@ class HovorkaMpcPlugin(
         }
     }
 
+    private fun handleSiteChangeLocked(latestSiteChangeMs: Long?, nowMs: Long) {
+        if (!siteChangeWatermarkInitialized) {
+            siteChangeWatermarkInitialized = true
+            lastHandledSiteChangeMs = latestSiteChangeMs ?: Long.MIN_VALUE
+            return
+        }
+        val lookbackStartMs = nowMs - 600L * 60_000L
+        if (latestSiteChangeMs == null) {
+            if (lastHandledSiteChangeMs > lookbackStartMs) {
+                lastHandledSiteChangeMs = lookbackStartMs
+            }
+            return
+        }
+        if (latestSiteChangeMs < lastHandledSiteChangeMs) {
+            lastHandledSiteChangeMs = latestSiteChangeMs
+            return
+        }
+        if (latestSiteChangeMs > lastHandledSiteChangeMs) {
+            controller.onInfusionSetChanged()
+            lastHandledSiteChangeMs = latestSiteChangeMs
+            aapsLogger.info(LTag.APS, "HovorkaMpc detected AAPS Site Change event at $latestSiteChangeMs; reset infusion set failure state")
+        }
+    }
+
     private fun resetControllerLocked() {
         controller.onRestart()
         lastProcessedGlucoseDateMs = Long.MIN_VALUE
+        siteChangeWatermarkInitialized = false
+        lastHandledSiteChangeMs = Long.MIN_VALUE
         _uiState.update { current ->
             current.copy(setFailure = controller.currentSetFailureStatus().toUiState())
         }
