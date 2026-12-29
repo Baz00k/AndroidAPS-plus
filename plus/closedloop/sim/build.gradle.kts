@@ -64,6 +64,7 @@ tasks.named<Test>("jvmTest") {
         "aaps.sim.fullCalibration",
         "aaps.sim.mpcComparison",
         "aaps.sim.extremeStress",
+        "aaps.sim.chaosBenchmark",
         "aaps.sim.simglucoseCrossCheck",
         "aaps.sim.uvBin"
     ).forEach { prop ->

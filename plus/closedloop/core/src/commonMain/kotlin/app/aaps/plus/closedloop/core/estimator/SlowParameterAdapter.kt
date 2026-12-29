@@ -17,6 +17,8 @@ class SlowParameterAdapter(
     private var lastAdaptationTimeMs: Long? = null
     private var lastCleanGlucoseMmolL: Double? = null
     private var lastCleanGlucoseTimeMs: Long? = null
+    private val recentCleanSamples = ArrayDeque<Pair<Long, Double>>()
+    private var consecutiveFlatElevatedTicks = 0
     private var fastingSampleCount = 0
     private var fastingFcSum = 0.0
     private var postprandialSampleCount = 0
@@ -29,11 +31,22 @@ class SlowParameterAdapter(
         lastAdaptationTimeMs = null
         lastCleanGlucoseMmolL = null
         lastCleanGlucoseTimeMs = null
+        recentCleanSamples.clear()
+        consecutiveFlatElevatedTicks = 0
         clearSamples()
     }
 
     fun updateBaseParameters(newBaseParameters: HovorkaParameters) {
         baseParameters = newBaseParameters
+    }
+
+    fun clearElevatedPlateauStreak() {
+        consecutiveFlatElevatedTicks = 0
+    }
+
+    fun onInfusionSetChanged() {
+        consecutiveFlatElevatedTicks = 0
+        clearSamples()
     }
 
     fun currentDeviates(): ParameterDeviates = deviates
@@ -67,7 +80,8 @@ class SlowParameterAdapter(
         fcMmolPerMin: Double,
         gutMassMmol: Double,
         glucoseMmolL: Double,
-        isCleanMeasurement: Boolean
+        isCleanMeasurement: Boolean,
+        allowElevatedPlateau: Boolean = false
     ): Boolean {
         val previousRecord = lastRecordTimeMs
         if (previousRecord != null && timeMs < previousRecord) {
@@ -75,6 +89,8 @@ class SlowParameterAdapter(
             lastAdaptationTimeMs = timeMs
             lastCleanGlucoseMmolL = null
             lastCleanGlucoseTimeMs = null
+            recentCleanSamples.clear()
+            consecutiveFlatElevatedTicks = 0
             clearSamples()
         }
         lastRecordTimeMs = timeMs
@@ -91,10 +107,28 @@ class SlowParameterAdapter(
             val prevG = lastCleanGlucoseMmolL
             val prevT = lastCleanGlucoseTimeMs
             val dtMin = if (prevT != null && timeMs > prevT) (timeMs - prevT) / 60_000.0 else Double.POSITIVE_INFINITY
-            val rocPer5m = if (prevG != null && dtMin in 1.0..20.0) {
-                abs(glucoseMmolL - prevG) / (dtMin / 5.0)
+            val hasValidSlope = prevG != null && dtMin in 1.0..20.0
+            val rocPer5m = if (hasValidSlope) {
+                abs(glucoseMmolL - prevG!!) / (dtMin / 5.0)
             } else {
                 0.0
+            }
+            recentCleanSamples.addLast(timeMs to glucoseMmolL)
+            while (recentCleanSamples.isNotEmpty() && timeMs - recentCleanSamples.first().first > 25L * 60_000L) {
+                recentCleanSamples.removeFirst()
+            }
+            var smoothedRocPer5m = rocPer5m
+            var bestAnchorError = Double.POSITIVE_INFINITY
+            for (i in recentCleanSamples.size - 2 downTo 0) {
+                val (anchorT, anchorG) = recentCleanSamples[i]
+                val ageMin = (timeMs - anchorT) / 60_000.0
+                if (ageMin in 10.0..22.0) {
+                    val error = abs(ageMin - 15.0)
+                    if (error < bestAnchorError) {
+                        bestAnchorError = error
+                        smoothedRocPer5m = abs(glucoseMmolL - anchorG) / (ageMin / 5.0)
+                    }
+                }
             }
             lastCleanGlucoseMmolL = glucoseMmolL
             lastCleanGlucoseTimeMs = timeMs
@@ -106,13 +140,30 @@ class SlowParameterAdapter(
                 glucoseMmolL in 3.8..9.5 &&
                 rocPer5m <= MAX_FASTING_ROC_MMOL_PER_5M &&
                 fcPerKg in -MAX_FASTING_ABS_FC_PER_KG..MAX_FASTING_POS_FC_PER_KG
+            val flatElevatedTick = allowElevatedPlateau &&
+                hasValidSlope &&
+                gutMassMmol < 2.0 &&
+                glucoseMmolL in 9.5..MAX_PLATEAU_GLUCOSE_MMOL_L &&
+                smoothedRocPer5m <= MAX_PLATEAU_ROC_MMOL_PER_5M &&
+                fcPerKg in 0.0..MAX_PLATEAU_POS_FC_PER_KG
+            if (flatElevatedTick) {
+                consecutiveFlatElevatedTicks++
+            } else {
+                consecutiveFlatElevatedTicks = 0
+            }
+            val sustainedElevatedPlateau = consecutiveFlatElevatedTicks >= MIN_CONSECUTIVE_PLATEAU_TICKS
             if (looksFasting) {
                 fastingSampleCount++
                 fastingFcSum += fcMmolPerMin
+            } else if (sustainedElevatedPlateau) {
+                fastingSampleCount++
+                fastingFcSum += minOf(fcMmolPerMin, MAX_FASTING_POS_FC_PER_KG * baseParameters.bwKg)
             } else if (gutMassMmol >= 15.0) {
                 postprandialSampleCount++
                 postprandialFcSum += fcMmolPerMin
             }
+        } else {
+            consecutiveFlatElevatedTicks = 0
         }
 
         val start = cycleStartMs!!
@@ -189,6 +240,10 @@ class SlowParameterAdapter(
         const val MAX_FASTING_ROC_MMOL_PER_5M = 0.08
         const val MAX_FASTING_POS_FC_PER_KG = 4.5e-3
         const val MAX_FASTING_ABS_FC_PER_KG = 6.0e-3
+        const val MAX_PLATEAU_GLUCOSE_MMOL_L = 16.5
+        const val MAX_PLATEAU_ROC_MMOL_PER_5M = 0.08
+        const val MAX_PLATEAU_POS_FC_PER_KG = 24.0e-3
+        const val MIN_CONSECUTIVE_PLATEAU_TICKS = 4
         const val EVIDENCE_SCALE_PER_KG = 3.5e-3
         const val FASTING_GAIN = 0.55
         const val AG_GAIN = 0.20

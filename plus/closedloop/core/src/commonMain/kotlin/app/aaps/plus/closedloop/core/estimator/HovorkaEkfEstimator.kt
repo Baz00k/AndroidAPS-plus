@@ -28,6 +28,7 @@ class HovorkaEkfEstimator(
     private var p = DoubleArray(STATE_DIM * STATE_DIM)
     private var consecutiveLowOutliers = 0
     private var lastOutlierDownweighted = false
+    private var persistentPositiveFc = 0.0
     private var lastSnapshotValue: EstimatorSnapshot? = null
 
     fun onRestart() {
@@ -38,10 +39,16 @@ class HovorkaEkfEstimator(
         p = DoubleArray(STATE_DIM * STATE_DIM)
         consecutiveLowOutliers = 0
         lastOutlierDownweighted = false
+        persistentPositiveFc = 0.0
         insulinPropagator.reset()
         carbTracker.reset()
         slowAdapter.reset()
         lastSnapshotValue = null
+    }
+
+    fun onInfusionSetChanged() {
+        persistentPositiveFc = 0.0
+        slowAdapter.onInfusionSetChanged()
     }
 
     fun updateBaseParameters(newBaseParameters: HovorkaParameters) {
@@ -71,7 +78,10 @@ class HovorkaEkfEstimator(
         announcedCarbs: List<AnnouncedCarb>,
         processNoiseFcMultiplier: Double = 1.0,
         fcMaxPerKgOverride: Double? = null,
-        freezeSlowAdaptation: Boolean = false
+        freezeSlowAdaptation: Boolean = false,
+        allowElevatedPlateauAdaptation: Boolean = false,
+        suppressPersistentFlux: Boolean = false,
+        freezePersistentFluxUpward: Boolean = false
     ): EstimatorSnapshot {
         val nowMs = measurement.timeMs
         val params = slowAdapter.currentParameters()
@@ -91,9 +101,18 @@ class HovorkaEkfEstimator(
                 insulinPropagator.reset()
                 carbTracker.reset()
                 consecutiveLowOutliers = 0
+                persistentPositiveFc = 0.0
                 lastAssimilatedReadingTimeMs = Long.MIN_VALUE
             }
-            return coldStart(measurement, insulinHistory, announcedCarbs, params, effectiveFcMaxPerKg, freezeSlowAdaptation)
+            return coldStart(
+                measurement,
+                insulinHistory,
+                announcedCarbs,
+                params,
+                effectiveFcMaxPerKg,
+                freezeSlowAdaptation,
+                allowElevatedPlateauAdaptation
+            )
         }
 
         var rebuiltHistory = false
@@ -144,15 +163,35 @@ class HovorkaEkfEstimator(
         var innovation = 0.0
         lastOutlierDownweighted = false
         if (!duplicateTrigger && eligibleForMeasurementUpdate(measurement, nowMs)) {
+            val dtAssimMin = if (lastAssimilatedReadingTimeMs != Long.MIN_VALUE && effectiveReadingTimeMs > lastAssimilatedReadingTimeMs) {
+                ((effectiveReadingTimeMs - lastAssimilatedReadingTimeMs) / 60_000.0).coerceIn(1.0, 20.0)
+            } else {
+                5.0
+            }
             innovation = measurementUpdate(measurement, params, fcMax)
             lastAssimilatedReadingTimeMs = effectiveReadingTimeMs
             clampState(x, params, fcMax)
+            updatePersistentPositiveFc(
+                dtAssimMin,
+                params,
+                suppressPersistentFlux,
+                freezePersistentFluxUpward || lastOutlierDownweighted
+            )
             if (!freezeSlowAdaptation) {
-                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted, allowElevatedPlateauAdaptation)
+            } else {
+                slowAdapter.clearElevatedPlateauStreak()
             }
         } else {
             if (measurement.gapActive) {
                 consecutiveLowOutliers = 0
+                val dtGapMin = ((nowMs - lastTimeMs) / 60_000.0).coerceIn(0.0, 30.0)
+                if (dtGapMin > 0.0 && config.persistentFcRiseTauMinutes > 0.0) {
+                    persistentPositiveFc *= exp(-dtGapMin / config.persistentFcRiseTauMinutes)
+                }
+            }
+            if (suppressPersistentFlux) {
+                persistentPositiveFc = 0.0
             }
             clampState(x, params, fcMax)
         }
@@ -176,7 +215,8 @@ class HovorkaEkfEstimator(
         announcedCarbs: List<AnnouncedCarb>,
         params: HovorkaParameters,
         effectiveFcMaxPerKg: Double,
-        freezeSlowAdaptation: Boolean
+        freezeSlowAdaptation: Boolean,
+        allowElevatedPlateauAdaptation: Boolean
     ): EstimatorSnapshot {
         val nowMs = measurement.timeMs
         val insulinResult = insulinPropagator.propagateTo(nowMs, insulinHistory, params)
@@ -194,6 +234,7 @@ class HovorkaEkfEstimator(
         p = initialCovariance(params)
         consecutiveLowOutliers = 0
         lastOutlierDownweighted = false
+        persistentPositiveFc = 0.0
 
         var innovation = 0.0
         if (eligibleForMeasurementUpdate(measurement, nowMs)) {
@@ -201,7 +242,7 @@ class HovorkaEkfEstimator(
             lastAssimilatedReadingTimeMs = minOf(measurement.readingTimeMs ?: nowMs, nowMs)
             clampState(x, params, fcMax)
             if (!freezeSlowAdaptation) {
-                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted)
+                feedSlowAdapter(nowMs, measurement, x, carbTracker, lastOutlierDownweighted, allowElevatedPlateauAdaptation)
             }
         } else {
             clampState(x, params, fcMax)
@@ -441,12 +482,53 @@ class HovorkaEkfEstimator(
         return if (mmol.isFinite() && mmol > 0.0) mmol else null
     }
 
+    private fun updatePersistentPositiveFc(
+        dtMin: Double,
+        params: HovorkaParameters,
+        suppressPersistentFlux: Boolean,
+        freezePersistentFluxUpward: Boolean
+    ) {
+        val configFinite = config.persistentFcMaxPerKgMmolPerMin.isFinite() &&
+            config.persistentFcRiseTauMinutes.isFinite() &&
+            config.persistentFcFallTauMinutes.isFinite() &&
+            config.persistentFcMinGlucoseMmolL.isFinite()
+        if (!configFinite ||
+            !dtMin.isFinite() || dtMin <= 0.0 ||
+            suppressPersistentFlux ||
+            !x[3].isFinite() || !x[2].isFinite() ||
+            x[2] <= PERSISTENT_FC_RESET_GLUCOSE_MMOL_L
+        ) {
+            persistentPositiveFc = 0.0
+            return
+        }
+        val maxPersistent = max(0.0, config.persistentFcMaxPerKgMmolPerMin * params.bwKg)
+        val riseTau = config.persistentFcRiseTauMinutes.coerceAtLeast(1.0)
+        val fallTau = config.persistentFcFallTauMinutes.coerceAtLeast(1.0)
+        if (x[3] <= 0.0 || x[2] < config.persistentFcMinGlucoseMmolL) {
+            persistentPositiveFc = (persistentPositiveFc * exp(-dtMin / fallTau)).coerceIn(0.0, maxPersistent)
+            if (x[3] <= 0.0 && persistentPositiveFc < 1e-5) persistentPositiveFc = 0.0
+            return
+        }
+        val gutMass = carbTracker.d1 + carbTracker.d2
+        if (gutMass >= PERSISTENT_FC_MEAL_GUT_THRESHOLD_MMOL && x[2] < PERSISTENT_FC_MEAL_MIN_GLUCOSE_MMOL_L) {
+            return
+        }
+        val target = minOf(x[3], maxPersistent)
+        if (freezePersistentFluxUpward && target >= persistentPositiveFc) {
+            return
+        }
+        val tau = if (target >= persistentPositiveFc) riseTau else fallTau
+        val alpha = 1.0 - exp(-dtMin / tau)
+        persistentPositiveFc = (persistentPositiveFc + alpha * (target - persistentPositiveFc)).coerceIn(0.0, maxPersistent)
+    }
+
     private fun feedSlowAdapter(
         nowMs: Long,
         measurement: EstimatorMeasurement,
         state: DoubleArray,
         carbs: CarbStateTracker,
-        outlierDownweighted: Boolean
+        outlierDownweighted: Boolean,
+        allowElevatedPlateau: Boolean
     ) {
         if (!config.slowAdaptationEnabled) return
         val clean = validGlucoseMmol(measurement) != null &&
@@ -459,7 +541,8 @@ class HovorkaEkfEstimator(
             fcMmolPerMin = state[3],
             gutMassMmol = carbs.d1 + carbs.d2,
             glucoseMmolL = state[2],
-            isCleanMeasurement = clean
+            isCleanMeasurement = clean,
+            allowElevatedPlateau = allowElevatedPlateau
         )
     }
 
@@ -499,7 +582,8 @@ class HovorkaEkfEstimator(
             innovationMmolL = finiteOr(innovation, 0.0),
             outlierDownweighted = outlierDownweighted,
             historyCoverageMinutes = finiteOr(insulinResult.historyCoverageMinutes, 0.0),
-            rebuiltHistory = rebuiltHistory
+            rebuiltHistory = rebuiltHistory,
+            persistentPositiveFcMmolPerMin = finiteOr(persistentPositiveFc, 0.0).coerceAtLeast(0.0)
         )
     }
 
@@ -651,5 +735,8 @@ class HovorkaEkfEstimator(
         const val INITIAL_FC_RELATIVE_STD = 0.003
         const val MAX_COMPRESSION_R_MULTIPLIER = 10.0
         const val LOW_GLUCOSE_FC_CLAMP_MMOL_L = 4.7
+        const val PERSISTENT_FC_RESET_GLUCOSE_MMOL_L = 5.5
+        const val PERSISTENT_FC_MEAL_GUT_THRESHOLD_MMOL = 15.0
+        const val PERSISTENT_FC_MEAL_MIN_GLUCOSE_MMOL_L = 10.5
     }
 }

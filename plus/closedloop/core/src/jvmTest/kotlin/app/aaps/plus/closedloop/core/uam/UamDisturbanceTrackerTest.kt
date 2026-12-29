@@ -81,6 +81,71 @@ class UamDisturbanceTrackerTest {
     }
 
     @Test
+    fun exitsPeakOrFallingAfterSustainedFlatTicksButStaysDuringActiveDescent() {
+        val mgdlPerMmol = app.aaps.plus.closedloop.core.HovorkaUnits.MMOLL_TO_MGDL
+        fun feedFlatPeakTracker(): Pair<UamDisturbanceTracker, Int> {
+            val tracker = UamDisturbanceTracker()
+            val t0 = 8_000_000L
+            for (idx in 0..20) {
+                val mmol = when {
+                    idx < 3 -> 7.0
+                    idx == 3 -> 7.5
+                    idx == 4 -> 8.2
+                    else -> 11.0
+                }
+                val t = t0 + idx * 5 * 60_000L
+                tracker.observePreEstimator(
+                    nowMs = t,
+                    measurement = EstimatorMeasurement(t, mmol * mgdlPerMmol, isNewReading = true, gapActive = false, readingTimeMs = t),
+                    priorAnnouncedGutMmol = 0.0
+                )
+                val status = tracker.evaluatePostEstimator(0.0, 0.5, 75.0, 0.8, 10.0, gapActive = false)
+                if (status.phase == UamPhase.PEAK_OR_FALLING) return tracker to (idx + 1)
+            }
+            error("expected PEAK_OR_FALLING")
+        }
+
+        val (flatTracker, flatStartIndex) = feedFlatPeakTracker()
+        var flatStatus = flatTracker.currentStatus()
+        for (idx in 1..10) {
+            val t = 8_000_000L + (flatStartIndex + idx) * 5 * 60_000L
+            flatTracker.observePreEstimator(
+                nowMs = t,
+                measurement = EstimatorMeasurement(t, 11.0 * mgdlPerMmol, isNewReading = true, gapActive = false, readingTimeMs = t),
+                priorAnnouncedGutMmol = 0.0
+            )
+            flatStatus = flatTracker.evaluatePostEstimator(0.0, 0.5, 75.0, 0.8, 10.0, gapActive = false)
+        }
+        assertThat(flatStatus.phase).isEqualTo(UamPhase.PEAK_OR_FALLING)
+        for (idx in 11..12) {
+            val t = 8_000_000L + (flatStartIndex + idx) * 5 * 60_000L
+            flatTracker.observePreEstimator(
+                nowMs = t,
+                measurement = EstimatorMeasurement(t, 11.0 * mgdlPerMmol, isNewReading = true, gapActive = false, readingTimeMs = t),
+                priorAnnouncedGutMmol = 0.0
+            )
+            flatStatus = flatTracker.evaluatePostEstimator(0.0, 0.5, 75.0, 0.8, 10.0, gapActive = false)
+        }
+        assertThat(flatStatus.phase).isEqualTo(UamPhase.INACTIVE)
+        assertThat(flatStatus.suppressesSlowAdaptation).isFalse()
+
+        val (descentTracker, descentStartIndex) = feedFlatPeakTracker()
+        var descentStatus = descentTracker.currentStatus()
+        for (idx in 1..20) {
+            val t = 8_000_000L + (descentStartIndex + idx) * 5 * 60_000L
+            val mmol = 11.0 - idx * 0.06
+            descentTracker.observePreEstimator(
+                nowMs = t,
+                measurement = EstimatorMeasurement(t, mmol * mgdlPerMmol, isNewReading = true, gapActive = false, readingTimeMs = t),
+                priorAnnouncedGutMmol = 0.0
+            )
+            descentStatus = descentTracker.evaluatePostEstimator(0.0, 0.5, 75.0, 0.8, 10.0, gapActive = false)
+            assertThat(descentStatus.phase).isEqualTo(UamPhase.PEAK_OR_FALLING)
+        }
+        assertThat(descentStatus.measuredRocMmolPer5Min).isAtMost(-0.05)
+    }
+
+    @Test
     fun staysInactiveWhenAnnouncedMealDominates() {
         val tracker = UamDisturbanceTracker()
         val t0 = 2_000_000L
@@ -226,5 +291,32 @@ class UamDisturbanceTrackerTest {
         tracker.observePreEstimator(tValid2, EstimatorMeasurement(tValid2, 156.0, true, false, readingTimeMs = tValid2), 0.0)
         val recovered = tracker.evaluatePostEstimator(0.0, 1.0, 75.0, 0.8, 10.0, gapActive = false)
         assertThat(recovered.phase).isEqualTo(UamPhase.RISING)
+    }
+
+    @Test
+    fun duplicateSameTimestampCallsDoNotDoubleIncrementPeakOrFallingFlatTicks() {
+        val tracker = UamDisturbanceTracker()
+        val t0 = 8_000_000L
+        // Enter RISING, then transition to PEAK_OR_FALLING at 180 mg/dL.
+        listOf(120.0, 138.0, 158.0, 180.0).forEachIndexed { idx, bg ->
+            val t = t0 + idx * 5 * 60_000L
+            tracker.observePreEstimator(t, EstimatorMeasurement(t, bg, true, false, readingTimeMs = t), 0.0)
+            tracker.evaluatePostEstimator(0.0, 1.0, 75.0, 0.8, 10.0, gapActive = false)
+        }
+        assertThat(tracker.currentStatus().phase).isEqualTo(UamPhase.RISING)
+
+        // Turn down cleanly into PEAK_OR_FALLING, then hold flat at tFlat (roc5m > -0.05).
+        listOf(176.0, 170.0, 169.5, 169.5).forEachIndexed { idx, bg ->
+            val t = t0 + (4 + idx) * 5 * 60_000L
+            tracker.observePreEstimator(t, EstimatorMeasurement(t, bg, true, false, readingTimeMs = t), 0.0)
+            tracker.evaluatePostEstimator(0.0, 0.25, 75.0, 0.8, 10.0, gapActive = false)
+        }
+        assertThat(tracker.currentStatus().phase).isEqualTo(UamPhase.PEAK_OR_FALLING)
+
+        // Repeating evaluatePostEstimator 20 times on the same reading timestamp must NOT exit PEAK_OR_FALLING.
+        repeat(20) {
+            val repeated = tracker.evaluatePostEstimator(0.0, 0.25, 75.0, 0.8, 10.0, gapActive = false)
+            assertThat(repeated.phase).isEqualTo(UamPhase.PEAK_OR_FALLING)
+        }
     }
 }
