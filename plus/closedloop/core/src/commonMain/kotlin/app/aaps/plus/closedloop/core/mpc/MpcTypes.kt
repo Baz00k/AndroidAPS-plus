@@ -36,6 +36,7 @@ data class MpcConfig(
     val smbMinPredictedGlucoseMmolL: Double = 4.55,
     val smbDoseFraction: Double = 0.85,
     val fcPredictionTauMinutes: Double = 22.0,
+    val negativeFcPredictionTauMinutes: Double = 40.0,
     val rocFallingAttenuation: Double = 0.50,
     val lowIobHyperBoost: Double = 0.40,
     val maxIterations: Int = 18,

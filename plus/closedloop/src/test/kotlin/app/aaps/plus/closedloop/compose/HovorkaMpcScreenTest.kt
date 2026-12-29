@@ -2,13 +2,10 @@ package app.aaps.plus.closedloop.compose
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -53,26 +50,24 @@ class HovorkaMpcScreenTest {
 
     private lateinit var context: Context
     private lateinit var noRunMessage: String
-    private lateinit var setChangedLabel: String
+    private lateinit var setFailureGuidance: String
 
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
         noRunMessage = context.getString(R.string.closedloop_status_no_run)
-        setChangedLabel = context.getString(R.string.closedloop_action_set_changed)
+        setFailureGuidance = context.getString(R.string.closedloop_set_failure_guidance)
     }
 
     private fun setScreen(
         state: HovorkaMpcScreenState,
-        onRefresh: () -> Unit = {},
-        onInfusionSetChanged: () -> Unit = {}
+        onRefresh: () -> Unit = {}
     ) {
         compose.setContent {
             MaterialTheme {
                 HovorkaMpcScreen(
                     state = state,
-                    onRefresh = onRefresh,
-                    onInfusionSetChanged = onInfusionSetChanged
+                    onRefresh = onRefresh
                 )
             }
         }
@@ -191,27 +186,47 @@ class HovorkaMpcScreenTest {
     }
 
     @Test
-    fun infusionSetChanged_singleButton_requiresConfirmation() {
-        var changed = 0
-        setScreen(populatedState(), onInfusionSetChanged = { changed++ })
-        val dialogTitle = context.getString(R.string.closedloop_dialog_set_changed_title)
-        val confirmLabel = context.getString(R.string.closedloop_dialog_confirm)
-        val cancelLabel = context.getString(R.string.closedloop_dialog_cancel)
+    fun infusionSetChangedButton_doesNotExist() {
+        setScreen(populatedState())
 
-        compose.onAllNodesWithText(setChangedLabel).assertCountEquals(1)
+        compose.onNodeWithText("Infusion Set Changed").assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.closedloop_dialog_confirm)).assertDoesNotExist()
+    }
 
-        compose.onNodeWithText(setChangedLabel).performScrollTo().performClick()
-        compose.onNodeWithText(dialogTitle).assertIsDisplayed()
-        assertThat(changed).isEqualTo(0)
+    @Test
+    fun setFailureDetected_showsGuidance() {
+        setScreen(populatedState())
 
-        compose.onNodeWithText(cancelLabel).performClick()
-        compose.onNodeWithText(dialogTitle).assertDoesNotExist()
-        assertThat(changed).isEqualTo(0)
+        assertTextShown(setFailureGuidance)
+    }
 
-        compose.onNodeWithText(setChangedLabel).performScrollTo().performClick()
-        compose.onNodeWithText(confirmLabel).performClick()
-        compose.onNodeWithText(dialogTitle).assertDoesNotExist()
-        assertThat(changed).isEqualTo(1)
+    @Test
+    fun setFailureSuspected_showsGuidance() {
+        val base = populatedState()
+        setScreen(
+            base.copy(
+                pluginState = base.pluginState.copy(
+                    setFailure = base.pluginState.setFailure.copy(state = SetFailureState.SUSPECTED)
+                )
+            )
+        )
+
+        assertTextShown(setFailureGuidance)
+    }
+
+    @Test
+    fun setFailureOk_doesNotShowGuidance() {
+        val base = populatedState()
+        setScreen(
+            base.copy(
+                pluginState = base.pluginState.copy(
+                    setFailure = base.pluginState.setFailure.copy(state = SetFailureState.OK)
+                )
+            )
+        )
+
+        assertTextShown(context.getString(R.string.closedloop_set_state_ok))
+        compose.onNodeWithText(setFailureGuidance).assertDoesNotExist()
     }
 
     @Test
@@ -292,34 +307,6 @@ class HovorkaMpcScreenTest {
         assertThat(ranAfterFailure).isTrue()
     }
 
-    @Test
-    fun viewModel_onInfusionSetChanged_invokesHost() {
-        val host = FakeControlSurface()
-        val viewModel = HovorkaMpcViewModel(host, dateUtil(), plainScope())
-
-        viewModel.onInfusionSetChanged()
-
-        assertThat(host.markInfusionSetChangedCalls).isEqualTo(1)
-    }
-
-    @Test
-    fun viewModel_onInfusionSetChanged_surfacesError_andKeepsScopeActive() {
-        val host = FakeControlSurface()
-        host.markInfusionSetChangedError = IllegalStateException("reset failed")
-        val scope = plainScope()
-        val viewModel = HovorkaMpcViewModel(host, dateUtil(), scope)
-
-        viewModel.onInfusionSetChanged()
-
-        val settled = awaitState(viewModel) { it.pluginState.statusMessage == "reset failed" }
-        assertThat(settled.pluginState.statusMessage).isEqualTo("reset failed")
-        assertThat(host.markInfusionSetChangedCalls).isEqualTo(1)
-        assertThat(scope.isActive).isTrue()
-        var ranAfterFailure = false
-        scope.launch { ranAfterFailure = true }
-        assertThat(ranAfterFailure).isTrue()
-    }
-
     private fun awaitState(
         viewModel: HovorkaMpcViewModel,
         timeoutMs: Long = 5_000,
@@ -349,20 +336,13 @@ class HovorkaMpcScreenTest {
         val state = MutableStateFlow(initial)
         override val uiState: StateFlow<HovorkaMpcUiState> = state
         val invokeCalls = mutableListOf<Pair<String, Boolean>>()
-        var markInfusionSetChangedCalls = 0
         var invokeGate: CompletableDeferred<Unit>? = null
         var invokeError: Throwable? = null
-        var markInfusionSetChangedError: Throwable? = null
 
         override suspend fun invoke(initiator: String, tempBasalFallback: Boolean) {
             invokeCalls += initiator to tempBasalFallback
             invokeGate?.await()
             invokeError?.let { throw it }
-        }
-
-        override suspend fun markInfusionSetChanged() {
-            markInfusionSetChangedCalls++
-            markInfusionSetChangedError?.let { throw it }
         }
     }
 }

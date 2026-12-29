@@ -7,5 +7,6 @@ data class AapsHistorySnapshot(
     val insulinHistory: DeliveredInsulinHistory,
     val announcedCarbs: List<AnnouncedCarb>,
     val lastBolusTimeMs: Long,
-    val unknownPriorHistory: Boolean
+    val unknownPriorHistory: Boolean,
+    val latestSiteChangeMs: Long? = null
 )

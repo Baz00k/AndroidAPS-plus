@@ -4,6 +4,7 @@ import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TB
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.plus.closedloop.core.mpc.ActuationCommand
@@ -48,6 +49,7 @@ import org.mockito.Mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -148,6 +150,8 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getExtendedBolusesActiveAt(any())).thenReturn(emptyList())
         whenever(persistenceLayer.getExtendedBolusesStartingFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getCarbsFromTimeNotExpanded(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), any()))
+            .thenReturn(emptyList())
         whenever(persistenceLayer.getEffectiveProfileSwitchActiveAt(any())).thenReturn(null)
         whenever(persistenceLayer.getEffectiveProfileSwitchesFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getOldestBolus()).thenReturn(null)
@@ -430,37 +434,6 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `markInfusionSetChanged serializes after a running cycle`() = runTest {
-        val cycleEntered = CompletableDeferred<Unit>()
-        val releaseCycle = CompletableDeferred<Unit>()
-        val markDone = CompletableDeferred<Unit>()
-
-        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).doSuspendableAnswer {
-            cycleEntered.complete(Unit)
-            releaseCycle.await()
-            null
-        }
-
-        val cycle = launch { plugin.invoke("loop", false) }
-        cycleEntered.await()
-        val mark = launch {
-            plugin.markInfusionSetChanged()
-            markDone.complete(Unit)
-        }
-        val ranWhileCycleHeld = withContext(Dispatchers.Default) {
-            withTimeoutOrNull(250) { markDone.await() } != null
-        }
-        assertThat(ranWhileCycleHeld).isFalse()
-
-        releaseCycle.complete(Unit)
-        cycle.join()
-        mark.join()
-
-        assertThat(markDone.isCompleted).isTrue()
-        assertThat(plugin.lastAPSResult).isNotNull()
-    }
-
-    @Test
     fun `lgs suppresses smb and caps tbr at scheduled basal`() = runTest {
         whenever(constraintsChecker.getMaxIOBAllowed()).thenReturn(ConstraintObject(0.0, aapsLogger))
         plugin.invoke("test", false)
@@ -551,17 +524,26 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `sustained hyperglycaemia detects set failure caps delivery and site change clears it`() = runTest {
+    fun `sustained hyperglycaemia detects set failure ignores pre-episode cannula change and clears on new cannula change`() = runTest {
         val deliveredBoluses = mutableListOf<BS>()
         val deliveredTemps = mutableListOf<TB>()
+        val start = clockNow
+        val preEpisodeSiteChange = TE(
+            timestamp = start - 2 * 3_600_000L,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val siteChanges = mutableListOf(preEpisodeSiteChange)
+
         whenever(persistenceLayer.getBolusesFromTime(any(), any()))
             .doSuspendableAnswer { deliveredBoluses.toList() }
         whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any()))
             .doSuspendableAnswer { deliveredTemps.toList() }
         whenever(persistenceLayer.getTemporaryBasalsActiveAt(any()))
             .doSuspendableAnswer { emptyList<TB>() }
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), eq(false)))
+            .doSuspendableAnswer { siteChanges.sortedByDescending { it.timestamp } }
 
-        val start = clockNow
         val stepMs = 5 * 60_000L
         var detectedStep = -1
         for (step in 0 until 60) {
@@ -598,6 +580,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat(detectedStep).isAtLeast(0)
         assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.DETECTED)
 
+        // An older pre-episode CANNULA_CHANGE still inside the lookback window must NOT clear DETECTED.
         clockNow = start + (detectedStep + 1) * stepMs
         glucoseStatus = validGlucose(glucose = 280.0, delta = 0.0, date = clockNow)
         plugin.invoke("loop", false)
@@ -608,15 +591,13 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat(bounded.rate).isAtMost(1.0 + 1e-6)
         assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.DETECTED)
 
-        plugin.markInfusionSetChanged()
-        val cleared = plugin.uiState.value.setFailure
-        assertThat(cleared.state).isEqualTo(SetFailureState.OK)
-        assertThat(cleared.cumulativeUnabsorbedUnits).isEqualTo(0.0)
-
-        // New site starts from an empty delivered-history window for this controlled cycle.
-        deliveredBoluses.clear()
-        deliveredTemps.clear()
+        // Logging a new AAPS Site Change (TE.Type.CANNULA_CHANGE) automatically clears DETECTED and resumes dosing.
         clockNow += stepMs
+        siteChanges += TE(
+            timestamp = clockNow - 60_000L,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
         glucoseStatus = validGlucose(glucose = 300.0, delta = 12.0, date = clockNow)
         plugin.invoke("loop", false)
         val afterChange = plugin.lastAPSResult
@@ -699,35 +680,6 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
                 whenever(preferences.get(DoubleKey.ApsMaxBasal)).thenReturn(bad)
             }
         }
-    }
-
-    @Test
-    fun `cancelling caller during markInfusionSetChanged still completes reset once mutex releases`() = runTest {
-        val cycleEntered = CompletableDeferred<Unit>()
-        val releaseCycle = CompletableDeferred<Unit>()
-        whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).doSuspendableAnswer {
-            cycleEntered.complete(Unit)
-            releaseCycle.await()
-            null
-        }
-
-        val cycle = launch { plugin.invoke("loop", false) }
-        cycleEntered.await()
-
-        val markStarted = CompletableDeferred<Unit>()
-        val markJob = launch {
-            markStarted.complete(Unit)
-            plugin.markInfusionSetChanged()
-        }
-        markStarted.await()
-        // Cancel the caller while markInfusionSetChanged is queued on cycleMutex.
-        markJob.cancel()
-        releaseCycle.complete(Unit)
-        cycle.join()
-        markJob.join()
-
-        assertThat(plugin.uiState.value.setFailure.state).isEqualTo(SetFailureState.OK)
-        assertThat(plugin.uiState.value.setFailure.cumulativeUnabsorbedUnits).isEqualTo(0.0)
     }
 
     @Test

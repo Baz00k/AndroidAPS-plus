@@ -63,7 +63,8 @@ internal data class PreparedHovorkaCycle(
     val mealData: MealData,
     val inputConstraints: ConstraintObject<Double>,
     val constraints: MpcConstraints,
-    val request: HovorkaCycleRequest
+    val request: HovorkaCycleRequest,
+    val latestSiteChangeMs: Long?
 )
 
 /**
@@ -340,7 +341,8 @@ internal class HovorkaCyclePreparer(
                 mealData = mealData,
                 inputConstraints = inputConstraints,
                 constraints = constraints,
-                request = request
+                request = request,
+                latestSiteChangeMs = historySnapshot.latestSiteChangeMs
             )
         )
     }

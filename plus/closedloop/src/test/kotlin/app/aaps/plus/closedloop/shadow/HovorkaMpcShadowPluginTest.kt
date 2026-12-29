@@ -2,7 +2,9 @@ package app.aaps.plus.closedloop.shadow
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TB
+import app.aaps.core.data.model.TE
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.pump.defs.PumpDescription
 import app.aaps.core.data.pump.defs.PumpType
@@ -52,6 +54,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.mockito.Mock
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doSuspendableAnswer
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
@@ -154,6 +158,8 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getExtendedBolusesActiveAt(any())).thenReturn(emptyList())
         whenever(persistenceLayer.getExtendedBolusesStartingFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getCarbsFromTimeNotExpanded(any(), any())).thenReturn(emptyList())
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), any()))
+            .thenReturn(emptyList())
         whenever(persistenceLayer.getEffectiveProfileSwitchActiveAt(any())).thenReturn(null)
         whenever(persistenceLayer.getEffectiveProfileSwitchesFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getTemporaryTargetActiveAt(any())).thenReturn(null)
@@ -473,8 +479,6 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
 
     @Test
     fun `shadow mode never calls side-effecting HardLimits checkHardLimits or verifyHardLimits even out of range`() = runTest {
-        enableAndStart()
-
         // 1. Out-of-range targets (clamped silently in readOnly mode without calling verifyHardLimits).
         val clampedTargetProfile = object : EffectiveProfile by testProfile {
             override fun getTargetLowMgdl(): Double = 50.0
@@ -483,6 +487,7 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
         }
         whenever(profileFunction.getProfile()).thenReturn(clampedTargetProfile)
         whenever(loop.lastRun).thenReturn(makeLiveLastRun(clockNow))
+        enableAndStart()
         emitAndAwait()
         assertThat(plugin.uiState.value.lastCycle?.shadowValid).isTrue()
 
@@ -582,5 +587,79 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
         assertThat(app.aaps.plus.closedloop.rollback.HovorkaDatabaseRollback().inspect(dbFile).hovorkaRowCount).isEqualTo(0L)
         assertThat(plugin.uiState.value.hovorkaDbRowCount).isEqualTo(0L)
         assertThat(plugin.uiState.value.dbStockCompatible).isTrue()
+    }
+
+    @Test
+    fun `shadow mode detects set failure ignores pre-episode cannula change and resets on new cannula change`() = runTest {
+        enableAndStart()
+        val deliveredBoluses = mutableListOf<BS>()
+        val deliveredTemps = mutableListOf<TB>()
+        val start = clockNow
+        val preEpisodeSiteChange = TE(
+            timestamp = start - 2 * 3_600_000L,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        val siteChanges = mutableListOf(preEpisodeSiteChange)
+
+        whenever(persistenceLayer.getBolusesFromTime(any(), any()))
+            .doSuspendableAnswer { deliveredBoluses.toList() }
+        whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any()))
+            .doSuspendableAnswer { deliveredTemps.toList() }
+        whenever(persistenceLayer.getTemporaryBasalsActiveAt(any()))
+            .doSuspendableAnswer { emptyList<TB>() }
+        whenever(persistenceLayer.getTherapyEventDataFromTime(any(), eq(TE.Type.CANNULA_CHANGE), eq(false)))
+            .doSuspendableAnswer { siteChanges.sortedByDescending { it.timestamp } }
+        whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer {
+            GlucoseStatusSMB(
+                glucose = 280.0,
+                delta = 0.0,
+                shortAvgDelta = 0.0,
+                longAvgDelta = 0.0,
+                date = clockNow
+            )
+        }
+
+        val stepMs = 5 * 60_000L
+        var detectedStep = -1
+        for (step in 0 until 60) {
+            clockNow = start + step * stepMs
+            // Feed excess delivered insulin so the shadow detector observes unabsorbed delivery.
+            deliveredBoluses += BS(
+                timestamp = clockNow - 60_000L,
+                utcOffset = 0L,
+                amount = 0.35,
+                type = BS.Type.SMB,
+                iCfg = someICfg
+            )
+            whenever(loop.lastRun).thenReturn(makeLiveLastRun(clockNow))
+            emitAndAwait()
+            val latestRecord = ShadowLogArchive(logStore.listFiles().single().parentFile!!).use { it.records().last() }
+            if (latestRecord.shadow.setFailureState == "DETECTED") {
+                detectedStep = step
+                break
+            }
+        }
+        assertThat(detectedStep).isAtLeast(0)
+
+        // Pre-episode site change still inside lookback must not clear DETECTED.
+        clockNow = start + (detectedStep + 1) * stepMs
+        whenever(loop.lastRun).thenReturn(makeLiveLastRun(clockNow))
+        emitAndAwait()
+        val stillDetected = ShadowLogArchive(logStore.listFiles().single().parentFile!!).use { it.records().last() }
+        assertThat(stillDetected.shadow.setFailureState).isEqualTo("DETECTED")
+
+        // New AAPS Site Change clears DETECTED on the next shadow cycle.
+        clockNow += stepMs
+        siteChanges += TE(
+            timestamp = clockNow - 30_000L,
+            type = TE.Type.CANNULA_CHANGE,
+            glucoseUnit = GlucoseUnit.MGDL
+        )
+        whenever(loop.lastRun).thenReturn(makeLiveLastRun(clockNow))
+        emitAndAwait()
+        val cleared = ShadowLogArchive(logStore.listFiles().single().parentFile!!).use { it.records().last() }
+        assertThat(cleared.shadow.setFailureState).isEqualTo("OK")
+        plugin.onStop()
     }
 }
