@@ -39,6 +39,7 @@ import app.aaps.plus.closedloop.CyclePreparationResult
 import app.aaps.plus.closedloop.HovorkaCyclePreparer
 import app.aaps.plus.closedloop.HovorkaMpcPlugin
 import app.aaps.plus.closedloop.R
+import app.aaps.plus.closedloop.SiteChangeTracker
 import app.aaps.plus.closedloop.compose.HovorkaShadowComposeContent
 import app.aaps.plus.closedloop.core.HovorkaControllerConfig
 import app.aaps.plus.closedloop.core.HovorkaCycleRequest
@@ -154,10 +155,9 @@ class HovorkaMpcShadowPlugin(
     private var guiCollectorJob: Job? = null
     @Volatile
     private var lastCycleJob: Job? = null
+    private val siteChangeTracker = SiteChangeTracker()
     private var lastProcessedGlucoseDateMs: Long = Long.MIN_VALUE
     private var lastPumpIdentity: Pair<PumpType?, String?>? = null
-    private var siteChangeWatermarkInitialized: Boolean = false
-    private var lastHandledSiteChangeMs: Long = Long.MIN_VALUE
 
     private val defaultLogStore: ShadowLogStore by lazy {
         ShadowLogStore(ShadowLogStore.defaultDir(context.filesDir))
@@ -230,8 +230,7 @@ class HovorkaMpcShadowPlugin(
                 controller.onRestart()
                 lastProcessedGlucoseDateMs = Long.MIN_VALUE
                 lastPumpIdentity = null
-                siteChangeWatermarkInitialized = false
-                lastHandledSiteChangeMs = Long.MIN_VALUE
+                siteChangeTracker.reset()
                 _uiState.update { current ->
                     current.copy(
                         isActive = false,
@@ -358,8 +357,7 @@ class HovorkaMpcShadowPlugin(
                         aapsLogger.info(LTag.APS, "HovorkaMpcShadow resetting controller after pump change $lastPumpIdentity -> $currentPumpIdentity")
                         controller.onRestart()
                         lastProcessedGlucoseDateMs = Long.MIN_VALUE
-                        siteChangeWatermarkInitialized = false
-                        lastHandledSiteChangeMs = Long.MIN_VALUE
+                        siteChangeTracker.reset()
                     }
                     lastPumpIdentity = currentPumpIdentity
 
@@ -515,25 +513,8 @@ class HovorkaMpcShadowPlugin(
     }
 
     private fun handleSiteChangeLocked(latestSiteChangeMs: Long?, nowMs: Long) {
-        if (!siteChangeWatermarkInitialized) {
-            siteChangeWatermarkInitialized = true
-            lastHandledSiteChangeMs = latestSiteChangeMs ?: Long.MIN_VALUE
-            return
-        }
-        val lookbackStartMs = nowMs - 600L * 60_000L
-        if (latestSiteChangeMs == null) {
-            if (lastHandledSiteChangeMs > lookbackStartMs) {
-                lastHandledSiteChangeMs = lookbackStartMs
-            }
-            return
-        }
-        if (latestSiteChangeMs < lastHandledSiteChangeMs) {
-            lastHandledSiteChangeMs = latestSiteChangeMs
-            return
-        }
-        if (latestSiteChangeMs > lastHandledSiteChangeMs) {
+        if (siteChangeTracker.observe(latestSiteChangeMs, nowMs)) {
             controller.onInfusionSetChanged()
-            lastHandledSiteChangeMs = latestSiteChangeMs
             aapsLogger.info(LTag.APS, "HovorkaMpcShadow detected AAPS Site Change event at $latestSiteChangeMs; reset infusion set failure state")
         }
     }

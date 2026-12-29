@@ -4,6 +4,7 @@ import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.sim.artifact.RunArtifact
 import app.aaps.plus.closedloop.sim.calibration.AnnouncementMode
 import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.calibration.OrefMode
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchCohort
@@ -141,16 +142,19 @@ class HovorkaMpcCohortComparisonTest {
                 val totalDetected = results.sumOf { it.setFailureDetectedCycles }
                 val totalSuspected = results.sumOf { it.setFailureSuspectedCycles }
                 sb.appendLine(
-                    "SUMMARY: sTIR med=%.2f%% (IQR %.2f-%.2f%%, worst=%.2f%%) | sTBR70 med=%.2f%% worst=%.2f%% | sTBR54 worst=%.2f%% | pTIR med=%.2f%% worst=%.2f%% | pTBR70 med=%.2f%% worst=%.2f%% | pTBR54 worst=%.2f%% | pMinWorst=%.1f mg/dL | sMean=%.1f | sCV=%.1f%% | sGMI=%.2f%% | latency mean=%.2fms max=%.2fms | setFail det=%d susp=%d"
-                        .format(
-                            summary.sTirMed, summary.sTirQ25, summary.sTirQ75, summary.sTirWorst,
-                            summary.sTbr70Med, summary.sTbr70Worst, summary.sTbr54Worst,
-                            summary.pTirMed, summary.pTirWorst,
-                            summary.pTbr70Med, summary.pTbr70Worst, summary.pTbr54Worst,
-                            summary.pMinWorst, summary.sMeanMed, summary.sCvMed, summary.sGmiMed,
-                            summary.meanSolveMs, summary.maxSolveMs,
-                            totalDetected, totalSuspected
-                        )
+                    "SUMMARY: sTIR med=${BenchmarkFormat.f2(summary.sTirMed)}% " +
+                        "(IQR ${BenchmarkFormat.f2(summary.sTirQ25)}-${BenchmarkFormat.f2(summary.sTirQ75)}%, worst=${BenchmarkFormat.f2(summary.sTirWorst)}%) | " +
+                        "sTBR70 med=${BenchmarkFormat.f2(summary.sTbr70Med)}% worst=${BenchmarkFormat.f2(summary.sTbr70Worst)}% | " +
+                        "sTBR54 worst=${BenchmarkFormat.f2(summary.sTbr54Worst)}% | " +
+                        "pTIR med=${BenchmarkFormat.f2(summary.pTirMed)}% worst=${BenchmarkFormat.f2(summary.pTirWorst)}% | " +
+                        "pTBR70 med=${BenchmarkFormat.f2(summary.pTbr70Med)}% worst=${BenchmarkFormat.f2(summary.pTbr70Worst)}% | " +
+                        "pTBR54 worst=${BenchmarkFormat.f2(summary.pTbr54Worst)}% | " +
+                        "pMinWorst=${BenchmarkFormat.f1(summary.pMinWorst)} mg/dL | " +
+                        "sMean=${BenchmarkFormat.f1(summary.sMeanMed)} | " +
+                        "sCV=${BenchmarkFormat.f1(summary.sCvMed)}% | " +
+                        "sGMI=${BenchmarkFormat.f2(summary.sGmiMed)}% | " +
+                        "latency mean=${BenchmarkFormat.f2(summary.meanSolveMs)}ms max=${BenchmarkFormat.f2(summary.maxSolveMs)}ms | " +
+                        "setFail det=$totalDetected susp=$totalSuspected"
                 )
             }
         }
@@ -168,14 +172,14 @@ class HovorkaMpcCohortComparisonTest {
                 val dPtir = m.artifact.plasmaMetrics.tirPct - c.artifact.plasmaMetrics.tirPct
                 val dPtbr70 = m.artifact.plasmaMetrics.tbr70Pct - c.artifact.plasmaMetrics.tbr70Pct
                 sb.appendLine(
-                    "  %-10s: sTIR %5.1f vs %5.1f (%+5.1f pp) | pTIR %5.1f vs %5.1f (%+5.1f pp) | pTBR70 %4.2f vs %4.2f (%+5.2f pp) | pMin %5.1f vs %5.1f"
-                        .format(
-                            m.subjectId,
-                            m.artifact.sensorMetrics.tirPct, c.artifact.sensorMetrics.tirPct, dStir,
-                            m.artifact.plasmaMetrics.tirPct, c.artifact.plasmaMetrics.tirPct, dPtir,
-                            m.artifact.plasmaMetrics.tbr70Pct, c.artifact.plasmaMetrics.tbr70Pct, dPtbr70,
-                            m.artifact.safetyGates.fullMinPlasmaMgdl, c.artifact.safetyGates.fullMinPlasmaMgdl
-                        )
+                    BenchmarkFormat.format(
+                        "  %-10s: sTIR %5.1f vs %5.1f (%+5.1f pp) | pTIR %5.1f vs %5.1f (%+5.1f pp) | pTBR70 %4.2f vs %4.2f (%+5.2f pp) | pMin %5.1f vs %5.1f",
+                        m.subjectId,
+                        m.artifact.sensorMetrics.tirPct, c.artifact.sensorMetrics.tirPct, dStir,
+                        m.artifact.plasmaMetrics.tirPct, c.artifact.plasmaMetrics.tirPct, dPtir,
+                        m.artifact.plasmaMetrics.tbr70Pct, c.artifact.plasmaMetrics.tbr70Pct, dPtbr70,
+                        m.artifact.safetyGates.fullMinPlasmaMgdl, c.artifact.safetyGates.fullMinPlasmaMgdl
+                    )
                 )
             }
         }

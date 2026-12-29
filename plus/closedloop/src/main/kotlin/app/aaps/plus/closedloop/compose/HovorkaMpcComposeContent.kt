@@ -2,42 +2,29 @@ package app.aaps.plus.closedloop.compose
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.AapsCard
 import app.aaps.core.ui.compose.ComposablePluginContent
 import app.aaps.core.ui.compose.ToolbarConfig
 import app.aaps.plus.closedloop.HovorkaMpcControlSurface
-import app.aaps.plus.closedloop.HovorkaMpcUiState
 import app.aaps.plus.closedloop.R
-import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.core.safety.SetFailureState
-import java.util.Locale
 
 class HovorkaMpcComposeContent(
     private val host: HovorkaMpcControlSurface,
@@ -86,21 +73,13 @@ fun HovorkaMpcScreen(
         ) {
             val pluginState = state.pluginState
             val decision = pluginState.decision
-            val statusMessage = pluginState.statusMessage
+            val bannerText = pluginState.statusMessage
+                ?: if (decision == null) stringResource(R.string.closedloop_status_no_run) else null
 
-            if (decision == null) {
+            if (bannerText != null) {
                 AapsCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = statusMessage ?: stringResource(R.string.closedloop_status_no_run),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            } else if (statusMessage != null) {
-                AapsCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = statusMessage,
+                        text = bannerText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)
@@ -109,22 +88,22 @@ fun HovorkaMpcScreen(
             }
 
             if (decision != null) {
-                Section(title = stringResource(R.string.closedloop_section_decision)) {
+                ClosedLoopSection(title = stringResource(R.string.closedloop_section_decision)) {
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_last_run),
                         value = state.lastRunFormatted.ifEmpty { none }
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_tbr),
-                        value = tempBasalText(decision, none)
+                        value = formatTempBasal(decision.rateUph, decision.durationMinutes, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_smb),
-                        value = decision.smbUnits?.takeIf { it > 0.0 }?.let(::unitsText) ?: none
+                        value = formatOptionalBolus(decision.smbUnits, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_limiting_factor),
-                        value = decision.limitingFactor.ifBlank { none }
+                        value = formatLimitingFactor(decision.limitingFactor, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_reason),
@@ -132,53 +111,38 @@ fun HovorkaMpcScreen(
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_solver_latency),
-                        value = solverText(decision, none)
+                        value = formatLatency(
+                            latencyMs = decision.solverElapsedMs,
+                            none = none,
+                            fallback = decision.solverUsedFallback
+                        )
                     )
                 }
             }
 
             pluginState.estimator?.let { estimator ->
-                Section(title = stringResource(R.string.closedloop_section_estimator)) {
+                ClosedLoopSection(title = stringResource(R.string.closedloop_section_estimator)) {
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_est_bg),
-                        value = if (pluginState.glucoseUnit == GlucoseUnit.MMOL) {
-                            String.format(
-                                Locale.US,
-                                "%.1f %s",
-                                HovorkaUnits.mgdlToMmol(estimator.estimatedPlasmaBgMgdl),
-                                stringResource(R.string.closedloop_unit_mmol)
-                            )
-                        } else {
-                            String.format(
-                                Locale.US,
-                                "%.0f %s",
-                                estimator.estimatedPlasmaBgMgdl,
-                                stringResource(R.string.closedloop_unit_mgdl)
-                            )
-                        }
+                        value = formatGlucose(estimator.estimatedPlasmaBgMgdl, pluginState.glucoseUnit, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_fc),
-                        value = String.format(Locale.US, "%.4f mmol/min", estimator.fluxCorrectionMmolPerMin)
+                        value = formatFluxCorrection(estimator.fluxCorrectionMmolPerMin)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_uam_phase),
-                        value = String.format(
-                            Locale.US,
-                            "%s (%.0f%%)",
-                            estimator.uamPhase.name,
-                            estimator.uamConfidence * 100.0
-                        )
+                        value = formatUamPhase(estimator.uamPhase, estimator.uamConfidence)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_deviates),
-                        value = String.format(Locale.US, "pSens %.2f / pAg %.2f", estimator.pSens, estimator.pAg)
+                        value = formatAdaptation(estimator.pSens, estimator.pAg)
                     )
                 }
             }
 
             pluginState.safety?.let { safety ->
-                Section(title = stringResource(R.string.closedloop_section_safety)) {
+                ClosedLoopSection(title = stringResource(R.string.closedloop_section_safety)) {
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_safety_status),
                         value = stringResource(
@@ -188,11 +152,11 @@ fun HovorkaMpcScreen(
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_violations),
-                        value = safety.violations.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: none
+                        value = formatViolations(safety.violations, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_max_iob),
-                        value = unitsText(safety.maxIobUnits)
+                        value = formatUnits(safety.maxIobUnits)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_lgs),
@@ -212,7 +176,7 @@ fun HovorkaMpcScreen(
             }
 
             val setFailure = pluginState.setFailure
-            Section(title = stringResource(R.string.closedloop_section_set_failure)) {
+            ClosedLoopSection(title = stringResource(R.string.closedloop_section_set_failure)) {
                 val setStateText = when (setFailure.state) {
                     SetFailureState.OK -> stringResource(R.string.closedloop_set_state_ok)
                     SetFailureState.SUSPECTED -> stringResource(R.string.closedloop_set_state_suspected)
@@ -230,7 +194,7 @@ fun HovorkaMpcScreen(
                 )
                 InfoRow(
                     label = stringResource(R.string.closedloop_label_unabsorbed),
-                    value = unitsText(setFailure.cumulativeUnabsorbedUnits)
+                    value = formatUnits(setFailure.cumulativeUnabsorbedUnits)
                 )
                 InfoRow(
                     label = stringResource(R.string.closedloop_label_reason),
@@ -247,83 +211,4 @@ fun HovorkaMpcScreen(
             }
         }
     }
-}
-
-@Composable
-private fun Section(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    AapsCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                content = content
-            )
-        }
-    }
-}
-
-@Composable
-private fun InfoRow(
-    label: String,
-    value: String,
-    valueColor: Color? = null
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = valueColor ?: MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1.3f)
-        )
-    }
-}
-
-@Composable
-private fun tempBasalText(decision: HovorkaMpcUiState.DecisionState, none: String): String {
-    val rate = decision.rateUph
-    val duration = decision.durationMinutes
-    val cancelTbr = stringResource(R.string.closedloop_value_cancel_tbr)
-    return when {
-        rate == null && duration == null -> none
-        duration == 0 -> cancelTbr
-        rate == 0.0 && duration == null -> cancelTbr
-        rate != null && duration != null -> String.format(Locale.US, "%.2f U/h, %d min", rate, duration)
-        rate != null -> String.format(Locale.US, "%.2f U/h", rate)
-        duration != null -> String.format(Locale.US, "%d min", duration)
-        else -> none
-    }
-}
-
-private fun unitsText(value: Double): String = String.format(Locale.US, "%.2f U", value)
-
-@Composable
-private fun solverText(decision: HovorkaMpcUiState.DecisionState, none: String): String {
-    val elapsed = decision.solverElapsedMs ?: return none
-    val base = String.format(Locale.US, "%.1f ms", elapsed)
-    return if (decision.solverUsedFallback) stringResource(R.string.closedloop_value_solver_fallback, base) else base
 }

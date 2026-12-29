@@ -1,6 +1,7 @@
 package app.aaps.plus.closedloop.sim.calibration
 
 import app.aaps.plus.closedloop.sim.artifact.RunArtifact
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.metrics.TraceMetrics
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.mismatch.DerivedSubjectProfile
@@ -264,10 +265,18 @@ object CalibrationScenarios {
     }
 
     fun formatTraceMetricsRow(id: String, s: TraceMetrics, p: TraceMetrics, minFullPlasma: Double): String =
-        "| %-10s | %5.1f | %4.2f | %4.2f | %5.1f | %5.1f | %4.1f | %4.2f | %5.1f | %4.2f | %4.2f | %5.1f |"
-            .format(
-                id,
-                s.tirPct, s.tbr70Pct, s.tbr54Pct, s.tar180Pct, s.meanMgdl, s.cvPct, s.gmiPct,
-                p.tirPct, p.tbr70Pct, p.tbr54Pct, minFullPlasma
-            )
+        BenchmarkFormat.row(
+            id,
+            BenchmarkFormat.f1(s.tirPct),
+            BenchmarkFormat.f2(s.tbr70Pct),
+            BenchmarkFormat.f2(s.tbr54Pct),
+            BenchmarkFormat.f1(s.tar180Pct),
+            BenchmarkFormat.f1(s.meanMgdl),
+            BenchmarkFormat.f1(s.cvPct),
+            BenchmarkFormat.f2(s.gmiPct),
+            BenchmarkFormat.f1(p.tirPct),
+            BenchmarkFormat.f2(p.tbr70Pct),
+            BenchmarkFormat.f2(p.tbr54Pct),
+            BenchmarkFormat.f1(minFullPlasma)
+        )
 }

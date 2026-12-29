@@ -51,7 +51,9 @@ import app.aaps.plus.closedloop.core.HovorkaMpcController
 import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.core.mpc.ActuationCommand
 import app.aaps.plus.closedloop.core.mpc.MpcConstraints
+import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.core.safety.SetFailureStatus
+import app.aaps.plus.closedloop.core.uam.UamPhase
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.Inject
@@ -136,10 +138,9 @@ class HovorkaMpcPlugin(
         controllerConfig = controllerConfig
     )
     private val cycleMutex = Mutex()
+    private val siteChangeTracker = SiteChangeTracker()
     private var lastProcessedGlucoseDateMs: Long = Long.MIN_VALUE
     private var lastPumpIdentity: Pair<PumpType?, String?>? = null
-    private var siteChangeWatermarkInitialized: Boolean = false
-    private var lastHandledSiteChangeMs: Long = Long.MIN_VALUE
 
     private val _uiState = MutableStateFlow(HovorkaMpcUiState())
     override val uiState: StateFlow<HovorkaMpcUiState> = _uiState.asStateFlow()
@@ -273,25 +274,8 @@ class HovorkaMpcPlugin(
     }
 
     private fun handleSiteChangeLocked(latestSiteChangeMs: Long?, nowMs: Long) {
-        if (!siteChangeWatermarkInitialized) {
-            siteChangeWatermarkInitialized = true
-            lastHandledSiteChangeMs = latestSiteChangeMs ?: Long.MIN_VALUE
-            return
-        }
-        val lookbackStartMs = nowMs - 600L * 60_000L
-        if (latestSiteChangeMs == null) {
-            if (lastHandledSiteChangeMs > lookbackStartMs) {
-                lastHandledSiteChangeMs = lookbackStartMs
-            }
-            return
-        }
-        if (latestSiteChangeMs < lastHandledSiteChangeMs) {
-            lastHandledSiteChangeMs = latestSiteChangeMs
-            return
-        }
-        if (latestSiteChangeMs > lastHandledSiteChangeMs) {
+        if (siteChangeTracker.observe(latestSiteChangeMs, nowMs)) {
             controller.onInfusionSetChanged()
-            lastHandledSiteChangeMs = latestSiteChangeMs
             aapsLogger.info(LTag.APS, "HovorkaMpc detected AAPS Site Change event at $latestSiteChangeMs; reset infusion set failure state")
         }
     }
@@ -299,8 +283,7 @@ class HovorkaMpcPlugin(
     private fun resetControllerLocked() {
         controller.onRestart()
         lastProcessedGlucoseDateMs = Long.MIN_VALUE
-        siteChangeWatermarkInitialized = false
-        lastHandledSiteChangeMs = Long.MIN_VALUE
+        siteChangeTracker.reset()
         _uiState.update { current ->
             current.copy(setFailure = controller.currentSetFailureStatus().toUiState())
         }
@@ -422,31 +405,32 @@ class HovorkaMpcPlugin(
         return Predictions(IOB = points)
     }
 
-    private fun buildReason(cmd: ActuationCommand, result: HovorkaCycleResult): String = buildString {
-        val tbrText = if (cmd.rateUph != null && cmd.durationMinutes != null) {
-            String.format(Locale.US, "TBR %.2fU/h %dm", cmd.rateUph, cmd.durationMinutes)
+    private fun buildReason(cmd: ActuationCommand, result: HovorkaCycleResult): String {
+        val rateUph = cmd.rateUph
+        val durationMinutes = cmd.durationMinutes
+        val base = if (rateUph != null && durationMinutes != null) {
+            "TBR ${rootFixed(rateUph, 2)}U/h ${durationMinutes}m"
         } else {
             "TBR unchanged"
         }
-        append(tbrText)
         val smb = cmd.bolusUnits ?: 0.0
-        if (smb > 0.0) {
-            append(String.format(Locale.US, ", SMB %.2fU", smb))
-        }
-        if (cmd.limitingFactor.isNotBlank()) {
-            append(" [").append(cmd.limitingFactor).append("]")
-        }
-        val uamPhase = result.uamStatus?.phase
-        if (uamPhase != null && uamPhase.name != "INACTIVE") {
-            append(" UAM=").append(uamPhase.name)
-        }
-        val setState = result.setFailureStatus?.state
-        if (setState != null && setState.name != "OK") {
-            append(" Set=").append(setState.name)
-        }
-        if (cmd.reason.isNotBlank()) {
-            append(": ").append(cmd.reason)
-        }
+        val header = buildList {
+            add(if (smb > 0.0) "$base, SMB ${rootFixed(smb, 2)}U" else base)
+            if (cmd.limitingFactor.isNotBlank()) add("[${cmd.limitingFactor}]")
+            val uamLabel = when (result.uamStatus?.phase) {
+                UamPhase.RISING -> "Rising"
+                UamPhase.PEAK_OR_FALLING -> "Peak/falling"
+                else -> null
+            }
+            if (uamLabel != null) add("UAM=$uamLabel")
+            val setLabel = when (result.setFailureStatus?.state) {
+                SetFailureState.SUSPECTED -> "Suspected"
+                SetFailureState.DETECTED -> "Detected"
+                else -> null
+            }
+            if (setLabel != null) add("Set=$setLabel")
+        }.joinToString(" ")
+        return if (cmd.reason.isNotBlank()) "$header: ${cmd.reason}" else header
     }
 
     private fun buildDiagnostics(
@@ -454,52 +438,48 @@ class HovorkaMpcPlugin(
         glucoseStatus: GlucoseStatusSMB,
         constraints: MpcConstraints,
         result: HovorkaCycleResult
-    ): MutableList<String> {
-        val lines = mutableListOf<String>()
-        lines += String.format(
-            Locale.US,
-            "t=%d bg=%.1f delta=%.2f iob=%.2f maxIob=%.2f basal=%.2f maxBasal=%.2f smbAllowed=%s fallback=%s",
-            nowMs, glucoseStatus.glucose, glucoseStatus.delta, constraints.currentAppIobUnits,
-            constraints.maxIobUnits, constraints.scheduledBasalUph, constraints.maxBasalUph,
-            constraints.smbAllowed, constraints.tempBasalFallback
+    ): MutableList<String> = mutableListOf<String>().apply {
+        add(
+            "t=$nowMs bg=${rootFixed(glucoseStatus.glucose, 1)} delta=${rootFixed(glucoseStatus.delta, 2)} " +
+                "iob=${rootFixed(constraints.currentAppIobUnits, 2)} maxIob=${rootFixed(constraints.maxIobUnits, 2)} " +
+                "basal=${rootFixed(constraints.scheduledBasalUph, 2)} maxBasal=${rootFixed(constraints.maxBasalUph, 2)} " +
+                "smbAllowed=${constraints.smbAllowed} fallback=${constraints.tempBasalFallback}"
         )
         result.estimatorSnapshot?.let { snap ->
             val estBg = HovorkaUnits.mmolToMgdl(snap.state.plasmaGlucoseMmol(snap.adaptedParameters))
-            lines += String.format(
-                Locale.US,
-                "ekf estBg=%.1f fc=%.4f pSens=%.2f pAg=%.2f cov=%.0fm rebuilt=%s",
-                estBg, snap.glucoseFluxCorrectionMmolPerMin, snap.deviates.pSens, snap.deviates.pAg,
-                snap.historyCoverageMinutes, snap.rebuiltHistory
+            add(
+                "ekf estBg=${rootFixed(estBg, 1)} fc=${rootFixed(snap.glucoseFluxCorrectionMmolPerMin, 4)} " +
+                    "pSens=${rootFixed(snap.deviates.pSens, 2)} pAg=${rootFixed(snap.deviates.pAg, 2)} " +
+                    "cov=${rootFixed(snap.historyCoverageMinutes, 0)}m rebuilt=${snap.rebuiltHistory}"
             )
         }
         result.solveResult?.let { solve ->
-            lines += String.format(
-                Locale.US,
-                "mpc iter=%d elapsed=%.1fms converged=%s fallback=%s minBg=%.1f finalBg=%.1f",
-                solve.iterations, solve.elapsedMs, solve.converged, solve.usedFallback,
-                HovorkaUnits.mmolToMgdl(solve.minPredictedPlasmaMmol),
-                HovorkaUnits.mmolToMgdl(solve.finalPredictedPlasmaMmol)
+            add(
+                "mpc iter=${solve.iterations} elapsed=${rootFixed(solve.elapsedMs, 1)}ms " +
+                    "converged=${solve.converged} fallback=${solve.usedFallback} " +
+                    "minBg=${rootFixed(HovorkaUnits.mmolToMgdl(solve.minPredictedPlasmaMmol), 1)} " +
+                    "finalBg=${rootFixed(HovorkaUnits.mmolToMgdl(solve.finalPredictedPlasmaMmol), 1)}"
             )
         }
         result.uamStatus?.let { uam ->
-            lines += String.format(
-                Locale.US,
-                "uam phase=%s conf=%.2f roc=%.3f projFc=%.4f",
-                uam.phase.name, uam.confidence, uam.measuredRocMmolPer5Min, uam.projectedUamFluxMmolPerMin
+            add(
+                "uam phase=${uam.phase.name} conf=${rootFixed(uam.confidence, 2)} " +
+                    "roc=${rootFixed(uam.measuredRocMmolPer5Min, 3)} projFc=${rootFixed(uam.projectedUamFluxMmolPerMin, 4)}"
             )
         }
         result.safetyResult?.let { safety ->
-            lines += "safety overridden=${safety.overridden} violations=${safety.violations.joinToString { it.name }}"
+            add("safety overridden=${safety.overridden} violations=${safety.violations.joinToString { it.name }}")
         }
         result.setFailureStatus?.let { sf ->
-            lines += String.format(
-                Locale.US,
-                "setFailure state=%s unabsorbed=%.2fU episode=%.0fm reason=%s",
-                sf.state.name, sf.cumulativeUnabsorbedUnits, sf.episodeMinutes, sf.reason
+            add(
+                "setFailure state=${sf.state.name} unabsorbed=${rootFixed(sf.cumulativeUnabsorbedUnits, 2)}U " +
+                    "episode=${rootFixed(sf.episodeMinutes, 0)}m reason=${sf.reason}"
             )
         }
-        return lines
     }
+
+    private fun rootFixed(value: Double, decimals: Int): String =
+        String.format(Locale.ROOT, "%.${decimals}f", value)
 
     private fun updateUiState(
         nowMs: Long,

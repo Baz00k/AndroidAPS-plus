@@ -22,8 +22,6 @@ dependencies {
     implementation(project(":database:impl"))
     implementation(project(":plugins:aps"))
     implementation(project(":plus:closedloop:core"))
-    implementation(project(":plus:ui"))
-    implementation(project(":ui"))
     implementation(libs.androidx.sqlite.bundled)
     implementation(project.dependencies.platform(libs.kotlinx.serialization.bom))
     implementation(libs.kotlinx.serialization.json)

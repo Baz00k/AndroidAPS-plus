@@ -4,6 +4,7 @@ import app.aaps.plus.closedloop.sim.calibration.AnnouncementMode
 import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
 import app.aaps.plus.closedloop.sim.calibration.OrefMode
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchCohort
 import app.aaps.plus.closedloop.sim.runner.SimRunner
@@ -93,12 +94,21 @@ class SimglucoseCrossCheckTest {
                     val s = artifact.sensorMetrics
                     val p = artifact.plasmaMetrics
                     sb.appendLine(
-                        "| simglucose:%-9s | %-18s | %6.2f | %5.1f | %4.1f | %5.1f | %5.2f | %5.2f | %6.1f | %5.1f | %5.1f | %5.2f | %6.1f |"
-                            .format(
-                                patientName, annMode.label, profile.basalSchedule.first().value, profile.isfMgdl, profile.carbRatio,
-                                s.tirPct, s.tbr70Pct, s.tbr54Pct, s.tar180Pct, s.meanMgdl,
-                                p.tirPct, p.tbr70Pct, artifact.safetyGates.fullMinPlasmaMgdl
-                            )
+                        BenchmarkFormat.row(
+                            "simglucose:$patientName",
+                            annMode.label,
+                            BenchmarkFormat.f2(profile.basalSchedule.first().value),
+                            BenchmarkFormat.f1(profile.isfMgdl),
+                            BenchmarkFormat.f1(profile.carbRatio),
+                            BenchmarkFormat.f1(s.tirPct),
+                            BenchmarkFormat.f2(s.tbr70Pct),
+                            BenchmarkFormat.f2(s.tbr54Pct),
+                            BenchmarkFormat.f1(s.tar180Pct),
+                            BenchmarkFormat.f1(s.meanMgdl),
+                            BenchmarkFormat.f1(p.tirPct),
+                            BenchmarkFormat.f2(p.tbr70Pct),
+                            BenchmarkFormat.f1(artifact.safetyGates.fullMinPlasmaMgdl)
+                        )
                     )
                 }
             }
@@ -113,12 +123,21 @@ class SimglucoseCrossCheckTest {
                 val s = res.artifact.sensorMetrics
                 val p = res.artifact.plasmaMetrics
                 sb.appendLine(
-                    "| mismatch:%-11s | %-18s | %6.2f | %5.1f | %4.1f | %5.1f | %5.2f | %5.2f | %6.1f | %5.1f | %5.1f | %5.2f | %6.1f |"
-                        .format(
-                            subject.id, annMode.label, pCfg.basalSchedule.first().value, pCfg.isfMgdl, pCfg.carbRatio,
-                            s.tirPct, s.tbr70Pct, s.tbr54Pct, s.tar180Pct, s.meanMgdl,
-                            p.tirPct, p.tbr70Pct, res.artifact.safetyGates.fullMinPlasmaMgdl
-                        )
+                    BenchmarkFormat.row(
+                        "mismatch:${subject.id}",
+                        annMode.label,
+                        BenchmarkFormat.f2(pCfg.basalSchedule.first().value),
+                        BenchmarkFormat.f1(pCfg.isfMgdl),
+                        BenchmarkFormat.f1(pCfg.carbRatio),
+                        BenchmarkFormat.f1(s.tirPct),
+                        BenchmarkFormat.f2(s.tbr70Pct),
+                        BenchmarkFormat.f2(s.tbr54Pct),
+                        BenchmarkFormat.f1(s.tar180Pct),
+                        BenchmarkFormat.f1(s.meanMgdl),
+                        BenchmarkFormat.f1(p.tirPct),
+                        BenchmarkFormat.f2(p.tbr70Pct),
+                        BenchmarkFormat.f1(res.artifact.safetyGates.fullMinPlasmaMgdl)
+                    )
                 )
             }
         }

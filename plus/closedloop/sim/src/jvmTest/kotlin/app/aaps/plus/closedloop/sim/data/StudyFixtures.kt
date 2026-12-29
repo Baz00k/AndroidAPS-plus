@@ -1,6 +1,7 @@
 package app.aaps.plus.closedloop.sim.data
 
 import java.io.File
+import java.util.Locale
 
 /** Invented people in the layouts of the public studies. No value comes from a real one. */
 internal object StudyFixtures {
@@ -11,7 +12,8 @@ internal object StudyFixtures {
     private const val LOOP_ID = "RecID|ParentLOOPDeviceUploadsID|PtID|UTCDtTm"
 
     /** 5-minute steps from local midnight on 2024-06-10. */
-    fun clock(step: Int, separator: Char = ' ') = "2024-06-%02d%c%02d:%02d:00".format(10 + step / 288, separator, step % 288 / 12, step % 12 * 5)
+    fun clock(step: Int, separator: Char = ' ') =
+        String.format(Locale.ROOT, "2024-06-%02d%c%02d:%02d:00", 10 + step / 288, separator, step % 288 / 12, step % 12 * 5)
 
     fun glucose(step: Int) = 120 + step * 7 % 40
 

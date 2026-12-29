@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.io.File
 import java.time.Instant
+import java.util.Locale
 
 class StudyReadersTest {
 
@@ -154,7 +155,7 @@ class StudyReadersTest {
     @Test
     fun `the estimated profile comes from the days before, and only after a day with enough basal`() {
         val dataset = Azt1dReader.read(azt1d(4 * day) { step -> if (step / day == 1 && step % day > 100) "" else if (step % day < 144) "0.8" else "1.2" }, "a")
-        fun at(dayOfJune: Int, hour: Int) = utc("2024-06-%02dT%02d:30:00Z".format(dayOfJune, hour + 7))
+        fun at(dayOfJune: Int, hour: Int) = utc(String.format(Locale.ROOT, "2024-06-%02dT%02d:30:00Z", dayOfJune, hour + 7))
 
         assertThat(dataset.profiles.activeAt(at(10, 5))).isNull()
         val second = dataset.profiles.activeAt(at(11, 5))!!
