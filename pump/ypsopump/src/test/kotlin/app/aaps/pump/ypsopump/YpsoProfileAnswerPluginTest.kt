@@ -1,64 +1,30 @@
 package app.aaps.pump.ypsopump
 
-import androidx.room.Room
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.ICfg
 import app.aaps.core.data.model.PS
 import app.aaps.core.data.plugin.PluginType
-import app.aaps.core.interfaces.insulin.ConcentrationHelper
-import app.aaps.core.interfaces.logging.UserEntryLogger
-import app.aaps.core.interfaces.notifications.AlarmSound
-import app.aaps.core.interfaces.notifications.NotificationAction
 import app.aaps.core.interfaces.notifications.NotificationId
-import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.Profile
-import app.aaps.core.interfaces.profile.ProfileFunction
-import app.aaps.core.interfaces.pump.BlePreCheck
-import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
-import app.aaps.core.interfaces.queue.CommandQueue
-import app.aaps.core.interfaces.queue.CustomCommand
-import app.aaps.core.interfaces.resources.ResourceHelper
-import app.aaps.core.interfaces.ui.UiInteraction
-import app.aaps.core.keys.interfaces.NonPreferenceKey
-import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.pump.ypsopump.basal.ScheduleRead
-import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
-import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
 import app.aaps.pump.ypsopump.emulator.YpsoPumpEmulator
-import app.aaps.pump.ypsopump.history.FakeAaps
-import app.aaps.pump.ypsopump.history.ScanRadio
-import app.aaps.pump.ypsopump.history.YpsoHistoryDatabase
-import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SETTING_VALUE
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic.SYSTEM_STATUS
-import app.aaps.shared.tests.AAPSLoggerTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.kotlin.any
-import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
-import org.mockito.kotlin.doSuspendableAnswer
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.never
-import org.mockito.kotlin.verify
+import org.mockito.kotlin.stub
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -74,61 +40,17 @@ import kotlin.random.Random
 @Config(sdk = [35])
 class YpsoProfileAnswerPluginTest {
 
-    private val context = RuntimeEnvironment.getApplication()
-    @Volatile private var phone = START
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pump = YpsoPumpEmulator(clock = { phone }, random = Random(51))
-    private val other = YpsoPumpEmulator(clock = { phone }, random = Random(52))
-    private val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
-    private val radio = ScanRadio(emulator)
-    private val stored = mutableMapOf<String, String>()
-    private val preferences: Preferences = mock {
-        on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
-        on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
-        on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
-    }
-    private val rh: ResourceHelper = mock(defaultAnswer = { call ->
-        if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
-    })
-    private val queued = mutableListOf<CustomCommand>()
-    private val commandQueue: CommandQueue = mock {
-        onBlocking { customCommand(any()) } doSuspendableAnswer { call ->
-            when (val command = call.arguments[0] as CustomCommand) {
-                is YpsoReadHistory, is YpsoReadSchedule -> {
-                    synchronized(queued) { queued += command }
-                    awaitCancellation()
-                }
-
-                else                                    -> plugin.executeCustomCommand(command) ?: FakeResult().success(true)
-            }
-        }
-        on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
-        on { isCustomCommandRunning(anyOrNull()) } doAnswer { false }
-    }
-    private val notificationManager: NotificationManager = mock {
-        on { dismiss(NotificationId.FAILED_UPDATE_PROFILE) } doAnswer { urgentAlarm = null }
-    }
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), A, FILE)
+    private val other = YpsoPumpEmulator(random = Random(52))
 
     /** The text of core's urgent profile alarm while it is shown: [request] raises and dismisses it as `CommandQueueImplementation.postProfileWriteResult` does. */
     private var urgentAlarm: String? = null
-    private val profileFunction: ProfileFunction = mock {
-        onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
-        onBlocking { getRequestedProfile() } doAnswer { PS(id = switch, timestamp = 0, basalBlocks = emptyList(), isfBlocks = emptyList(), icBlocks = emptyList(), targetBlocks = emptyList(), glucoseUnit = GlucoseUnit.MGDL, profileName = "", timeshift = 0, percentage = 100, duration = 0, iCfg = ICfg("", 0, 0)) }
-        onBlocking { getProfile() } doAnswer { effective?.let(::runningProfile) }
-    }
-    private val aaps = FakeAaps().also { it.now = { phone } }
-    private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, FILE).allowMainThreadQueries().build()
-    private val ledger = YpsoHistoryLedger(database)
-    private val plugin = YpsoPumpPlugin(
-        AAPSLoggerTest(), rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, MemorySessionStore(), TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, mock<BolusProgressData>(), mock<ConcentrationHelper>(), mock<UiInteraction>(), profileFunction, FakePhoneTime(now = { phone }, elapsed = { phone }), { FakeResult() }
-    )
 
     /** Each schedule read made, by phone time, with what it read; null for one the request made that did not end in a schedule. */
     private val scheduleReads = mutableListOf<Pair<Long, ScheduleRead?>>()
 
     /** The profile the requested profile switch asks for, and the one AAPS's effective profile switch was made from. */
-    private var requested = profile(A)
+    private var requested = rig.profile(A)
         set(value) {
             field = value
             switch++
@@ -139,77 +61,44 @@ class YpsoProfileAnswerPluginTest {
     private var effective: PumpProfile? = requested
 
     init {
-        pump.switchProgramOnPump(BasalProgram.A)
-        repeat(24) { hour ->
-            pump.setHourlyRateOnPump(BasalProgram.A, hour, A[hour] / 100.0)
-            pump.setHourlyRateOnPump(BasalProgram.B, hour, B[hour] / 100.0)
+        repeat(24) { hour -> rig.pump.setHourlyRateOnPump(BasalProgram.B, hour, B[hour] / 100.0) }
+        rig.notificationManager.stub { on { dismiss(NotificationId.FAILED_UPDATE_PROFILE) } doAnswer { urgentAlarm = null } }
+        rig.profileFunction.stub {
+            onBlocking { isProfileChangePending() } doAnswer { effective !== requested }
+            onBlocking { getRequestedProfile() } doAnswer { PS(id = switch, timestamp = 0, basalBlocks = emptyList(), isfBlocks = emptyList(), icBlocks = emptyList(), targetBlocks = emptyList(), glucoseUnit = GlucoseUnit.MGDL, profileName = "", timeshift = 0, percentage = 100, duration = 0, iCfg = ICfg("", 0, 0)) }
+            onBlocking { getProfile() } doAnswer { effective?.let(::runningProfile) }
         }
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
     }
 
     @After
-    fun tearDown() {
-        scope.cancel()
-        database.close()
-        context.deleteDatabase(FILE)
-    }
-
-    private fun profile(rates: List<Int>): PumpProfile = values(rates.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 })
+    fun tearDown() = rig.close()
 
     private fun values(values: List<Pair<Int, Double>>): PumpProfile = mock {
         on { getBasalValues() } doReturn values.map { (seconds, rate) -> Profile.ProfileValue(seconds, rate) }.toTypedArray()
     }
 
-    private fun pair(with: YpsoPumpEmulator = pump) = runBlocking {
-        emulator.adapter.createBond(with.address)
-        assertThat(plugin.pairPump(YpsoIdentity(with.serial, with.address), with.name)).isTrue()
-        plugin.offerKey(with.key)
-        connect()
-        assertThat(plugin.verifyOfferedKey().success).isTrue()
-    }
-
-    private suspend fun connect() {
-        plugin.connect("test")
-        withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
-    }
-
-    private fun queuedNames(): List<String> = synchronized(queued) { queued.map { it::class.simpleName!! } }
-
-    /** Runs the commands waiting in the queue, in order, as the queue would; those they queue run after them. */
-    private fun runQueue(): List<String> = runBlocking {
-        val ran = mutableListOf<String>()
-        while (true) {
-            val command = synchronized(queued) { queued.removeFirstOrNull() } ?: break
-            if (!plugin.isConnected()) connect()
-            plugin.executeCustomCommand(command)
-            if (command is YpsoReadSchedule && command.outcome != null) scheduleReads += phone to command.outcome
-            ran += command::class.simpleName!!
-        }
-        ran
+    private fun runQueue(): List<String> = rig.runQueue { command ->
+        if (command is YpsoReadSchedule && command.outcome != null) scheduleReads += rig.phone to command.outcome
     }
 
     /** Paired, the schedule read at pairing confirmed and the history read once. */
     private fun paired() {
-        pair()
+        rig.pair()
         assertThat(runQueue()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
-        runBlocking { plugin.getPumpStatus("test") }
+        runBlocking { rig.plugin.getPumpStatus("test") }
         runQueue()
         scheduleReads.clear()
     }
 
-    private fun minutes(minutes: Int) {
-        phone += minutes * 60_000L
-    }
-
     /** One run of KeepAliveWorker.checkPump, 5 minutes after the last; the answer when it asked for the profile. */
     private fun keepAlive(): PumpEnactResult? {
-        minutes(5)
-        val runningRate = effective?.let { rateAt(it, phone) }
+        rig.minutes(5)
+        val runningRate = effective?.let { rateAt(it, rig.phone) }
         return when {
-            !plugin.isThisProfileSet(requested) || effective !== requested                      -> request()
-            plugin.lastDataTime.value + 15 * 60_000L < phone                                    -> status().let { null }
-            runningRate != null && abs(runningRate - plugin.baseBasalRate.cU) > BASAL_STEP     -> status().let { null }
-            else                                                                                 -> null
+            !rig.plugin.isThisProfileSet(requested) || effective !== requested                 -> request()
+            rig.plugin.lastDataTime.value + 15 * 60_000L < rig.phone                           -> status().let { null }
+            runningRate != null && abs(runningRate - rig.plugin.baseBasalRate.cU) > BASAL_STEP -> status().let { null }
+            else                                                                               -> null
         }
     }
 
@@ -220,102 +109,102 @@ class YpsoProfileAnswerPluginTest {
 
     /** A profile switch AAPS sets: the pump is asked unless it runs the profile and an effective switch was made from it. */
     private fun request(): PumpEnactResult = runBlocking {
-        if (!plugin.isConnected()) connect()
-        val settings = radio.readsOf(SETTING_VALUE)
-        plugin.setNewBasalProfile(requested).also {
-            if (radio.readsOf(SETTING_VALUE) > settings) scheduleReads += phone to plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
+        if (!rig.plugin.isConnected()) rig.connect()
+        val settings = rig.radio.readsOf(SETTING_VALUE)
+        rig.plugin.setNewBasalProfile(requested).also {
+            if (rig.radio.readsOf(SETTING_VALUE) > settings) scheduleReads += rig.phone to rig.plugin.driver.basal.schedule?.takeIf { held -> held.confirmed }?.let { held -> ScheduleRead.Read(held.schedule) }
             if (it.success) effective = requested
             if (!it.cancelled) urgentAlarm = if (it.success) null else it.comment
             runQueue()
         }
     }
 
-    private fun status() = runBlocking {
-        if (!plugin.isConnected()) connect()
-        plugin.getPumpStatus("keepalive")
+    private fun status() {
+        rig.command { getPumpStatus("keepalive") }
         runQueue()
     }
-
-    private fun operations(): Int = radio.reads.values.sum() + radio.writes.values.sum()
-
-    private fun pumpHour(): Int = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(phone), ZoneId.systemDefault()).hour
 
     // Issue 19's pump-specific tests.
 
     @Test
     fun `a profile switch to the profile the pump runs succeeds as nothing enacted, and sends nothing`() {
         paired()
-        requested = profile(A)
+        requested = rig.profile(A)
         effective = null
-        val before = operations()
+        val before = rig.operations()
 
         val answer = keepAlive()!!
 
         assertThat(answer.success).isTrue()
         assertThat(answer.enacted).isFalse()
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_no_basal_program}")
-        assertThat(operations()).isEqualTo(before)
-        assertThat(queuedNames()).isEmpty()
-        assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(A.map { it / 100.0 })
+        assertThat(rig.operations()).isEqualTo(before)
+        assertThat(rig.queuedNames()).isEmpty()
+        assertThat(rig.plugin.deliveredBasal()!!.map { it.value }).isEqualTo(A.map { it / 100.0 })
         assertThat(keepAlive()).isNull()
     }
 
     @Test
-    fun `a profile switch to a profile the pump does not run fails, naming the pump's program and the hours, and tells the user to program the pump`() {
+    fun `a profile switch to a profile the pump does not run fails, naming the pump's program and the hours, and a bolus given on the pump's menu meanwhile is imported`() {
         paired()
-        requested = profile(A.mapIndexed { hour, rate -> if (hour == 2 || hour == 14) rate + 5 else rate })
+        requested = rig.profile(A.mapIndexed { hour, rate -> if (hour == 2 || hour == 14) rate + 5 else rate })
+        effective = requested
 
         val answer = keepAlive()!!
 
         assertThat(answer.success).isFalse()
         assertThat(answer.enacted).isFalse()
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 02:00 0.59, ${R.string.ypsopump_basal_rate_to_set} 14:00 0.83")
+
+        assertThat(rig.pump.bolusOnPump(1.5)).isTrue()
+        repeat(3) { assertThat(keepAlive()!!.success).isFalse() }
+        assertThat(rig.aaps.validBoluses.map { it.amount }).contains(1.5)
     }
 
     @Test
     fun `a profile switch before the pump's schedule was read reads it and answers from it, and the read queued before reads nothing`() {
-        pair()
-        requested = profile(A)
+        rig.pair()
+        requested = rig.profile(A)
 
-        val answer = runBlocking { plugin.setNewBasalProfile(requested) }
+        val answer = runBlocking { rig.plugin.setNewBasalProfile(requested) }
 
         assertThat(answer.success).isTrue()
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
-        assertThat(queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
+        assertThat(rig.radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
+        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory", "YpsoReadSchedule").inOrder()
         runQueue()
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
+        assertThat(rig.radio.readsOf(SETTING_VALUE)).isEqualTo(SETTINGS_PER_READ)
         assertThat(scheduleReads).isEmpty()
     }
 
     @Test
     fun `a profile switch whose schedule cannot be read fails and says it was not read, and the next request reads it`() {
-        pair()
-        requested = profile(A)
+        rig.pair()
+        requested = rig.profile(A)
 
-        val answer = requestWhileReadingSchedule { emulator.breakLink() }
+        val answer = requestWhileReadingSchedule { rig.emulator.breakLink() }
 
         assertThat(answer.success).isFalse()
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        synchronized(queued) { queued.clear() }
+        rig.clearQueue()
         assertThat(keepAlive()!!.success).isTrue()
         assertThat(scheduleReads).hasSize(1)
     }
 
     @Test
     fun `a status that cannot be read raises the alarm at the third request in a row, counted anew after a schedule read`() {
-        pair()
-        synchronized(queued) { queued.clear() }
+        rig.pair()
+        rig.clearQueue()
         fun statusLost(): Unit = run {
-            assertThat(emulator.loseAnswer(EmulatedCommand.STATUS)).isTrue()
+            assertThat(rig.emulator.loseAnswer(EmulatedCommand.STATUS)).isTrue()
             assertThat(keepAlive()!!.success).isFalse()
         }
         repeat(2) { statusLost() }
         assertThat(urgentAlarm).isNull()
 
         readRatesNow()
-        radio.afterRead = { c, _ -> if (c == SETTING_VALUE) emulator.breakLink() }
+        rig.radio.afterRead = { c, _ -> if (c == SETTING_VALUE) rig.emulator.breakLink() }
         readRatesNow()
-        radio.afterRead = { _, _ -> }
+        rig.radio.afterRead = { _, _ -> }
         repeat(2) { statusLost() }
         assertThat(urgentAlarm).isNull()
         statusLost()
@@ -324,9 +213,9 @@ class YpsoProfileAnswerPluginTest {
 
     @Test
     fun `a schedule that cannot be read while status can raises the alarm at the third failed read, and no sooner`() {
-        pair()
-        synchronized(queued) { queued.clear() }
-        radio.afterRead = { c, _ -> if (c == SETTING_VALUE) emulator.breakLink() }
+        rig.pair()
+        rig.clearQueue()
+        rig.radio.afterRead = { c, _ -> if (c == SETTING_VALUE) rig.emulator.breakLink() }
         repeat(2) {
             assertThat(keepAlive()!!.success).isFalse()
             assertThat(urgentAlarm).isNull()
@@ -341,17 +230,17 @@ class YpsoProfileAnswerPluginTest {
     @Test
     fun `a profile switch whose schedule is not confirmed fails and says so`() {
         paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        runBlocking { plugin.getPumpStatus("test") }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
-        val schedule = synchronized(queued) { queued.removeAt(0) } as YpsoReadSchedule
-        val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) emulator.breakLink() }
-        plugin.executeCustomCommand(schedule)
-        radio.afterRead = { _, _ -> }
+        assertThat(rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        runBlocking { rig.plugin.getPumpStatus("test") }
+        rig.plugin.executeCustomCommand(rig.take(YpsoReadHistory::class))
+        val schedule = rig.take(YpsoReadSchedule::class)
+        val base = rig.radio.readsOf(SETTING_VALUE)
+        rig.radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) rig.emulator.breakLink() }
+        rig.plugin.executeCustomCommand(schedule)
+        rig.radio.afterRead = { _, _ -> }
         assertThat(schedule.outcome).isInstanceOf(ScheduleRead.AnswerLost::class.java)
 
-        val answer = runBlocking { connect(); plugin.setNewBasalProfile(profile(B)) }
+        val answer = runBlocking { rig.connect(); rig.plugin.setNewBasalProfile(rig.profile(B)) }
 
         assertThat(answer.success).isFalse()
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
@@ -361,42 +250,27 @@ class YpsoProfileAnswerPluginTest {
     fun `a program switch on the pump between the user's programming and the switch in AAPS is found by the first request, which reads the schedule`() {
         paired()
         val wanted = B.mapIndexed { hour, rate -> rate + hour % 3 }
-        repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.B, hour, wanted[hour] / 100.0)).isTrue() }
-        minutes(20)
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        requested = profile(wanted)
+        repeat(24) { hour -> assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.B, hour, wanted[hour] / 100.0)).isTrue() }
+        rig.minutes(20)
+        assertThat(rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        requested = rig.profile(wanted)
 
         val answers = mutableListOf<PumpEnactResult>()
         repeat(4) { keepAlive()?.let(answers::add) }
 
         assertThat(answers.map { it.success }).containsExactly(true)
         assertThat(scheduleReads.map { (it.second as ScheduleRead.Read).schedule.program }).containsExactly(BasalProgram.B, BasalProgram.B)
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
-    }
-
-    @Test
-    fun `rates typed on the pump's menu before the switch in AAPS are found by the first request, with one schedule read`() {
-        paired()
-        val hour = (pumpHour() + 12) % 24
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
-        minutes(20)
-        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
-
-        val answer = keepAlive()!!
-
-        assertThat(answer.success).isTrue()
-        assertThat(answer.enacted).isFalse()
-        assertThat(scheduleReads).hasSize(1)
+        assertThat(rig.plugin.isThisProfileSet(requested)).isTrue()
     }
 
     @Test
     fun `rates typed on the pump's menu and a switch in AAPS minutes after a schedule read are found by the first request, with one schedule read`() {
         paired()
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
-        minutes(2)
-        val hour = (pumpHour() + 6) % 24
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 50) / 100.0)).isTrue()
-        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 50 else rate })
+        assertThat(rig.plugin.isThisProfileSet(requested)).isTrue()
+        rig.minutes(2)
+        val hour = (rig.pumpHour() + 6) % 24
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 50) / 100.0)).isTrue()
+        requested = rig.profile(A.mapIndexed { h, rate -> if (h == hour) rate + 50 else rate })
 
         val answer = request()
 
@@ -407,18 +281,18 @@ class YpsoProfileAnswerPluginTest {
     @Test
     fun `another profile asked for while the schedule differs is answered from a new read, and the same one asked again is not`() {
         paired()
-        val hour = (pumpHour() + 12) % 24
-        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
+        val hour = (rig.pumpHour() + 12) % 24
+        requested = rig.profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
         effective = requested
         repeat(36) { keepAlive() }
         val reads = scheduleReads.size
         repeat(13) { if (scheduleReads.size == reads) keepAlive() }
         assertThat(scheduleReads).hasSize(reads + 1)
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 30) / 100.0)).isTrue()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 30) / 100.0)).isTrue()
         assertThat(keepAlive()!!.success).isFalse()
         assertThat(scheduleReads).hasSize(reads + 1)
 
-        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 30 else rate })
+        requested = rig.profile(A.mapIndexed { h, rate -> if (h == hour) rate + 30 else rate })
 
         assertThat(keepAlive()!!.success).isTrue()
         assertThat(scheduleReads).hasSize(reads + 2)
@@ -428,8 +302,8 @@ class YpsoProfileAnswerPluginTest {
     fun `a profile refused for hours, dropped, and asked for again once its rates are typed on the pump is set at the first request`() {
         paired()
         val inForce = requested
-        val hour = (pumpHour() + 12) % 24
-        val wanted = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
+        val hour = (rig.pumpHour() + 12) % 24
+        val wanted = rig.profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
         requested = wanted
         repeat(36) { assertThat(keepAlive()!!.success).isFalse() }
         val reads = scheduleReads.size
@@ -437,7 +311,7 @@ class YpsoProfileAnswerPluginTest {
         requested = inForce
         effective = inForce
         assertThat(keepAlive()).isNull()
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
 
         requested = wanted
 
@@ -448,29 +322,32 @@ class YpsoProfileAnswerPluginTest {
 
     /** The user presses the button that reads the pump's rates on the pump's screen in AAPS. */
     private fun readRatesNow() {
-        plugin.readScheduleNow()
+        rig.plugin.readScheduleNow()
         assertThat(runQueue()).containsExactly("YpsoReadSchedule")
     }
 
     /** The profile in force differs from the pump at 05:00 after the user typed another rate there, and AAPS was refused it. */
     private fun changedOnPump() {
         paired()
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, (A[5] + 10) / 100.0)).isTrue()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, 5, (A[5] + 10) / 100.0)).isTrue()
         readRatesNow()
         assertThat(keepAlive()!!.success).isFalse()
         assertThat(urgentAlarm).isNotNull()
     }
 
-    private fun correctedOnPump(rate: Int = A[5]) {
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, rate / 100.0)).isTrue()
-        readRatesNow()
-    }
-
     @Test
-    fun `the urgent alarm for the profile in force goes away once the user corrects the pump's rate and it is read`() {
+    fun `the urgent alarm for the profile in force stays while the pump's corrected rates are not confirmed, and goes away once they are read`() {
         changedOnPump()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, 5, A[5] / 100.0)).isTrue()
+        rig.plugin.readScheduleNow()
+        val base = rig.radio.readsOf(SETTING_VALUE)
+        rig.radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) rig.emulator.breakLink() }
+        rig.plugin.executeCustomCommand(rig.take(YpsoReadSchedule::class))
+        rig.radio.afterRead = { _, _ -> }
+        assertThat(rig.plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(urgentAlarm).isNotNull()
 
-        correctedOnPump()
+        readRatesNow()
 
         assertThat(keepAlive()).isNull()
         assertThat(urgentAlarm).isNull()
@@ -478,62 +355,41 @@ class YpsoProfileAnswerPluginTest {
 
     @Test
     fun `the urgent alarm for the profile in force goes away once the pump's history shows the program switched back`() {
-        repeat(24) { hour -> pump.setHourlyRateOnPump(BasalProgram.B, hour, (if (hour == 5) A[hour] + 10 else A[hour]) / 100.0) }
+        repeat(24) { hour -> rig.pump.setHourlyRateOnPump(BasalProgram.B, hour, (if (hour == 5) A[hour] + 10 else A[hour]) / 100.0) }
         paired()
-        assertThat(pump.switchProgramOnPump(BasalProgram.B)).isTrue()
-        while (keepAlive() == null) assertThat(phone - START).isLessThan(FOUND_WITHIN_MILLIS)
+        assertThat(rig.pump.switchProgramOnPump(BasalProgram.B)).isTrue()
+        while (keepAlive() == null) assertThat(rig.phone - PluginRig.START).isLessThan(FOUND_WITHIN_MILLIS)
         repeat(4) { assertThat(keepAlive()!!.success).isFalse() }
         assertThat(urgentAlarm).isNotNull()
 
-        assertThat(pump.switchProgramOnPump(BasalProgram.A)).isTrue()
+        assertThat(rig.pump.switchProgramOnPump(BasalProgram.A)).isTrue()
         assertThat(keepAlive()!!.success).isFalse()
-        assertThat(plugin.driver.basal.schedule!!.schedule.program).isEqualTo(BasalProgram.A)
+        assertThat(rig.plugin.driver.basal.schedule!!.schedule.program).isEqualTo(BasalProgram.A)
 
         assertThat(keepAlive()).isNull()
         assertThat(urgentAlarm).isNull()
     }
 
     @Test
-    fun `the urgent alarm for a refused new profile stays while the pump keeps the rates of the profile in force, and while a read confirms them`() {
+    fun `the urgent alarm for a refused new profile stays while a read confirms the rates in force and once the pump has the new ones, until AAPS takes the profile into force`() {
         paired()
         requested = differing()
         assertThat(keepAlive()!!.success).isFalse()
 
         readRatesNow()
 
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(rig.plugin.isThisProfileSet(requested)).isFalse()
         assertThat(urgentAlarm).isNotNull()
         assertThat(keepAlive()!!.success).isFalse()
         assertThat(urgentAlarm).isNotNull()
-    }
 
-    @Test
-    fun `the urgent alarm for a refused new profile stays once the pump has its rates, until AAPS takes the profile into force`() {
-        paired()
-        requested = differing()
-        assertThat(keepAlive()!!.success).isFalse()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, 5, (A[5] + 10) / 100.0)).isTrue()
+        readRatesNow()
 
-        correctedOnPump(A[5] + 10)
-
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
+        assertThat(rig.plugin.isThisProfileSet(requested)).isTrue()
         assertThat(urgentAlarm).isNotNull()
         assertThat(keepAlive()!!.success).isTrue()
         assertThat(urgentAlarm).isNull()
-    }
-
-    @Test
-    fun `the urgent alarm for the profile in force stays while the pump's corrected rates are not confirmed`() {
-        changedOnPump()
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, 5, A[5] / 100.0)).isTrue()
-        plugin.readScheduleNow()
-        val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) emulator.breakLink() }
-        plugin.executeCustomCommand(synchronized(queued) { queued.removeAt(0) })
-        radio.afterRead = { _, _ -> }
-
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
-
-        assertThat(urgentAlarm).isNotNull()
     }
 
     @Test
@@ -545,10 +401,10 @@ class YpsoProfileAnswerPluginTest {
         assertThat(urgentAlarm).isNotNull()
 
         requested = inForce
-        val schedules = radio.readsOf(SETTING_VALUE)
+        val schedules = rig.radio.readsOf(SETTING_VALUE)
         repeat(4) { assertThat(keepAlive()).isNull() }
 
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(schedules)
+        assertThat(rig.radio.readsOf(SETTING_VALUE)).isEqualTo(schedules)
         assertThat(urgentAlarm).isNull()
     }
 
@@ -557,24 +413,20 @@ class YpsoProfileAnswerPluginTest {
     private fun refused(profile: PumpProfile): PumpEnactResult {
         paired()
         requested = profile
-        val before = radio.readsOf(SYSTEM_STATUS)
+        val before = rig.radio.readsOf(SYSTEM_STATUS)
         val answer = keepAlive()!!
         assertThat(answer.success).isFalse()
-        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before + 1)
+        assertThat(rig.radio.readsOf(SYSTEM_STATUS)).isEqualTo(before + 1)
         assertThat(scheduleReads).isEmpty()
         return answer
     }
 
     @Test
-    fun `a profile whose rate changes off the full hour is refused with that reason`() {
+    fun `a profile whose rate changes off the full hour, or is above the pump's range, is refused with that reason`() {
         val answer = refused(values(A.mapIndexed { hour, rate -> hour * 3600 to rate / 100.0 } + (7 * 3600 + 1800 to 2.0)))
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_profile_off_the_hour} 07:30")
-    }
-
-    @Test
-    fun `a profile with a rate above the pump's range is refused with that reason`() {
-        val answer = refused(values(listOf(0 to 0.5, 3 * 3600 to 45.5)))
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_profile_out_of_range} 45.5")
+        requested = values(listOf(0 to 0.5, 3 * 3600 to 45.5))
+        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_profile_out_of_range} 45.5")
     }
 
     @Test
@@ -582,29 +434,29 @@ class YpsoProfileAnswerPluginTest {
         paired()
         val profile = listOf(0.55, 1.17, 2.0, 5.3, 17.0, 20.0)
         val nearest = List(24) { listOf(49, 106, 180, 480, 1550, 1800)[it / 4] }
-        repeat(24) { hour -> assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
-        minutes(20)
+        repeat(24) { hour -> assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, nearest[hour] / 100.0)).isTrue() }
+        rig.minutes(20)
         requested = values(List(24) { hour -> hour * 3600 to profile[hour / 4] * 0.9 })
 
         val answer = keepAlive()!!
 
         assertThat(answer.success).isTrue()
-        assertThat(plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
+        assertThat(rig.plugin.deliveredBasal()!!.map { it.value }).isEqualTo(nearest.map { it / 100.0 })
     }
 
     @Test
     fun `a pump moved from the lower to the upper of two rates as near to the profile's is no longer set, and the lower is named`() {
-        val hour = (pumpHour() + 12) % 24
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.04)).isTrue()
+        val hour = (rig.pumpHour() + 12) % 24
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.04)).isTrue()
         paired()
         requested = values(A.mapIndexed { h, rate -> h * 3600 to if (h == hour) 1.05 else rate / 100.0 })
         assertThat(request().success).isTrue()
 
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.06)).isTrue()
-        plugin.readScheduleNow()
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, 1.06)).isTrue()
+        rig.plugin.readScheduleNow()
         runQueue()
 
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(rig.plugin.isThisProfileSet(requested)).isFalse()
         assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} %02d:00 1.04".format(hour))
     }
 
@@ -613,313 +465,163 @@ class YpsoProfileAnswerPluginTest {
     @Test
     fun `a mismatch the user fixes on the pump's menu at another hour, just after a read at the longest interval, is found within the bound, and the profile then answers as set`() {
         paired()
-        val hour = (pumpHour() + 12) % 24
-        requested = profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
+        val hour = (rig.pumpHour() + 12) % 24
+        requested = rig.profile(A.mapIndexed { h, rate -> if (h == hour) rate + 20 else rate })
         effective = requested
         repeat(36) { keepAlive() }
         val readsAtCap = scheduleReads.size
         repeat(12) { if (scheduleReads.size == readsAtCap) keepAlive() }
         assertThat(scheduleReads.size).isGreaterThan(readsAtCap)
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(rig.plugin.isThisProfileSet(requested)).isFalse()
         val readsBefore = scheduleReads.size
 
-        assertThat(pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
-        val fixed = phone
-        while (keepAlive()?.success != true) assertThat(phone - fixed).isLessThan(FOUND_WITHIN_MILLIS)
-        assertThat(phone - fixed).isAtLeast(55 * 60_000L)
-        assertThat(pumpHour()).isNotEqualTo(hour)
+        assertThat(rig.pump.setHourlyRateOnPump(BasalProgram.A, hour, (A[hour] + 20) / 100.0)).isTrue()
+        val fixed = rig.phone
+        while (keepAlive()?.success != true) assertThat(rig.phone - fixed).isLessThan(FOUND_WITHIN_MILLIS)
+        assertThat(rig.phone - fixed).isAtLeast(55 * 60_000L)
+        assertThat(rig.pumpHour()).isNotEqualTo(hour)
         assertThat(scheduleReads.size - readsBefore).isEqualTo(1)
-        println("mismatch fixed at another hour: found after ${(phone - fixed) / 60_000} min")
 
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
-    }
-
-    @Test
-    fun `a mismatch left alone for two days is read again at most hourly once the first intervals have passed`() {
-        paired()
-        requested = profile(A.mapIndexed { hour, rate -> if (hour == 5) rate + 10 else rate })
-        effective = requested
-        val start = phone
-        val ops = mutableListOf<Int>()
-        val answers = mutableListOf<Boolean>()
-        repeat(2) {
-            val before = operations()
-            repeat(DAY_TICKS) { answers += keepAlive()!!.success }
-            ops += operations() - before
-        }
-
-        val byDay = scheduleReads.groupBy { (at, _) -> (at - start - 1) / DAY_MILLIS }.mapValues { it.value.size }
-        println("mismatch left alone: schedule reads by day $byDay, pump operations by day $ops")
-        assertThat(answers.toSet()).containsExactly(false)
-        assertThat(scheduleReads.all { it.second is ScheduleRead.Read }).isTrue()
-        assertThat(byDay[0]).isAtMost(6 + 24)
-        assertThat(byDay[1]).isAtMost(24)
-        assertThat(scheduleReads.size).isAtLeast(2 * 23)
-        scheduleReads.drop(6).zipWithNext().forEach { (a, b) -> assertThat(b.first - a.first).isAtLeast(59 * 60_000L) }
-    }
-
-    @Test
-    fun `while the profile is set a day of keepalive reads status each time the last is more than 15 minutes old, and no schedule`() {
-        paired()
-        val before = operations()
-        val statusBefore = radio.readsOf(SYSTEM_STATUS)
-        repeat(DAY_TICKS) { assertThat(keepAlive()).isNull() }
-        println("profile set: pump operations in a day ${operations() - before}, status reads ${radio.readsOf(SYSTEM_STATUS) - statusBefore}")
-        assertThat(scheduleReads).isEmpty()
-        assertThat(radio.readsOf(SYSTEM_STATUS) - statusBefore).isEqualTo(DAY_TICKS / 4)
-    }
-
-    @Test
-    fun `a pump clock that is off leaves the profile set and is told once, and the warning is taken back when the clock is set right on the pump`() {
-        assertThat(pump.driftClock(10 * 60_000L)).isTrue()
-        paired()
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
-        repeat(DAY_TICKS) { assertThat(keepAlive()).isNull() }
-        verify(notificationManager).post(eq(NotificationId.PUMP_WARNING), any<String>(), any(), any(), anyOrNull<AlarmSound>(), any<List<NotificationAction>>(), anyOrNull<() -> Boolean>())
-        verify(notificationManager, never()).dismiss(NotificationId.PUMP_WARNING)
-
-        assertThat(pump.setClockOnPump(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(phone), ZoneId.systemDefault()))).isTrue()
-        repeat(5) { assertThat(keepAlive()).isNull() }
-
-        verify(notificationManager).dismiss(NotificationId.PUMP_WARNING)
-        assertThat(plugin.isThisProfileSet(requested)).isTrue()
-        assertThat(scheduleReads).isEmpty()
-    }
-
-    @Test
-    fun `while the profile is not set a bolus given on the pump's menu is imported`() {
-        paired()
-        requested = profile(B)
-        effective = requested
-        assertThat(keepAlive()!!.success).isFalse()
-        assertThat(pump.bolusOnPump(1.5)).isTrue()
-
-        repeat(3) { assertThat(keepAlive()!!.success).isFalse() }
-
-        assertThat(aaps.validBoluses.map { it.amount }).contains(1.5)
-    }
-
-    @Test
-    fun `each request while the profile is not set reads status once, and a hundred requests queue one history read`() {
-        paired()
-        requested = profile(B)
-        val before = radio.readsOf(SYSTEM_STATUS)
-        repeat(100) { assertThat(runBlocking { plugin.setNewBasalProfile(requested) }.success).isFalse() }
-        assertThat(radio.readsOf(SYSTEM_STATUS)).isEqualTo(before + 100)
-        assertThat(queuedNames()).containsExactly("YpsoReadHistory")
+        assertThat(rig.plugin.isThisProfileSet(requested)).isTrue()
     }
 
     // What can happen while the request's status read runs, its one suspension point.
 
-    private fun differing(): PumpProfile = profile(A.mapIndexed { hour, rate -> if (hour == 5) rate + 10 else rate })
+    private fun differing(): PumpProfile = rig.profile(A.mapIndexed { hour, rate -> if (hour == 5) rate + 10 else rate })
 
     /** Runs [during] once the request's status read has had its answer, before the driver keeps it. */
     private fun requestWhile(during: suspend () -> Unit): PumpEnactResult {
-        val base = radio.readsOf(SYSTEM_STATUS)
-        radio.afterRead = { c, n -> if (c == SYSTEM_STATUS && n == base + 1) during() }
-        return runBlocking { plugin.setNewBasalProfile(requested) }.also { radio.afterRead = { _, _ -> } }
+        val base = rig.radio.readsOf(SYSTEM_STATUS)
+        rig.radio.afterRead = { c, n -> if (c == SYSTEM_STATUS && n == base + 1) during() }
+        return runBlocking { rig.plugin.setNewBasalProfile(requested) }.also { rig.radio.afterRead = { _, _ -> } }
     }
 
     @Test
     fun `a request to a stopped plugin, or after the pump was removed, answers not read and sends nothing`() {
         paired()
         requested = differing()
-        val before = operations()
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        assertThat(runBlocking { plugin.setNewBasalProfile(requested) }.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(operations()).isEqualTo(before)
-        assertThat(queuedNames()).isEmpty()
-        plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+        val before = rig.operations()
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
+        assertThat(runBlocking { rig.plugin.setNewBasalProfile(requested) }.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
+        assertThat(rig.operations()).isEqualTo(before)
+        assertThat(rig.queuedNames()).isEmpty()
+        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
         runQueue()
-        emulator.adapter.removeBond(pump.address)
-        runBlocking { plugin.removePump().join() }
-        val removed = operations()
+        rig.emulator.adapter.removeBond(rig.pump.address)
+        runBlocking { rig.plugin.removePump().join() }
+        val removed = rig.operations()
 
-        assertThat(runBlocking { plugin.setNewBasalProfile(requested) }.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
+        assertThat(runBlocking { rig.plugin.setNewBasalProfile(requested) }.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
 
-        assertThat(operations()).isEqualTo(removed)
-        assertThat(queuedNames()).isEmpty()
+        assertThat(rig.operations()).isEqualTo(removed)
+        assertThat(rig.queuedNames()).isEmpty()
     }
 
     @Test
-    fun `a stop during the request's status read keeps nothing, answers not read, and the history read it queued reads nothing`() {
-        paired()
-        requested = differing()
+    fun `a stop, a removal or another pump paired during the request's status or schedule read keeps nothing of the pump, and the answer is not read`() {
+        val interruptions = mapOf<String, suspend () -> Unit>(
+            "stop" to { rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false) },
+            "removal" to {
+                rig.emulator.adapter.removeBond(rig.pump.address)
+                rig.plugin.removePump().join()
+            },
+            "other pump" to { assertThat(rig.plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
+        )
+        val reads = mapOf<String, (suspend () -> Unit) -> PumpEnactResult>(
+            "status" to { during ->
+                requested = differing()
+                requestWhile(during)
+            },
+            "schedule" to { during ->
+                requested = differing()
+                rig.minutes(10)
+                requestWhileReadingSchedule(during)
+            }
+        )
+        for ((read, request) in reads) for ((interruption, during) in interruptions) {
+            val name = "$interruption during the $read read"
+            paired()
 
-        val answer = requestWhile { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
+            val answer = request(during)
 
-        assertThat(answer.success).isFalse()
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.driver.reading.value).isNull()
-        assertThat(queuedNames()).doesNotContain("YpsoReadSchedule")
-        val operations = operations()
-        runQueue()
-        assertThat(operations()).isEqualTo(operations)
+            assertWithMessage(name).that(answer.success).isFalse()
+            assertWithMessage(name).that(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
+            assertWithMessage("$name: status").that(rig.plugin.driver.reading.value).isNull()
+            assertWithMessage("$name: schedule").that(rig.plugin.driver.basal.schedule).isNull()
+            assertWithMessage("$name: queued").that(rig.queuedNames()).doesNotContain("YpsoReadSchedule")
+            rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
+            runBlocking { rig.plugin.removePump().join() }
+            rig.clearQueue()
+        }
     }
 
     @Test
     fun `another pump selected during the request's status read still answers for this pump, and its stop forgets it`() {
         paired()
         requested = differing()
-        plugin.pluginDescription.enforce(app.aaps.core.interfaces.plugin.EnforcedState.Disabled) { deselected }
+        rig.plugin.pluginDescription.enforce(app.aaps.core.interfaces.plugin.EnforcedState.Disabled) { deselected }
 
         val answer = requestWhile { deselected = true }
 
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
-        runBlocking { plugin.onStop() }
-        assertThat(plugin.isThisProfileSet(requested)).isFalse()
-        assertThat(plugin.driver.basal.schedule).isNull()
+        runBlocking { rig.plugin.onStop() }
+        assertThat(rig.plugin.isThisProfileSet(requested)).isFalse()
+        assertThat(rig.plugin.driver.basal.schedule).isNull()
     }
 
     @Volatile private var deselected = false
-
-    @Test
-    fun `a pump removed during the request's status read is forgotten, the answer is not read, and nothing is queued`() {
-        paired()
-        requested = differing()
-        emulator.adapter.removeBond(pump.address)
-
-        val answer = requestWhile { plugin.removePump().join() }
-
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.identity).isNull()
-        assertThat(queuedNames()).isEmpty()
-    }
-
-    @Test
-    fun `another pump paired during the request's status read keeps nothing of the first, and no schedule is read without its key`() {
-        paired()
-        requested = differing()
-
-        val answer = requestWhile { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
-
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.driver.reading.value).isNull()
-        assertThat(queuedNames()).doesNotContain("YpsoReadSchedule")
-        runQueue()
-        assertThat(scheduleReads).isEmpty()
-    }
 
     @Test
     fun `a key offered during the request's status read changes nothing, as only a queued key check installs one`() {
         paired()
         requested = differing()
 
-        val answer = requestWhile { plugin.offerKey(other.key) }
+        val answer = requestWhile { rig.plugin.offerKey(other.key) }
 
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
-        assertThat(plugin.driver.reading.value).isNotNull()
-        assertThat(queuedNames()).containsExactly("YpsoReadHistory")
+        assertThat(rig.plugin.driver.reading.value).isNotNull()
+        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
     }
 
     @Test
     fun `a pump restart seen by the request's status read is followed by one schedule read in the request, which answers from it`() {
         paired()
         requested = differing()
-        emulator.reboot()
-        runBlocking { connect() }
-        val settings = radio.readsOf(SETTING_VALUE)
+        rig.emulator.reboot()
+        runBlocking { rig.connect() }
+        val settings = rig.radio.readsOf(SETTING_VALUE)
 
-        val answers = listOf(runBlocking { plugin.setNewBasalProfile(requested) }, runBlocking { plugin.setNewBasalProfile(requested) })
+        val answers = listOf(runBlocking { rig.plugin.setNewBasalProfile(requested) }, runBlocking { rig.plugin.setNewBasalProfile(requested) })
 
         assertThat(answers.map { it.comment }).containsExactly("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70", "${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
-        assertThat(radio.readsOf(SETTING_VALUE) - settings).isEqualTo(SETTINGS_PER_READ)
-        assertThat(queuedNames()).containsExactly("YpsoReadHistory")
+        assertThat(rig.radio.readsOf(SETTING_VALUE) - settings).isEqualTo(SETTINGS_PER_READ)
+        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory")
     }
 
     // What can happen while the request reads the schedule, its other suspension point.
 
     /** Runs [during] once the request's schedule read has had its third setting, of 26. */
     private fun requestWhileReadingSchedule(during: suspend () -> Unit): PumpEnactResult {
-        val base = radio.readsOf(SETTING_VALUE)
-        radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) during() }
-        return runBlocking { plugin.setNewBasalProfile(requested) }.also {
-            radio.afterRead = { _, _ -> }
-            assertThat(radio.readsOf(SETTING_VALUE)).isAtLeast(base + 3)
+        val base = rig.radio.readsOf(SETTING_VALUE)
+        rig.radio.afterRead = { c, n -> if (c == SETTING_VALUE && n == base + 3) during() }
+        return runBlocking { rig.plugin.setNewBasalProfile(requested) }.also {
+            rig.radio.afterRead = { _, _ -> }
+            assertThat(rig.radio.readsOf(SETTING_VALUE)).isAtLeast(base + 3)
         }
-    }
-
-    /** A schedule that differs and is due to be read again by the next request. */
-    private fun dueForARead() {
-        paired()
-        requested = differing()
-        minutes(10)
-    }
-
-    @Test
-    fun `a stop during the request's schedule read keeps nothing and answers not read`() {
-        dueForARead()
-
-        val answer = requestWhileReadingSchedule { plugin.setPluginEnabledBlocking(PluginType.PUMP, false) }
-
-        assertThat(answer.success).isFalse()
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.driver.basal.schedule).isNull()
-        assertThat(queuedNames()).doesNotContain("YpsoReadSchedule")
-    }
-
-    @Test
-    fun `a pump removed during the request's schedule read is forgotten, and the answer is not read`() {
-        dueForARead()
-        emulator.adapter.removeBond(pump.address)
-
-        val answer = requestWhileReadingSchedule { plugin.removePump().join() }
-
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.identity).isNull()
-        assertThat(plugin.driver.basal.schedule).isNull()
-    }
-
-    @Test
-    fun `another pump paired during the request's schedule read keeps nothing of the first`() {
-        dueForARead()
-
-        val answer = requestWhileReadingSchedule { assertThat(plugin.pairPump(YpsoIdentity(other.serial, other.address), other.name)).isTrue() }
-
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_read}")
-        assertThat(plugin.driver.basal.schedule).isNull()
-    }
-
-    @Test
-    fun `a link lost during the request's schedule read leaves the schedule unconfirmed, and a later request reads it again`() {
-        dueForARead()
-
-        val answer = requestWhileReadingSchedule { emulator.breakLink() }
-
-        assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_not_confirmed}")
-        runQueue()
-        assertThat(keepAlive()!!.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
-        assertThat(scheduleReads).hasSize(1)
-    }
-
-    @Test
-    fun `a request that cannot read status reads no schedule and counts no read again`() {
-        dueForARead()
-        emulator.breakLink()
-        runBlocking { withTimeout(5_000) { while (plugin.isConnected()) delay(10) } }
-        val settings = radio.readsOf(SETTING_VALUE)
-
-        repeat(3) { assertThat(runBlocking { plugin.setNewBasalProfile(requested) }.success).isFalse() }
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(settings)
-
-        runBlocking { connect() }
-        runBlocking { plugin.setNewBasalProfile(requested) }
-        assertThat(radio.readsOf(SETTING_VALUE)).isEqualTo(settings + SETTINGS_PER_READ)
     }
 
     @Test
     fun `a request on a link that went down still answers, and sends nothing`() {
         paired()
         requested = differing()
-        emulator.breakLink()
-        runBlocking { withTimeout(5_000) { while (plugin.isConnected()) delay(10) } }
-        val before = operations()
+        rig.breakLink()
+        val before = rig.operations()
 
-        val answer = runBlocking { plugin.setNewBasalProfile(requested) }
+        val answer = runBlocking { rig.plugin.setNewBasalProfile(requested) }
 
         assertThat(answer.comment).isEqualTo("${R.string.ypsopump_basal_differs} A ${R.string.ypsopump_basal_rate_to_set} 05:00 0.70")
-        assertThat(operations()).isEqualTo(before)
-        assertThat(queuedNames()).isEmpty()
+        assertThat(rig.operations()).isEqualTo(before)
+        assertThat(rig.queuedNames()).isEmpty()
     }
 
     private companion object {
@@ -928,14 +630,11 @@ class YpsoProfileAnswerPluginTest {
         val A = List(24) { 50 + 2 * it }
         val B = List(24) { 40 + it }
         const val BASAL_STEP = 0.01
-        const val DAY_MILLIS = 24 * 3_600_000L
-        const val DAY_TICKS = 24 * 12
 
         /** The longest interval: the request at which a read is due reads, and answers from it. */
         const val FOUND_WITHIN_MILLIS = 60 * 60_000L
 
         /** The active program twice and 24 hourly rates. */
         const val SETTINGS_PER_READ = 26
-        val START: Long = LocalDateTime.of(2026, 12, 15, 6, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 }

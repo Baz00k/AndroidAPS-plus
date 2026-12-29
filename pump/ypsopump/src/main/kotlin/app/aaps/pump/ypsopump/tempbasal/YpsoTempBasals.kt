@@ -29,8 +29,8 @@ sealed interface Refusal {
 
     data object NoPump : Refusal
 
-    /** No schedule read from the pump is confirmed, or the pump's hour is not known. */
-    data object ScheduleNotConfirmed : Refusal
+    /** No schedule was read from the pump, or the pump's hour is not known. */
+    data object RateNotKnown : Refusal
 
     /** The pump's own rate at its hour is 0, so a percent of it gives nothing. */
     data object NoBaseRate : Refusal
@@ -61,6 +61,9 @@ sealed interface TempBasalOutcome {
 
     data class Refused(val refusal: Refusal) : TempBasalOutcome
 
+    /** The loop asked for more than 100 %, which was refused, and the pump runs its own basal. */
+    data class OwnBasal(val refusal: Refusal, val sent: Boolean) : TempBasalOutcome
+
     /** Nothing was sent. */
     data class NotRead(val reason: String) : TempBasalOutcome
 
@@ -81,7 +84,7 @@ sealed interface TempBasalOutcome {
     /** The driver was stopped, the pump forgotten or the key changed during the command: nothing more was done. */
     data object Abandoned : TempBasalOutcome
 
-    val success: Boolean get() = this is Started || this is Kept || this is Stopped
+    val success: Boolean get() = this is Started || this is Kept || this is Stopped || this is OwnBasal
 }
 
 // The pump refuses a start while one runs, so a change is a stop, then a start. Every write is followed by a status
@@ -89,7 +92,7 @@ sealed interface TempBasalOutcome {
 class YpsoTempBasals(
     private val driver: YpsoPumpDriver,
     private val records: TempBasalRecords,
-    /** The check of the profile AAPS runs now, which it counts a percent against; null when it runs none. */
+    /** The profile AAPS runs now, which it counts a percent against, checked with the rates last read; null when it runs none. */
     private val runningProfileCheck: suspend () -> ProfileCheck?,
     private val readStatus: suspend () -> StatusRead,
     private val serial: () -> String?,
@@ -115,7 +118,7 @@ class YpsoTempBasals(
         val rate = hour?.let(driver.basal::lastRate)
         val percent = percentOf(absolute)
         val refusal = when {
-            percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.ScheduleNotConfirmed
+            percent == null       -> if (rate == 0) Refusal.NoBaseRate else Refusal.RateNotKnown
             percent > MAX_PERCENT -> Refusal.AboveLimit(percent)
             else                  -> return setPercent(percent.toInt(), minutes, enforceNew, type)
         }
@@ -147,7 +150,15 @@ class YpsoTempBasals(
         if (!running) records.noneAt(pump, phoneTime.now(), earlier)
         if (percent == NO_CHANGE) return if (running) stop(pump, start) else TempBasalOutcome.Stopped(sent = false)
         undeliverable(status)?.let { return TempBasalOutcome.Refused(it) }
-        if (percent > NO_CHANGE) increaseRefusal()?.let { return TempBasalOutcome.Refused(it) }
+        if (percent > NO_CHANGE) increaseRefusal()?.let { refusal ->
+            // A person asks with enforceNew and is told of a refusal. After one the loop sends no SMB, and what ran before
+            // runs on, 0 % perhaps, so the loop gets the most that needs no increase: what runs, or 100 %.
+            if (enforceNew) return TempBasalOutcome.Refused(refusal)
+            if (!running) return TempBasalOutcome.OwnBasal(refusal, sent = false)
+            if (status.tempBasalPercent in NO_CHANGE + 1L..percent) return TempBasalOutcome.Kept(status.tempBasalPercent.toInt(), status.tempBasalMinutesRemaining.toInt())
+            val stopped = stop(pump, start)
+            return if (stopped is TempBasalOutcome.Stopped) TempBasalOutcome.OwnBasal(refusal, stopped.sent) else stopped
+        }
         if (!enforceNew && running && status.tempBasalPercent == percent.toLong() && status.tempBasalMinutesRemaining >= KEEP_MIN_MINUTES)
             return TempBasalOutcome.Kept(percent, status.tempBasalMinutesRemaining.toInt())
         if (running) {
@@ -181,10 +192,10 @@ class YpsoTempBasals(
         val profile = runningProfileCheck()
         val at = phoneTime.now()
         val wall = driver.basal.pumpWallClock()
-        val rate = wall?.hour?.let(driver.basal::confirmedRate)
+        val rate = wall?.hour?.let(driver.basal::lastRate)
         val clockOff = wall != null && YpsoHistorySync.isClockOff(YpsoHistorySync.clockAheadMillis(wall, at, phoneTime.zone()))
         return when {
-            rate == null                                                      -> Refusal.ScheduleNotConfirmed
+            rate == null                                                      -> Refusal.RateNotKnown
             rate == 0                                                         -> Refusal.NoBaseRate
             clockOff                                                          -> Refusal.ClockOff
             profile != ProfileCheck.Set                                       -> Refusal.ProfileNotSet(profile)

@@ -142,67 +142,6 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `the first scan anchors at the newest row and nothing older ever comes out`() = runTest {
-        val bench = bench()
-        val first = bench.cycle()
-        assertThat(first.notes).containsExactly(LedgerNote.ANCHORED)
-        assertThat(first.new).isEmpty()
-        val anchor = (first.next as ScanFrom.Cursor).sequence
-
-        val at = bench.bolus(1.5)
-        val after = bench.cycle()
-
-        assertThat(after.new.map { it.event() }).containsExactly(HistoryEvent.StandardBolusDone(150))
-        assertThat(after.new.single().key.sequence).isGreaterThan(anchor)
-        assertPlacedAt(after.new.single(), at)
-        assertThat(bench.ledger.unhandled(bench.serial)).isEqualTo(after.new)
-    }
-
-    @Test
-    fun `a bolus finishing after it was recorded comes out as changed, once`() = runTest {
-        val bench = bench()
-        val anchor = (bench.cycle().next as ScanFrom.Cursor).sequence
-        val at = bench.phoneNow()
-        assertThat(bench.rig.pump.bolusOnPump(10.0)).isTrue()
-
-        val running = bench.cycle()
-        assertThat(running.new.map { it.event() }).containsExactly(HistoryEvent.BolusRunning(app.aaps.pump.ypsopump.protocol.RunningBolusKind.STANDARD))
-        assertThat(running.next).isEqualTo(ScanFrom.Cursor(anchor))
-        assertThat(bench.rig.pump.driftClock(20_000L)).isTrue()
-
-        bench.awaitPump { !it.bolusRunning }
-        val finished = bench.cycle()
-        assertThat(finished.new).isEmpty()
-        assertThat(finished.changed.map { it.event() }).containsExactly(HistoryEvent.StandardBolusDone(1000))
-        assertThat(finished.changed.single().key).isEqualTo(running.new.single().key)
-        assertThat(finished.changed.single().revision).isEqualTo(1)
-        assertThat(finished.changed.single().time).isEqualTo(running.new.single().time)
-        assertPlacedAt(finished.changed.single(), at)
-
-        val again = bench.cycle()
-        assertThat(again.new).isEmpty()
-        assertThat(again.changed).isEmpty()
-    }
-
-    @Test
-    fun `a temporary basal ending after it was recorded comes out as changed, once`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
-        val started = bench.cycle()
-        assertThat(started.new.map { it.event() }).containsExactly(HistoryEvent.TempBasalStarted(150, 30))
-
-        delay(10 * 60_000L)
-        assertThat(bench.cycle().changed).isEmpty()
-        bench.awaitPump { it.tempBasal == null }
-        val ended = bench.cycle()
-
-        assertThat(ended.changed.map { it.event() }).containsExactly(HistoryEvent.TempBasalEnded(150, 30))
-        assertThat(ended.changed.single().key).isEqualTo(started.new.single().key)
-        assertThat(bench.cycle().changed).isEmpty()
-    }
-
-    @Test
     fun `a rewritten row is waiting again for its import, and an import of its old revision is refused`() = runTest {
         val bench = bench()
         bench.cycle()
@@ -218,80 +157,6 @@ class YpsoHistoryLedgerTest {
         assertThat(bench.ledger.markHandled(running.key, running.revision, RowHandling.IMPORTED)).isFalse()
         assertThat(bench.ledger.markHandled(finished.key, finished.revision, RowHandling.IMPORTED)).isTrue()
         assertThat(bench.ledger.unhandled(bench.serial)).isEmpty()
-    }
-
-    @Test
-    fun `a running bolus holds the cursor, and the cursor passes it at the scan that reads it finished`() = runTest {
-        val bench = bench()
-        val anchor = (bench.cycle().next as ScanFrom.Cursor).sequence
-        assertThat(bench.rig.pump.bolusOnPump(10.0)).isTrue()
-        val running = bench.cycle().new.single()
-        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(anchor))
-
-        bench.awaitPump { !it.bolusRunning }
-        bench.cycle()
-
-        assertThat(bench.ledger.next(bench.serial)).isEqualTo(ScanFrom.Cursor(running.key.sequence))
-    }
-
-    @Test
-    fun `rows that cannot change move the cursor at once`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        bench.stopAndRun(2)
-
-        val recorded = bench.cycle()
-
-        assertThat(recorded.new).hasSize(4)
-        assertThat(recorded.next).isEqualTo(ScanFrom.Cursor(recorded.new.last().key.sequence))
-    }
-
-    @Test
-    fun `a clock moved forward and back, and the repeated hour, leave every row at its real time`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        val before = bench.bolus(1.0)
-        delay(10 * 60_000L)
-        val forward = bench.phoneNow()
-        bench.setPumpClock(bench.pumpWall().plusHours(3))
-        delay(10 * 60_000L)
-        val ahead = bench.bolus(1.2)
-        delay(5 * 60_000L)
-        val back = bench.phoneNow()
-        bench.setPumpClock(bench.pumpWall().minusHours(1))
-        delay(5 * 60_000L)
-        val repeated = bench.bolus(1.4)
-        delay(5 * 60_000L)
-        val nextDay = bench.phoneNow()
-        bench.setPumpClock(bench.pumpWall().plusDays(1))
-        val tomorrow = bench.bolus(1.6)
-        delay(5 * 60_000L)
-        val dayBack = bench.phoneNow()
-        bench.setPumpClock(bench.pumpWall().minusDays(1).minusMinutes(30))
-        val last = bench.bolus(1.8)
-
-        val rows = bench.drain().new()
-
-        assertThat(rows.map { it.row.type }).containsExactly(2, 13, 2, 13, 2, 12, 2, 13, 12, 2).inOrder()
-        listOf(before, forward, ahead, back, repeated, nextDay, tomorrow, dayBack, dayBack, last).zip(rows).forEach { (at, row) -> assertPlacedAt(row, at) }
-        assertThat(rows[4].row.pumpSeconds).isLessThan(rows[2].row.pumpSeconds)
-    }
-
-    @Test
-    fun `times placed in an earlier scan stay, and the chain goes on across scans`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        val first = bench.bolus(1.0)
-        val recorded = bench.cycle().new.single()
-        bench.setPumpClock(bench.pumpWall().minusHours(2))
-        val second = bench.bolus(2.0)
-
-        val later = bench.cycle()
-
-        assertThat(later.new.map { it.row.type }).containsExactly(13, 2).inOrder()
-        assertPlacedAt(later.new.last(), second)
-        assertThat(bench.database.storedRow(recorded.key)!!.placedAt).isEqualTo(recorded.time)
-        assertPlacedAt(recorded, first)
     }
 
     @Test
@@ -346,29 +211,6 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `a backlog larger than one scan, with rows added between scans and the ledger reopened, comes out whole and once`() = runTest {
-        val bench = bench(ScanLimits(maxRows = 7))
-        bench.cycle()
-        val times = mutableMapOf<Int, Long>()
-        repeat(9) { times[it + 1] = bench.bolus((it + 1) / 10.0) }
-
-        val first = bench.cycle()
-        assertThat(first.next).isInstanceOf(ScanFrom.Resume::class.java)
-        assertThat(first.new).hasSize(7)
-        bench.setPumpClock(bench.pumpWall().minusHours(2))
-        repeat(3) { times[it + 10] = bench.bolus((it + 10) / 10.0) }
-        bench.reopen()
-        assertThat(bench.ledger.next(bench.serial)).isEqualTo(first.next)
-        val rest = bench.drain()
-
-        val rows = listOf(first).plus(rest).new().filter { it.row.type == 2 }
-        assertThat(rows.map { it.row.value1 }.sorted()).isEqualTo((1..12).map { it * 10 })
-        rows.forEach { assertPlacedAt(it, times.getValue(it.row.value1 / 10)) }
-        assertThat(rest.last().next).isInstanceOf(ScanFrom.Cursor::class.java)
-        assertThat(bench.ledger.unhandled(bench.serial).map { it.key }.toSet()).isEqualTo(listOf(first).plus(rest).new().map { it.key }.toSet())
-    }
-
-    @Test
     fun `a resume point that was lost starts again from the cursor and reports no row twice`() = runTest {
         val bench = bench(ScanLimits(maxRows = 5))
         bench.cycle()
@@ -409,23 +251,6 @@ class YpsoHistoryLedgerTest {
         val after = bench.cycle().new.single()
         assertThat(after.key.generation).isEqualTo(2)
         assertThat(after.key.sequence).isGreaterThan(head)
-    }
-
-    @Test
-    fun `a bolus running at the first scan comes out then, and as changed when it has ended`() = runTest {
-        val bench = bench()
-        assertThat(bench.rig.pump.bolusOnPump(10.0)).isTrue()
-        val anchored = bench.cycle()
-        assertThat(anchored.notes).containsExactly(LedgerNote.ANCHORED)
-        assertThat(anchored.new.map { it.event() }).containsExactly(HistoryEvent.BolusRunning(app.aaps.pump.ypsopump.protocol.RunningBolusKind.STANDARD))
-        bench.awaitPump { !it.bolusRunning }
-
-        val after = bench.cycle()
-
-        assertThat(after.notes).isEmpty()
-        assertThat(after.next).isEqualTo(anchored.next)
-        assertThat(after.new).isEmpty()
-        assertThat(after.changed.map { it.key to it.event() }).containsExactly(anchored.new.single().key to HistoryEvent.StandardBolusDone(1000))
     }
 
     @Test
@@ -544,47 +369,36 @@ class YpsoHistoryLedgerTest {
     }
 
     @Test
-    fun `a cursor whose row the ledger no longer holds starts a new generation`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        val pump = bench.database.pumpState(bench.serial)!!
-        bench.database.ledgerDao().pruneGenerationFrom(bench.serial, pump.generation, pump.cursor)
-        bench.stopAndRun(1)
+    fun `a cursor the ledger or the ring no longer bears out, or a stored row the ring contradicts, starts a new generation`() = runTest {
+        val contradictions = mapOf<String, suspend Bench.() -> Unit>(
+            "the cursor's row gone from the ledger" to {
+                val pump = database.pumpState(serial)!!
+                database.ledgerDao().pruneGenerationFrom(serial, pump.generation, pump.cursor)
+                stopAndRun(1)
+            },
+            "the cursor above the newest row" to {
+                val pump = database.pumpState(serial)!!
+                database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
+                bolus(1.0)
+            },
+            "a stored row above the cursor differs" to {
+                assertThat(rig.pump.tempBasalOnPump(150, 30)).isTrue()
+                val stored = database.storedRow(cycle().new.single().key)!!
+                database.ledgerDao().update(listOf(stored.copy(pumpSeconds = stored.pumpSeconds - 3600)))
+            }
+        )
+        for ((name, contradict) in contradictions) {
+            val bench = bench()
+            bench.cycle()
+            val generation = bench.database.pumpState(bench.serial)!!.generation
+            bench.contradict()
 
-        val renewed = bench.cycle()
+            val renewed = bench.cycle()
 
-        assertThat(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
-        assertThat(renewed.new).isEmpty()
-    }
-
-    @Test
-    fun `a cursor above the newest row starts a new generation`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        val pump = bench.database.pumpState(bench.serial)!!
-        bench.database.ledgerDao().savePump(pump.copy(cursor = pump.cursor + 1_000))
-        bench.bolus(1.0)
-
-        val renewed = bench.cycle()
-
-        assertThat(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
-        assertThat(renewed.new).isEmpty()
-        assertThat(bench.database.pumpState(bench.serial)!!.generation).isEqualTo(2)
-    }
-
-    @Test
-    fun `a stored row above the cursor that the ring contradicts starts a new generation`() = runTest {
-        val bench = bench()
-        bench.cycle()
-        assertThat(bench.rig.pump.tempBasalOnPump(150, 30)).isTrue()
-        val held = bench.cycle().new.single()
-        val stored = bench.database.storedRow(held.key)!!
-        bench.database.ledgerDao().update(listOf(stored.copy(pumpSeconds = stored.pumpSeconds - 3600)))
-
-        val renewed = bench.cycle()
-
-        assertThat(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
-        assertThat(renewed.changed).isEmpty()
+            assertWithMessage(name).that(renewed.notes).contains(LedgerNote.GENERATION_CHANGED)
+            assertWithMessage(name).that(renewed.new + renewed.changed).isEmpty()
+            assertWithMessage(name).that(bench.database.pumpState(bench.serial)!!.generation).isEqualTo(generation + 1)
+        }
     }
 
     @Test

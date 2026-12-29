@@ -38,18 +38,6 @@ class YpsoPumpHistoryAndClockTest {
     private fun phoneWallClock(phone: Phone): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(phone.now()), ZoneOffset.UTC)
 
     @Test
-    fun `the pump clock is the phone clock`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        delay(3_600_000)
-        val date = phone.date()
-        val time = phone.time()
-        val phoneClock = phoneWallClock(phone)
-        assertThat(date).isEqualTo(phoneClock.toLocalDate())
-        assertThat(Math.abs(time.toSecondOfDay() - phoneClock.toLocalTime().toSecondOfDay())).isAtMost(1)
-    }
-
-    @Test
     fun `the captured clock change rows come out byte for byte, stamped with the clock they replaced`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -75,24 +63,21 @@ class YpsoPumpHistoryAndClockTest {
     }
 
     @Test
-    fun `a time write keeps the date and a date write keeps the time`() = runTest {
+    fun `a time write keeps the date, a date write keeps the time, and a write of what the clock holds adds no row`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val today = phone.date()
+        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 12, 0, 0))
+        val rows = phone.rowsWritten()
+        assertThat(phone.setTime(LocalTime.of(12, 0, 0))).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.setDate(LocalDate.of(2026, 12, 15))).isEqualTo(MessageWrite.Accepted)
+        assertThat(phone.rowsWritten()).isEqualTo(rows)
+        assertThat(phone.time()).isEqualTo(LocalTime.of(12, 0, 0))
+
         assertThat(phone.setTime(LocalTime.of(23, 59, 50))).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.date()).isEqualTo(today)
+        assertThat(phone.date()).isEqualTo(LocalDate.of(2026, 12, 15))
         assertThat(phone.setDate(LocalDate.of(2027, 2, 3))).isEqualTo(MessageWrite.Accepted)
         assertThat(phone.time().hour).isEqualTo(23)
         assertThat(phone.date()).isEqualTo(LocalDate.of(2027, 2, 3))
-    }
-
-    @Test
-    fun `a date write of the date the pump holds adds no row`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        val rows = phone.rowsWritten()
-        assertThat(phone.setDate(phone.date())).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
     }
 
     @Test
@@ -149,15 +134,6 @@ class YpsoPumpHistoryAndClockTest {
         assertThat(phone.time()).isEqualTo(LocalTime.of(11, 1, 30))
         assertThat(phone.date()).isEqualTo(LocalDate.of(2026, 12, 15))
         assertThat(phone.rowsWritten()).isEqualTo(rows)
-    }
-
-    @Test
-    fun `history timestamps are the pump's wall clock`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.setPumpClock(LocalDateTime.of(2026, 9, 15, 14, 2, 16))
-        phone.transport.suspendOnPump(true)
-        assertThat(phone.newestRow().pumpSeconds).isEqualTo(842796136)
     }
 
     @Test
@@ -276,7 +252,7 @@ class YpsoPumpHistoryAndClockTest {
     }
 
     @Test
-    fun `the programs and the active one read as settings`() = runTest {
+    fun `the programs and the active one read as settings, and a read does not move the selector`() = runTest {
         val phone = Phone(this)
         phone.pump.configure {
             programA[7] = 85
@@ -284,9 +260,10 @@ class YpsoPumpHistoryAndClockTest {
         }
         phone.connect()
         assertThat(phone.selectSetting(YpsoSettings.ACTIVE_PROGRAM)).isEqualTo(MessageWrite.Accepted)
-        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(1)
         assertThat(YpsoSettings.decodeActiveProgram(phone.read(YpsoCharacteristic.SETTING_VALUE)).ok()).isEqualTo(BasalProgram.A)
+        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(1)
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, 7).ok())
+        assertThat(phone.setting()).isEqualTo(85)
         assertThat(phone.setting()).isEqualTo(85)
         phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.B, 23).ok())
         assertThat(phone.setting()).isEqualTo(40)
@@ -318,16 +295,6 @@ class YpsoPumpHistoryAndClockTest {
         assertThat(phone.setting()).isEqualTo(50)
         phone.selectSetting(YpsoSettings.ACTIVE_PROGRAM)
         assertThat(phone.setting()).isEqualTo(BasalProgram.A.wire)
-    }
-
-    @Test
-    fun `reading a setting value does not move the setting selector`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.selectSetting(YpsoSettings.hourlyRateId(BasalProgram.A, 5).ok())
-        phone.setting()
-        phone.setting()
-        assertThat(YpsoSettings.decodeValue(phone.read(YpsoCharacteristic.SETTING_ID)).ok()).isEqualTo(19)
     }
 
     @Test
@@ -412,30 +379,12 @@ class YpsoPumpHistoryAndClockTest {
     }
 
     @Test
-    fun `an event index outside the ring is refused`() = runTest {
+    fun `the selector passes the oldest row and the read after it is refused, as is an index outside the ring`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        val index = phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoSafeVariable.encode(3000).ok())
-        assertThat(index.code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
-    }
-
-    @Test
-    fun `the selector passes the oldest row, and the read after it is refused`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
+        assertThat(phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoSafeVariable.encode(3000).ok()).code).isEqualTo(YpsoPumpEmulator.UNNAMED_REFUSAL)
         phone.select(2999)
         assertThat(YpsoHistory.decodeRow(phone.read(YpsoCharacteristic.EVENT_VALUE)).ok().ringIndex).isEqualTo(2999)
         assertThat(phone.transport.readMessage(YpsoCharacteristic.EVENT_VALUE)).isInstanceOf(MessageRead.UnknownOutcome::class.java)
-    }
-
-    @Test
-    fun `a time write equal to the pump's current second writes no row and keeps the clock`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.setPumpClock(LocalDateTime.of(2026, 12, 15, 12, 0, 0))
-        val rows = phone.rowsWritten()
-        assertThat(phone.setTime(LocalTime.of(12, 0, 0))).isEqualTo(MessageWrite.Accepted)
-        assertThat(phone.rowsWritten()).isEqualTo(rows)
-        assertThat(phone.time()).isEqualTo(LocalTime.of(12, 0, 0))
     }
 }

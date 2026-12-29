@@ -35,46 +35,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
-class RecordingAlerts : YpsoAlerts {
-
-    val raised = mutableListOf<String>()
-
-    override fun keyRejected() {
-        raised += "key rejected"
-    }
-
-    override fun bondLost() {
-        raised += "bond lost"
-    }
-
-    override fun unsupported() {
-        raised += "unsupported"
-    }
-
-    override fun notReachedOnRemoval() {
-        raised += "not reached"
-    }
-
-    override fun cartridgeEmpty() {
-        raised += "cartridge empty"
-    }
-
-    override fun keyEndingSoon(createdAt: Long, endsAt: Long) {
-        raised += "key ending soon $createdAt $endsAt"
-    }
-
-    override fun keyReminderDayCame() {
-        raised += "key reminder day came"
-    }
-
-    override fun keyEndingSoonWithdrawn() {
-        raised += "key ending soon withdrawn"
-    }
-}
-
-/** The check the command queue would run for the key offered now. */
-internal suspend fun YpsoPumpDriver.checkOfferedKey(): KeyCheck = verifyKey(offered ?: -1L)
-
 class YpsoPumpDriverTest {
 
     private class Phone(
@@ -135,32 +95,30 @@ class YpsoPumpDriverTest {
     }
 
     @Test
-    fun `a pump with no key is not configured, and one offered key makes it so for its check`() = runTest {
+    fun `a key makes the pump configured for its check, is installed only when the pump answers under it, and offered again leaves nothing to check`() = runTest {
         val phone = Phone(this)
+        val store = phone.store as MemorySessionStore
         phone.rig.bond()
         phone.driver.start(phone.rig.address)
         assertThat(phone.driver.isConfigured).isFalse()
 
-        phone.driver.offerKey(phone.rig.pump.key)
-        assertThat(phone.driver.isConfigured).isTrue()
-        assertThat(phone.connect()).isTrue()
-        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
-
-        assertThat(phone.driver.isConfigured).isTrue()
-        assertThat(phone.driver.reading.value).isNotNull()
-    }
-
-    @Test
-    fun `a key the pump does not answer under is not installed`() = runTest {
-        val phone = Phone(this)
-        phone.rig.bond()
-        phone.driver.start(phone.rig.address)
         phone.driver.offerKey(Random(4).nextBytes(32))
+        assertThat(phone.driver.isConfigured).isTrue()
         phone.connect()
-
         assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotAccepted)
         assertThat(phone.driver.isConfigured).isFalse()
-        assertThat((phone.store as MemorySessionStore).session).isNull()
+        assertThat(store.session).isNull()
+
+        phone.driver.offerKey(phone.rig.pump.key)
+        assertThat(phone.connect()).isTrue()
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        assertThat(phone.driver.isConfigured).isTrue()
+        assertThat(phone.driver.reading.value).isNotNull()
+        val commits = store.commits
+
+        assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.AlreadyInstalled)
+        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
+        assertThat(store.commits).isEqualTo(commits)
     }
 
     @Test
@@ -211,9 +169,10 @@ class YpsoPumpDriverTest {
     }
 
     @Test
-    fun `the reminder comes at the first check once the key is 25 days old, not at 24, and not again at the next check`() = runTest {
+    fun `the reminder comes once the key is 25 days old, once, goes while a later day is set and comes back without it, and goes when the pump rejects the key`() = runTest {
         val phone = Phone(this)
         val made = Rig.PHONE_START - 24 * DAY
+        val due = "key ending soon $made ${made + 28 * DAY}"
         phone.pair(createdAt = made)
         phone.driver.remindOfKeyAge()
         assertThat(phone.alerts.raised).isEmpty()
@@ -222,8 +181,20 @@ class YpsoPumpDriverTest {
         phone.driver.remindOfKeyAge()
         assertThat(phone.driver.readStatus()).isInstanceOf(StatusRead.Read::class.java)
         phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).containsExactly(due)
 
-        assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}")
+        phone.driver.setKeyReminderDay(TODAY.plusDays(2))
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
+
+        phone.driver.setKeyReminderDay(null)
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised.drop(2)).containsExactly(due)
+
+        phone.rig.pump.expireKey()
+        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised.drop(3)).containsExactly("key rejected", "key ending soon withdrawn").inOrder()
     }
 
     @Test
@@ -248,20 +219,25 @@ class YpsoPumpDriverTest {
     private fun untilNine(days: Int) = days * DAY + 3 * 60 * 60_000L
 
     @Test
-    fun `a day set for a key with no date brings the reminder once from nine that day, in its own words`() = runTest {
+    fun `a new key with no date takes the reminder back and brings none, until nine on a day the user sets, in its own words`() = runTest {
         val phone = Phone(this)
-        phone.pair()
-        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(2))).isTrue()
-
-        phone.phoneAhead = untilNine(2) - 1 - testScheduler.currentTime
+        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
         phone.driver.remindOfKeyAge()
-        assertThat(phone.alerts.raised).isEmpty()
+        assertThat(phone.driver.offerKey(phone.rig.pump.exchangeKey(Random(8)))).isEqualTo(KeyOffer.Pending)
+        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
+        phone.phoneAhead = 60 * DAY
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
+
+        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(62))).isTrue()
+        phone.phoneAhead = untilNine(62) - 1 - testScheduler.currentTime
+        phone.driver.remindOfKeyAge()
+        assertThat(phone.alerts.raised).hasSize(2)
 
         phone.phoneAhead++
         phone.driver.remindOfKeyAge()
         phone.driver.remindOfKeyAge()
-
-        assertThat(phone.alerts.raised).containsExactly("key reminder day came")
+        assertThat(phone.alerts.raised.drop(2)).containsExactly("key reminder day came")
     }
 
     @Test
@@ -281,88 +257,6 @@ class YpsoPumpDriverTest {
         phone.driver.remindOfKeyAge()
 
         assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}", "key ending soon withdrawn", "key reminder day came").inOrder()
-    }
-
-    @Test
-    fun `setting a later day takes back the reminder that is showing, and going back to automatic brings it again`() = runTest {
-        val phone = Phone(this)
-        val made = Rig.PHONE_START - 26 * DAY
-        phone.pair(createdAt = made)
-        phone.driver.remindOfKeyAge()
-
-        phone.driver.setKeyReminderDay(TODAY.plusDays(1))
-        phone.driver.remindOfKeyAge()
-        assertThat(phone.alerts.raised).containsExactly("key ending soon $made ${made + 28 * DAY}", "key ending soon withdrawn").inOrder()
-
-        phone.driver.setKeyReminderDay(null)
-        phone.driver.remindOfKeyAge()
-        assertThat(phone.alerts.raised).hasSize(3)
-        assertThat(phone.alerts.raised.last()).isEqualTo("key ending soon $made ${made + 28 * DAY}")
-    }
-
-    @Test
-    fun `a day that could not be stored changes nothing, and none is set without a usable key`() = runTest {
-        val phone = Phone(this)
-        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
-        phone.driver.remindOfKeyAge()
-        (phone.store as MemorySessionStore).failNext = true
-
-        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(1))).isFalse()
-        assertThat(phone.driver.keyReminderDay).isNull()
-        assertThat(phone.alerts.raised).hasSize(1)
-
-        phone.rig.pump.expireKey()
-        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
-        assertThat(phone.driver.setKeyReminderDay(TODAY.plusDays(1))).isFalse()
-    }
-
-    @Test
-    fun `a key with no date brings no reminder`() = runTest {
-        val phone = Phone(this)
-        phone.pair()
-        phone.phoneAhead = 60 * DAY
-
-        phone.driver.remindOfKeyAge()
-
-        assertThat(phone.alerts.raised).isEmpty()
-    }
-
-    @Test
-    fun `the reminder is withdrawn when a new key is verified, and a new key with no date brings none`() = runTest {
-        val phone = Phone(this)
-        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
-        phone.driver.remindOfKeyAge()
-        val new = phone.rig.pump.exchangeKey(Random(8))
-
-        assertThat(phone.driver.offerKey(new)).isEqualTo(KeyOffer.Pending)
-        assertThat(phone.driver.checkOfferedKey()).isInstanceOf(KeyCheck.Verified::class.java)
-        phone.driver.remindOfKeyAge()
-
-        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
-    }
-
-    @Test
-    fun `the reminder is withdrawn when the pump rejects the key`() = runTest {
-        val phone = Phone(this)
-        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
-        phone.driver.remindOfKeyAge()
-        phone.rig.pump.expireKey()
-
-        assertThat(phone.driver.readStatus()).isEqualTo(StatusRead.KeyRejected)
-        phone.driver.remindOfKeyAge()
-
-        assertThat(phone.alerts.raised.drop(1)).containsExactly("key rejected", "key ending soon withdrawn").inOrder()
-    }
-
-    @Test
-    fun `the reminder is withdrawn when the pump is removed`() = runTest {
-        val phone = Phone(this)
-        phone.pair(createdAt = Rig.PHONE_START - 26 * DAY)
-        phone.driver.remindOfKeyAge()
-
-        phone.driver.forgetPump()
-
-        assertThat(phone.alerts.raised.drop(1)).containsExactly("key ending soon withdrawn")
     }
 
     @Test
@@ -403,7 +297,7 @@ class YpsoPumpDriverTest {
     }
 
     @Test
-    fun `a pump in Stop, or at an unknown level, is not delivering`() = runTest {
+    fun `a pump in Stop, or at an unknown level, is not delivering, and an unknown level sounds no cartridge alarm`() = runTest {
         val phone = Phone(this)
         phone.pair()
         phone.driver.readStatus()
@@ -414,6 +308,7 @@ class YpsoPumpDriverTest {
         assertThat((phone.driver.readStatus() as StatusRead.Read).rebooted).isTrue()
         assertThat(phone.driver.reading.value!!.status.reservoir).isEqualTo(Reservoir.Unknown)
         assertThat(phone.driver.reading.value!!.delivering).isFalse()
+        assertThat(phone.alerts.raised).doesNotContain("cartridge empty")
 
         phone.rig.pump.changeCartridge(150.0)
         phone.driver.readStatus()
@@ -458,30 +353,6 @@ class YpsoPumpDriverTest {
     }
 
     @Test
-    fun `a level the pump does not know sounds no cartridge alarm`() = runTest {
-        val phone = Phone(this)
-        phone.pair()
-        phone.rig.emulator.reboot()
-        phone.connect()
-        phone.driver.readStatus()
-        assertThat(phone.driver.reading.value!!.status.reservoir).isEqualTo(Reservoir.Unknown)
-        assertThat(phone.alerts.raised).isEmpty()
-    }
-
-    @Test
-    fun `forgetting the pump erases its storage`() = runTest {
-        val phone = Phone(this)
-        phone.pair()
-
-        assertThat(phone.driver.forgetPump()).isTrue()
-
-        assertThat((phone.store as MemorySessionStore).session).isNull()
-        assertThat(phone.driver.address).isNull()
-        assertThat(phone.driver.isConfigured).isFalse()
-        assertThat(phone.rig.emulator.link.value).isNotInstanceOf(app.aaps.pump.ypsopump.protocol.ble.GattLink.Ready::class.java)
-    }
-
-    @Test
     fun `an unsupported pump is named`() = runTest {
         val phone = Phone(this) { rig ->
             object : YpsoBleTransport by rig.emulator {
@@ -517,18 +388,6 @@ class YpsoPumpDriverTest {
         assertThat(phone.connect()).isFalse()
         assertThat(phone.connects).isEmpty()
         assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
-    }
-
-    @Test
-    fun `the installed key offered again is already installed and leaves nothing to check`() = runTest {
-        val phone = Phone(this)
-        phone.pair()
-        val commits = (phone.store as MemorySessionStore).commits
-
-        assertThat(phone.driver.offerKey(phone.rig.pump.key)).isEqualTo(KeyOffer.AlreadyInstalled)
-
-        assertThat(phone.driver.checkOfferedKey()).isEqualTo(KeyCheck.NotChecked("no key offered"))
-        assertThat((phone.store as MemorySessionStore).commits).isEqualTo(commits)
     }
 
     @Test

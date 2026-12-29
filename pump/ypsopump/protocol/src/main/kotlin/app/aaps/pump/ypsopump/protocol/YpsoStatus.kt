@@ -50,20 +50,10 @@ data class SlowBolus(
 
 data class BolusStatus(val fast: FastBolus, val slow: SlowBolus)
 
-enum class NotifiedState(val wire: Int) {
-
-    IDLE(0),
-    STARTED(1),
-    ENDED(4)
-}
-
-data class BolusNotification(val fastState: NotifiedState, val fastSequence: Long, val slowState: NotifiedState, val slowSequence: Long)
-
 object YpsoStatus {
 
     const val SYSTEM_STATUS_SIZE = 20
     const val BOLUS_STATUS_SIZE = 44
-    const val NOTIFICATION_SIZE = 13
     private const val LEVEL_UNKNOWN = 0xFFFFFFFFL
 
     fun decodeSystemStatus(body: ByteArray): YpsoDecoding<SystemStatus> = YpsoChecksum.strip(body, SYSTEM_STATUS_SIZE).then { b ->
@@ -113,17 +103,6 @@ object YpsoStatus {
                     SlowBolus(slow, b.u32le(14), b.u32le(18), b.u32le(22), b.u32le(26), b.u32le(30), b.u32le(34), b.u32le(38))
                 )
             )
-        }
-    }
-
-    /** Takes the notification as received; it is not encrypted. */
-    fun decodeBolusNotification(value: ByteArray): YpsoDecoding<BolusNotification> = YpsoChecksum.strip(value, NOTIFICATION_SIZE).then { b ->
-        val fast = NotifiedState.entries.firstOrNull { it.wire == b.u8(0) }
-        val slow = NotifiedState.entries.firstOrNull { it.wire == b.u8(5) }
-        when {
-            fast == null -> YpsoDecoding.NotUnderstood("fast block notification status ${b.u8(0)}")
-            slow == null -> YpsoDecoding.NotUnderstood("slow block notification status ${b.u8(5)}")
-            else         -> YpsoDecoding.Ok(BolusNotification(fast, b.u32le(1), slow, b.u32le(6)))
         }
     }
 }

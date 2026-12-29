@@ -34,9 +34,6 @@ internal object Bodies {
             u32(row.pumpSeconds) + row.type.toByte() + u16(row.value1) + u16(row.value2) + u16(row.value3) + u32(row.sequence) + u16(ringIndex)
         )
 
-    fun notification(fastState: Int, fastSequence: Long, slowState: Int, slowSequence: Long, counter: Int): ByteArray =
-        YpsoChecksum.append(byteArrayOf(fastState.toByte()) + u32(fastSequence) + slowState.toByte() + u32(slowSequence) + counter.toByte())
-
     fun date(date: LocalDate): ByteArray = u16(date.year) + date.monthValue.toByte() + date.dayOfMonth.toByte()
 
     fun time(time: LocalTime): ByteArray = byteArrayOf(time.hour.toByte(), time.minute.toByte(), time.second.toByte())

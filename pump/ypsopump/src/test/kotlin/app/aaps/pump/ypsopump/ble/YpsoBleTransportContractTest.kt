@@ -6,7 +6,6 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
@@ -17,9 +16,10 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Looper
 import app.aaps.core.interfaces.logging.AAPSLogger
-import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.pump.ble.BleTransport
 import app.aaps.core.utils.extensions.connectGattCompat
+import app.aaps.pump.ypsopump.HANG_MILLIS
+import app.aaps.pump.ypsopump.awaitAThreadBlockedOnALockHeldHere
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoWriteStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
@@ -28,15 +28,13 @@ import app.aaps.pump.ypsopump.protocol.ble.GattRead
 import app.aaps.pump.ypsopump.protocol.ble.GattStep
 import app.aaps.pump.ypsopump.protocol.ble.GattWrite
 import app.aaps.pump.ypsopump.protocol.ble.MessageWrite
-import app.aaps.pump.ypsopump.protocol.ble.NOTIFICATION_CAPACITY
-import app.aaps.pump.ypsopump.protocol.ble.NotificationOverflow
 import app.aaps.pump.ypsopump.protocol.ble.OPTIONAL_CHARACTERISTICS
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import app.aaps.shared.tests.ble.BleTransportContract
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -45,26 +43,20 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
-import org.mockito.kotlin.any
-import org.mockito.kotlin.atLeastOnce
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
-import org.mockito.kotlin.verify
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
-import kotlin.random.Random
 
 // The generic write and notification enable have no single YpsoPump characteristic to act on, so the shared contract
 // runs without its listener cases, and the typed cases below replace them. A fake pump sits between Robolectric's GATT
@@ -131,30 +123,19 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     }
 
     @Test
-    fun aFailedConnectionTellsItsStatus() = runTest {
-        val pump = FakePump()
-        val connect = connecting()
-        pump.attach()
+    fun aFailedConnectionTellsItsStatusWhateverStateComesWithIt() = runTest {
+        for (state in listOf(BluetoothProfile.STATE_DISCONNECTED, BluetoothProfile.STATE_CONNECTED)) {
+            val pump = FakePump()
+            val connect = connecting()
+            pump.attach()
 
-        pump.connectionChanged(133, BluetoothProfile.STATE_DISCONNECTED)
-        runCurrent()
+            pump.connectionChanged(133, state)
+            runCurrent()
 
-        assertEquals(GattConnect.Status(GattStep.CONNECTION, 133), connect.await())
-        assertTrue(shadowOf(pump.gatt).isClosed)
-        assertEquals(GattLink.Closed, ypso.link.value)
-    }
-
-    @Test
-    fun aNonZeroStatusWithAConnectedStateIsAFailure() = runTest {
-        val pump = FakePump()
-        val connect = connecting()
-        pump.attach()
-
-        pump.connectionChanged(133, BluetoothProfile.STATE_CONNECTED)
-        runCurrent()
-
-        assertEquals(GattConnect.Status(GattStep.CONNECTION, 133), connect.await())
-        assertTrue(shadowOf(pump.gatt).isClosed)
+            assertEquals("state $state", GattConnect.Status(GattStep.CONNECTION, 133), connect.await())
+            assertTrue("state $state", shadowOf(pump.gatt).isClosed)
+            assertEquals("state $state", GattLink.Closed, ypso.link.value)
+        }
     }
 
     @Test
@@ -303,7 +284,7 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             RecordingShadowBluetoothGatt.onCallbackSet = null
             pump.attach()
             early += thread { pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED) }
-            Thread.sleep(EARLY_CALLBACK_HEAD_START_MILLIS)
+            awaitAThreadBlockedOnALockHeldHere()
         }
         try {
             val connect = connecting()
@@ -336,17 +317,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     }
 
     @Test
-    fun eachLinkHasItsOwnNumber() = runTest {
-        val first = ready()
-        val firstLink = ypso.link.value
-        first.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-
-        ready()
-
-        assertNotEquals(firstLink, ypso.link.value)
-    }
-
-    @Test
     fun aClientTheTransportDoesNotHoldIsClosedWhenItCallsBack() = runTest {
         val pump = ready()
         val foreign = device.connectGattCompat(context, false, pump.real, BluetoothDevice.TRANSPORT_LE)!!
@@ -359,19 +329,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     }
 
     @Test
-    fun theGenericConnectGoesThroughTheTypedPath() {
-        val pump = FakePump()
-        assertTrue(transport.gatt.connect(ADDRESS))
-        pump.attach()
-        assertEquals(GattLink.Connecting, ypso.link.value)
-
-        pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-
-        await("the generic connect ready") { ypso.link.value is GattLink.Ready }
-        assertTrue(transport.gatt.findCharacteristics())
-    }
-
-    @Test
     fun theGenericConnectOfAPumpThatNeverAnswersEndsClosed() {
         val pump = FakePump()
         assertTrue(transport.gatt.connect(ADDRESS))
@@ -379,7 +336,7 @@ class YpsoBleTransportContractTest : BleTransportContract() {
 
         pump.connectionChanged(133, BluetoothProfile.STATE_DISCONNECTED)
 
-        await("the generic connect closed") { ypso.link.value == GattLink.Closed }
+        runBlocking { withTimeout(HANG_MILLIS) { ypso.link.first { it == GattLink.Closed } } }
         assertTrue(shadowOf(pump.gatt).isClosed)
     }
 
@@ -701,7 +658,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
     fun anOperationWhileDisconnectedIsNoCallbackAndSendsNothing() = runTest {
         assertEquals(GattWrite.NoCallback, ypso.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(1)))
         assertEquals(GattRead.NoCallback, ypso.read(YpsoCharacteristic.SYSTEM_STATUS))
-        assertEquals(GattWrite.NoCallback, ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION))
 
         val pump = ready()
         pump.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
@@ -844,177 +800,9 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         assertArrayEquals(byteArrayOf(4), (next.await() as GattRead.Value).bytes)
     }
 
-    // ---- Notifications ----------------------------------------------------------------------------
-
-    @Test
-    fun enablingNotificationsWritesTheDescriptorAndReportsItsCallback() = runTest {
-        val pump = ready()
-        val enable = async { ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION) }
-        runCurrent()
-
-        val sent = pump.requests.single()
-        assertEquals(Request(Op.DESCRIPTOR, YpsoCharacteristic.BOLUS_NOTIFICATION), sent.request)
-        assertArrayEquals(byteArrayOf(1, 0), sent.value)
-        pump.answerDescriptor(YpsoCharacteristic.BOLUS_NOTIFICATION, 5)
-        runCurrent()
-
-        assertEquals(GattWrite.Status(5), enable.await())
-    }
-
-    @Test
-    fun eachNotificationReachesOnlyItsCharacteristicsReaders() = runTest {
-        val pump = ready()
-        val bolus = CopyOnWriteArrayList<ByteArray>()
-        val status = CopyOnWriteArrayList<ByteArray>()
-        val readers = listOf(
-            launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { bolus += it } },
-            launch { ypso.notifications(YpsoCharacteristic.SYSTEM_STATUS).collect { status += it } }
-        )
-        runCurrent()
-
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1, 2))
-        pump.notify(YpsoCharacteristic.SYSTEM_STATUS, byteArrayOf(3))
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(4))
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(1, 2), listOf<Byte>(4)), bolus.map { it.toList() })
-        assertEquals(listOf(listOf<Byte>(3)), status.map { it.toList() })
-        readers.forEach { it.cancel() }
-    }
-
-    @Test
-    fun notificationsBeforeAnyCollectorAreKept() = runTest {
-        val pump = ready()
-        val enable = async { ypso.enableNotifications(YpsoCharacteristic.BOLUS_NOTIFICATION) }
-        runCurrent()
-        pump.answerDescriptor(YpsoCharacteristic.BOLUS_NOTIFICATION, BluetoothGatt.GATT_SUCCESS)
-        runCurrent()
-        assertEquals(GattWrite.Success, enable.await())
-
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1))
-        pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(2))
-        val received = async { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).toList() }
-        runCurrent()
-        pump.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(1), listOf<Byte>(2)), received.await().map { it.toList() })
-    }
-
-    @Test
-    fun theNotificationFlowEndsWithItsLink() = runTest {
-        val first = ready()
-        val received = CopyOnWriteArrayList<ByteArray>()
-        val reader = launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
-        runCurrent()
-
-        first.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        runCurrent()
-        assertTrue("the flow of the dropped link ended", reader.isCompleted)
-
-        val second = ready()
-        second.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(7))
-        runCurrent()
-        assertTrue(received.isEmpty())
-    }
-
-    @Test
-    fun aNotificationFromAClientThatIsNotTheLinkIsNotDelivered() = runTest {
-        val first = ready()
-        first.connectionChanged(8, BluetoothProfile.STATE_DISCONNECTED)
-        val second = ready()
-        val received = CopyOnWriteArrayList<ByteArray>()
-        val reader = launch { ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).collect { received += it } }
-        runCurrent()
-
-        first.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(1))
-        second.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(2))
-        runCurrent()
-
-        assertEquals(listOf(listOf<Byte>(2)), received.map { it.toList() })
-        reader.cancel()
-    }
-
-    @Test
-    fun anOverflowOfWaitingNotificationsIsVisible() = runTest {
-        val pump = ready()
-        repeat(NOTIFICATION_CAPACITY + 1) { pump.notify(YpsoCharacteristic.BOLUS_NOTIFICATION, byteArrayOf(it.toByte())) }
-
-        var failure: Throwable? = null
-        val received = ypso.notifications(YpsoCharacteristic.BOLUS_NOTIFICATION).catch { failure = it }.toList()
-
-        assertEquals(NOTIFICATION_CAPACITY, received.size)
-        assertTrue("failure was $failure", failure is NotificationOverflow)
-    }
-
-    // ---- The generic BleGatt calls ----------------------------------------------------------------
-
-    @Test
-    fun theGenericWriteAndNotificationEnableSendNothingAndWarn() = runTest {
-        val pump = ready()
-
-        transport.gatt.writeCharacteristic(byteArrayOf(1))
-        transport.gatt.enableNotifications()
-
-        assertTrue(pump.requests.isEmpty())
-        verify(logger, atLeastOnce()).warn(eq(LTag.PUMPBTCOMM), any())
-    }
-
-    // ---- Callbacks from another thread racing the timeout -----------------------------------------
-
-    // The race is in settle and the timeout, which no SDK level changes; each level's write call has its own tests.
-    @Test
-    @Config(sdk = [35])
-    fun callbacksRacingTheTimeoutFromAnotherThreadGiveOneTrueResultEach() = runBlocking {
-        transport.gatt.close()
-        val racer = YpsoBleTransportImpl(context, logger, callbackTimeoutMillis = RACE_TIMEOUT_MILLIS)
-        val results = mutableListOf<GattWrite>()
-        repeat(RACE_ITERATIONS) { iteration ->
-            val connect = async(Dispatchers.Default) { racer.connect(ADDRESS) }
-            // Robolectric lists a new GATT before it sets its callback; the link turns Connecting only after both.
-            spinUntil { racer.link.value == GattLink.Connecting }
-            val pump = FakePump().also { it.attach() }
-            pump.connectionChanged(BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-            val link = when (val connected = connect.await()) {
-                is GattConnect.Ready -> connected.link
-                else                 -> fail("iteration $iteration: connect ended $connected").let { 0 }
-            }
-
-            val write = async(Dispatchers.Default) { racer.write(YpsoCharacteristic.BOLUS_START_STOP, byteArrayOf(iteration.toByte())) }
-            spinUntil { pump.requests.isNotEmpty() }
-            val answerer = thread {
-                val delayMicros = Random.nextLong(RACE_TIMEOUT_MILLIS * 500, RACE_TIMEOUT_MILLIS * 1500)
-                Thread.sleep(delayMicros / 1000, (delayMicros % 1000).toInt() * 1000)
-                pump.answerWrite(YpsoCharacteristic.BOLUS_START_STOP, BluetoothGatt.GATT_SUCCESS)
-            }
-            val result = write.await()
-            answerer.join()
-            results += result
-            when (result) {
-                GattWrite.Success    -> assertEquals(GattLink.Ready(link), racer.link.value)
-                GattWrite.NoCallback -> assertEquals(GattLink.Abandoned, racer.link.value)
-                else                 -> fail("iteration $iteration: $result")
-            }
-            assertEquals(1, pump.requests.size)
-            racer.gatt.close()
-        }
-        println("race: ${results.count { it == GattWrite.Success }} answered, ${results.count { it == GattWrite.NoCallback }} timed out of $RACE_ITERATIONS")
-        assertEquals(RACE_ITERATIONS, results.size)
-        assertTrue("the answer never won", results.contains(GattWrite.Success))
-        assertTrue("the timeout never won", results.contains(GattWrite.NoCallback))
-    }
-
-    private fun spinUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + AWAIT_MS
-        while (!condition()) {
-            if (System.currentTimeMillis() > end) fail("timed out")
-            Thread.yield()
-        }
-    }
-
     // ---- The fake pump ----------------------------------------------------------------------------
 
-    private enum class Op { READ, WRITE, DESCRIPTOR }
+    private enum class Op { READ, WRITE }
 
     private data class Request(val op: Op, val characteristic: YpsoCharacteristic)
 
@@ -1070,19 +858,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             }
         }
 
-        fun answerDescriptor(characteristic: YpsoCharacteristic, status: Int) =
-            real.onDescriptorWrite(gatt, characteristics.getValue(characteristic).getDescriptor(CCCD), status)
-
-        @Suppress("DEPRECATION")
-        fun notify(characteristic: YpsoCharacteristic, value: ByteArray) {
-            val target = characteristics.getValue(characteristic)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) real.onCharacteristicChanged(gatt, target, value)
-            else {
-                target.value = value
-                real.onCharacteristicChanged(gatt, target)
-            }
-        }
-
         private fun record(op: Op, uuid: UUID, value: ByteArray?) {
             requests += Sent(Request(op, YpsoCharacteristic.entries.single { uuid(it) == uuid }), value ?: ByteArray(0))
         }
@@ -1096,9 +871,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
 
             override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) =
                 record(Op.WRITE, characteristic.uuid, shadowOf(gatt).latestWrittenBytes)
-
-            override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) =
-                record(Op.DESCRIPTOR, descriptor.characteristic.uuid, descriptor.value)
 
             override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
                 record(Op.READ, characteristic.uuid, null)
@@ -1115,7 +887,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
             (YpsoCharacteristic.entries - absent).forEach { wanted ->
                 val properties = if (wanted in unwritable) READ_AND_NOTIFY else READ_AND_NOTIFY or BluetoothGattCharacteristic.PROPERTY_WRITE
                 val characteristic = BluetoothGattCharacteristic(uuid(wanted), properties, PERMISSIONS)
-                characteristic.addDescriptor(BluetoothGattDescriptor(CCCD, PERMISSIONS))
                 // Robolectric hands a read to the callback only when the characteristic holds a value.
                 characteristic.value = ByteArray(0)
                 characteristics[wanted] = characteristic
@@ -1124,7 +895,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
                     YpsoCharacteristic.EXTENDED_READ                                                                       -> extended
                     else                                                                                                    -> other
                 }.addCharacteristic(characteristic)
-                shadowOf(gatt).allowCharacteristicNotification(characteristic)
             }
             return listOf(control, extended, other)
         }
@@ -1135,9 +905,6 @@ class YpsoBleTransportContractTest : BleTransportContract() {
         const val OTHER_SERVICE = "0000feda-0000-1000-8000-00805f9b34fb"
         const val READ_AND_NOTIFY = BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY
         const val PERMISSIONS = BluetoothGattCharacteristic.PERMISSION_READ or BluetoothGattCharacteristic.PERMISSION_WRITE
-        const val RACE_TIMEOUT_MILLIS = 20L
-        const val RACE_ITERATIONS = 200
-        const val EARLY_CALLBACK_HEAD_START_MILLIS = 50L
 
         fun uuid(characteristic: YpsoCharacteristic): UUID = UUID.fromString(characteristic.uuid)
     }

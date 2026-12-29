@@ -55,10 +55,12 @@ class MemorySessionStore : SessionStore {
     var commits = 0
     var failing = false
     var failNext = false
+    @Volatile var onCommit: (StoredSession?) -> Unit = {}
 
     override fun load(): StoredSession? = session
 
     override fun commit(session: StoredSession?): Boolean {
+        onCommit(session)
         if (failing || failNext.also { failNext = false }) return false
         this.session = session
         commits++

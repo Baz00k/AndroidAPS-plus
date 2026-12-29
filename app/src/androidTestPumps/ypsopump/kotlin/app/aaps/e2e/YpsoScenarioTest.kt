@@ -134,10 +134,10 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
 
     /**
      * A read of the basal schedule fails after a good one, so AAPS no longer knows that the pump still runs its rates. The
-     * loop goes on with the rate last read: its reduction is sent and counted, and an increase is refused.
+     * loop goes on with the rate last read: its reduction and its increase are sent and counted.
      */
     @Test
-    fun aReductionIsSentWhileTheBasalScheduleIsInDoubt() {
+    fun theLoopGoesOnWhileTheBasalScheduleIsInDoubt() {
         scenario.bringUp()
         scenario.pair()
         assertWithMessage("a fault on the schedule read").that(emulator.loseSettingRead()).isTrue()
@@ -152,10 +152,8 @@ class YpsoScenarioTest : AbstractPumpScenarioTest() {
         scenario.checkTempBasal()
 
         val increase = scenario.loopTempBasal(TEMP_BASAL_RATE, TEMP_BASAL_MINUTES)
-        val reason = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.ypsopump_tbr_schedule_not_confirmed)
-        assertWithMessage("increase").that(increase.success).isFalse()
-        assertWithMessage("the reason").that(increase.comment).isEqualTo(reason)
-        assertWithMessage("percent on the pump").that(scenario.control.state().tempBasal?.percent).isEqualTo(50)
+        assertWithMessage("increase: ${increase.comment}").that(increase.success).isTrue()
+        assertWithMessage("percent on the pump").that(scenario.control.state().tempBasal?.percent).isEqualTo(200)
         scenario.checkTempBasal()
         assertWithMessage("the schedule is still in doubt").that(plugin.driver.basal.schedule?.confirmed).isFalse()
     }

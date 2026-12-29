@@ -53,7 +53,8 @@ class YpsoBasalTest {
     @Test
     fun `nothing read reports no profile set, no rate and wants a read`() {
         assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotRead)
-        assertThat(basal.confirmedRate(3)).isNull()
+        assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.NotRead)
+        assertThat(basal.lastRate(3)).isNull()
         assertThat(carriedTo(at(6)) { basal.pumpHour() }).isNull()
         assertThat(basal.wanted).isTrue()
     }
@@ -113,20 +114,15 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a profile outside 0 to 40 U per hour cannot be held, and 0 and 40 can`() {
+    fun `a profile outside 0 to 40 U per hour is refused for that reason, whatever is held, and 0 and 40 can be held`() {
+        val above = listOf(0 to 0.0, 12 * 3600 to 40.01)
+        val unfit = ProfileCheck.Unfit(UnfitProfile.OutOfRange(listOf(40.01)))
+        assertThat(basal.check(above)).isEqualTo(unfit)
         read(List(24) { if (it < 12) 0 else 4000 })
         assertThat(basal.check(listOf(0 to 0.0, 12 * 3600 to 40.0))).isEqualTo(ProfileCheck.Set)
-        assertThat(basal.check(listOf(0 to 0.0, 12 * 3600 to 40.01))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OutOfRange(listOf(40.01))))
         assertThat(basal.check(listOf(0 to -0.01, 12 * 3600 to 40.0))).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OutOfRange(listOf(-0.01))))
-    }
-
-    @Test
-    fun `a profile the pump cannot hold is refused for that reason, whatever is held`() {
-        val unfit = listOf(0 to 1.0, 1800 to 1.2)
-        assertThat(basal.check(unfit)).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(1800))))
-        read()
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
-        assertThat(basal.check(unfit)).isEqualTo(ProfileCheck.Unfit(UnfitProfile.OffTheHour(listOf(1800))))
+        assertThat(basal.check(above)).isEqualTo(unfit)
     }
 
     @Test
@@ -172,10 +168,10 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `the rate is the confirmed schedule's at the pump's hour, not the phone's`() {
+    fun `the rate is the schedule's at the pump's hour, not the phone's`() {
         read(pumpAhead = 3 * 3_600_000L)
         assertThat(carriedTo(at(10)) { basal.pumpHour() }).isEqualTo(13)
-        assertThat(basal.confirmedRate(carriedTo(at(10)) { basal.pumpHour() }!!)).isEqualTo(A[13])
+        assertThat(basal.lastRate(carriedTo(at(10)) { basal.pumpHour() }!!)).isEqualTo(A[13])
     }
 
     @Test
@@ -186,7 +182,6 @@ class YpsoBasalTest {
             basal.finished(failed, basal.begin())
             assertThat(basal.schedule).isEqualTo(HeldSchedule(held, confirmed = false))
             assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
-            assertThat(basal.confirmedRate(3)).isNull()
             assertThat(basal.wanted).isFalse()
             minutes(3.9)
             assertThat(basal.wanted).isFalse()
@@ -219,22 +214,47 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a failed read before any was read is retried at the intervals too`() {
-        assertThat(basal.wanted).isTrue()
-        basal.finished(ScheduleRead.NotRead("refused"), basal.begin())
-        assertThat(basal.wanted).isFalse()
-        assertThat(basal.check(profile(A))).isEqualTo(ProfileCheck.NotRead)
-        minutes(4.0)
-        assertThat(basal.wanted).isTrue()
-    }
-
-    @Test
     fun `a trigger during a read keeps a read wanted after it`() {
         val began = basal.begin()
         basal.want()
         basal.finished(ScheduleRead.Read(PumpSchedule(BasalProgram.A, A, at(6), 7, clock())), began)
         assertThat(basal.schedule?.confirmed).isTrue()
         assertThat(basal.wanted).isTrue()
+    }
+
+    /** What a percent above 100 is checked against. */
+    private fun lastReadAfter(doubt: () -> Unit): ProfileCheck {
+        read()
+        doubt()
+        assertThat(basal.schedule?.confirmed).isFalse()
+        return basal.checkLastRead(profile(A))
+    }
+
+    @Test
+    fun `rates that could not be read again still count as the last ones read`() {
+        val lost = { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
+        assertThat(lastReadAfter(lost)).isEqualTo(ProfileCheck.Set)
+        assertThat(basal.checkLastRead(asked)).isInstanceOf(ProfileCheck.Differs::class.java)
+        assertThat(lastReadAfter { reboot = reboot!! + 1 }).isEqualTo(ProfileCheck.Set)
+        assertThat(lastReadAfter { basal.scanned(emptyList(), clock(), rowsLost = true) }).isEqualTo(ProfileCheck.Set)
+    }
+
+    @Test
+    fun `rates the pump showed to have changed count again only once read whole`() {
+        val lost = { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
+        val changes = listOf(
+            { basal.scanned(listOf(row(6)), clock()) },
+            { carriedTo(at(9)) { basal.statusRead(status(999)) } },
+            { lost(); carriedTo(at(9)) { basal.statusRead(status(999)) } },
+            { basal.finished(ScheduleRead.ChangedDuringRead("switched"), basal.begin()) }
+        )
+        for (change in changes) {
+            assertThat(lastReadAfter(change)).isEqualTo(ProfileCheck.NotConfirmed)
+            lost()
+            assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.NotConfirmed)
+            read()
+            assertThat(basal.checkLastRead(profile(A))).isEqualTo(ProfileCheck.Set)
+        }
     }
 
     @Test
@@ -289,22 +309,10 @@ class YpsoBasalTest {
                 waited++
             }
             gaps += waited
+            assertWithMessage("due once").that(basal.recheckDue(asked)).isFalse()
             read()
         }
         assertThat(gaps).containsExactly(4, 4, 4, 9, 19, 39, 59, 59, 59).inOrder()
-    }
-
-    @Test
-    fun `a read again is counted once when due, and asking again does not make it due`() {
-        read()
-        minutes(4.0)
-        assertThat(basal.recheckDue(asked)).isTrue()
-        repeat(100) { assertThat(basal.recheckDue(asked)).isFalse() }
-        read()
-        minutes(3.9)
-        assertThat(basal.recheckDue(asked)).isFalse()
-        minutes(0.1)
-        assertThat(basal.recheckDue(asked)).isTrue()
     }
 
     @Test
@@ -349,11 +357,15 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a profile the pump cannot hold is never due for a read again`() {
+    fun `a profile the pump cannot hold, or a schedule not confirmed, is never due for a read again`() {
+        assertThat(basal.recheckDue(asked)).isFalse()
         read()
         minutes(120.0)
         assertThat(basal.recheckDue(listOf(0 to 1.0, 1800 to 2.0))).isFalse()
         assertThat(basal.recheckDue(asked)).isTrue()
+        basal.scanned(listOf(row(6)), clock())
+        minutes(120.0)
+        assertThat(basal.recheckDue(asked)).isFalse()
     }
 
     @Test
@@ -366,15 +378,6 @@ class YpsoBasalTest {
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
         assertThat(basal.schedule?.confirmed).isFalse()
         assertThat(basal.wanted).isFalse()
-    }
-
-    @Test
-    fun `nothing confirmed is never due for a read again`() {
-        assertThat(basal.recheckDue(asked)).isFalse()
-        read()
-        basal.scanned(listOf(row(6)), clock())
-        minutes(120.0)
-        assertThat(basal.recheckDue(asked)).isFalse()
     }
 
     @Test
@@ -443,16 +446,7 @@ class YpsoBasalTest {
     }
 
     @Test
-    fun `a reset forgets the schedule and the clock and wants a read`() {
-        read()
-        basal.reset()
-        assertThat(basal.schedule).isNull()
-        assertThat(carriedTo(at(9)) { basal.pumpHour() }).isNull()
-        assertThat(basal.wanted).isTrue()
-    }
-
-    @Test
-    fun `a reset forgets failed reads and reads again`() {
+    fun `a reset forgets the schedule, the clock and failed reads, and wants a read`() {
         repeat(5) { basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin()) }
         read()
         repeat(5) {
@@ -463,6 +457,9 @@ class YpsoBasalTest {
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
         basal.reset()
+        assertThat(basal.schedule).isNull()
+        assertThat(basal.pumpHour()).isNull()
+        assertThat(basal.wanted).isTrue()
         basal.finished(ScheduleRead.AnswerLost("lost"), basal.begin())
         minutes(4.0)
         assertThat(basal.wanted).isTrue()

@@ -104,6 +104,7 @@ class YpsoPumpResults(private val rh: ResourceHelper, private val ch: Concentrat
 
             is TempBasalOutcome.Stopped      -> result.enacted(outcome.sent).isTempCancel(true).comment(rh.gs(R.string.ypsopump_tbr_stopped))
             is TempBasalOutcome.Refused      -> result.comment(refusalText(outcome.refusal))
+            is TempBasalOutcome.OwnBasal     -> result.enacted(outcome.sent).isTempCancel(true).comment(refusalText(outcome.refusal))
             is TempBasalOutcome.NotRead      -> result.comment(rh.gs(R.string.ypsopump_tbr_not_read))
             is TempBasalOutcome.NotRecorded  -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_recorded), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
             is TempBasalOutcome.NotStarted   -> result.comment(listOfNotNull(rh.gs(R.string.ypsopump_tbr_not_started), stoppedFirst.takeIf { outcome.stoppedFirst }).joinToString(" "))
@@ -118,7 +119,7 @@ class YpsoPumpResults(private val rh: ResourceHelper, private val ch: Concentrat
         is Refusal.OutOfRange            -> rh.gs(R.string.ypsopump_tbr_out_of_range, refusal.percent, refusal.minutes)
         is Refusal.AboveLimit            -> rh.gs(R.string.ypsopump_tbr_above_limit, refusal.percent)
         Refusal.NoPump                   -> rh.gs(R.string.ypsopump_tbr_no_pump)
-        Refusal.ScheduleNotConfirmed     -> rh.gs(R.string.ypsopump_tbr_schedule_not_confirmed)
+        Refusal.RateNotKnown             -> rh.gs(R.string.ypsopump_tbr_rate_not_known)
         Refusal.NoBaseRate               -> rh.gs(R.string.ypsopump_tbr_no_base_rate)
         is Refusal.ProfileNotSet         -> rh.gs(R.string.ypsopump_tbr_profile_not_set)
         Refusal.PumpStopped              -> rh.gs(R.string.ypsopump_tbr_pump_stopped)

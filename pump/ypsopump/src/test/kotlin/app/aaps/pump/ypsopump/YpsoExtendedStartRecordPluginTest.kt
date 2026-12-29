@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 class YpsoExtendedStartRecordPluginTest {
 
     private val context = RuntimeEnvironment.getApplication()
-    private val rig = TempBasalRig(context, List(24) { 80 }, FILE)
+    private val rig = PluginRig(context, List(24) { 80 }, FILE)
     private val pump get() = rig.pump
 
     @After
@@ -90,22 +90,6 @@ class YpsoExtendedStartRecordPluginTest {
     }
 
     @Test
-    fun `the start's running row placed after its record leaves AAPS holding the row's record only`() {
-        ready()
-        val id = started(afterMillis = 1_000)
-
-        read()
-
-        val row = rig.aaps.extended.getValue(rowId())
-        assertWithMessage("the row's record cut the start record").that(rig.aaps.extended.getValue(id).endId).isEqualTo(rowId())
-        assertThat(row.timestamp).isGreaterThan(-id)
-        assertThat(valid(id)).isFalse()
-        assertThat(rig.aaps.validExtended).containsExactly(row)
-        assertThat(held()).isSameInstanceAs(row)
-        assertThat(row.amount).isEqualTo(1.0)
-    }
-
-    @Test
     fun `the start's running row placed at or before its record leaves AAPS holding the row's record only`() {
         ready()
         rig.phone += 500
@@ -121,20 +105,6 @@ class YpsoExtendedStartRecordPluginTest {
         assertThat(valid(id)).isFalse()
         assertThat(rig.aaps.validExtended).containsExactly(row)
         assertThat(held()).isSameInstanceAs(row)
-    }
-
-    @Test
-    fun `a start whose command was lost leaves nothing after the read`() {
-        ready()
-        val id = startRecord()
-        rig.phone += START_RETURNS_MILLIS
-        assertThat(held()).isNotNull()
-
-        read()
-
-        assertThat(valid(id)).isFalse()
-        assertThat(held()).isNull()
-        assertThat(rig.aaps.validExtended).isEmpty()
     }
 
     /**

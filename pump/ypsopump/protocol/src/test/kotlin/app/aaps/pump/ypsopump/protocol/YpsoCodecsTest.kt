@@ -72,28 +72,14 @@ class YpsoCodecsTest {
     }
 
     @Test
-    fun `only statuses graded seen are named`() {
-        assertThat(YpsoWriteStatus.of(139)).isEqualTo(YpsoWriteStatus.COUNTER_BELOW_FLOOR)
-        assertThat(YpsoReadStatus.of(140)).isEqualTo(YpsoReadStatus.KEY_NOT_ACCEPTED)
-        listOf(0, 8, 131, 133, 136, 138, 140, 141, 176, -1).forEach { assertThat(YpsoWriteStatus.of(it)).isNull() }
-        listOf(0, 8, 130, 133, 139, -1).forEach { assertThat(YpsoReadStatus.of(it)).isNull() }
-    }
-
-    @Test
     fun `pump date and time encode to the bytes seen on a pump`() {
         assertThat(YpsoClock.encodeDate(LocalDate.of(2026, 9, 16)).ok().toHex()).isEqualTo("ea070910")
         assertThat(YpsoClock.encodeTime(LocalTime.of(23, 53, 28)).ok().toHex()).isEqualTo("17351c")
     }
 
     @Test
-    fun `pump date refuses a year outside the pump years`() {
-        listOf(1999, 2100).forEach {
-            assertThat(YpsoClock.encodeDate(LocalDate.of(it, 1, 1))).isInstanceOf(YpsoEncoding.Refused::class.java)
-        }
-    }
-
-    @Test
     fun `dates, times and versions reject what is impossible`() {
+        listOf(1999, 2100).forEach { assertThat(YpsoClock.encodeDate(LocalDate.of(it, 1, 1))).isInstanceOf(YpsoEncoding.Refused::class.java) }
         assertThat(YpsoClock.decodeDate(hex("ea07021e"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
         assertThat(YpsoClock.decodeDate(hex("ea0709"))).isInstanceOf(YpsoDecoding.Malformed::class.java)
         assertThat(YpsoClock.decodeTime(hex("180000"))).isInstanceOf(YpsoDecoding.Malformed::class.java)

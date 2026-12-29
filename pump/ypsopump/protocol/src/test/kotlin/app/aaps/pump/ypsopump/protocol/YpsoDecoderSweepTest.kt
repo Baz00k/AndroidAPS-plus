@@ -40,11 +40,6 @@ class YpsoDecoderSweepTest {
             "bolus status combination", "000000000000000000000000000387b9000032000000640000003200000032000000010000000f000000",
             Trailer.CHECKSUM, bolusStatusFields, YpsoStatus::decodeBolusStatus
         ),
-        Decoder(
-            "bolus notification", "000000000004ecbb00005e", Trailer.CHECKSUM,
-            listOf(Field("fast status", 0, 1), Field("fast sequence", 1, 4), Field("slow status", 5, 1), Field("slow sequence", 6, 4), Field("byte 10", 10, 1)),
-            YpsoStatus::decodeBolusNotification
-        ),
         Decoder("pump date", "ea070910", Trailer.NONE, listOf(Field("year", 0, 2), Field("month", 2, 1), Field("day", 3, 1)), YpsoClock::decodeDate),
         Decoder("pump time", "17351c", Trailer.NONE, listOf(Field("hour", 0, 1), Field("minute", 1, 1), Field("second", 2, 1)), YpsoClock::decodeTime),
         Decoder("hourly rate", "2d000000", Trailer.COMPLEMENT, listOf(Field("rate", 0, 4)), YpsoSettings::decodeHourlyRate),
@@ -116,7 +111,6 @@ class YpsoDecoderSweepTest {
                 check("elapsed", value.slow.minutesElapsed, value.slow.minutesProgrammed)
             }
 
-            is BolusNotification -> Unit
             is LocalDate         -> if (value.year !in YpsoLimits.PUMP_YEARS) add("year ${value.year}")
             is java.time.LocalTime -> Unit
             is BasalProgram      -> Unit

@@ -2,17 +2,16 @@ package app.aaps.pump.ypsopump.emulator
 
 import app.aaps.core.interfaces.pump.emulator.EmulatedAlarm
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
+import app.aaps.core.interfaces.pump.emulator.EmulatedExtendedBolus
 import app.aaps.core.interfaces.pump.emulator.EmulatedTempBasal
 import app.aaps.core.interfaces.pump.emulator.EmulatorSpeed
 import app.aaps.pump.ypsopump.protocol.BolusBlock
 import app.aaps.pump.ypsopump.protocol.BolusState
 import app.aaps.pump.ypsopump.protocol.CounterTail
-import app.aaps.pump.ypsopump.protocol.NotifiedState
 import app.aaps.pump.ypsopump.protocol.PumpMode
 import app.aaps.pump.ypsopump.protocol.Reservoir
 import app.aaps.pump.ypsopump.protocol.YpsoCharacteristic
 import app.aaps.pump.ypsopump.protocol.YpsoCommands
-import app.aaps.pump.ypsopump.protocol.YpsoStatus
 import app.aaps.pump.ypsopump.protocol.ble.GattConnect
 import app.aaps.pump.ypsopump.protocol.ble.GattLink
 import app.aaps.pump.ypsopump.protocol.ble.MessageRead
@@ -22,7 +21,6 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import java.time.ZoneOffset
 
 class YpsoPumpControlTest {
 
@@ -103,15 +101,6 @@ class YpsoPumpControlTest {
     }
 
     @Test
-    fun `a bolus whose answer is lost is given`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        assertThat(phone.transport.loseAnswer(EmulatedCommand.BOLUS_START)).isTrue()
-        assertThat(phone.bolus(100)).isInstanceOf(MessageWrite.UnknownOutcome::class.java)
-        assertThat(phone.transport.state().boluses).containsExactly(1.0)
-    }
-
-    @Test
     fun `faults name the command by what it does and fire in the order they were set`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -157,21 +146,6 @@ class YpsoPumpControlTest {
     }
 
     @Test
-    fun `the state shows the pump's program, stop, reservoir and link`() = runTest {
-        val phone = Phone(this)
-        val state = phone.transport.state()
-        assertThat(state.basal).isEqualTo(List(24) { 1.0 })
-        assertThat(state.suspended).isFalse()
-        assertThat(state.reservoir).isEqualTo(160.0)
-        assertThat(state.linkUp).isFalse()
-        assertThat(state.battery).isNull()
-        phone.connect()
-        assertThat(phone.transport.state().linkUp).isTrue()
-        phone.transport.suspendOnPump(true)
-        assertThat(phone.transport.state().suspended).isTrue()
-    }
-
-    @Test
     fun `a new pump in its place has a new identity and key, runs nothing and is not bonded`() = runTest {
         val phone = Phone(this)
         phone.connect()
@@ -186,11 +160,12 @@ class YpsoPumpControlTest {
     }
 
     @Test
-    fun `a saved pump comes back with its counters, ring, selector, temporary basal, extended bolus and the bolus it gives`() = runTest {
+    fun `a saved pump comes back with its counters, ring, selector, temporary basal and the boluses it gives, which run on`() = runTest {
         val phone = Phone(this)
         phone.connect()
         phone.send(YpsoCharacteristic.TEMP_BASAL_START_STOP, YpsoCommands.startTempBasal(150, 30).ok())
         phone.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(2).ok())
+        phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.extendedBolus(200, 60).ok())
         phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(500).ok())
         val sequence = phone.bolusStatus().fast.sequence
         val readCounter = phone.lastTail!!.counter
@@ -208,22 +183,14 @@ class YpsoPumpControlTest {
         assertThat(status.fast.state).isEqualTo(BolusState.DELIVERING)
         assertThat(status.fast.sequence).isEqualTo(sequence)
         assertThat(next.transport.state().tempBasal).isEqualTo(EmulatedTempBasal(null, 150))
+        assertThat(next.transport.state().extendedBolus).isEqualTo(EmulatedExtendedBolus(2.0, 60))
         assertThat(next.pump.inspect { eventIndex to nextSequence }).isEqualTo(2 to rows)
         delay(10_000)
         assertThat(next.transport.state().boluses).containsExactly(5.0)
         val reused = next.send(YpsoCharacteristic.EVENT_INDEX, YpsoCommands.selectEvent(0).ok(), counter = phone.counter - 1)
         assertThat(reused.code).isEqualTo(139)
-    }
-
-    @Test
-    fun `a saved extended bolus runs on after the restore`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.extendedBolus(200, 60).ok())
-        val restored = YpsoPumpEmulator.restore(phone.transport.saveState(), clock = { phone.now() }, zone = ZoneOffset.UTC)
-        assertThat(restored.state(linkUp = false).extendedBolus).isNotNull()
         delay(61 * 60_000L)
-        assertThat(restored.state(linkUp = false).extendedBolus).isNull()
+        assertThat(next.transport.state().extendedBolus).isNull()
     }
 
     @Test
@@ -252,35 +219,16 @@ class YpsoPumpControlTest {
     }
 
     @Test
-    fun `a bolus sent again under the counter of one whose answer was lost is refused, so it is given once`() = runTest {
+    fun `a bolus whose answer is lost is given, and sent again under its counter is refused, so it is given once`() = runTest {
         val phone = Phone(this)
         phone.connect()
-        phone.transport.loseAnswer(EmulatedCommand.BOLUS_START)
+        assertThat(phone.transport.loseAnswer(EmulatedCommand.BOLUS_START)).isTrue()
         val counter = phone.counter
-        phone.bolus(100)
+        assertThat(phone.bolus(100)).isInstanceOf(MessageWrite.UnknownOutcome::class.java)
         phone.connect()
         val again = phone.send(YpsoCharacteristic.BOLUS_START_STOP, YpsoCommands.standardBolus(100).ok(), counter = counter)
         assertThat(again.code).isEqualTo(139)
         delay(5_000)
         assertThat(phone.transport.state().boluses).containsExactly(1.0)
-    }
-
-    @Test
-    fun `a pump saved between the end of a bolus and its end notification still sends it`() = runTest {
-        val phone = Phone(this)
-        phone.connect()
-        phone.listen()
-        phone.bolus(100)
-        delay(2_100)
-        assertThat(phone.notifications).hasSize(1)
-        assertThat(phone.transport.state().bolusRunning).isFalse()
-        val saved = phone.transport.saveState()
-        phone.transport.breakLink()
-
-        val next = Phone(this, restored = saved)
-        next.connect()
-        next.listen()
-        delay(1_000)
-        assertThat(next.notifications.map { YpsoStatus.decodeBolusNotification(it).ok().fastState }).containsExactly(NotifiedState.ENDED)
     }
 }

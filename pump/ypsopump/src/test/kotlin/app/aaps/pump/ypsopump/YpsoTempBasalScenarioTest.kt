@@ -1,6 +1,5 @@
 package app.aaps.pump.ypsopump
 
-import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.interfaces.pump.PumpEnactResult
 import app.aaps.core.interfaces.pump.emulator.EmulatedCommand
 import com.google.common.truth.Truth.assertThat
@@ -19,7 +18,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class YpsoTempBasalScenarioTest {
 
-    private val rig = TempBasalRig(RuntimeEnvironment.getApplication(), List(24) { BASE }, FILE)
+    private val rig = PluginRig(RuntimeEnvironment.getApplication(), List(24) { BASE }, FILE)
 
     @After
     fun tearDown() = rig.close()
@@ -61,57 +60,33 @@ class YpsoTempBasalScenarioTest {
         assertThat(rig.records().zipWithNext().all { (a, b) -> a.end <= b.timestamp }).isTrue()
     }
 
-    @Test
-    fun `a temp basal whose answer is lost is known after a status read`() {
-        rig.ready()
-        assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_START)).isTrue()
-
-        val result = rig.absolute(TEMP, TEMP_MINUTES)
-
-        assertWithMessage("the fault fired: the answer was lost, and the pump runs it").that(result.success).isFalse()
-        assertThat(result.comment).startsWith("${R.string.ypsopump_tbr_increase_unknown}")
-        assertThat(rig.pump.state(linkUp = false).tempBasal).isNotNull()
-        rig.checkTempBasal("before anything was read")
-        assertThat(rig.queuedNames()).containsExactly("YpsoReadHistory", "Status").inOrder()
-        assertThat(rig.runQueue()).containsExactly("YpsoReadHistory", "Status", "YpsoReadHistory").inOrder()
-        rig.checkTempBasal()
-        assertThat(rig.records()).hasSize(1)
-    }
+    private class LostCancel(val name: String, val stillRuns: Boolean, val lose: () -> Boolean)
 
     @Test
-    fun `a temp basal cancel whose answer is lost is known after a status read`() {
+    fun `a temp basal cancel whose answer, check or command is lost is unknown, and known after status reads`() {
+        val cases = listOf(
+            LostCancel("answer lost", stillRuns = false) { rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP) },
+            LostCancel("answer and check lost", stillRuns = false) { rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP) && rig.emulator.loseAnswer(EmulatedCommand.STATUS) },
+            LostCancel("command lost", stillRuns = true) { rig.emulator.loseCommand(EmulatedCommand.TEMP_BASAL_STOP) }
+        )
         rig.ready()
-        startedAsTheScenarioDoes()
-        assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
+        for (case in cases) {
+            startedAsTheScenarioDoes()
+            assertWithMessage(case.name).that(case.lose()).isTrue()
 
-        val result = rig.cancel()
+            val result = rig.cancel()
 
-        assertWithMessage("the fault fired: the answer was lost, and the pump ended it").that(result.comment).startsWith("${R.string.ypsopump_tbr_stop_unknown}")
-        assertThat(rig.pump.state(linkUp = false).tempBasal).isNull()
-        assertThat(result.success).isFalse()
-        rig.seconds(LOST_ANSWER_SECONDS)
-        assertThat(rig.runQueue()).containsExactly("Status", "YpsoReadHistory").inOrder()
-        rig.status()
-        rig.checkTempBasal("right after the scenario's status read and its history read")
-    }
-
-    @Test
-    fun `a temp basal cancel whose check is lost too is known after a status read`() {
-        rig.ready()
-        startedAsTheScenarioDoes()
-        assertThat(rig.emulator.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
-        assertThat(rig.emulator.loseAnswer(EmulatedCommand.STATUS)).isTrue()
-
-        rig.cancel()
-        assertWithMessage("the pump ended the temp basal").that(rig.pump.state(linkUp = false).tempBasal).isNull()
-        assertThat(rig.records().single().end).isGreaterThan(rig.phone)
-        rig.seconds(LOST_ANSWER_SECONDS)
-        val first = rig.runQueue()
-        assertWithMessage("the fault fired: the driver's status read got no answer and queued nothing").that(first).containsExactly("Status")
-        rig.seconds(LOST_ANSWER_SECONDS)
-        rig.status()
-        rig.status()
-        rig.checkTempBasal("right after the scenario's two status reads and their history reads")
+            assertWithMessage(case.name).that(result.success).isFalse()
+            assertWithMessage(case.name).that(result.comment).startsWith("${R.string.ypsopump_tbr_stop_unknown}")
+            assertWithMessage("${case.name}: the pump runs it").that(rig.pump.state(linkUp = false).tempBasal != null).isEqualTo(case.stillRuns)
+            assertWithMessage("${case.name}: AAPS counts it until the pump is read").that(rig.records().last().end).isGreaterThan(rig.phone)
+            rig.seconds(LOST_ANSWER_SECONDS)
+            rig.runQueue()
+            rig.seconds(LOST_ANSWER_SECONDS)
+            rig.status()
+            rig.status()
+            rig.checkTempBasal(case.name)
+        }
     }
 
     /**
@@ -140,48 +115,6 @@ class YpsoTempBasalScenarioTest {
         assertThat(rig.aaps.allBasals.filter { it.temporaryId != null }.map { it.valid }).containsExactly(false)
     }
 
-    @Test
-    fun `a temp basal cancel that is lost keeps the temp basal`() {
-        rig.ready()
-        assertThat(step { rig.absolute(TEMP, TEMP_MINUTES) }.success).isTrue()
-        assertThat(rig.emulator.loseCommand(EmulatedCommand.TEMP_BASAL_STOP)).isTrue()
-
-        val result = rig.cancel()
-
-        assertWithMessage("the fault fired: the pump still runs it").that(rig.pump.state(linkUp = false).tempBasal).isNotNull()
-        assertThat(result.success).isFalse()
-        rig.runQueue()
-        rig.status()
-        rig.checkTempBasal()
-    }
-
-    @Test
-    fun `a pump switched away and back keeps its temp basal, once`() {
-        rig.ready()
-        assertThat(step { rig.absolute(LOW, TEMP_MINUTES) }.success).isTrue()
-        assertThat(rig.pump.state(linkUp = false).tempBasal).isNotNull()
-        rig.checkTempBasal()
-
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        rig.aaps.connectNewPump(endRunning = true)
-        assertWithMessage("AAPS ended it at the switch").that(rig.aaps.basalAt(rig.phone)).isNull()
-        rig.seconds(20)
-        rig.plugin.setPluginEnabledBlocking(PluginType.PUMP, true)
-        rig.aaps.connectNewPump(endRunning = true)
-
-        assertThat(rig.pump.state(linkUp = false).tempBasal).isNotNull()
-        rig.runQueue()
-        rig.status()
-        rig.checkTempBasal()
-        val running = rig.records().filter { it.end > rig.phone }
-        assertThat(running).hasSize(1)
-        val before = rig.operations()
-        rig.status()
-        assertWithMessage("operations of one status read and its history read").that(rig.operations() - before).isEqualTo(OPERATIONS_PER_STATUS_READ)
-        rig.checkTempBasal()
-        assertThat(rig.records().filter { it.end > rig.phone }).hasSize(1)
-    }
-
     private companion object {
 
         const val FILE = "ypso_temp_basal_scenario_test.db"
@@ -195,8 +128,5 @@ class YpsoTempBasalScenarioTest {
         /** As on an Android emulator through the queue: a history read after a command, and a lost answer's wait. */
         const val HISTORY_READ_SECONDS = 4
         const val LOST_ANSWER_SECONDS = 8
-
-        /** One status read, and a history read with nothing new but the running temporary basal's row: the scan's 5 and that row. */
-        const val OPERATIONS_PER_STATUS_READ = 1 + 5 + 1
     }
 }

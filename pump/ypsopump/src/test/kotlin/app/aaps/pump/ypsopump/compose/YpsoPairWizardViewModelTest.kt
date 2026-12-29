@@ -14,9 +14,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,11 +32,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.clearInvocations
 import org.mockito.kotlin.verifyNoInteractions
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -97,7 +96,7 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `a pump the scan found before the wizard began is kept`() = wizardTest {
+    fun `a pump the scan found before the wizard began is kept, and listed once when the phone is bonded to it too`() = wizardTest {
         val wizard = wizard()
 
         scan(wizard)
@@ -106,6 +105,13 @@ class YpsoPairWizardViewModelTest {
         assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.SCAN)
         assertThat(wizard.uiState.value.mode).isEqualTo(YpsoWizardMode.PAIR)
+
+        wizard.end()
+        scan(wizard)
+        emulator.adapter.createBond(fixture.pump.address)
+        wizard.begin(YpsoWizardMode.PAIR)
+
+        assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
     }
 
     @Test
@@ -128,17 +134,6 @@ class YpsoPairWizardViewModelTest {
 
         assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.SCAN)
-    }
-
-    @Test
-    fun `a bonded pump the scan found too is listed once`() = wizardTest {
-        val wizard = wizard()
-        scan(wizard)
-        emulator.adapter.createBond(fixture.pump.address)
-
-        wizard.begin(YpsoWizardMode.PAIR)
-
-        assertThat(wizard.uiState.value.devices.map { it.address }).containsExactly(fixture.pump.address)
     }
 
     @Test
@@ -294,18 +289,12 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.plugin.driver.address).isNull()
     }
 
-    /** The emulator advertises from its own thread, so the listing is waited for. */
-    private fun TestScope.scan(wizard: YpsoPairWizardViewModel) {
+    private suspend fun scan(wizard: YpsoPairWizardViewModel) {
         wizard.startScan()
-        val deadline = System.nanoTime() + 5_000_000_000
-        while (wizard.uiState.value.devices.isEmpty()) {
-            check(System.nanoTime() < deadline) { "the scan listed no pump" }
-            Thread.sleep(5)
-            runCurrent()
-        }
+        wizard.uiState.first { it.devices.isNotEmpty() }
     }
 
-    private fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
+    private suspend fun TestScope.pairToKeyStep(wizard: YpsoPairWizardViewModel) {
         wizard.begin(YpsoWizardMode.PAIR)
         scan(wizard)
         wizard.selectDevice(wizard.uiState.value.devices.single())
@@ -315,10 +304,12 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `leaving at the key step removes the pump this wizard paired, quietly`() = wizardTest {
+    fun `leaving at the key step, also after a key was refused, removes the pump this wizard paired, quietly`() = wizardTest {
         val wizard = wizard()
         pairToKeyStep(wizard)
         clearInvocations(fixture.commandQueue)
+        wizard.submitKey("zz")
+        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_invalid))
 
         wizard.end()
         runCurrent()
@@ -328,18 +319,6 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.plugin.driver.address).isNull()
         fixture.assertNothingQueued()
         verifyNoInteractions(fixture.notificationManager)
-    }
-
-    @Test
-    fun `leaving the key step after a key was refused still removes the pump this wizard paired`() = wizardTest {
-        val wizard = wizard()
-        pairToKeyStep(wizard)
-        wizard.submitKey("zz")
-        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_key_invalid))
-
-        wizard.end()
-
-        assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
     }
 
     @Test
@@ -376,13 +355,10 @@ class YpsoPairWizardViewModelTest {
         assertThat(fixture.store.session!!.keyCreatedAt).isNull()
     }
 
-    private suspend fun TestScope.submitAndAwaitCheck(wizard: YpsoPairWizardViewModel, text: String) {
+    private suspend fun submitAndAwaitCheck(wizard: YpsoPairWizardViewModel, text: String) {
         wizard.submitKey(text)
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.CHECK)
-        withContext(Dispatchers.Default) {
-            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
-        }
-        runCurrent()
+        wizard.uiState.first { it.step != YpsoPairStep.CHECK }
     }
 
     @Test
@@ -395,10 +371,7 @@ class YpsoPairWizardViewModelTest {
         pairToKeyStep(wizard)
 
         wizard.submitKey(fixture.pump.key.hex())
-        withContext(Dispatchers.Default) {
-            withTimeout(10_000) { while (wizard.uiState.value.step == YpsoPairStep.CHECK) delay(10) }
-        }
-        runCurrent()
+        wizard.uiState.first { it.step != YpsoPairStep.CHECK }
         assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
 
         wizard.end()
@@ -445,18 +418,22 @@ class YpsoPairWizardViewModelTest {
     }
 
     @Test
-    fun `importing a key while YpsoPump is not the selected pump says so and queues nothing`() = wizardTest {
+    fun `importing a key or bonding again while YpsoPump is not the selected pump says so, asks for no bond and queues nothing`() = wizardTest {
         fixture.pairWithKey()
         fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
         clearInvocations(fixture.commandQueue)
-        val wizard = wizard()
 
-        wizard.begin(YpsoWizardMode.IMPORT_KEY)
-        runCurrent()
+        for (mode in listOf(YpsoWizardMode.IMPORT_KEY, YpsoWizardMode.BOND_AGAIN)) {
+            val wizard = wizard()
+            wizard.begin(mode)
+            advanceTimeBy(120_000)
+            runCurrent()
 
-        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
-        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
-        fixture.assertNothingQueued()
+            assertWithMessage("$mode").that(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
+            assertWithMessage("$mode").that(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
+            assertWithMessage("$mode").that(bondRequests).isEqualTo(0)
+            fixture.assertNothingQueued()
+        }
     }
 
     @Test
@@ -472,23 +449,6 @@ class YpsoPairWizardViewModelTest {
         runCurrent()
 
         assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
-        fixture.assertNothingQueued()
-    }
-
-    @Test
-    fun `bonding again while YpsoPump is not the selected pump says so, asks for no bond and queues nothing`() = wizardTest {
-        fixture.pairWithKey()
-        fixture.plugin.setPluginEnabledBlocking(PluginType.PUMP, false)
-        clearInvocations(fixture.commandQueue)
-        val wizard = wizard()
-
-        wizard.begin(YpsoWizardMode.BOND_AGAIN)
-        advanceTimeBy(120_000)
-        runCurrent()
-
-        assertThat(wizard.uiState.value.step).isEqualTo(YpsoPairStep.DONE)
-        assertThat(wizard.uiState.value.message).isEqualTo(fixture.rh.gs(R.string.ypsopump_not_active_pump))
-        assertThat(bondRequests).isEqualTo(0)
         fixture.assertNothingQueued()
     }
 
@@ -530,13 +490,12 @@ class YpsoPairWizardViewModelTest {
 
         wizard.end()
         release.complete(Unit)
-        withContext(Dispatchers.Default) { withTimeout(10_000) { ran.await() } }
+        ran.await()
 
         assertThat(fixture.stored[YpsoStringNonKey.Address.key]).isNull()
         assertThat(fixture.plugin.driver.address).isNull()
         assertThat(fixture.store.session).isNull()
     }
 }
-
 
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }

@@ -18,11 +18,7 @@ import app.aaps.core.interfaces.pump.PumpProfile
 import app.aaps.core.interfaces.pump.PumpSync
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.queue.CustomCommand
-import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.ui.UiInteraction
-import app.aaps.core.keys.interfaces.NonPreferenceKey
-import app.aaps.core.keys.interfaces.Preferences
-import app.aaps.core.keys.interfaces.StringNonPreferenceKey
 import app.aaps.pump.ypsopump.clock.FakePhoneTime
 import app.aaps.pump.ypsopump.driver.YpsoIdentity
 import app.aaps.pump.ypsopump.emulator.YpsoEmulatorBleTransport
@@ -34,14 +30,16 @@ import app.aaps.pump.ypsopump.history.YpsoHistoryLedger
 import app.aaps.pump.ypsopump.protocol.BasalProgram
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.random.Random
+import kotlin.reflect.KClass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.mockito.Mockito.RETURNS_DEFAULTS
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
@@ -49,39 +47,29 @@ import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doSuspendableAnswer
 import org.mockito.kotlin.mock
-import java.time.LocalDateTime
-import java.time.ZoneId
-import kotlin.random.Random
 
-// The plugin on the emulator in virtual time: the plugin's waits move it, and frames take none. A delivery command runs
-// at once; what the commands queue waits until [runQueue] runs it in order, as the queue would. [rates] is the active
-// program A in centi-units per hour. [zone] is the phone's zone and the one the pump's clock was set in; without it the
-// default is read at each use.
-class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: Long = START, seed: Int = 61, zone: ZoneId? = null) {
+// The plugin on the emulator in virtual time: the plugin's waits move it; frames take none, and an answer that is lost
+// is known to be lost at once. A delivery command runs at once; what the commands queue waits until [runQueue] runs it
+// in order, as the queue would. [rates] is the active program A in centi-units per hour. [zone] is the phone's zone and
+// the one the pump's clock was set in; without it the default is read at each use.
+class PluginRig(private val context: Context, val rates: List<Int>, private val file: String, start: Long = START, seed: Int = 61, zone: ZoneId? = null) {
 
-    private val context = context
-    private val file = file
     @Volatile var phone = start
 
     /** How far the phone's clock was set from the time the pump and [phone] keep. */
     @Volatile var phoneClockSetBy = 0L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val pump = YpsoPumpEmulator(clock = { phone }, random = Random(seed), zone = zone ?: ZoneId.systemDefault())
-    val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 300, frameMillis = 0)
+    val emulator = YpsoEmulatorBleTransport(pump, scope = scope, callbackTimeoutMillis = 0, frameMillis = 0)
     val radio = ScanRadio(emulator)
-    private val stored = mutableMapOf<String, String>()
-    private val preferences: Preferences = mock {
-        on { get(any<StringNonPreferenceKey>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] ?: "" }
-        on { put(any<StringNonPreferenceKey>(), any<String>()) } doAnswer { stored[(it.arguments[0] as StringNonPreferenceKey).key] = it.arguments[1] as String }
-        on { remove(any<NonPreferenceKey>()) } doAnswer { stored.remove((it.arguments[0] as NonPreferenceKey).key); Unit }
-    }
-    private val rh: ResourceHelper = mock(defaultAnswer = { call ->
-        if (call.method.returnType == String::class.java) call.arguments.joinToString(" ") { arg -> (arg as? Array<*>)?.joinToString(" ") ?: arg.toString() } else null
-    })
+    private val attempts = ConnectAttempts(radio)
+    val stored = mutableMapOf<String, String>()
+    private val preferences = preferencesIn(stored)
+    private val rh = resourceIds()
 
     /** What the commands queued, in order: a custom command, or [STATUS] for a status read. */
     private val queued = mutableListOf<Any>()
-    private val commandQueue: CommandQueue = mock {
+    val commandQueue: CommandQueue = mock {
         onBlocking { customCommand(any()) } doSuspendableAnswer { call ->
             when (val command = call.arguments[0] as CustomCommand) {
                 is YpsoReadHistory, is YpsoReadSchedule, is YpsoFollowDst -> {
@@ -97,9 +85,9 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
             if (call.arguments[0] != rh.gs(InterfacesStrings.pump_driver_changed)) synchronized(queued) { queued += STATUS }
             awaitCancellation()
         }
-        on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } } }
+        on { isCustomCommandInQueue(anyOrNull()) } doAnswer { call -> synchronized(queued) { queued.any { (call.arguments[0] as KClass<*>).isInstance(it) } } }
         on { isCustomCommandRunning(anyOrNull()) } doAnswer { call ->
-            performing?.let { (call.arguments[0] as kotlin.reflect.KClass<*>).isInstance(it) } == true || runningCommand(call.arguments[0])
+            performing?.let { (call.arguments[0] as KClass<*>).isInstance(it) } == true || runningCommand(call.arguments[0])
         }
         on { isRunning(any()) } doAnswer { call -> runningCommand(call.arguments[0]) }
     }
@@ -111,7 +99,7 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     @Volatile var runningCommand: (Any) -> Boolean = { false }
     val notificationManager: NotificationManager = mock()
     val aaps = FakeAaps().also { it.now = { phone + phoneClockSetBy } }
-    private val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
+    val database = Room.databaseBuilder(context, YpsoHistoryDatabase::class.java, file).allowMainThreadQueries().build()
     val ledger = YpsoHistoryLedger(database)
     val logger = RecordingLogger()
     val store = MemorySessionStore()
@@ -127,9 +115,13 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
     /** The rates of the profile AAPS runs, in the pump's units; null when it runs none. */
     @Volatile var running: List<Int>? = rates
     val phoneTime = FakePhoneTime(now = { phone + phoneClockSetBy }, elapsed = { phone }, zone = { zone ?: ZoneId.systemDefault() }, pause = { phone += it })
-    val plugin = YpsoPumpPlugin(
+    val profileFunction = profileInForce { running?.let { runningProfile(profile(it), concentration) } }
+    val plugin = newPlugin()
+
+    /** The plugin as after a start of the app: the same storage and radio, nothing else carried over. */
+    fun newPlugin() = YpsoPumpPlugin(
         logger, rh, preferences, commandQueue, notificationManager, mock<BlePreCheck>(),
-        radio, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileInForce { running?.let { runningProfile(profile(it), concentration) } }, phoneTime, { FakeResult() }
+        attempts, store, TestVault(), aaps, mock<UserEntryLogger>(), ledger, aaps.persistence, progress, concentrationHelper, mock<UiInteraction>(), profileFunction, phoneTime, { FakeResult() }
     )
 
     init {
@@ -150,17 +142,17 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         on { getBasalValues() } doReturn rates.mapIndexed { hour, rate -> Profile.ProfileValue(hour * 3600, rate / 100.0) }.toTypedArray()
     }
 
-    fun pair() = runBlocking {
-        emulator.adapter.createBond(pump.address)
-        assertThat(plugin.pairPump(YpsoIdentity(pump.serial, pump.address), pump.name)).isTrue()
-        plugin.offerKey(pump.key)
+    fun pair(with: YpsoPumpEmulator = pump) = runBlocking {
+        emulator.adapter.createBond(with.address)
+        assertThat(plugin.pairPump(YpsoIdentity(with.serial, with.address), with.name)).isTrue()
+        plugin.offerKey(with.key)
         connect()
         assertThat(plugin.verifyOfferedKey().success).isTrue()
     }
 
     suspend fun connect() {
-        plugin.connect("test")
-        withTimeout(5_000) { while (!plugin.isConnected() || plugin.isConnecting()) delay(10) }
+        attempts.ended { plugin.connect("test") }
+        check(plugin.isConnected()) { "the connection attempt failed" }
     }
 
     /** Paired, the schedule read and confirmed, the history read whole. */
@@ -173,11 +165,14 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
 
     fun queuedNames(): List<String> = synchronized(queued) { queued.map { if (it === STATUS) "Status" else it::class.simpleName!! } }
 
+    /** Takes the one queued command of [kind] off the queue without running it. */
+    fun <T : CustomCommand> take(kind: KClass<T>): T = synchronized(queued) { queued.filterIsInstance(kind.java).single().also { queued -= it } }
+
     /** Runs what waits in the queue, in order, as the queue would; what those queue runs after them. At most [max]. */
-    fun runQueue(max: Int = MAX_QUEUED): List<String> = runBlocking {
-        val ran = mutableListOf<String>()
+    fun runQueue(max: Int = MAX_QUEUED, ran: (Any) -> Unit = {}): List<String> = runBlocking {
+        val names = mutableListOf<String>()
         repeat(max) {
-            val command = synchronized(queued) { queued.removeFirstOrNull() } ?: return@runBlocking ran
+            val command = synchronized(queued) { queued.removeFirstOrNull() } ?: return@runBlocking names
             if (!plugin.isConnected()) connect()
             performing = command
             try {
@@ -185,9 +180,10 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
             } finally {
                 performing = null
             }
-            ran += if (command === STATUS) "Status" else command::class.simpleName!!
+            ran(command)
+            names += if (command === STATUS) "Status" else command::class.simpleName!!
         }
-        if (max < MAX_QUEUED) ran else error("the queue did not empty: $ran")
+        if (max < MAX_QUEUED) names else error("the queue did not empty: $names")
     }
 
     fun clearQueue() = synchronized(queued) { queued.clear() }
@@ -235,9 +231,9 @@ class TempBasalRig(context: Context, val rates: List<Int>, file: String, start: 
         phone += seconds * 1_000L
     }
 
-    fun breakLink() = runBlocking {
+    fun breakLink() {
         emulator.breakLink()
-        withTimeout(5_000) { while (plugin.isConnected()) delay(10) }
+        assertThat(plugin.isConnected()).isFalse()
     }
 
     fun operations(): Int = radio.reads.values.sum() + radio.writes.values.sum()

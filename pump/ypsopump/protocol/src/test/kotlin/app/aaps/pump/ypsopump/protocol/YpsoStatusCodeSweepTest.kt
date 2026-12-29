@@ -16,10 +16,8 @@ import app.aaps.pump.ypsopump.protocol.ble.YpsoBleTransport
 import app.aaps.pump.ypsopump.protocol.ble.readMessage
 import app.aaps.pump.ypsopump.protocol.ble.writeMessage
 import com.google.common.truth.Truth.assertWithMessage
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 
@@ -89,8 +87,6 @@ class YpsoStatusCodeSweepTest {
         private val writes = ArrayDeque(writes)
         override suspend fun read(characteristic: YpsoCharacteristic): GattRead = reads.removeFirst()
         override suspend fun write(characteristic: YpsoCharacteristic, value: ByteArray): GattWrite = writes.removeFirst()
-        override suspend fun enableNotifications(characteristic: YpsoCharacteristic): GattWrite = GattWrite.Success
-        override fun notifications(characteristic: YpsoCharacteristic): Flow<ByteArray> = emptyFlow()
         override fun bondedDevices(): List<ScannedDevice> = emptyList()
         override suspend fun connect(address: String): GattConnect = error("unused")
         override val link: StateFlow<GattLink> = MutableStateFlow(GattLink.Ready(1))
