@@ -23,10 +23,8 @@ import java.nio.file.Files
 class AapsDatabaseReadException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
- * Reads therapy history from a copy of `androidaps.db`, on a plain JVM.
- *
- * Room writes to every database it opens, so it is given a private scratch copy, which is deleted afterwards. A
- * `-wal` file next to the database holds its newest records and is copied along.
+ * Reads therapy history from a private scratch copy of `androidaps.db`; Room writes to every database it opens, so the
+ * source is never touched. Any `-wal` file is copied along.
  */
 object AapsDatabaseReader {
 

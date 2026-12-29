@@ -71,7 +71,6 @@ class FaultAndChecklistScenarioTest {
     fun allSimPumpFaultHooksFireAndSeparateAppVisibleFromGroundTruth() {
         val (clock, _, pump) = makePump()
 
-        // 1. loseCommand
         pump.loseCommand(EmulatedCommand.TEMP_BASAL_START)
         val lostCmd = pump.requestTempBasal(2.5, 30)
         assertThat(lostCmd.outcome).isEqualTo(CommandOutcome.LOST_COMMAND)
@@ -80,7 +79,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(pump.currentAppVisibleTemp().duration).isEqualTo(0)
         assertThat(pump.firedFaults().any { it.fault == DeliveryFaultKind.LOSE_COMMAND }).isTrue()
 
-        // 2. loseAnswer on bolus
         pump.loseAnswer(EmulatedCommand.BOLUS_START)
         val lostAns = pump.requestBolus(0.6, currentAppIobUnits = 0.0)
         assertThat(lostAns.outcome).isEqualTo(CommandOutcome.LOST_ANSWER)
@@ -95,7 +93,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(pump.appVisibleLedger().boluses.single().ids.pumpId).isNotNull()
         assertThat(pump.totalAppVisibleBolusUnits()).isWithin(1e-6).of(0.6)
 
-        // 3. stopNextBolusAt
         clock.advanceByMinutes(5)
         pump.stopNextBolusAt(0.35)
         val partial = pump.requestBolus(1.0, currentAppIobUnits = 0.6)
@@ -104,7 +101,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(pump.totalGroundTruthBolusUnits()).isWithin(1e-6).of(0.95)
         assertThat(pump.totalAppVisibleBolusUnits()).isWithin(1e-6).of(0.95)
 
-        // 4. breakLink (one-shot) and setOutOfRange (persistent, then recovered)
         clock.advanceByMinutes(5)
         pump.breakLink()
         assertThat(pump.requestTempBasal(1.8, 30).outcome).isEqualTo(CommandOutcome.LINK_BROKEN)
@@ -117,7 +113,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(pump.requestTempBasal(1.6, 30).outcome).isEqualTo(CommandOutcome.SUCCESS)
         assertThat(pump.state().tempBasal?.absolute).isWithin(1e-6).of(1.6)
 
-        // 5. bolusOnPump
         clock.advanceByMinutes(5)
         assertThat(pump.bolusOnPump(1.25)).isTrue()
         assertThat(pump.totalGroundTruthBolusUnits()).isWithin(1e-6).of(2.20)
@@ -125,7 +120,6 @@ class FaultAndChecklistScenarioTest {
         pump.reconcileHistory()
         assertThat(pump.totalAppVisibleBolusUnits()).isWithin(1e-6).of(2.20)
 
-        // 6. shiftPumpClock
         clock.advanceByMinutes(5)
         val driftMs = 3 * 60_000L
         pump.shiftPumpClock(driftMs)
@@ -136,7 +130,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(pump.deliveredLedger().sumOf { it.bolusUnits }).isWithin(1e-6).of(pump.totalGroundTruthBolusUnits())
         pump.shiftPumpClock(-driftMs)
 
-        // 7. raise(OCCLUSION) rejects bolus & TBR and suspends delivery
         clock.advanceByMinutes(1)
         pump.raise(EmulatedAlarm.OCCLUSION)
         assertThat(pump.state().suspended).isTrue()
@@ -147,7 +140,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(occludedDelivery.bolusUnits).isEqualTo(0.0)
         pump.clearAlarms()
 
-        // 8. queueRejectNext, skipNext, noopNextTbrSuccess
         assertThat(pump.requestTempBasal(1.8, 30).outcome).isEqualTo(CommandOutcome.SUCCESS)
         pump.queueRejectNext(EmulatedCommand.TEMP_BASAL_START)
         assertThat(pump.requestTempBasal(0.0, 30).outcome).isEqualTo(CommandOutcome.QUEUE_REJECTED)
@@ -159,7 +151,6 @@ class FaultAndChecklistScenarioTest {
         assertThat(noop.enacted).isFalse()
         assertThat(pump.state().tempBasal?.absolute).isWithin(1e-6).of(1.8)
 
-        // 9. cancelTempBasal + loseAnswer + reconcileHistory
         clock.advanceByMinutes(5)
         pump.loseAnswer(EmulatedCommand.TEMP_BASAL_STOP)
         assertThat(pump.cancelTempBasal().outcome).isEqualTo(CommandOutcome.LOST_ANSWER)

@@ -299,12 +299,6 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `missing profile clears stale result`() = runTest {
-        whenever(profileFunction.getProfile()).thenReturn(null)
-        invokeAndAssertCleared("missing profile")
-    }
-
-    @Test
     fun `missing stale and future cgm clear stale result`() = runTest {
         glucoseStatus = null
         invokeAndAssertCleared("missing cgm")

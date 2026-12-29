@@ -46,7 +46,6 @@ data class RecordedFixture(
 )
 
 data class FixtureReplayOutcome(
-    val filename: String,
     val algorithm: String,
     val actual: RT,
     val expected: JsonObject
@@ -96,19 +95,19 @@ object RecordedFixtureReplay {
             when (fixture.algorithm) {
                 "OpenAPSSMBPlugin" -> {
                     val rt = replaySmb(input, dynIsfMode = false, profileUtil, fabricPrivacy)
-                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
+                    FixtureReplayOutcome(fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 "OpenAPSSMBDynamicISFPlugin" -> {
                     val rt = replaySmb(input, dynIsfMode = true, profileUtil, fabricPrivacy)
-                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
+                    FixtureReplayOutcome(fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 "OpenAPSAMAPlugin" -> {
                     val rt = replayAma(input, profileUtil)
-                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
+                    FixtureReplayOutcome(fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 "OpenAPSSMBAutoISFPlugin" -> {
                     val rt = replayAutoIsf(input, profileUtil)
-                    FixtureReplayOutcome(fixture.filename, fixture.algorithm, rt, fixture.expectedOutput)
+                    FixtureReplayOutcome(fixture.algorithm, rt, fixture.expectedOutput)
                 }
                 else -> error("Unsupported algorithm '${fixture.algorithm}' in ${fixture.filename}")
             }

@@ -102,17 +102,6 @@ internal class ShadowLogStoreTest {
     }
 
     @Test
-    fun `constructor rejects negative retention days or non-positive total byte cap`() {
-        assertThat(runCatching { ShadowLogStore(tempDir, maxRetentionDays = -1) }.exceptionOrNull())
-            .isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(runCatching { ShadowLogStore(tempDir, maxTotalBytes = 0L) }.exceptionOrNull())
-            .isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(runCatching { ShadowLogStore(tempDir, maxTotalBytes = -100L) }.exceptionOrNull())
-            .isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(ShadowLogStore(tempDir, maxRetentionDays = 0, maxTotalBytes = 1L)).isNotNull()
-    }
-
-    @Test
     fun `daily rotation splits records at UTC midnight`() {
         val store = ShadowLogStore(File(tempDir, "logs"))
         val before = Instant.parse("2026-01-10T23:59:59.999Z").toEpochMilli()

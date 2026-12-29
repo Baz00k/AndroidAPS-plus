@@ -47,7 +47,7 @@ class HovorkaEkfEstimator(
     fun updateBaseParameters(newBaseParameters: HovorkaParameters) {
         val oldVg = baseParameters.vGL
         val newVg = newBaseParameters.vGL
-        if (initialized && oldVg > 0.0 && kotlin.math.abs(newVg - oldVg) > 1e-9) {
+        if (initialized && oldVg > 0.0 && abs(newVg - oldVg) > 1e-9) {
             val scale = newVg / oldVg
             x[0] *= scale
             x[1] *= scale

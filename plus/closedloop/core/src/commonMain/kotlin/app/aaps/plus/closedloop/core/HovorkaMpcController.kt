@@ -109,8 +109,6 @@ class HovorkaMpcController(
         uamTracker.deactivate()
     }
 
-    fun currentPrior(): PersonalizedHovorkaPrior? = prior
-
     fun lastSnapshot(): EstimatorSnapshot? = estimator?.lastSnapshot()
 
     fun currentSetFailureStatus(): SetFailureStatus = setFailureDetector.currentStatus()

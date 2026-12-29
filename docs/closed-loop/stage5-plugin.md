@@ -1,8 +1,9 @@
 # Stage 5 — Hovorka MPC AAPS Plugin
 
-Stage 5 wraps the pure-JVM Hovorka MPC core (`:plus:closedloop:core`, Stages 3–4) inside a plain Android library
+Stage 5 implements the pure-JVM Hovorka MPC core (`:plus:closedloop:core`, Stages 3–4) as a plain Android library
 module (`:plus:closedloop`) that plugs into AndroidAPS as a first-class `APS` and `PluginConstraints` plugin
-without modifying any upstream loop, command-queue, or pump-driver code.
+without modifying any upstream loop, command-queue, or pump-driver code. Module map and canonical verification
+commands are in [README.md](README.md).
 
 ## Architecture
 
@@ -11,7 +12,7 @@ without modifying any upstream loop, command-queue, or pump-driver code.
 | Plugin & safety gate | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/HovorkaMpcPlugin.kt` | Metro-registered `APS` + `PluginConstraints` plugin (`@IntKey(235)`), mutex-serialized `invoke()` and `markInfusionSetChanged()`, NaN/input/output guards, constraint reading/publishing, `RT`/`APSResult` publication, and `StateFlow<HovorkaMpcUiState>` |
 | Exact history reader | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/AapsHistoryReader.kt` | Reads confirmed + provisional boluses (excluding priming/invalid, 15-min skew clamping), exact-timestamp TBRs and extended boluses (splitting schedule-dependent overrides across diurnal basal changes, deduplicating `FAKE_EXTENDED`), causal 5-min extended-carb slices, and oldest-record cold-start coverage |
 | UI state & host contract | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/HovorkaMpcUiState.kt` | Immutable UI state (`DecisionState`, `EstimatorState`, `SafetyState`, `SetFailureUiState`) and `HovorkaMpcControlSurface` |
-| Compose status screen | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/compose/HovorkaMpcComposeContent.kt`, `HovorkaMpcViewModel.kt` | Pull-to-refresh status screen displaying last decision, EKF/UAM state, safety supervisor overrides/constraints, and infusion-set failure state with an **Infusion Set Changed** reset button |
+| Compose status screen | `plus/closedloop/src/main/kotlin/app/aaps/plus/closedloop/compose/HovorkaMpcComposeContent.kt`, `HovorkaMpcViewModel.kt` | Native Material3 `PullToRefreshBox` status screen (pull-to-refresh matching `plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/compose/OpenAPSScreen.kt`; the redundant top **Refresh** button is removed, as in `HovorkaShadowComposeContent.kt`) displaying last decision, EKF/UAM state, safety supervisor overrides/constraints, and infusion-set failure state with an **Infusion Set Changed** reset button |
 | Plugin preferences | `ClosedLoopDoubleKey.kt`, `ClosedLoopBooleanKey.kt` | Body weight (10–300 kg), optional TDD override (0 = cautious profile floor), unannounced-meals toggle, and diagnostics toggle, alongside shared AAPS safety keys (`ApsMaxBasal`, `ApsSmbMaxIob`, `ApsUseSmb`, `ApsMaxSmbFrequency`, basal multipliers) |
 
 The plugin is enforced disabled outside engineering dev builds (`!(config.isEngineeringMode() && config.isDev())`)
@@ -38,7 +39,7 @@ Every runtime hazard identified in `docs/closed-loop/research/aaps-integration-s
 `HovorkaMpcPlugin` and `AapsHistoryReader`:
 
 - **Stale result prevention:** `lastAPSResult = null` executes at the start of `invoke()` under `cycleMutex` before any early-return check (disabled, missing profile, missing/stale/future/invalid CGM, hard limits, or rejected outputs).
-- **Concurrency & lifecycle reset:** `cycleMutex` serializes `invoke()` (from `LoopPlugin` or UI pull-to-refresh) and `markInfusionSetChanged()`. `markInfusionSetChanged()` runs under `NonCancellable + Dispatchers.Default` so a user-initiated site reset completes even if the Compose tab leaves composition while waiting on the mutex. `onStop()` clears `lastAPSResult` and resets controller state, and switching active pump identity `(model, serialNumber)` resets the controller cleanly. `HovorkaMpcViewModel` catches non-cancellation exceptions (surfacing them in `statusMessage` without crashing the UI scope) and uses `compareAndSet` to suppress duplicate refresh taps.
+- **Concurrency & lifecycle reset:** `cycleMutex` serializes `invoke()` (from `LoopPlugin` or UI pull-to-refresh) and `markInfusionSetChanged()`. `markInfusionSetChanged()` runs under `NonCancellable + Dispatchers.Default` so a user-initiated site reset completes even if the Compose tab leaves composition while waiting on the mutex. `onStop()` clears `lastAPSResult` and resets controller state, and switching active pump identity `(model, serialNumber)` resets the controller cleanly. `HovorkaMpcViewModel` catches non-cancellation exceptions (surfacing them in `statusMessage` without crashing the UI scope) and uses `compareAndSet` to suppress duplicate refresh triggers.
 - **Cold-start fail-closed guard:** `AapsHistoryReader` sets `unknownPriorHistory = true` and `historyStartMs = oldestKnownMs?.coerceAtMost(nowMs) ?: nowMs`, so empty or fresh databases enforce the 180-minute cold-start cap (`maxIob = 0, smbAllowed = false`) until sufficient history accumulates.
 - **NaN, invalid preference, and unconstrained sentinel rejection before `ConstraintObject`:** `getGlucoseStatusData()` catches `IllegalArgumentException` thrown by `GlucoseStatusCalculatorSMB`/`Round.roundTo` on `NaN` readings and rejects non-finite or `<= 0` glucose/deltas. `applyMaxIOBConstraints()` and `applyBasalConstraints()` fail closed to `0.0` on non-finite or invalid preferences/profile values. `invoke()` validates finiteness/bounds on `ApsSmbMaxIob`, `ApsMaxBasal`, `SafetyMaxBolus`, profile values, targets, `ConcentrationHelper.fromPump(activePump.baseBasalRate)`, IOB/meal data, preferences, constraints (explicitly rejecting `Double.MAX_VALUE` unconstrained sentinels), and final `ActuationCommand` fields before constructing `RT` or `APSResult`.
 - **Platform-unenforced constraints:** Every cycle reads `getMaxIOBAllowed()`, `getMaxBasalAllowed(profile)`, `isSMBModeEnabled(ConstraintObject(!tempBasalFallback, ...))`, `applyBolusConstraints(ConstraintObject(SafetyMaxBolus, ...))`, `ApsMaxSmbFrequency`, `ApsMaxMinutesOfBasalToLimitSmb`, and `activePump.pumpDescription` steps. LGS (`maxIob <= 0`), SMB disabled, `tempBasalFallback == true`, and post-quantisation joint TBR+SMB exposure (`positiveTbrDev + smb <= max(0, maxIob - currentIob)` across set, cancel, and no-change TBR intents) are enforced both inside `HovorkaMpcController`/`SafetySupervisor` and re-verified by `HovorkaMpcPlugin.validateCommand()`.
@@ -52,27 +53,11 @@ Every runtime hazard identified in `docs/closed-loop/research/aaps-integration-s
 
 ### Automated Unit Tests & Builds (Passing)
 
-Command run inside `/home/dev/.t3/worktrees/AndroidAPS-plus/t3-b1c8ccbb-7d4a22a3b5d7598e`:
-
-```bash
-./gradlew :plus:closedloop:testDebugUnitTest \
-  :plus:closedloop:core:jvmTest \
-  :plus:closedloop:sim:jvmTest \
-  :app:testFullDebugUnitTest \
-  :app:assembleFullDebug \
-  :app:assembleFullDebugAndroidTest \
-  :ios:shell:checkMigratedModules \
-  --no-daemon
-```
-
-| Module / Check | Result |
-|---|---|
-| `:plus:closedloop:testDebugUnitTest` | 61 passed, 0 failed (`AapsHistoryReaderTest`: 11, `HovorkaMpcCycleTest`: 22, `HovorkaMpcPluginTest`: 11, `HovorkaMpcResultStorageTest`: 3, `HovorkaMpcScreenTest`: 14) |
-| `:plus:closedloop:core:jvmTest` | 113 passed, 0 failed |
-| `:plus:closedloop:sim:jvmTest` | 235 passed, 0 failed, 4 skipped |
-| `:app:testFullDebugUnitTest` | 176 passed, 0 failed (including `ContributedPluginsTest` and `PreferenceKeySnapshotTest`) |
-| `:app:assembleFullDebug` & `:app:assembleFullDebugAndroidTest` | Built cleanly (including both new instrumented test suites) |
-| `:ios:shell:checkMigratedModules` | Passed |
+Canonical Gradle commands are in [README.md](README.md#verification). Current aggregate unit-test totals are in
+[stage6-shadow-and-rollback.md](stage6-shadow-and-rollback.md#verification); Stage 5's plugin suites are
+`AapsHistoryReaderTest`, `HovorkaMpcCycleTest`, `HovorkaMpcPluginTest`, `HovorkaMpcResultStorageTest`, and
+`HovorkaMpcScreenTest`. App unit tests (`ContributedPluginsTest`, `PreferenceKeySnapshotTest`), the app builds,
+and `:ios:shell:checkMigratedModules` pass.
 
 ### Android Instrumented Tests & Live Emulator Verification (Passing on `Compat_API33`)
 
@@ -102,5 +87,5 @@ zero `RetryRule` retries:
    - `smbIntervalGate_andControllerRestartRecovery_preventDoubleBolus` — delivered initial 0.25 U SMB, simulated `onControllerRestart()` and a fresh 5-minute CGM bucket, and verified `lgsActive == false` with `TBR 2.50U/h 30m [TBR]: SMB interval gate active` and 1 bolus total on the pump.
 
 3. **Live UI Visual Inspection (`Compat_API33`, 1080×2400 via bound `agent-device` + `device_screenshot`):**
-   - Enabled Engineering Mode (`/sdcard/AAPS/extra/engineering_mode`), selected `Hovorka MPC` in Config Builder, opened the **Hovorka MPC** plugin screen, tapped **Refresh**, opened and confirmed the **Infusion Set Changed** `AlertDialog`, and opened **Hovorka MPC** settings.
-   - Inspected rendered screenshots (`/tmp/opencode/stage5-mpc-status.png`, `/tmp/opencode/stage5-mpc-dialog.png`, `/tmp/opencode/stage5-mpc-prefs.png`): clean Material3 dark layout, single Refresh button at top, single Infusion Set Changed button gated by confirmation dialog, all preference items visible (`Body weight (kg)`, `Total daily dose (U)`, `Unannounced meals`, `Advanced Settings` with `Max minutes of basal to limit SMB`, multipliers, and `Diagnostics`), zero overlap, clipping, or crashes.
+   - Enabled Engineering Mode (`/sdcard/AAPS/extra/engineering_mode`), selected `Hovorka MPC` in Config Builder, opened the **Hovorka MPC** plugin screen, pulled to refresh through the native Material3 `PullToRefreshBox` (matching `OpenAPSScreen.kt`; no top **Refresh** button), opened and confirmed the **Infusion Set Changed** `AlertDialog`, and opened **Hovorka MPC** settings.
+   - Inspected rendered screenshots: clean Material3 dark layout, pull-to-refresh indicator without a redundant top **Refresh** button, single **Infusion Set Changed** button gated by confirmation dialog, all preference items visible (`Body weight (kg)`, `Total daily dose (U)`, `Unannounced meals`, `Advanced Settings` with `Max minutes of basal to limit SMB`, multipliers, and `Diagnostics`), zero overlap, clipping, or crashes.

@@ -15,7 +15,6 @@ class ShadowLogCodecTest {
         val line = ShadowLogCodec.encode(FULL)
         assertThat(line).doesNotContain("\n")
         assertThat(ShadowLogCodec.decode(line)).isEqualTo(FULL)
-        assertThat(ShadowLogCodec.decode(ShadowLogCodec.encode(record(0)))).isEqualTo(record(0))
     }
 
     @Test

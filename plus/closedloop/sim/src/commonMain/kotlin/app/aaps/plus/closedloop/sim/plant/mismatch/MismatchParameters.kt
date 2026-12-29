@@ -3,12 +3,8 @@ package app.aaps.plus.closedloop.sim.plant.mismatch
 import app.aaps.core.data.configuration.Constants
 
 /**
- * Single unit boundary between Basis A ODE states (mmol, mmol/L, mU, mU/min, min, L, kg) and the
- * AAPS harness boundary (mg/dL, U/h, U, g CHO).
- *
- * Uses AAPS's canonical [Constants.MMOLL_TO_MGDL] (`18.01559`, anhydrous D-glucose molar mass
- * `180.1559 g/mol`) and derives `M0 = 1000 / 180.1559 ≈ 5.550748 mmol/g` from the same molar mass
- * rather than mixing EQ-PUB-MATH-0001's rounded `18.0` / `5.55556` pair (0.087% difference).
+ * Unit boundary between Basis A ODE states and the AAPS harness. Uses [Constants.MMOLL_TO_MGDL] and derives
+ * `M0 = 1000 / 180.1559` from the same molar mass instead of EQ-PUB-MATH-0001's rounded pair.
  */
 object MismatchUnits {
 
@@ -16,9 +12,7 @@ object MismatchUnits {
     const val GLUCOSE_MOLAR_MASS_G_PER_MOL: Double = 10.0 * MMOLL_TO_MGDL
     const val M0_MMOL_PER_G: Double = 1000.0 / GLUCOSE_MOLAR_MASS_G_PER_MOL
 
-    // Historical rounded values cited in EQ-PUB-MATH-0001 (Pompa Table 3 / Murphy 2011), kept for
-    // documentation and boundary-consistency assertions only — never mixed into ODE calculations.
-    const val EQ0001_ROUNDED_MMOLL_TO_MGDL: Double = 18.0
+    // Historical rounded value cited in EQ-PUB-MATH-0001, kept for documentation and boundary-consistency assertions only.
     const val EQ0001_ROUNDED_M0_MMOL_PER_G: Double = 5.55556
 
     fun mgdlToMmol(mgdl: Double): Double = mgdl / MMOLL_TO_MGDL

@@ -69,7 +69,7 @@ class InsulinHistoryPropagator(private val lookbackMinutes: Int = 600) {
     internal fun effectiveBasalMuPerMin(timeMs: Long, history: DeliveredInsulinHistory): Double =
         HovorkaUnits.uPerHourToMuPerMin(effectiveBasalRateUph(timeMs, history))
 
-    internal fun effectiveBasalRateUph(timeMs: Long, history: DeliveredInsulinHistory): Double {
+    private fun effectiveBasalRateUph(timeMs: Long, history: DeliveredInsulinHistory): Double {
         var best: DeliveredBasalSegment? = null
         for (segment in history.basalSegments) {
             if (!segment.rateUph.isFinite() || segment.rateUph < 0.0) continue

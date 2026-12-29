@@ -1,6 +1,5 @@
 package app.aaps.plus.closedloop.shadow
 
-import android.content.Context
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.TB
@@ -99,7 +98,7 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
             override fun getIsfMgdl(caller: String): Double = throw AssertionError("Shadow mode must not invoke dynamic getIsfMgdl($caller)")
             override fun getIc(): Double = throw AssertionError("Shadow mode must not invoke dynamic getIc()")
             override fun getIcTimeFromMidnight(timeAsSeconds: Int): Double = 15.0
-            override fun getBasal(timeInMillis: Long): Double = 1.0
+            override fun getBasal(timestamp: Long): Double = 1.0
             override fun getBasal(): Double = 1.0
             override fun getMaxDailyBasal(): Double = 1.0
             override fun getTargetLowMgdl(): Double = 100.0
@@ -409,9 +408,8 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
         assertThat(logStore.listFiles()).isEmpty()
     }
 
-    @Test
-    fun `control surface exports clears and purges HOVORKA_MPC database rows`() = runTest {
-        val dbFile = File(tempDir, "androidaps.db")
+    private fun createApsResultsDb(name: String, vararg algorithms: String): File {
+        val dbFile = File(tempDir, name)
         val conn = BundledSQLiteDriver().open(dbFile.path)
         try {
             conn.prepare(
@@ -430,11 +428,21 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
                 )
                 """.trimIndent()
             ).apply { step(); close() }
-            conn.prepare("INSERT INTO apsResults (version, dateCreated, isValid, referenceId, timestamp, utcOffset, algorithm, resultJson) VALUES (1, 1000, 1, NULL, 1000, 0, 'SMB', '{}')").apply { step(); close() }
-            conn.prepare("INSERT INTO apsResults (version, dateCreated, isValid, referenceId, timestamp, utcOffset, algorithm, resultJson) VALUES (1, 2000, 1, NULL, 2000, 0, 'HOVORKA_MPC', '{}')").apply { step(); close() }
+            algorithms.forEachIndexed { idx, algorithm ->
+                val ts = (idx + 1) * 1_000L
+                conn.prepare(
+                    "INSERT INTO apsResults (version, dateCreated, isValid, referenceId, timestamp, utcOffset, algorithm, resultJson) VALUES (1, $ts, 1, NULL, $ts, 0, '$algorithm', '{}')"
+                ).apply { step(); close() }
+            }
         } finally {
             conn.close()
         }
+        return dbFile
+    }
+
+    @Test
+    fun `control surface exports clears and purges HOVORKA_MPC database rows`() = runTest {
+        val dbFile = createApsResultsDb("androidaps.db", "SMB", "HOVORKA_MPC")
         plugin.dbFileOverride = dbFile
 
         enableAndStart()
@@ -539,16 +547,7 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
 
     @Test
     fun `purgeHovorkaDatabaseRows rejects while HovorkaMpcPlugin is active APS`() = runTest {
-        val dbFile = File(tempDir, "active-guard.db")
-        val conn = BundledSQLiteDriver().open(dbFile.path)
-        try {
-            conn.prepare(
-                "CREATE TABLE apsResults (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, version INTEGER NOT NULL, dateCreated INTEGER NOT NULL, isValid INTEGER NOT NULL, referenceId INTEGER, timestamp INTEGER NOT NULL, utcOffset INTEGER NOT NULL, algorithm TEXT NOT NULL, resultJson TEXT NOT NULL)"
-            ).apply { step(); close() }
-            conn.prepare("INSERT INTO apsResults (version, dateCreated, isValid, referenceId, timestamp, utcOffset, algorithm, resultJson) VALUES (1, 1000, 1, NULL, 1000, 0, 'HOVORKA_MPC', '{}')").apply { step(); close() }
-        } finally {
-            conn.close()
-        }
+        val dbFile = createApsResultsDb("active-guard.db", "HOVORKA_MPC")
         plugin.dbFileOverride = dbFile
         whenever(activePlugin.activeAPS).thenReturn(mock<HovorkaMpcPlugin>())
 
@@ -561,16 +560,7 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
 
     @Test
     fun `user-confirmed export clear and purge complete under NonCancellable when caller cancels`() = runTest {
-        val dbFile = File(tempDir, "noncancellable.db")
-        val conn = BundledSQLiteDriver().open(dbFile.path)
-        try {
-            conn.prepare(
-                "CREATE TABLE apsResults (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, version INTEGER NOT NULL, dateCreated INTEGER NOT NULL, isValid INTEGER NOT NULL, referenceId INTEGER, timestamp INTEGER NOT NULL, utcOffset INTEGER NOT NULL, algorithm TEXT NOT NULL, resultJson TEXT NOT NULL)"
-            ).apply { step(); close() }
-            conn.prepare("INSERT INTO apsResults (version, dateCreated, isValid, referenceId, timestamp, utcOffset, algorithm, resultJson) VALUES (1, 1000, 1, NULL, 1000, 0, 'HOVORKA_MPC', '{}')").apply { step(); close() }
-        } finally {
-            conn.close()
-        }
+        val dbFile = createApsResultsDb("noncancellable.db", "HOVORKA_MPC")
         plugin.dbFileOverride = dbFile
 
         val started = CompletableDeferred<Unit>()

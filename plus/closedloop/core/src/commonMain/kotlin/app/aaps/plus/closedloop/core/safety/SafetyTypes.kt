@@ -74,8 +74,7 @@ data class SafetySupervisorConfig(
     val staleCgmCutoffMinutes: Int = 12,
     val staleSuspendGlucoseMmolL: Double = 5.0,
     val maxFutureSkewMs: Long = 60_000L,
-    val minInterBolusLockoutMs: Long = 60_000L,
-    val defaultTbrDurationMinutes: Int = 30
+    val minInterBolusLockoutMs: Long = 60_000L
 )
 
 data class SafetyGlucoseEvidence(

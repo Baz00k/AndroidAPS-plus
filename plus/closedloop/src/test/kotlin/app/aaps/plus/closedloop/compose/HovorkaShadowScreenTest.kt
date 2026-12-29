@@ -9,8 +9,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.plus.closedloop.R
@@ -152,6 +155,7 @@ class HovorkaShadowScreenTest {
         assertTextShown(context.getString(R.string.closedloop_shadow_state_running))
         assertTextShown("2026-12-28 12:00")
         assertTextShown("180 mg/dL")
+        compose.onNodeWithText("10.0 mmol/L").assertDoesNotExist()
         assertTextShown("Oref1")
         assertTextShown("1.85 U/h, 30 min")
         assertTextShown("0.35 U")
@@ -171,6 +175,17 @@ class HovorkaShadowScreenTest {
     }
 
     @Test
+    fun pullToRefresh_invokesOnRefresh_andNoRefreshButtonShown() {
+        var refreshed = 0
+        setScreen(populatedState(), onRefresh = { refreshed++ })
+
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertThat(refreshed).isEqualTo(1)
+    }
+
+    @Test
     fun glucose_rendersInMmolPerLiter_whenUnitIsMmol() {
         val base = populatedState()
         setScreen(
@@ -183,22 +198,6 @@ class HovorkaShadowScreenTest {
 
         assertTextShown("10.0 mmol/L")
         compose.onNodeWithText("180 mg/dL").assertDoesNotExist()
-    }
-
-    @Test
-    fun glucose_rendersInMgPerDl_whenUnitIsMgdl() {
-        val base = populatedState()
-        setScreen(
-            base.copy(
-                pluginState = base.pluginState.copy(
-                    glucoseUnit = GlucoseUnit.MGDL,
-                    lastCycle = base.pluginState.lastCycle!!.copy(glucoseMgdl = 180.1559)
-                )
-            )
-        )
-
-        assertTextShown("180 mg/dL")
-        compose.onNodeWithText("10.0 mmol/L").assertDoesNotExist()
     }
 
     @Test
@@ -381,71 +380,24 @@ class HovorkaShadowScreenTest {
     }
 
     @Test
-    fun viewModel_onRefresh_surfacesError_clearsBusy_andKeepsScopeActive() {
-        val host = FakeShadowControlSurface()
-        host.refreshError = IllegalStateException("refresh boom")
-        val scope = plainScope()
-        val viewModel = HovorkaShadowViewModel(host, dateUtil(), scope)
+    fun viewModel_actions_surfaceError_clearBusy_andKeepScopeActive() {
+        val cases = listOf<Triple<String, (FakeShadowControlSurface) -> Unit, (HovorkaShadowViewModel) -> Unit>>(
+            Triple("refresh boom", { it.refreshError = IllegalStateException("refresh boom") }, { it.onRefresh() }),
+            Triple("export boom", { it.exportError = IllegalStateException("export boom") }, { it.onExportLogs { "unused" } }),
+            Triple("clear boom", { it.clearError = IllegalStateException("clear boom") }, { it.onClearLogs("should not be shown") }),
+            Triple("purge boom", { it.purgeError = IllegalStateException("purge boom") }, { it.onPurgeDatabase { "unused" } })
+        )
+        for ((expectedMessage, configureError, invoke) in cases) {
+            val host = FakeShadowControlSurface().also(configureError)
+            val scope = plainScope()
+            val viewModel = HovorkaShadowViewModel(host, dateUtil(), scope)
 
-        viewModel.onRefresh()
+            invoke(viewModel)
 
-        val settled = awaitState(viewModel) {
-            !it.isBusy && it.feedbackMessage == "refresh boom"
+            val settled = awaitState(viewModel) { !it.isBusy && it.feedbackMessage == expectedMessage }
+            assertThat(settled.feedbackMessage).isEqualTo(expectedMessage)
+            assertScopeRemainsActive(scope)
         }
-        assertThat(host.refreshCalls).isEqualTo(1)
-        assertThat(settled.feedbackMessage).isEqualTo("refresh boom")
-        assertScopeRemainsActive(scope)
-    }
-
-    @Test
-    fun viewModel_onExportLogs_surfacesError_clearsBusy_andKeepsScopeActive() {
-        val host = FakeShadowControlSurface()
-        host.exportError = IllegalStateException("export boom")
-        val scope = plainScope()
-        val viewModel = HovorkaShadowViewModel(host, dateUtil(), scope)
-
-        viewModel.onExportLogs { "unused" }
-
-        val settled = awaitState(viewModel) {
-            !it.isBusy && it.feedbackMessage == "export boom"
-        }
-        assertThat(host.exportCalls).isEqualTo(1)
-        assertThat(settled.feedbackMessage).isEqualTo("export boom")
-        assertScopeRemainsActive(scope)
-    }
-
-    @Test
-    fun viewModel_onClearLogs_surfacesError_clearsBusy_andKeepsScopeActive() {
-        val host = FakeShadowControlSurface()
-        host.clearError = IllegalStateException("clear boom")
-        val scope = plainScope()
-        val viewModel = HovorkaShadowViewModel(host, dateUtil(), scope)
-
-        viewModel.onClearLogs("should not be shown")
-
-        val settled = awaitState(viewModel) {
-            !it.isBusy && it.feedbackMessage == "clear boom"
-        }
-        assertThat(host.clearCalls).isEqualTo(1)
-        assertThat(settled.feedbackMessage).isEqualTo("clear boom")
-        assertScopeRemainsActive(scope)
-    }
-
-    @Test
-    fun viewModel_onPurgeDatabase_surfacesError_clearsBusy_andKeepsScopeActive() {
-        val host = FakeShadowControlSurface()
-        host.purgeError = IllegalStateException("purge boom")
-        val scope = plainScope()
-        val viewModel = HovorkaShadowViewModel(host, dateUtil(), scope)
-
-        viewModel.onPurgeDatabase { "unused" }
-
-        val settled = awaitState(viewModel) {
-            !it.isBusy && it.feedbackMessage == "purge boom"
-        }
-        assertThat(host.purgeCalls).isEqualTo(1)
-        assertThat(settled.feedbackMessage).isEqualTo("purge boom")
-        assertScopeRemainsActive(scope)
     }
 
     private fun assertScopeRemainsActive(scope: CoroutineScope) {

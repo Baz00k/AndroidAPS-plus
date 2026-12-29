@@ -45,6 +45,7 @@ import app.aaps.plus.closedloop.core.HovorkaCycleRequest
 import app.aaps.plus.closedloop.core.HovorkaCycleResult
 import app.aaps.plus.closedloop.core.HovorkaMpcController
 import app.aaps.plus.closedloop.core.HovorkaUnits
+import app.aaps.plus.closedloop.core.mpc.MpcConstraints
 import app.aaps.plus.closedloop.rollback.HovorkaDatabaseRollback
 import app.aaps.plus.closedloop.rollback.RollbackReport
 import dev.zacsweers.metro.AppScope
@@ -77,12 +78,8 @@ import java.util.concurrent.atomic.AtomicReference
 import dev.zacsweers.metro.IntKey as MetroIntKey
 
 /**
- * Out-of-band shadow runner for Hovorka MPC.
- *
- * Observes live loop completion via [EventLoopUpdateGui] and evaluates an isolated
- * [HovorkaMpcController] asynchronously under a strict wall-clock timeout without ever
- * queueing pump commands, writing Room `apsResults`, mutating [Loop.lastRun] or
- * [HovorkaMpcPlugin.lastAPSResult], or uploading Nightscout device status.
+ * Out-of-band shadow runner observing [EventLoopUpdateGui] under a wall-clock timeout.
+ * Never queues pump commands, writes Room `apsResults`, mutates live loop state, or uploads Nightscout status.
  */
 @ContributesIntoMap(AppScope::class, binding = binding<PluginBase>())
 @MetroIntKey(905)
@@ -511,7 +508,7 @@ class HovorkaMpcShadowPlugin(
 
     private fun buildShadowDecision(
         result: HovorkaCycleResult,
-        constraints: app.aaps.plus.closedloop.core.mpc.MpcConstraints,
+        constraints: MpcConstraints,
         wallClockMs: Double
     ): ShadowLogDecision {
         val cmd = result.command
@@ -520,10 +517,12 @@ class HovorkaMpcShadowPlugin(
             constraints = constraints,
             tempBasalFallback = false
         )
-        val hasValidPair = cmd.rateUph != null && cmd.durationMinutes != null &&
-            cmd.rateUph!!.isFinite() && cmd.rateUph!! >= 0.0 && cmd.durationMinutes!! >= 0
-        val rateUph = if (hasValidPair) cmd.rateUph else null
-        val durationMinutes = if (hasValidPair) cmd.durationMinutes else null
+        val rawRate = cmd.rateUph
+        val rawDuration = cmd.durationMinutes
+        val hasValidPair = rawRate != null && rawDuration != null &&
+            rawRate.isFinite() && rawRate >= 0.0 && rawDuration >= 0
+        val rateUph = if (hasValidPair) rawRate else null
+        val durationMinutes = if (hasValidPair) rawDuration else null
         val bolusUnits = nonNegativeFiniteOrNull(cmd.bolusUnits)
         val snap = result.estimatorSnapshot
         val estPlasma = snap?.let {

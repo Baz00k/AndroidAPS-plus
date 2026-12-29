@@ -21,9 +21,8 @@ enum class DatasetSource { NIGHTSCOUT, AAPS_DATABASE, AZT1D, JAEB_LOOP, METABONE
 enum class DecisionOrigin { APS_RESULT, NIGHTSCOUT_SUGGESTED, NIGHTSCOUT_ENACTED }
 
 /**
- * What the recorded controller asked for in one cycle. A null [rateUph] means it left the running basal alone.
- * [mealData] and [oapsProfile] are its own recorded inputs, which only `apsResults` keeps. [timeIsUpload] marks a
- * document that names no time of its own: [timestampMs] is then when it was uploaded, after anything it led to.
+ * A null [rateUph] means the running basal was left alone. [timeIsUpload] marks a document with no own time, so
+ * [timestampMs] is its upload time, after anything it led to.
  */
 data class RecordedDecision(
     val timestampMs: Long,
@@ -44,10 +43,8 @@ data class RecordedDecision(
 )
 
 /**
- * Therapy history in AAPS' own models: glucose in mg/dL, insulin in U, durations in ms. Lists are sorted by time and
- * keep invalid and priming records, so that the audit can count them; dosing arithmetic reads the `usable*` views.
- *
- * Records from before [windowStartMs] stay in the lists, because the first cycles need their insulin on board.
+ * Therapy history in AAPS' own models, sorted by time, keeping invalid/priming records for the audit and records
+ * before [windowStartMs] for insulin on board. Dosing arithmetic reads the `usable*` views.
  */
 class HistoricalDataset(
     val source: DatasetSource,

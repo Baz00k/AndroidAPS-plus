@@ -5,11 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlin.math.round
 import kotlin.math.sqrt
 
-/**
- * 2019 ATTD international consensus CGM metrics on a fixed 5-minute grid.
- * Uses explicit inclusive mg/dL bounds (TIR 70..180, TBR <70 and <54, TAR >180 and >250).
- * [sdMgdl] is population SD (denominator N) across the grid; [sampleSdMgdl] uses N - 1.
- */
+/** 2019 ATTD consensus metrics: inclusive mg/dL bounds, population [sdMgdl] (N) and [sampleSdMgdl] (N-1). */
 @Serializable
 data class TraceMetrics(
     val sampleCount: Int,
@@ -104,10 +100,7 @@ object ConsensusMetrics {
         )
     }
 
-    /**
-     * Hard safety gates always evaluate the full trace (including warm-up samples)
-     * against unrounded percentages and reject empty or non-finite plasma traces.
-     */
+    /** Hard gates evaluate the full trace against unrounded percentages and reject empty or non-finite plasma. */
     fun evaluateSafetyGates(
         fullPlasmaValuesMgdl: List<Double>,
         fullSensorValuesMgdl: List<Double>,

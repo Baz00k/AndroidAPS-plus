@@ -254,8 +254,9 @@ does not allow, and says so in a `gap`. A change that alters the meaning of a fi
 
 ## Personal baseline
 
-**Not recorded yet, so the stage 1 gate is still open.** It needs at least 14 days of the maintainer's own history, run
-as above. Record only the summary here, never the export or the per-day report:
+**Stage 1 reader/replay tooling is implemented; the maintainer's personal baseline is not recorded yet, so this
+data-dependent part of the gate remains open.** It needs at least 14 days of the maintainer's own history, run as
+above. Record only the summary here, never the export or the per-day report:
 
 | | All | Announced carbs | Zero carbs entered |
 |---|---|---|---|

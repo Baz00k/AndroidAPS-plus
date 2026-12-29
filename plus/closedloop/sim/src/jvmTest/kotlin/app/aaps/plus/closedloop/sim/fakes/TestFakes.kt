@@ -100,16 +100,11 @@ class FakeProfileUtil(
 
 class NoOpFabricPrivacy : FabricPrivacy {
 
-    val exceptions = mutableListOf<Throwable>()
-
     override fun setUserProperty(key: String, value: String) = Unit
     override fun logCustom(event: String) = Unit
     override fun logCustom(name: String, params: Map<String, Long>) = Unit
     override fun logMessage(message: String) = Unit
-    override fun logException(throwable: Throwable) {
-        exceptions += throwable
-    }
-
+    override fun logException(throwable: Throwable) = Unit
     override fun fabricEnabled(): Boolean = false
     override fun logWearException(wearException: EventData.WearException) = Unit
 }

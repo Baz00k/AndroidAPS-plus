@@ -211,8 +211,7 @@ class HovorkaMpcControllerAdapter(
         val emulatingEbs = clampedEbs.filter { it.isEmulatingTempBasal }
         val normalEbs = clampedEbs.filterNot { it.isEmulatingTempBasal }
 
-        // Build non-overlapping segments ONLY where a TBR or extended bolus overrides/augments
-        // the scheduled basal; pure scheduled-basal gaps stay delegated to scheduledBasalLookup.
+        // Only overrides are segmented; scheduled basal is delegated to scheduledBasalLookup.
         val boundaries = sortedSetOf<Long>()
         for (tb in clampedTbs) {
             boundaries += max(lookbackStartMs, tb.timestamp)
@@ -255,8 +254,7 @@ class HovorkaMpcControllerAdapter(
                 val totalRate = rateAt(mid)
                 if (totalRate.isFinite()) segments += DeliveredBasalSegment(s, e, totalRate)
             } else {
-                // Split schedule-dependent overrides (percent TBR, emulating or additive EB) across
-                // diurnal basal boundaries so each minute uses its true scheduled basal.
+                // Schedule-dependent overrides need splitting at diurnal basal boundaries.
                 var segStart = s
                 var segRate = rateAt(s)
                 var cursor = s + VirtualClock.MS_PER_MINUTE

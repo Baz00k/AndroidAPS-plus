@@ -507,9 +507,6 @@ class SafetySupervisor(
         if (cfg.minInterBolusLockoutMs < 0L) {
             return "minInterBolusLockoutMs must be >= 0"
         }
-        if (cfg.defaultTbrDurationMinutes <= 0) {
-            return "defaultTbrDurationMinutes must be > 0"
-        }
         if (input.tbrDurationMinutes <= 0) {
             return "tbrDurationMinutes must be > 0"
         }

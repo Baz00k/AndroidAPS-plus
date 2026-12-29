@@ -6,11 +6,7 @@ import app.aaps.plus.closedloop.sim.scenario.PlantSpec
 import app.aaps.plus.closedloop.sim.scenario.ProfileConfig
 import kotlin.math.exp
 
-/**
- * Deterministic Stage 0 stub plant for harness verification only (not a physiological model).
- * Models first-order deviation insulin absorption, linear carb absorption, optional drift,
- * and temporary sensitivity shifts over 1-minute steps.
- */
+/** Deterministic Stage 0 stub plant for harness verification only, not a physiological model. */
 class LinearDriftStubPlant(
     startTimeMs: Long,
     initialGlucoseMgdl: Double = 110.0,
@@ -117,10 +113,7 @@ class LinearDriftStubPlant(
     }
 }
 
-/**
- * Deterministic Stage 0 open-loop scripted trace plant that steps through a fixed plasma glucose
- * series (clamping to the last entry once exhausted). Useful for fault and sensor-perturbation tests.
- */
+/** Steps through a fixed glucose series, clamped to the last value once exhausted. */
 class ScriptedTraceStubPlant(
     startTimeMs: Long,
     private val traceMgdl: List<Double>

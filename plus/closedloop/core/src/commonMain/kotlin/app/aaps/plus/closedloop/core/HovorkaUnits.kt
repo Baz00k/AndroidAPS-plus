@@ -25,6 +25,4 @@ object HovorkaUnits {
     fun muToBolusUnits(mu: Double): Double = mu / 1000.0
 
     fun gramsToMmol(grams: Double): Double = grams * M0_MMOL_PER_G
-
-    fun mmolToGrams(mmol: Double): Double = mmol / M0_MMOL_PER_G
 }

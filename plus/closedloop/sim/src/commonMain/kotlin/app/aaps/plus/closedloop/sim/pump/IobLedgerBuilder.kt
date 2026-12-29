@@ -217,11 +217,7 @@ object IobLedgerBuilder {
         return total
     }
 
-    /**
-     * Reconciled boluses from a slightly fast pump clock (<= MAX_CLOCK_SKEW_MS ahead of nowMs) are
-     * clamped to nowMs once so iobArray[0] and lastBolusTime stay consistent across all 48 ticks.
-     * Records further in the future are excluded uniformly across every tick.
-     */
+    /** Clamps boluses up to MAX_CLOCK_SKEW_MS ahead to nowMs and drops ones further ahead, uniformly across ticks. */
     internal fun normalizeBolusesForClockSkew(nowMs: Long, boluses: List<BS>): List<BS> =
         boluses.mapNotNull { bs ->
             when {
