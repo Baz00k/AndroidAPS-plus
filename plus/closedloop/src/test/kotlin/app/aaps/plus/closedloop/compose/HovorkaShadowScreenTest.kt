@@ -22,6 +22,7 @@ import app.aaps.plus.closedloop.shadow.HovorkaShadowControlSurface
 import app.aaps.plus.closedloop.shadow.HovorkaShadowUiState
 import app.aaps.plus.closedloop.shadow.ShadowArchiveStats
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -171,7 +172,74 @@ class HovorkaShadowScreenTest {
         assertTextShown("shadow-2026-12-28.ndjson")
         assertTextShown("/tmp/last-export.ndjson")
         assertTextShown("42")
+        assertTextShown(context.getString(R.string.closedloop_shadow_label_hovorka_rows))
         assertTextShown(context.getString(R.string.closedloop_shadow_value_stock_incompatible))
+    }
+
+    @Test
+    fun shadowAndRollbackStrings_arePlainEnglishWithoutImplementationLeaks() {
+        val shadowStrings = listOf(
+            R.string.closedloop_shadow_name,
+            R.string.closedloop_shadow_description,
+            R.string.closedloop_shadow_status_idle,
+            R.string.closedloop_shadow_status_disabled,
+            R.string.closedloop_shadow_status_skipped_live_hovorka,
+            R.string.closedloop_shadow_section_status,
+            R.string.closedloop_shadow_section_latest_cycle,
+            R.string.closedloop_shadow_section_logs,
+            R.string.closedloop_shadow_section_rollback,
+            R.string.closedloop_shadow_label_state,
+            R.string.closedloop_shadow_state_running,
+            R.string.closedloop_shadow_state_stopped,
+            R.string.closedloop_shadow_label_cycles_logged,
+            R.string.closedloop_shadow_label_errors,
+            R.string.closedloop_shadow_label_timeouts,
+            R.string.closedloop_shadow_label_glucose,
+            R.string.closedloop_shadow_label_live_algorithm,
+            R.string.closedloop_shadow_label_live_tbr,
+            R.string.closedloop_shadow_label_live_smb,
+            R.string.closedloop_shadow_label_shadow_tbr,
+            R.string.closedloop_shadow_label_shadow_smb,
+            R.string.closedloop_shadow_label_shadow_status,
+            R.string.closedloop_shadow_label_wall_clock,
+            R.string.closedloop_shadow_value_valid,
+            R.string.closedloop_shadow_value_timed_out,
+            R.string.closedloop_shadow_value_invalid,
+            R.string.closedloop_shadow_label_log_files,
+            R.string.closedloop_shadow_label_log_size,
+            R.string.closedloop_shadow_label_latest_file,
+            R.string.closedloop_shadow_label_last_export,
+            R.string.closedloop_shadow_action_export_logs,
+            R.string.closedloop_shadow_action_clear_logs,
+            R.string.closedloop_shadow_dialog_clear_title,
+            R.string.closedloop_shadow_dialog_clear_message,
+            R.string.closedloop_shadow_label_hovorka_rows,
+            R.string.closedloop_shadow_label_rollback_status,
+            R.string.closedloop_shadow_value_stock_compatible,
+            R.string.closedloop_shadow_value_stock_incompatible,
+            R.string.closedloop_shadow_value_db_unavailable,
+            R.string.closedloop_shadow_action_purge_db,
+            R.string.closedloop_shadow_dialog_purge_title,
+            R.string.closedloop_shadow_dialog_purge_message,
+            R.string.closedloop_shadow_label_backup_file,
+            R.string.closedloop_shadow_label_purged_rows,
+            R.string.closedloop_shadow_label_remaining_rows,
+            R.string.closedloop_shadow_export_success,
+            R.string.closedloop_shadow_clear_success,
+            R.string.closedloop_shadow_rollback_success,
+            R.string.closedloop_shadow_rollback_noop,
+            R.string.closedloop_shadow_rollback_incompatible
+        )
+        val forbiddenTokens = listOf("HOVORKA_MPC", "apsResults", "NDJSON")
+        for (id in shadowStrings) {
+            val name = context.resources.getResourceEntryName(id)
+            val text = context.getString(id)
+            for (token in forbiddenTokens) {
+                assertWithMessage("String $name leaks $token: $text")
+                    .that(text)
+                    .doesNotContain(token)
+            }
+        }
     }
 
     @Test
@@ -271,6 +339,9 @@ class HovorkaShadowScreenTest {
         assertTextShown("/tmp/rollback.ndjson")
         assertTextShown("41")
         assertTextShown("7")
+        assertTextShown(context.getString(R.string.closedloop_shadow_label_backup_file))
+        assertTextShown(context.getString(R.string.closedloop_shadow_label_purged_rows))
+        assertTextShown(context.getString(R.string.closedloop_shadow_label_remaining_rows))
 
         compose.onNodeWithText(purgeLabel).performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText(dialogTitle).assertIsDisplayed()

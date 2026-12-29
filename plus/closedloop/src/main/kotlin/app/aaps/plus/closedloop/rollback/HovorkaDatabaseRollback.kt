@@ -87,7 +87,7 @@ class HovorkaDatabaseRollback(
                 val currentIds = connection.hovorkaRowIds()
                 if (currentIds != exported.ids) {
                     throw IllegalStateException(
-                        "HOVORKA_MPC rows changed during rollback export (unexported rows detected). Disable Hovorka MPC and retry."
+                        "Hovorka MPC entries changed during rollback export (unexported entries detected). Disable Hovorka MPC and retry."
                     )
                 }
                 connection.execBound(
@@ -100,7 +100,7 @@ class HovorkaDatabaseRollback(
                 )
                 val purgedRowCount = connection.queryLong("SELECT changes()")
                 val remainingHovorka = connection.countHovorkaRows()
-                check(remainingHovorka == 0L) { "HOVORKA_MPC rows remain after delete: $remainingHovorka" }
+                check(remainingHovorka == 0L) { "Hovorka MPC entries remain after delete: $remainingHovorka" }
                 val remainingRowsCount = connection.queryLong("SELECT COUNT(*) FROM apsResults")
                 val remainingAlgorithms = connection.distinctAlgorithms()
                 connection.exec("COMMIT")
@@ -189,7 +189,7 @@ class HovorkaDatabaseRollback(
                 statement.close()
             }
             check(exportedLines == expectedCount && exportedIds.size.toLong() == expectedCount) {
-                "Exported $exportedLines HOVORKA_MPC rows (${exportedIds.size} ids) but expected $expectedCount"
+                "Exported $exportedLines Hovorka MPC entries (${exportedIds.size} ids) but expected $expectedCount"
             }
             val finalFile = nextBackupFile(exportDir, nowMs)
             moveAtomically(tempFile, finalFile)

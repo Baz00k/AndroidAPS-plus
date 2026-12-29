@@ -63,6 +63,4 @@ interface HovorkaMpcControlSurface {
     val uiState: StateFlow<HovorkaMpcUiState>
 
     suspend fun invoke(initiator: String, tempBasalFallback: Boolean)
-
-    suspend fun markInfusionSetChanged()
 }

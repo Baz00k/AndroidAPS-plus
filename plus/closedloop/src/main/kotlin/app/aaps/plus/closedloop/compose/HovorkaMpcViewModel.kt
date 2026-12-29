@@ -59,20 +59,6 @@ class HovorkaMpcViewModel(
         }
     }
 
-    fun onInfusionSetChanged() {
-        errorMessage.value = null
-        scope.launch {
-            try {
-                host.markInfusionSetChanged()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                aapsLogger?.error(LTag.APS, "HovorkaMpc infusion set reset failed", e)
-                errorMessage.value = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-            }
-        }
-    }
-
     private fun screenState(pluginState: HovorkaMpcUiState, refreshing: Boolean) =
         HovorkaMpcScreenState(
             pluginState = pluginState,
