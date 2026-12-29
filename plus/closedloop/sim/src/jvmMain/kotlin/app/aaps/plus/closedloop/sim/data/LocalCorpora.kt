@@ -8,6 +8,7 @@ import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.ZoneId
+import java.util.Locale
 import java.util.zip.GZIPOutputStream
 
 enum class CorpusFormat(val option: String) {
@@ -174,7 +175,7 @@ object LocalCorpora {
     /** Keeps an id from leaving its directory or meeting another one there. */
     private fun encoded(id: String): String = id.toByteArray().joinToString("") { b ->
         val c = b.toInt().toChar()
-        if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_') "$c" else "%%%02X".format(b)
+        if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-' || c == '_') "$c" else String.format(Locale.ROOT, "%%%02X", b)
     }
 
     private fun decoded(name: String): String = Regex("(?:%[0-9A-Fa-f]{2})+").replace(name) { run ->

@@ -1,20 +1,16 @@
 package app.aaps.plus.closedloop.sim.shadow
 
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt1
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt2
-import app.aaps.plus.closedloop.sim.replay.tableCell
+import app.aaps.plus.closedloop.sim.artifact.SimFormat
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt1
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt2
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt3
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.tableCell
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.math.abs
-import kotlin.math.round
-import kotlin.time.Instant
 
 object ShadowReportMarkdown {
 
     const val BANNER = "NON-COUNTERFACTUAL: every cycle is one comparison on the glucose and insulin that the live algorithm's dosing led to. " +
         "The shadow's insulin was never given, so its deltas do not add up to insulin it would have delivered, and nothing here is a glucose outcome."
-
-    private val BLANK_LINES = Regex("\n{3,}")
 
     fun render(report: ShadowDivergenceReport): String = buildString {
         appendLine("# Shadow divergence")
@@ -35,7 +31,7 @@ object ShadowReportMarkdown {
         counts("Supervisor violations", "Violation", report.supervisorViolations, report.totalCycles)
         divergences(report.largestDivergences)
         ingest(report.ingest)
-    }.replace(BLANK_LINES, "\n\n").trimEnd() + "\n"
+    }
 
     private fun StringBuilder.health(report: ShadowDivergenceReport) = with(report) {
         table(
@@ -47,6 +43,7 @@ object ShadowReportMarkdown {
             "Shadow invalid for another reason" to share(otherInvalidCycles, totalCycles),
             "Compared, both decisions usable" to share(comparedCycles, totalCycles)
         )
+        appendLine()
         appendLine("A cycle can count as both a timeout and an error.")
         section("Latency")
         appendLine("| | Samples | p50 ms | p95 ms | Max ms |")
@@ -66,10 +63,11 @@ object ShadowReportMarkdown {
             "Agreement within ${fmt2(ShadowDivergenceAnalyzer.RATE_TOLERANCE_UPH)} U/h" to share(b.agreeing, b.cycles),
             "Mean absolute delta" to number(b.meanAbsDeltaUph, ::fmt3) + " U/h",
             "p95 absolute delta" to number(b.p95AbsDeltaUph, ::fmt3) + " U/h",
-            "Mean delta" to number(b.meanDeltaUph, ::signed) + " U/h",
+            "Mean delta" to number(b.meanDeltaUph, ::signed3) + " U/h",
             "Reconstructed" to share(b.reconstructedCycles, b.cycles),
             "Left out, scheduled basal unknown" to "${b.unknownCycles}"
         )
+        appendLine()
         appendLine(
             "Reconstructed: at least one side left the running basal alone. It is taken to be the last logged live temporary basal until that ends, " +
                 "then the scheduled basal, which assumes that live commands were enacted."
@@ -85,7 +83,8 @@ object ShadowReportMarkdown {
             "Shadow only" to share(s.shadowOnly, s.cycles),
             "Live only" to share(s.liveOnly, s.cycles)
         )
-        appendLine("Mean delta ${number(s.meanDeltaUnits, ::signed)} U per cycle, total ${signed(s.totalDeltaUnits)} U.")
+        appendLine()
+        appendLine("Mean delta ${number(s.meanDeltaUnits, ::signed3)} U per cycle, total ${signed3(s.totalDeltaUnits)} U.")
     }
 
     private fun StringBuilder.suspends(s: SuspendComparison) {
@@ -98,6 +97,7 @@ object ShadowReportMarkdown {
             "Shadow suspended" to share(s.shadowSuspended, s.cycles),
             "Live suspended" to share(s.liveSuspended, s.cycles)
         )
+        appendLine()
         appendLine("Of the ${s.cycles} compared cycles that logged the scheduled basal. Above basal means an SMB or a basal over the scheduled one.")
     }
 
@@ -121,7 +121,7 @@ object ShadowReportMarkdown {
             val r = d.record
             appendLine(
                 "| ${i + 1} | ${time(r.timestampMs)} | ${number(r.glucoseMgdl, ::fmt1)} | ${number(r.iobUnits, ::fmt2)} | ${number(r.cobGrams, ::fmt1)} | " +
-                    "${command(r.live, d.liveRateUph)} | ${command(r.shadow, d.shadowRateUph)} | ${signed(d.netUnits)} |"
+                    "${command(r.live, d.liveRateUph)} | ${command(r.shadow, d.shadowRateUph)} | ${signed3(d.netUnits)} |"
             )
         }
         appendLine()
@@ -139,10 +139,18 @@ object ShadowReportMarkdown {
             "Records too far out of order" to "${ingest.lateRecords}",
             "Files not readable to their end" to "${ingest.damagedFiles.size} of ${ingest.files}"
         )
-        if (ingest.malformedExamples.isNotEmpty()) appendLine("Malformed lines, the first ${ingest.malformedExamples.size}:\n")
-        ingest.malformedExamples.forEach { appendLine("- ${tableCell(it)}") }
-        if (ingest.damagedFiles.isNotEmpty()) appendLine("\nFiles not readable to their end:\n")
-        ingest.damagedFiles.forEach { appendLine("- ${tableCell(it)}") }
+        if (ingest.malformedExamples.isNotEmpty()) {
+            appendLine()
+            appendLine("Malformed lines, the first ${ingest.malformedExamples.size}:")
+            appendLine()
+            ingest.malformedExamples.forEach { appendLine("- ${tableCell(it)}") }
+        }
+        if (ingest.damagedFiles.isNotEmpty()) {
+            appendLine()
+            appendLine("Files not readable to their end:")
+            appendLine()
+            ingest.damagedFiles.forEach { appendLine("- ${tableCell(it)}") }
+        }
     }
 
     private fun StringBuilder.section(title: String) {
@@ -155,7 +163,6 @@ object ShadowReportMarkdown {
         appendLine("| $left | $right |")
         appendLine("|---|---|")
         rows.forEach { (name, value) -> appendLine("| $name | $value |") }
-        appendLine()
     }
 
     private fun command(decision: ShadowDecisionSnapshot, rateInForce: Double): String {
@@ -172,12 +179,6 @@ object ShadowReportMarkdown {
 
     private fun share(count: Long, of: Long): String = if (of == 0L) "$count" else "$count (${fmt1(100.0 * count / of)}%)"
     private fun number(value: Double?, format: (Double) -> String): String = value?.let(format) ?: "-"
-    private fun signed(value: Double): String = fmt3(value).let { if (it.startsWith("-") || it == "0.000") it else "+$it" }
-    private fun fmt3(value: Double): String {
-        val scaled = round(value * 1000.0).toLong()
-        val digits = abs(scaled).toString().padStart(4, '0')
-        return (if (scaled < 0) "-" else "") + digits.dropLast(3) + "." + digits.takeLast(3)
-    }
-
-    private fun time(ms: Long): String = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.UTC).toString().take(16).replace('T', ' ')
+    private fun signed3(value: Double): String = SimFormat.signed(value, 3)
+    private fun time(ms: Long): String = SimFormat.dateTimeMinutes(ms, TimeZone.UTC)
 }

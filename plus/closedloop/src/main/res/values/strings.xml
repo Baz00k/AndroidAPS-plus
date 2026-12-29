@@ -46,6 +46,22 @@
     <string name="closedloop_value_smb_fallback">%1$s (temp basal fallback)</string>
     <string name="closedloop_unit_mgdl">mg/dL</string>
     <string name="closedloop_unit_mmol">mmol/L</string>
+    <string name="closedloop_uam_phase_inactive">Inactive</string>
+    <string name="closedloop_uam_phase_rising">Rising</string>
+    <string name="closedloop_uam_phase_peak_or_falling">Peak or falling</string>
+    <string name="closedloop_format_value_unit">%1$s %2$s</string>
+    <string name="closedloop_format_rate_duration">%1$s U/h, %2$d min</string>
+    <string name="closedloop_format_rate">%1$s U/h</string>
+    <string name="closedloop_format_minutes">%1$d min</string>
+    <string name="closedloop_format_units">%1$s U</string>
+    <string name="closedloop_format_ms">%1$s ms</string>
+    <string name="closedloop_format_flux">%1$s mmol/min</string>
+    <string name="closedloop_format_uam_phase">%1$s (%2$s%%)</string>
+    <string name="closedloop_format_adaptation">pSens %1$s / pAg %2$s</string>
+    <string name="closedloop_format_bytes_b">%1$d B</string>
+    <string name="closedloop_format_bytes_kb">%1$s KB</string>
+    <string name="closedloop_format_bytes_mb">%1$s MB</string>
+    <string name="closedloop_format_bytes_gb">%1$s GB</string>
     <string name="closedloop_set_state_ok">OK</string>
     <string name="closedloop_set_state_suspected">Suspected</string>
     <string name="closedloop_set_state_detected">Detected — capped at basal</string>
@@ -99,7 +115,14 @@
     <string name="closedloop_shadow_label_remaining_rows">Remaining saved decisions</string>
     <string name="closedloop_shadow_export_success">Exported shadow logs to %1$s</string>
     <string name="closedloop_shadow_clear_success">Cleared all shadow logs.</string>
-    <string name="closedloop_shadow_rollback_success">Removed %1$d Hovorka MPC entry(ies). Database is compatible with stock AAPS.</string>
     <string name="closedloop_shadow_rollback_noop">No Hovorka MPC entries found. Database is already compatible with stock AAPS.</string>
-    <string name="closedloop_shadow_rollback_incompatible">Removed %1$d entry(ies), but other non-stock entries remain in the database.</string>
+    <string name="closedloop_shadow_rollback_noop_incompatible">No Hovorka MPC entries found, but other non-stock entries remain in the database.</string>
+    <plurals name="closedloop_shadow_rollback_success">
+        <item quantity="one">Removed %1$d Hovorka MPC entry. Database is compatible with stock AAPS.</item>
+        <item quantity="other">Removed %1$d Hovorka MPC entries. Database is compatible with stock AAPS.</item>
+    </plurals>
+    <plurals name="closedloop_shadow_rollback_incompatible">
+        <item quantity="one">Removed %1$d entry, but other non-stock entries remain in the database.</item>
+        <item quantity="other">Removed %1$d entries, but other non-stock entries remain in the database.</item>
+    </plurals>
 </resources>

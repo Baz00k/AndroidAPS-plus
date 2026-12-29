@@ -3,6 +3,7 @@ package app.aaps.plus.closedloop.sim.mpc
 import app.aaps.plus.closedloop.sim.calibration.AnnouncementMode
 import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.oref.Oref1ControllerAdapter
 import app.aaps.plus.closedloop.sim.plant.simglucose.SimglucoseStdioPlant
 import app.aaps.plus.closedloop.sim.plant.simglucose.resolveSimglucoseToolsScript
@@ -101,13 +102,24 @@ class HovorkaMpcSimglucoseCrossCheckTest {
                         val s = artifact.sensorMetrics
                         val p = artifact.plasmaMetrics
                         sb.appendLine(
-                            "| %-9s | %-18s | %-17s | %4.1f | %5.2f | %4.1f | %4.1f | %5.1f | %5.2f | %5.2f | %6.1f | %5.1f | %5.1f | %5.2f | %5.2f | %6.1f |"
-                                .format(
-                                    patientName, annMode.label, controllerName, meta.bwKg,
-                                    schedBasal, profile.isfMgdl, profile.carbRatio,
-                                    s.tirPct, s.tbr70Pct, s.tbr54Pct, s.tar180Pct, s.meanMgdl,
-                                    p.tirPct, p.tbr70Pct, p.tbr54Pct, artifact.safetyGates.fullMinPlasmaMgdl
-                                )
+                            BenchmarkFormat.row(
+                                patientName,
+                                annMode.label,
+                                controllerName,
+                                BenchmarkFormat.f1(meta.bwKg),
+                                BenchmarkFormat.f2(schedBasal),
+                                BenchmarkFormat.f1(profile.isfMgdl),
+                                BenchmarkFormat.f1(profile.carbRatio),
+                                BenchmarkFormat.f1(s.tirPct),
+                                BenchmarkFormat.f2(s.tbr70Pct),
+                                BenchmarkFormat.f2(s.tbr54Pct),
+                                BenchmarkFormat.f1(s.tar180Pct),
+                                BenchmarkFormat.f1(s.meanMgdl),
+                                BenchmarkFormat.f1(p.tirPct),
+                                BenchmarkFormat.f2(p.tbr70Pct),
+                                BenchmarkFormat.f2(p.tbr54Pct),
+                                BenchmarkFormat.f1(artifact.safetyGates.fullMinPlasmaMgdl)
+                            )
                         )
 
                         assertThat(artifact.safetyGates.nonFinitePlasmaCount).isEqualTo(0)

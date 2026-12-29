@@ -28,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.Locale
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -144,18 +145,18 @@ class HovorkaMpcScreenTest {
         assertTextShown("2026-12-28 12:00")
         assertTextShown("1.85 U/h, 30 min")
         assertTextShown("0.35 U")
-        assertTextShown("MAX_SAFE_BASAL")
+        assertTextShown("Max safe basal")
         assertTextShown("Correcting a rise")
         assertTextShown("1.4 ms (fallback)")
 
         assertTextShown("186 mg/dL")
         compose.onNodeWithText("10.3 mmol/L").assertDoesNotExist()
         assertTextShown("0.0123 mmol/min")
-        assertTextShown("RISING (72%)")
+        assertTextShown("Rising (72%)")
         assertTextShown("pSens -0.31 / pAg 0.12")
 
         assertTextShown("Overridden")
-        assertTextShown("SET_FAILURE_CAP, JOINT_EXPOSURE_EXCEEDED")
+        assertTextShown("Set failure cap, Joint IOB exposure")
         assertTextShown("7.00 U")
         assertTextShown("No")
         assertTextShown("No (temp basal fallback)")
@@ -243,6 +244,33 @@ class HovorkaMpcScreenTest {
 
         assertTextShown("10.0 mmol/L")
         compose.onNodeWithText("180 mg/dL").assertDoesNotExist()
+    }
+
+    @Test
+    fun numbers_followDeviceLocale_andAvoidNegativeZero() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.GERMANY)
+        try {
+            val base = populatedState()
+            setScreen(
+                base.copy(
+                    pluginState = base.pluginState.copy(
+                        glucoseUnit = GlucoseUnit.MMOL,
+                        estimator = base.pluginState.estimator!!.copy(
+                            estimatedPlasmaBgMgdl = 180.1559,
+                            pSens = -0.001,
+                            pAg = 0.12
+                        )
+                    )
+                )
+            )
+            assertTextShown("1,85 U/h, 30 min")
+            assertTextShown("0,35 U")
+            assertTextShown("10,0 mmol/L")
+            assertTextShown("pSens 0,00 / pAg 0,12")
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 
     @Test

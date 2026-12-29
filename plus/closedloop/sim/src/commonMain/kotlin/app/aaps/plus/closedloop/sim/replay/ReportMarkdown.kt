@@ -1,13 +1,13 @@
 package app.aaps.plus.closedloop.sim.replay
 
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt1
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt2
+import app.aaps.plus.closedloop.sim.artifact.SimFormat
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt1
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt2
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.tableCell
 import app.aaps.plus.closedloop.sim.data.DataAuditReport
 import app.aaps.plus.closedloop.sim.data.DataGap
 import app.aaps.plus.closedloop.sim.metrics.TraceMetrics
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 
 object ReportMarkdown {
 
@@ -109,7 +109,7 @@ object ReportMarkdown {
         "| ${gap.kind} | ${gap.count} | ${gap.startMs?.let { time(it, audit) }.orEmpty()} | ${gap.endMs?.let { time(it, audit) }.orEmpty()} | ${tableCell(gap.detail)} |"
 
     private fun time(ms: Long, audit: DataAuditReport): String =
-        Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.of(audit.zoneId)).toString().take(16).replace('T', ' ')
+        SimFormat.dateTimeMinutes(ms, TimeZone.of(audit.zoneId))
 
     private fun perDay(units: Double, days: Double): String = if (days > 0.0) fmt1(units / days) else "-"
     private fun yesNo(value: Boolean): String = if (value) "yes" else "no"

@@ -1,7 +1,8 @@
 package app.aaps.plus.closedloop.sim.replay
 
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt1
-import app.aaps.plus.closedloop.sim.artifact.RunArtifact.Companion.fmt2
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt1
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.fmt2
+import app.aaps.plus.closedloop.sim.artifact.SimFormat.tableCell
 
 object CohortMarkdown {
 
@@ -100,7 +101,3 @@ object CohortMarkdown {
     private fun number(v: Double?): String = v?.let(::fmt1) ?: "-"
     private fun cell(text: String): String = tableCell(text)
 }
-
-private val LINE_BREAK = Regex("[\\r\\n]+")
-
-internal fun tableCell(text: String): String = text.replace(LINE_BREAK, " ").replace("|", "\\|")

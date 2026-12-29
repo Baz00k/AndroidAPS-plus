@@ -8,6 +8,7 @@ import androidx.sqlite.SQLITE_DATA_NULL
 import androidx.sqlite.SQLITE_DATA_TEXT
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
+import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import java.io.File
 import java.io.FileOutputStream
@@ -35,93 +36,81 @@ class HovorkaDatabaseRollback(
 
     private data class ExportedRows(val file: File, val ids: Set<Long>)
 
-    fun inspect(dbFile: File): RollbackInspection {
-        require(dbFile.isFile) { "No such database file: $dbFile" }
-        val connection = driver.open(dbFile.path)
-        try {
-            connection.exec("PRAGMA busy_timeout = 5000")
-            val hovorkaRowCount = connection.countHovorkaRows()
-            val totalApsResultRows = connection.queryLong("SELECT COUNT(*) FROM apsResults")
-            val distinctAlgorithms = connection.distinctAlgorithms()
-            return RollbackInspection(
-                hovorkaRowCount = hovorkaRowCount,
-                totalApsResultRows = totalApsResultRows,
-                distinctAlgorithms = distinctAlgorithms,
-                stockCompatible = hovorkaRowCount == 0L &&
-                    distinctAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
-            )
-        } finally {
-            connection.close()
-        }
+    fun inspect(dbFile: File): RollbackInspection = withConnection(dbFile) { connection ->
+        connection.exec("PRAGMA busy_timeout = 5000")
+        val hovorkaRowCount = connection.countHovorkaRows()
+        val totalApsResultRows = connection.queryLong("SELECT COUNT(*) FROM apsResults")
+        val distinctAlgorithms = connection.distinctAlgorithms()
+        RollbackInspection(
+            hovorkaRowCount = hovorkaRowCount,
+            totalApsResultRows = totalApsResultRows,
+            distinctAlgorithms = distinctAlgorithms,
+            stockCompatible = hovorkaRowCount == 0L &&
+                distinctAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
+        )
     }
 
     fun purgeHovorkaRows(
         dbFile: File,
         exportDir: File,
         nowMs: Long = System.currentTimeMillis()
-    ): RollbackReport {
-        require(dbFile.isFile) { "No such database file: $dbFile" }
-        val connection = driver.open(dbFile.path)
+    ): RollbackReport = withConnection(dbFile) { connection ->
+        connection.exec("PRAGMA busy_timeout = 5000")
+        connection.exec("PRAGMA foreign_keys = ON")
+        val expectedCount = connection.countHovorkaRows()
+        if (expectedCount == 0L) {
+            val remainingRowsCount = connection.queryLong("SELECT COUNT(*) FROM apsResults")
+            val remainingAlgorithms = connection.distinctAlgorithms()
+            return@withConnection RollbackReport(
+                exportedFile = null,
+                purgedRowCount = 0L,
+                remainingRowsCount = remainingRowsCount,
+                remainingAlgorithms = remainingAlgorithms,
+                stockCompatible = remainingAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
+            )
+        }
+
+        ensureExportDirectory(exportDir)
+        val exported = exportHovorkaRows(connection, exportDir, expectedCount, nowMs)
+        beforeDeleteTransactionHook?.invoke()
+
+        connection.exec("BEGIN IMMEDIATE")
         try {
-            connection.exec("PRAGMA busy_timeout = 5000")
-            connection.exec("PRAGMA foreign_keys = ON")
-            val expectedCount = connection.countHovorkaRows()
-            if (expectedCount == 0L) {
-                val remainingRowsCount = connection.queryLong("SELECT COUNT(*) FROM apsResults")
-                val remainingAlgorithms = connection.distinctAlgorithms()
-                return RollbackReport(
-                    exportedFile = null,
-                    purgedRowCount = 0L,
-                    remainingRowsCount = remainingRowsCount,
-                    remainingAlgorithms = remainingAlgorithms,
-                    stockCompatible = remainingAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
+            val currentIds = connection.hovorkaRowIds()
+            if (currentIds != exported.ids) {
+                throw IllegalStateException(
+                    "Hovorka MPC entries changed during rollback export (unexported entries detected). Disable Hovorka MPC and retry."
                 )
             }
-
-            ensureExportDirectory(exportDir)
-            val exported = exportHovorkaRows(connection, exportDir, expectedCount, nowMs)
-            beforeDeleteTransactionHook?.invoke()
-
-            connection.exec("BEGIN IMMEDIATE")
+            connection.execBound(
+                "UPDATE apsResults SET referenceId = NULL WHERE referenceId IN (SELECT id FROM apsResults WHERE algorithm = ?)",
+                RollbackConstants.HOVORKA_ALGORITHM
+            )
+            connection.execBound(
+                "DELETE FROM apsResults WHERE algorithm = ?",
+                RollbackConstants.HOVORKA_ALGORITHM
+            )
+            val purgedRowCount = connection.queryLong("SELECT changes()")
+            val remainingHovorka = connection.countHovorkaRows()
+            check(remainingHovorka == 0L) { "Hovorka MPC entries remain after delete: $remainingHovorka" }
+            val remainingRowsCount = connection.queryLong("SELECT COUNT(*) FROM apsResults")
+            val remainingAlgorithms = connection.distinctAlgorithms()
+            connection.exec("COMMIT")
+            runCatching { connection.exec("PRAGMA wal_checkpoint(PASSIVE)") }
+            RollbackReport(
+                exportedFile = exported.file,
+                purgedRowCount = purgedRowCount,
+                remainingRowsCount = remainingRowsCount,
+                remainingAlgorithms = remainingAlgorithms,
+                stockCompatible = remainingAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
+            )
+        } catch (t: Throwable) {
             try {
-                val currentIds = connection.hovorkaRowIds()
-                if (currentIds != exported.ids) {
-                    throw IllegalStateException(
-                        "Hovorka MPC entries changed during rollback export (unexported entries detected). Disable Hovorka MPC and retry."
-                    )
-                }
-                connection.execBound(
-                    "UPDATE apsResults SET referenceId = NULL WHERE referenceId IN (SELECT id FROM apsResults WHERE algorithm = ?)",
-                    RollbackConstants.HOVORKA_ALGORITHM
-                )
-                connection.execBound(
-                    "DELETE FROM apsResults WHERE algorithm = ?",
-                    RollbackConstants.HOVORKA_ALGORITHM
-                )
-                val purgedRowCount = connection.queryLong("SELECT changes()")
-                val remainingHovorka = connection.countHovorkaRows()
-                check(remainingHovorka == 0L) { "Hovorka MPC entries remain after delete: $remainingHovorka" }
-                val remainingRowsCount = connection.queryLong("SELECT COUNT(*) FROM apsResults")
-                val remainingAlgorithms = connection.distinctAlgorithms()
-                connection.exec("COMMIT")
-                runCatching { connection.exec("PRAGMA wal_checkpoint(PASSIVE)") }
-                return RollbackReport(
-                    exportedFile = exported.file,
-                    purgedRowCount = purgedRowCount,
-                    remainingRowsCount = remainingRowsCount,
-                    remainingAlgorithms = remainingAlgorithms,
-                    stockCompatible = remainingAlgorithms.all { it in RollbackConstants.STOCK_AAPS_ALGORITHMS }
-                )
-            } catch (t: Throwable) {
-                try {
-                    connection.exec("ROLLBACK")
-                } catch (rollback: Throwable) {
-                    t.addSuppressed(rollback)
-                }
-                throw t
+                connection.exec("ROLLBACK")
+            } catch (rollback: Throwable) {
+                t.addSuppressed(rollback)
             }
-        } finally {
-            connection.close()
+            throw t
         }
     }
 
@@ -220,66 +209,55 @@ class HovorkaDatabaseRollback(
         }
     }
 
-    private fun SQLiteConnection.exec(sql: String) {
+    private inline fun <T> withConnection(dbFile: File, block: (SQLiteConnection) -> T): T {
+        require(dbFile.isFile) { "No such database file: $dbFile" }
+        val connection = driver.open(dbFile.path)
+        return try {
+            block(connection)
+        } finally {
+            connection.close()
+        }
+    }
+
+    private inline fun <T> SQLiteConnection.withStatement(sql: String, block: (SQLiteStatement) -> T): T {
         val statement = prepare(sql)
-        try {
-            statement.step()
+        return try {
+            block(statement)
         } finally {
             statement.close()
         }
+    }
+
+    private fun SQLiteConnection.exec(sql: String) {
+        withStatement(sql) { it.step() }
     }
 
     private fun SQLiteConnection.execBound(sql: String, argument: String) {
-        val statement = prepare(sql)
-        try {
+        withStatement(sql) { statement ->
             statement.bindText(1, argument)
             statement.step()
-        } finally {
-            statement.close()
         }
     }
 
-    private fun SQLiteConnection.queryLong(sql: String): Long {
-        val statement = prepare(sql)
-        try {
-            return if (statement.step()) statement.getLong(0) else 0L
-        } finally {
-            statement.close()
-        }
-    }
+    private fun SQLiteConnection.queryLong(sql: String): Long =
+        withStatement(sql) { if (it.step()) it.getLong(0) else 0L }
 
-    private fun SQLiteConnection.countHovorkaRows(): Long {
-        val statement = prepare("SELECT COUNT(*) FROM apsResults WHERE algorithm = ?")
-        try {
+    private fun SQLiteConnection.countHovorkaRows(): Long =
+        withStatement("SELECT COUNT(*) FROM apsResults WHERE algorithm = ?") { statement ->
             statement.bindText(1, RollbackConstants.HOVORKA_ALGORITHM)
-            return if (statement.step()) statement.getLong(0) else 0L
-        } finally {
-            statement.close()
+            if (statement.step()) statement.getLong(0) else 0L
         }
-    }
 
-    private fun SQLiteConnection.hovorkaRowIds(): Set<Long> {
-        val statement = prepare("SELECT id FROM apsResults WHERE algorithm = ?")
-        try {
+    private fun SQLiteConnection.hovorkaRowIds(): Set<Long> =
+        withStatement("SELECT id FROM apsResults WHERE algorithm = ?") { statement ->
             statement.bindText(1, RollbackConstants.HOVORKA_ALGORITHM)
-            val ids = linkedSetOf<Long>()
-            while (statement.step()) ids += statement.getLong(0)
-            return ids
-        } finally {
-            statement.close()
+            buildSet { while (statement.step()) add(statement.getLong(0)) }
         }
-    }
 
-    private fun SQLiteConnection.distinctAlgorithms(): Set<String> {
-        val statement = prepare("SELECT DISTINCT algorithm FROM apsResults")
-        try {
-            val algorithms = linkedSetOf<String>()
-            while (statement.step()) algorithms += statement.getText(0)
-            return algorithms
-        } finally {
-            statement.close()
+    private fun SQLiteConnection.distinctAlgorithms(): Set<String> =
+        withStatement("SELECT DISTINCT algorithm FROM apsResults") { statement ->
+            buildSet { while (statement.step()) add(statement.getText(0)) }
         }
-    }
 
     private companion object {
         val BACKUP_TIMESTAMP_FORMAT: DateTimeFormatter =

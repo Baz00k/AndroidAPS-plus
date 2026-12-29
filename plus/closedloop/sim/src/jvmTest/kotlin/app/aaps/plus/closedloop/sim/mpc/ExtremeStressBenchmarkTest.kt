@@ -2,6 +2,7 @@ package app.aaps.plus.closedloop.sim.mpc
 
 import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.sim.artifact.RunArtifact
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchProfileDeriver
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchUnits
 import app.aaps.plus.closedloop.sim.plant.mismatch.WilinskaSteadyStateSolver
@@ -82,20 +83,15 @@ class ExtremeStressBenchmarkTest {
         for (subject in ExtremeStressScenarios.extremeSubjects) {
             val derived = ExtremeStressScenarios.derivedFor(subject)
             println(
-                ("EXTREME_PATIENT %s BW=%.1f ub=%.3f ISF=%.1f IC=%.1f T90=%d TDD=%.1f " +
-                    "Gss0=%.1f Gss15=%.1f feasibility=%s adultHardLimits=%s").format(
-                    subject.id,
-                    subject.parameters.bwKg,
-                    derived.exactFastingBasalUph,
-                    derived.empiricalIsfMgdlPerU,
-                    derived.empiricalCarbRatioGPerU,
-                    derived.empiricalT90Min,
-                    derived.estimatedTddUnits,
-                    derived.feasibility.zeroInsulinSteadyGlucoseMgdl,
-                    derived.feasibility.highInsulinSteadyGlucoseMgdl,
-                    derived.feasibility.passed,
-                    MismatchProfileDeriver.satisfiesAdultHardLimits(derived)
-                )
+                "EXTREME_PATIENT ${subject.id} BW=${BenchmarkFormat.f1(subject.parameters.bwKg)} " +
+                    "ub=${BenchmarkFormat.f3(derived.exactFastingBasalUph)} " +
+                    "ISF=${BenchmarkFormat.f1(derived.empiricalIsfMgdlPerU)} " +
+                    "IC=${BenchmarkFormat.f1(derived.empiricalCarbRatioGPerU)} " +
+                    "T90=${derived.empiricalT90Min} TDD=${BenchmarkFormat.f1(derived.estimatedTddUnits)} " +
+                    "Gss0=${BenchmarkFormat.f1(derived.feasibility.zeroInsulinSteadyGlucoseMgdl)} " +
+                    "Gss15=${BenchmarkFormat.f1(derived.feasibility.highInsulinSteadyGlucoseMgdl)} " +
+                    "feasibility=${derived.feasibility.passed} " +
+                    "adultHardLimits=${MismatchProfileDeriver.satisfiesAdultHardLimits(derived)}"
             )
         }
     }
@@ -187,20 +183,19 @@ class ExtremeStressBenchmarkTest {
         sb.appendLine("|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|")
         for (row in rows) {
             sb.appendLine(
-                "| %s | %s | %.1f | %.1f | %.2f | %.2f | %.1f | %.1f | %.1f | %d/%d | %.2f | %.2f |".format(
+                BenchmarkFormat.row(
                     row.scenarioId,
                     row.controllerLabel,
-                    row.sTirPct,
-                    row.pTirPct,
-                    row.pTbr70Pct,
-                    row.pTbr54Pct,
-                    row.pMinMgdl,
-                    row.pMaxMgdl,
-                    row.sMeanMgdl,
-                    row.setFailureDetectedCycles,
-                    row.setFailureSuspectedCycles,
-                    row.meanMs,
-                    row.maxMs
+                    BenchmarkFormat.f1(row.sTirPct),
+                    BenchmarkFormat.f1(row.pTirPct),
+                    BenchmarkFormat.f2(row.pTbr70Pct),
+                    BenchmarkFormat.f2(row.pTbr54Pct),
+                    BenchmarkFormat.f1(row.pMinMgdl),
+                    BenchmarkFormat.f1(row.pMaxMgdl),
+                    BenchmarkFormat.f1(row.sMeanMgdl),
+                    "${row.setFailureDetectedCycles}/${row.setFailureSuspectedCycles}",
+                    BenchmarkFormat.f2(row.meanMs),
+                    BenchmarkFormat.f2(row.maxMs)
                 )
             )
         }
@@ -219,15 +214,15 @@ class ExtremeStressBenchmarkTest {
             for (comparator in comparators) {
                 val other = byKey.getValue(spec.id to comparator.label)
                 sb.appendLine(
-                    "| %s | %s | %+.1f | %+.1f | %+.2f | %+.2f | %+.1f | %+.1f |".format(
+                    BenchmarkFormat.row(
                         spec.id,
                         comparator.label,
-                        mpc.sTirPct - other.sTirPct,
-                        mpc.pTirPct - other.pTirPct,
-                        mpc.pTbr70Pct - other.pTbr70Pct,
-                        mpc.pTbr54Pct - other.pTbr54Pct,
-                        mpc.pMinMgdl - other.pMinMgdl,
-                        mpc.pMaxMgdl - other.pMaxMgdl
+                        BenchmarkFormat.s1(mpc.sTirPct - other.sTirPct),
+                        BenchmarkFormat.s1(mpc.pTirPct - other.pTirPct),
+                        BenchmarkFormat.s2(mpc.pTbr70Pct - other.pTbr70Pct),
+                        BenchmarkFormat.s2(mpc.pTbr54Pct - other.pTbr54Pct),
+                        BenchmarkFormat.s1(mpc.pMinMgdl - other.pMinMgdl),
+                        BenchmarkFormat.s1(mpc.pMaxMgdl - other.pMaxMgdl)
                     )
                 )
             }
@@ -247,9 +242,15 @@ class ExtremeStressBenchmarkTest {
             }
             val means = (0 until 6).map { idx -> deltas.sumOf { it[idx] } / deltas.size.toDouble() }
             sb.appendLine(
-                "| MEAN | %s | %+.1f | %+.1f | %+.2f | %+.2f | %+.1f | %+.1f |".format(
+                BenchmarkFormat.row(
+                    "MEAN",
                     comparator.label,
-                    means[0], means[1], means[2], means[3], means[4], means[5]
+                    BenchmarkFormat.s1(means[0]),
+                    BenchmarkFormat.s1(means[1]),
+                    BenchmarkFormat.s2(means[2]),
+                    BenchmarkFormat.s2(means[3]),
+                    BenchmarkFormat.s1(means[4]),
+                    BenchmarkFormat.s1(means[5])
                 )
             )
         }

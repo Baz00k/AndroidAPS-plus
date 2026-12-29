@@ -4,6 +4,7 @@ import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.plus.closedloop.sim.artifact.RunArtifact
 import app.aaps.plus.closedloop.sim.calibration.AnnouncementMode
 import app.aaps.plus.closedloop.sim.calibration.CalibrationScenarios
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.clock.VirtualClock
 import app.aaps.plus.closedloop.sim.plant.PlantDelivery
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchProfileDeriver
@@ -154,10 +155,10 @@ class RealisticChaosBenchmarkTest {
             assertThat(pairs).isNotEmpty()
             val mardPercent = pairs.sumOf { (plasma, sensor) -> abs(sensor - plasma) / plasma } * 100.0 / pairs.size
             mardValues += mardPercent
-            println("CHAOS_CGM_MARD %s %.2f%%".format(subjectId, mardPercent))
+            println("CHAOS_CGM_MARD $subjectId ${BenchmarkFormat.f2(mardPercent)}%")
         }
         val meanMard = mardValues.average()
-        println("CHAOS_CGM_MARD_MEAN %.2f%%".format(meanMard))
+        println("CHAOS_CGM_MARD_MEAN ${BenchmarkFormat.f2(meanMard)}%")
         for (mard in mardValues) {
             assertThat(mard).isAtLeast(6.5)
             assertThat(mard).isAtMost(12.5)
@@ -396,21 +397,20 @@ class RealisticChaosBenchmarkTest {
 
     private fun appendBenchmarkRow(sb: StringBuilder, label: String, row: BenchmarkRow) {
         sb.appendLine(
-            "| %s | %s | %.1f | %.1f | %.2f | %.2f | %.1f | %.1f | %.1f | %.1f | %d/%d | %.2f | %.2f |".format(
+            BenchmarkFormat.row(
                 label,
                 row.controllerLabel,
-                row.sTirPct,
-                row.pTirPct,
-                row.pTbr70Pct,
-                row.pTbr54Pct,
-                row.pMinMgdl,
-                row.pMaxMgdl,
-                row.sMeanMgdl,
-                row.sCvPct,
-                row.setFailureDetectedCycles,
-                row.setFailureSuspectedCycles,
-                row.meanMs,
-                row.maxMs
+                BenchmarkFormat.f1(row.sTirPct),
+                BenchmarkFormat.f1(row.pTirPct),
+                BenchmarkFormat.f2(row.pTbr70Pct),
+                BenchmarkFormat.f2(row.pTbr54Pct),
+                BenchmarkFormat.f1(row.pMinMgdl),
+                BenchmarkFormat.f1(row.pMaxMgdl),
+                BenchmarkFormat.f1(row.sMeanMgdl),
+                BenchmarkFormat.f1(row.sCvPct),
+                "${row.setFailureDetectedCycles}/${row.setFailureSuspectedCycles}",
+                BenchmarkFormat.f2(row.meanMs),
+                BenchmarkFormat.f2(row.maxMs)
             )
         )
     }
@@ -535,21 +535,21 @@ class RealisticChaosBenchmarkTest {
 
     private fun appendSubjectDeltaRow(sb: StringBuilder, delta: DeltaRow) {
         sb.appendLine(
-            "| %s | %s | %+.1f | %+.1f | %+.2f | %+.2f | %+.1f | %+.1f | %+.1f | %+.1f | %+d | %+d | %+.2f | %+.2f |".format(
+            BenchmarkFormat.row(
                 delta.subjectId,
                 delta.comparator,
-                delta.dStir,
-                delta.dPtir,
-                delta.dPtbr70,
-                delta.dPtbr54,
-                delta.dPMin,
-                delta.dPMax,
-                delta.dSMean,
-                delta.dSCV,
-                delta.dDet,
-                delta.dSusp,
-                delta.dMeanMs,
-                delta.dMaxMs
+                BenchmarkFormat.s1(delta.dStir),
+                BenchmarkFormat.s1(delta.dPtir),
+                BenchmarkFormat.s2(delta.dPtbr70),
+                BenchmarkFormat.s2(delta.dPtbr54),
+                BenchmarkFormat.s1(delta.dPMin),
+                BenchmarkFormat.s1(delta.dPMax),
+                BenchmarkFormat.s1(delta.dSMean),
+                BenchmarkFormat.s1(delta.dSCV),
+                BenchmarkFormat.sInt(delta.dDet),
+                BenchmarkFormat.sInt(delta.dSusp),
+                BenchmarkFormat.s2(delta.dMeanMs),
+                BenchmarkFormat.s2(delta.dMaxMs)
             )
         )
     }
@@ -558,20 +558,21 @@ class RealisticChaosBenchmarkTest {
         require(deltas.isNotEmpty())
         val count = deltas.size.toDouble()
         sb.appendLine(
-            "| MEAN | %s | %+.1f | %+.1f | %+.2f | %+.2f | %+.1f | %+.1f | %+.1f | %+.1f | %+.1f | %+.1f | %+.2f | %+.2f |".format(
+            BenchmarkFormat.row(
+                "MEAN",
                 comparator,
-                deltas.sumOf { it.dStir } / count,
-                deltas.sumOf { it.dPtir } / count,
-                deltas.sumOf { it.dPtbr70 } / count,
-                deltas.sumOf { it.dPtbr54 } / count,
-                deltas.sumOf { it.dPMin } / count,
-                deltas.sumOf { it.dPMax } / count,
-                deltas.sumOf { it.dSMean } / count,
-                deltas.sumOf { it.dSCV } / count,
-                deltas.sumOf { it.dDet.toDouble() } / count,
-                deltas.sumOf { it.dSusp.toDouble() } / count,
-                deltas.sumOf { it.dMeanMs } / count,
-                deltas.sumOf { it.dMaxMs } / count
+                BenchmarkFormat.s1(deltas.sumOf { it.dStir } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dPtir } / count),
+                BenchmarkFormat.s2(deltas.sumOf { it.dPtbr70 } / count),
+                BenchmarkFormat.s2(deltas.sumOf { it.dPtbr54 } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dPMin } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dPMax } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dSMean } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dSCV } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dDet.toDouble() } / count),
+                BenchmarkFormat.s1(deltas.sumOf { it.dSusp.toDouble() } / count),
+                BenchmarkFormat.s2(deltas.sumOf { it.dMeanMs } / count),
+                BenchmarkFormat.s2(deltas.sumOf { it.dMaxMs } / count)
             )
         )
     }

@@ -1,5 +1,6 @@
 package app.aaps.plus.closedloop.sim.calibration
 
+import app.aaps.plus.closedloop.sim.fakes.BenchmarkFormat
 import app.aaps.plus.closedloop.sim.plant.mismatch.MismatchCohort
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -29,24 +30,23 @@ class CohortCalibrationReportTest {
             val d = MismatchCohort.derivedProfile(subject.id, CalibrationScenarios.SENSOR_NOISE_STD_MGDL)
             val p = d.profileConfig
             sb.appendLine(
-                "| %-10s | %5.1f | %6.3f | %6.2f | %5.1f | %6.1f | %4.1f | %4d | %4d | %3d | %3.1f | %.4f | %5.1f | %6.1f | %5.1f |"
-                    .format(
-                        subject.id,
-                        subject.parameters.bwKg,
-                        d.exactFastingBasalUph,
-                        p.basalSchedule.first().value,
-                        p.isfMgdl,
-                        d.clampIsfMgdlPerU,
-                        p.carbRatio,
-                        d.empiricalPeakActionMin,
-                        d.empiricalT90Min,
-                        d.fittedPeakMin,
-                        d.fittedDiaHours,
-                        d.iobCurveFitRmse,
-                        d.estimatedTddUnits,
-                        d.feasibility.zeroInsulinSteadyGlucoseMgdl,
-                        d.feasibility.highInsulinSteadyGlucoseMgdl
-                    )
+                BenchmarkFormat.row(
+                    subject.id,
+                    BenchmarkFormat.f1(subject.parameters.bwKg),
+                    BenchmarkFormat.f3(d.exactFastingBasalUph),
+                    BenchmarkFormat.f2(p.basalSchedule.first().value),
+                    BenchmarkFormat.f1(p.isfMgdl),
+                    BenchmarkFormat.f1(d.clampIsfMgdlPerU),
+                    BenchmarkFormat.f1(p.carbRatio),
+                    d.empiricalPeakActionMin,
+                    d.empiricalT90Min,
+                    d.fittedPeakMin,
+                    BenchmarkFormat.f1(d.fittedDiaHours),
+                    BenchmarkFormat.f4(d.iobCurveFitRmse),
+                    BenchmarkFormat.f1(d.estimatedTddUnits),
+                    BenchmarkFormat.f1(d.feasibility.zeroInsulinSteadyGlucoseMgdl),
+                    BenchmarkFormat.f1(d.feasibility.highInsulinSteadyGlucoseMgdl)
+                )
             )
         }
 
@@ -78,25 +78,17 @@ class CohortCalibrationReportTest {
                     assertThat(r.artifact.safetyGates.invalidOutputCount).isEqualTo(0)
                 }
                 sb.appendLine(
-                    "SUMMARY: sTIR median=%.2f%% (IQR %.2f-%.2f%%, worst=%.2f%%) | sTBR70 med=%.2f%% worst=%.2f%% | sTBR54 worst=%.2f%% | pTIR med=%.2f%% worst=%.2f%% | pTBR70 med=%.2f%% worst=%.2f%% | pTBR54 worst=%.2f%% | pMinWorst=%.1f mg/dL | sMean=%.1f | sCV=%.1f%% | sGMI=%.2f%%"
-                        .format(
-                            summary.sensorTirMedian,
-                            summary.sensorTirQ25,
-                            summary.sensorTirQ75,
-                            summary.sensorTirWorst,
-                            summary.sensorTbr70Median,
-                            summary.sensorTbr70Worst,
-                            summary.sensorTbr54Worst,
-                            summary.plasmaTirMedian,
-                            summary.plasmaTirWorst,
-                            summary.plasmaTbr70Median,
-                            summary.plasmaTbr70Worst,
-                            summary.plasmaTbr54Worst,
-                            summary.plasmaMinWorstMgdl,
-                            summary.sensorMeanMedian,
-                            summary.sensorCvMedian,
-                            summary.sensorGmiMedian
-                        )
+                    "SUMMARY: sTIR median=${BenchmarkFormat.f2(summary.sensorTirMedian)}% " +
+                        "(IQR ${BenchmarkFormat.f2(summary.sensorTirQ25)}-${BenchmarkFormat.f2(summary.sensorTirQ75)}%, worst=${BenchmarkFormat.f2(summary.sensorTirWorst)}%) | " +
+                        "sTBR70 med=${BenchmarkFormat.f2(summary.sensorTbr70Median)}% worst=${BenchmarkFormat.f2(summary.sensorTbr70Worst)}% | " +
+                        "sTBR54 worst=${BenchmarkFormat.f2(summary.sensorTbr54Worst)}% | " +
+                        "pTIR med=${BenchmarkFormat.f2(summary.plasmaTirMedian)}% worst=${BenchmarkFormat.f2(summary.plasmaTirWorst)}% | " +
+                        "pTBR70 med=${BenchmarkFormat.f2(summary.plasmaTbr70Median)}% worst=${BenchmarkFormat.f2(summary.plasmaTbr70Worst)}% | " +
+                        "pTBR54 worst=${BenchmarkFormat.f2(summary.plasmaTbr54Worst)}% | " +
+                        "pMinWorst=${BenchmarkFormat.f1(summary.plasmaMinWorstMgdl)} mg/dL | " +
+                        "sMean=${BenchmarkFormat.f1(summary.sensorMeanMedian)} | " +
+                        "sCV=${BenchmarkFormat.f1(summary.sensorCvMedian)}% | " +
+                        "sGMI=${BenchmarkFormat.f2(summary.sensorGmiMedian)}%"
                 )
             }
         }

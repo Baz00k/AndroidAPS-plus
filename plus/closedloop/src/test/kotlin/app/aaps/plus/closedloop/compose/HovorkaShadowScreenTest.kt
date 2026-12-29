@@ -163,7 +163,7 @@ class HovorkaShadowScreenTest {
         assertTextShown(context.getString(R.string.closedloop_shadow_value_valid))
         assertTextShown("0.75 U/h, 15 min")
         assertTextShown("0.15 U")
-        assertTextShown("MAX_SAFE_BASAL")
+        assertTextShown("Max safe basal")
         assertTextShown("1.4 ms")
         assertTextShown("2.2 ms")
 
@@ -226,9 +226,8 @@ class HovorkaShadowScreenTest {
             R.string.closedloop_shadow_label_remaining_rows,
             R.string.closedloop_shadow_export_success,
             R.string.closedloop_shadow_clear_success,
-            R.string.closedloop_shadow_rollback_success,
             R.string.closedloop_shadow_rollback_noop,
-            R.string.closedloop_shadow_rollback_incompatible
+            R.string.closedloop_shadow_rollback_noop_incompatible
         )
         val forbiddenTokens = listOf("HOVORKA_MPC", "apsResults", "NDJSON")
         for (id in shadowStrings) {
@@ -240,6 +239,60 @@ class HovorkaShadowScreenTest {
                     .doesNotContain(token)
             }
         }
+        val rollbackPlurals = listOf(
+            R.plurals.closedloop_shadow_rollback_success,
+            R.plurals.closedloop_shadow_rollback_incompatible
+        )
+        for (id in rollbackPlurals) {
+            val name = context.resources.getResourceEntryName(id)
+            for (count in listOf(1, 2)) {
+                val text = context.resources.getQuantityString(id, count, count.toLong())
+                for (token in forbiddenTokens) {
+                    assertWithMessage("Plural $name($count) leaks $token: $text")
+                        .that(text)
+                        .doesNotContain(token)
+                }
+            }
+        }
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = 0L, remainingRowsCount = 4L, remainingAlgorithms = setOf("SMB"), stockCompatible = true)
+            )
+        ).isEqualTo("No Hovorka MPC entries found. Database is already compatible with stock AAPS.")
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = 0L, remainingRowsCount = 2L, remainingAlgorithms = setOf("CUSTOM"), stockCompatible = false)
+            )
+        ).isEqualTo("No Hovorka MPC entries found, but other non-stock entries remain in the database.")
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = 1L, remainingRowsCount = 0L, remainingAlgorithms = emptySet(), stockCompatible = true)
+            )
+        ).isEqualTo("Removed 1 Hovorka MPC entry. Database is compatible with stock AAPS.")
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = 3L, remainingRowsCount = 0L, remainingAlgorithms = emptySet(), stockCompatible = true)
+            )
+        ).isEqualTo("Removed 3 Hovorka MPC entries. Database is compatible with stock AAPS.")
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = 1L, remainingRowsCount = 2L, remainingAlgorithms = setOf("CUSTOM"), stockCompatible = false)
+            )
+        ).isEqualTo("Removed 1 entry, but other non-stock entries remain in the database.")
+        assertThat(
+            formatRollbackResult(
+                context.resources,
+                RollbackReport(null, purgedRowCount = Long.MAX_VALUE, remainingRowsCount = 0L, remainingAlgorithms = emptySet(), stockCompatible = true)
+            )
+        ).isEqualTo("Removed ${Long.MAX_VALUE} Hovorka MPC entries. Database is compatible with stock AAPS.")
+        assertThat(formatAlgorithmName("SMB", "None")).isEqualTo("OpenAPS SMB")
+        assertThat(formatAlgorithmName("AUTO_ISF", "None")).isEqualTo("OpenAPS AutoISF")
+        assertThat(formatAlgorithmName("HOVORKA_MPC", "None")).isEqualTo("Hovorka MPC")
     }
 
     @Test

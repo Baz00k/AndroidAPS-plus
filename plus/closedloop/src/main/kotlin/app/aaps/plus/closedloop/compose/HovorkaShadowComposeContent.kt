@@ -1,21 +1,17 @@
 package app.aaps.plus.closedloop.compose
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,28 +20,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.ui.compose.AapsCard
 import app.aaps.core.ui.compose.ComposablePluginContent
 import app.aaps.core.ui.compose.ToolbarConfig
 import app.aaps.plus.closedloop.R
-import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.rollback.RollbackReport
 import app.aaps.plus.closedloop.shadow.HovorkaShadowControlSurface
-import java.util.Locale
 
 class HovorkaShadowComposeContent(
     private val host: HovorkaShadowControlSurface,
@@ -89,19 +77,23 @@ class HovorkaShadowComposeContent(
     }
 }
 
-private fun formatRollbackResult(
-    resources: android.content.res.Resources,
+internal fun formatRollbackResult(
+    resources: Resources,
     report: RollbackReport
-): String = when {
-    !report.stockCompatible -> resources.getString(
-        R.string.closedloop_shadow_rollback_incompatible,
-        report.purgedRowCount
-    )
-    report.purgedRowCount == 0L -> resources.getString(R.string.closedloop_shadow_rollback_noop)
-    else -> resources.getString(
-        R.string.closedloop_shadow_rollback_success,
-        report.purgedRowCount
-    )
+): String {
+    if (report.purgedRowCount == 0L) {
+        return resources.getString(
+            if (report.stockCompatible) R.string.closedloop_shadow_rollback_noop
+            else R.string.closedloop_shadow_rollback_noop_incompatible
+        )
+    }
+    val quantity = if (report.purgedRowCount > Int.MAX_VALUE.toLong()) 2 else report.purgedRowCount.toInt()
+    val pluralId = if (report.stockCompatible) {
+        R.plurals.closedloop_shadow_rollback_success
+    } else {
+        R.plurals.closedloop_shadow_rollback_incompatible
+    }
+    return resources.getQuantityString(pluralId, quantity, report.purgedRowCount)
 }
 
 @Composable
@@ -141,7 +133,7 @@ fun HovorkaShadowScreen(
                 }
             }
 
-            Section(title = stringResource(R.string.closedloop_shadow_section_status)) {
+            ClosedLoopSection(title = stringResource(R.string.closedloop_shadow_section_status)) {
                 InfoRow(
                     label = stringResource(R.string.closedloop_shadow_label_state),
                     value = stringResource(
@@ -168,30 +160,27 @@ fun HovorkaShadowScreen(
             }
 
             pluginState.lastCycle?.let { cycle ->
-                Section(title = stringResource(R.string.closedloop_shadow_section_latest_cycle)) {
+                ClosedLoopSection(title = stringResource(R.string.closedloop_shadow_section_latest_cycle)) {
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_glucose),
-                        value = glucoseText(cycle.glucoseMgdl, pluginState.glucoseUnit, none)
+                        value = formatGlucose(cycle.glucoseMgdl, pluginState.glucoseUnit, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_live_algorithm),
-                        value = cycle.liveAlgorithm.ifBlank { none }
+                        value = formatAlgorithmName(cycle.liveAlgorithm, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_live_tbr),
-                        value = tempBasalText(cycle.liveRateUph, cycle.liveDurationMinutes, none)
+                        value = formatTempBasal(cycle.liveRateUph, cycle.liveDurationMinutes, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_live_smb),
-                        value = smbUnitsText(cycle.liveSmbUnits) ?: none
+                        value = formatOptionalBolus(cycle.liveSmbUnits, none)
                     )
-                    val validLabel = stringResource(R.string.closedloop_shadow_value_valid)
-                    val timedOutLabel = stringResource(R.string.closedloop_shadow_value_timed_out)
-                    val invalidLabel = stringResource(R.string.closedloop_shadow_value_invalid)
                     val statusBase = when {
-                        cycle.shadowTimedOut -> timedOutLabel
-                        !cycle.shadowValid -> invalidLabel
-                        else -> validLabel
+                        cycle.shadowTimedOut -> stringResource(R.string.closedloop_shadow_value_timed_out)
+                        !cycle.shadowValid -> stringResource(R.string.closedloop_shadow_value_invalid)
+                        else -> stringResource(R.string.closedloop_shadow_value_valid)
                     }
                     val shadowStatus = cycle.shadowError?.takeIf { it.isNotBlank() }
                         ?.let { "$statusBase ($it)" }
@@ -202,29 +191,29 @@ fun HovorkaShadowScreen(
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_shadow_tbr),
-                        value = tempBasalText(cycle.shadowRateUph, cycle.shadowDurationMinutes, none)
+                        value = formatTempBasal(cycle.shadowRateUph, cycle.shadowDurationMinutes, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_shadow_smb),
-                        value = smbUnitsText(cycle.shadowSmbUnits) ?: none
+                        value = formatOptionalBolus(cycle.shadowSmbUnits, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_limiting_factor),
-                        value = cycle.shadowLimitingFactor.ifBlank { none }
+                        value = formatLimitingFactor(cycle.shadowLimitingFactor, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_label_solver_latency),
-                        value = latencyText(cycle.shadowSolverLatencyMs, none)
+                        value = formatLatency(cycle.shadowSolverLatencyMs, none)
                     )
                     InfoRow(
                         label = stringResource(R.string.closedloop_shadow_label_wall_clock),
-                        value = latencyText(cycle.shadowWallClockMs, none)
+                        value = formatLatency(cycle.shadowWallClockMs, none)
                     )
                 }
             }
 
             val archive = pluginState.archiveStats
-            Section(title = stringResource(R.string.closedloop_shadow_section_logs)) {
+            ClosedLoopSection(title = stringResource(R.string.closedloop_shadow_section_logs)) {
                 InfoRow(
                     label = stringResource(R.string.closedloop_shadow_label_log_files),
                     value = archive.fileCount.toString()
@@ -276,7 +265,7 @@ fun HovorkaShadowScreen(
             } else {
                 null
             }
-            Section(title = stringResource(R.string.closedloop_shadow_section_rollback)) {
+            ClosedLoopSection(title = stringResource(R.string.closedloop_shadow_section_rollback)) {
                 InfoRow(
                     label = stringResource(R.string.closedloop_shadow_label_hovorka_rows),
                     value = pluginState.hovorkaDbRowCount?.toString() ?: unavailable
@@ -317,160 +306,26 @@ fun HovorkaShadowScreen(
     }
 
     if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text(stringResource(R.string.closedloop_shadow_dialog_clear_title)) },
-            text = { Text(stringResource(R.string.closedloop_shadow_dialog_clear_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearConfirm = false
-                        onClearLogs()
-                    }
-                ) {
-                    Text(stringResource(R.string.closedloop_dialog_confirm))
-                }
+        ConfirmActionDialog(
+            title = stringResource(R.string.closedloop_shadow_dialog_clear_title),
+            message = stringResource(R.string.closedloop_shadow_dialog_clear_message),
+            onConfirm = {
+                showClearConfirm = false
+                onClearLogs()
             },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text(stringResource(R.string.closedloop_dialog_cancel))
-                }
-            }
+            onDismiss = { showClearConfirm = false }
         )
     }
 
     if (showPurgeConfirm) {
-        AlertDialog(
-            onDismissRequest = { showPurgeConfirm = false },
-            title = { Text(stringResource(R.string.closedloop_shadow_dialog_purge_title)) },
-            text = { Text(stringResource(R.string.closedloop_shadow_dialog_purge_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPurgeConfirm = false
-                        onPurgeDatabase()
-                    }
-                ) {
-                    Text(stringResource(R.string.closedloop_dialog_confirm))
-                }
+        ConfirmActionDialog(
+            title = stringResource(R.string.closedloop_shadow_dialog_purge_title),
+            message = stringResource(R.string.closedloop_shadow_dialog_purge_message),
+            onConfirm = {
+                showPurgeConfirm = false
+                onPurgeDatabase()
             },
-            dismissButton = {
-                TextButton(onClick = { showPurgeConfirm = false }) {
-                    Text(stringResource(R.string.closedloop_dialog_cancel))
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun Section(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    AapsCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
-            )
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 8.dp),
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                content = content
-            )
-        }
-    }
-}
-
-@Composable
-private fun InfoRow(
-    label: String,
-    value: String,
-    valueColor: Color? = null
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = valueColor ?: MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1.3f)
-        )
-    }
-}
-
-@Composable
-private fun glucoseText(glucoseMgdl: Double?, unit: GlucoseUnit, none: String): String {
-    if (glucoseMgdl == null) return none
-    return if (unit == GlucoseUnit.MMOL) {
-        String.format(
-            Locale.US,
-            "%.1f %s",
-            HovorkaUnits.mgdlToMmol(glucoseMgdl),
-            stringResource(R.string.closedloop_unit_mmol)
-        )
-    } else {
-        String.format(
-            Locale.US,
-            "%.0f %s",
-            glucoseMgdl,
-            stringResource(R.string.closedloop_unit_mgdl)
-        )
-    }
-}
-
-@Composable
-private fun tempBasalText(rateUph: Double?, durationMinutes: Int?, none: String): String {
-    val cancelTbr = stringResource(R.string.closedloop_value_cancel_tbr)
-    return when {
-        rateUph == null && durationMinutes == null -> none
-        durationMinutes == 0 -> cancelTbr
-        rateUph == 0.0 && durationMinutes == null -> cancelTbr
-        rateUph != null && durationMinutes != null -> String.format(Locale.US, "%.2f U/h, %d min", rateUph, durationMinutes)
-        rateUph != null -> String.format(Locale.US, "%.2f U/h", rateUph)
-        durationMinutes != null -> String.format(Locale.US, "%d min", durationMinutes)
-        else -> none
-    }
-}
-
-private fun smbUnitsText(units: Double?): String? =
-    units?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.2f U", it) }
-
-private fun latencyText(latencyMs: Double?, none: String): String =
-    latencyMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: none
-
-private fun formatBytes(bytes: Long): String {
-    val safeBytes = bytes.coerceAtLeast(0L)
-    return when {
-        safeBytes < 1024L -> "$safeBytes B"
-        safeBytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", safeBytes / 1024.0)
-        safeBytes < 1024L * 1024L * 1024L -> String.format(
-            Locale.US,
-            "%.1f MB",
-            safeBytes / (1024.0 * 1024.0)
-        )
-        else -> String.format(
-            Locale.US,
-            "%.1f GB",
-            safeBytes / (1024.0 * 1024.0 * 1024.0)
+            onDismiss = { showPurgeConfirm = false }
         )
     }
 }
