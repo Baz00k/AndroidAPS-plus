@@ -2,7 +2,6 @@ package app.aaps.plus.closedloop.sim.clock
 
 import app.aaps.core.data.datetime.parseIsoToEpochMillisOrNull
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.offsetAt
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 

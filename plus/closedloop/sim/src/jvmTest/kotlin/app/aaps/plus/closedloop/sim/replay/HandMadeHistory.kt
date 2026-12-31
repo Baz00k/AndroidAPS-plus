@@ -52,7 +52,7 @@ internal object HandMadeHistory {
     fun effectiveProfile(time: Long, basalUph: Double) = EPS(
         timestamp = time, basalBlocks = listOf(Block(DAY, basalUph)), isfBlocks = listOf(Block(DAY, 50.0)), icBlocks = listOf(Block(DAY, 10.0)),
         targetBlocks = listOf(TargetBlock(DAY, 100.0, 100.0)), glucoseUnit = GlucoseUnit.MGDL, originalProfileName = "P", originalCustomizedName = "P",
-        originalTimeshift = 0L, originalPercentage = 100, originalDuration = 0L, originalEnd = 0L, iCfg = INSULIN
+        originalTimeshift = 0L, originalPercentage = 100, iCfg = INSULIN
     )
 
     fun profileSwitch(time: Long, name: String, minutes: Int = 0, basalUph: Double = 1.0) = PS(

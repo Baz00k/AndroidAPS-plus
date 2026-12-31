@@ -197,10 +197,11 @@ Type: `EPS` — `core/data/src/commonMain/kotlin/app/aaps/core/data/model/EPS.kt
 | `originalCustomizedName` | `String` | no | previous PS customized name | `EPS.kt:23` |
 | `originalTimeshift` | `Long` | no | previous PS timeshift, ms | `EPS.kt:24` |
 | `originalPercentage` | `Int` | no | previous PS percentage, % | `EPS.kt:25` |
-| `originalDuration` | `Long` | no | previous PS duration, ms | `EPS.kt:26` |
-| `originalEnd` | `Long` | no | previous PS end, not used (comment `:27`) | `EPS.kt:27` |
 | `originalPsId` | `Long?` | yes | id of triggering ProfileSwitch, default null (`:28`) | `EPS.kt:29` |
 | `iCfg` | `ICfg` | no | applied insulin configuration | `EPS.kt:31` |
+
+Since 4.0.2 an EPS has no `originalDuration` and no `originalEnd`: it runs until the next EPS, and how long a
+switch lasts belongs to the `PS` alone. The database columns remain, written as `0` and as the timestamp.
 
 Invalid = `isValid == false`; no priming/SMB value.
 

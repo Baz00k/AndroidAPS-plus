@@ -138,7 +138,7 @@ internal class AapsDatabaseFixture(private val file: File) {
 
     private fun effectiveProfile(time: Long) = EPS(
         timestamp = time, basalBlocks = listOf(Block(day, 0.8)), isfBlocks = listOf(Block(day, 2.5)), icBlocks = listOf(Block(day, 9.0)), targetBlocks = listOf(TargetBlock(day, 5.0, 5.5)),
-        glucoseUnit = GlucoseUnit.MMOL, originalProfileName = "P", originalCustomizedName = "P", originalTimeshift = 0L, originalPercentage = 100, originalDuration = 0L, originalEnd = 0L, iCfg = insulin
+        glucoseUnit = GlucoseUnit.MMOL, originalProfileName = "P", originalCustomizedName = "P", originalTimeshift = 0L, originalPercentage = 100, iCfg = insulin
     )
 
     private fun profileSwitch(time: Long) = PS(

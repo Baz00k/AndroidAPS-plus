@@ -18,7 +18,6 @@ import app.aaps.core.data.model.TT
 import app.aaps.core.data.model.TimeStamped
 import app.aaps.core.data.model.TrendArrow
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.offsetAt
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.abs
@@ -338,8 +337,6 @@ private class NightscoutExportParser(private val options: NightscoutReadOptions)
             originalCustomizedName = row.text("originalCustomizedName") ?: name,
             originalTimeshift = row.long("originalTimeshift") ?: 0L,
             originalPercentage = row.long("originalPercentage")?.toInt() ?: 100,
-            originalDuration = row.long("originalDuration") ?: 0L,
-            originalEnd = row.long("originalEnd") ?: 0L,
             iCfg = explicitInsulin(row) ?: schedule.iCfg
         )
         return true

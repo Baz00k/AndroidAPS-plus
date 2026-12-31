@@ -16,7 +16,6 @@ import app.aaps.core.data.model.data.TargetBlock
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.offsetAt
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.SerializationException
@@ -85,7 +84,13 @@ private sealed interface HistoryRecord {
         override val t: Long, val durationMs: Long, val lowMgdl: Double, val highMgdl: Double, val reason: String = "CUSTOM", val valid: Boolean = true, val utcOffsetMs: Long? = null
     ) : HistoryRecord
 
-    /** The profile the pump confirmed, percentage and shift already applied; `requested*` is what had been asked for. */
+    /**
+     * The profile the pump confirmed, percentage and shift already applied; `requested*` is what had been asked for.
+     * It runs until the next one: an effective profile switch has no duration of its own.
+     *
+     * [requestedDurationMs] and [requestedEndMs] are only read, so files written before AAPS 4.0.2 still load; they
+     * are never written and nothing uses them.
+     */
     @Serializable
     @SerialName("effectiveProfile")
     data class EffectiveProfile(
@@ -327,7 +332,7 @@ object NormalizedHistoryCodec {
                     effectiveProfiles += EPS(
                         isValid = valid, timestamp = t, utcOffset = offset(this, utcOffsetMs), basalBlocks = schedule.basal(), isfBlocks = schedule.isf(), icBlocks = schedule.ic(),
                         targetBlocks = schedule.target(), glucoseUnit = schedule.unit(), originalProfileName = requestedName, originalCustomizedName = schedule.name,
-                        originalTimeshift = requestedShiftMs, originalPercentage = requestedPercentage, originalDuration = requestedDurationMs, originalEnd = requestedEndMs,
+                        originalTimeshift = requestedShiftMs, originalPercentage = requestedPercentage,
                         iCfg = schedule.insulin.toICfg()
                     )
                 }
@@ -382,7 +387,7 @@ object NormalizedHistoryCodec {
                 val schedule = schedule(it.originalCustomizedName, it.glucoseUnit, it.basalBlocks, it.isfBlocks, it.icBlocks, it.targetBlocks, it.iCfg)
                 yield(
                     HistoryRecord.EffectiveProfile(
-                        it.timestamp, schedule, it.originalProfileName, it.originalPercentage, it.originalTimeshift, it.originalDuration, it.originalEnd, it.isValid, it.utcOffset
+                        it.timestamp, schedule, it.originalProfileName, it.originalPercentage, it.originalTimeshift, valid = it.isValid, utcOffsetMs = it.utcOffset
                     )
                 )
             }
