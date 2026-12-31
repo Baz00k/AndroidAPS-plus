@@ -16,6 +16,7 @@
     <string name="home_unit_carbs">g</string>
     <string name="home_carbs_required">Carbs required</string>
     <string name="home_unit_carbs_on_board">g · %1$s on board</string>
+    <string name="home_carbs_later">%1$d g later</string>
     <string name="home_unit_old">old</string>
     <string name="home_unit_basal">U/h basal</string>
     <string name="home_unit_basal_for">U/h basal, %1$s</string>
@@ -282,6 +283,7 @@
     <string name="home_a11y_stop_bolus_again">Stop bolus again</string>
     <string name="home_a11y_carbs_on_board">%1$s grams of carbs on board</string>
     <string name="home_a11y_carbs_unknown">Carbs on board not known</string>
+    <string name="home_a11y_carbs_later">%1$d grams entered for later</string>
     <string name="home_a11y_carbs_required">%1$d grams of carbs required</string>
     <string name="home_a11y_give_insulin">give insulin</string>
     <string name="home_a11y_log_insulin">log insulin</string>

@@ -1,5 +1,6 @@
 package app.aaps.plus.home
 
+import app.aaps.core.data.iob.CobInfo
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.RM
@@ -81,6 +82,15 @@ internal class HomeStateMapperTest {
         val noCard = home(scene = RunningScene("Sport", startedAt = now, minutesLeft = 30, canChange = false))
         assertThat(noCard.targetOpens).isEqualTo(HomeDestination.TEMP_TARGETS)
         assertThat(noCard.profileOpens).isEqualTo(HomeDestination.PROFILES)
+    }
+
+    @Test
+    fun `carbs entered for later are whole grams, and nothing when there are none`() {
+        fun later(grams: Double, onBoard: Double? = 0.0) = carbs(CobInfo(now, onBoard, grams), required = null)
+        assertThat(later(50.0)).isEqualTo(Carbs(onBoard = 0.0, required = null, later = 50))
+        assertThat(later(49.6).later).isEqualTo(50)
+        for (none in listOf(0.0, 0.4, -20.0)) assertThat(later(none).later).isNull()
+        assertThat(later(50.0, onBoard = null)).isEqualTo(Carbs(onBoard = null, required = null, later = 50))
     }
 
     @Test

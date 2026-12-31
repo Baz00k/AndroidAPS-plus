@@ -1,5 +1,6 @@
 package app.aaps.plus.home
 
+import app.aaps.core.data.iob.CobInfo
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TrendArrow
@@ -52,6 +53,9 @@ fun homeState(
     actions = actions,
     automaticBolus = automaticBolus
 )
+
+/** Carbs entered for later are known also while those on board are not. */
+fun carbs(info: CobInfo, required: Int?) = Carbs(onBoard = info.displayCob, required = required, later = info.futureCarbs.roundToInt().takeIf { it > 0 })
 
 /** [hasCard] is whether upstream has the values of a scene to change, which it has not without a profile. */
 fun runningScene(now: Long, activeScene: ActiveSceneState?, hasCard: Boolean): RunningScene? = activeScene?.takeIf { it.isRunning(now) }?.let { scene ->

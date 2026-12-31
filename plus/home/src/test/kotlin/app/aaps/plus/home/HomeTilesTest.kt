@@ -74,6 +74,8 @@ class HomeTilesTest {
             normal.copy(automaticBolus = AutomaticBolus.StopSent(0.4)),
             normal.copy(automaticBolus = AutomaticBolus.ProgressUnknown(null)),
             normal.copy(carbs = Carbs(onBoard = 108.0, required = 112)),
+            normal.copy(carbs = Carbs(onBoard = 108.0, required = null, later = 120)),
+            normal.copy(carbs = Carbs(onBoard = null, required = null, later = 120)),
             normal.copy(therapy = normalTherapy.copy(target = temporary, profile = ProfileState.None)),
             normal.copy(therapy = normalTherapy.copy(target = temporary.copy(source = TargetSource.Temporary(CoreUiR.string.custom, scene = "Sport", minutesLeft = 105)))),
             normal.copy(therapy = normalTherapy.copy(target = Target("99–110", TargetSource.Loop), supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "64%", SupplyLevel.CRITICAL, age = "13d4h"), Supply(SupplyKind.SENSOR_BATTERY, "4%", SupplyLevel.WARNING)))),
@@ -229,6 +231,32 @@ class HomeTilesTest {
         carbs = Carbs(onBoard = 11.0, required = null)
         shows("Carbs on board")
         hides("required")
+    }
+
+    @Test
+    fun `carbs entered for later stand beside those on board while there is room, and are always heard`() {
+        var width by mutableStateOf(379.dp)
+        var carbs by mutableStateOf(Carbs(onBoard = 0.0, required = null, later = 50))
+        compose.setContent { MaterialTheme { Box(Modifier.width(width)) { HomeTiles(exampleHome.copy(carbs = carbs), {}, {}, {}) } } }
+        shows(" g · 50 g later")
+        card("0 grams of carbs on board, 50 grams entered for later").assertIsDisplayed()
+
+        width = 230.dp
+        shows(" g")
+        hides("later")
+        card("0 grams of carbs on board, 50 grams entered for later").assertIsDisplayed()
+
+        width = 379.dp
+        carbs = Carbs(onBoard = null, required = null, later = 50)
+        shows("--")
+        shows(" · 50 g later")
+        card("Carbs on board not known, 50 grams entered for later").assertIsDisplayed()
+
+        carbs = Carbs(onBoard = 0.0, required = 12, later = 50)
+        shows("Carbs required")
+        shows(" g · 0 on board")
+        hides("later")
+        card("12 grams of carbs required, 0 grams of carbs on board, 50 grams entered for later").assertIsDisplayed()
     }
 
     @Test

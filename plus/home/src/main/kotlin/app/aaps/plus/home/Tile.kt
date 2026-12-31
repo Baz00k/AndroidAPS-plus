@@ -195,7 +195,7 @@ private fun ValueLine(tile: Tile, room: Dp, quiet: Color) {
         is TileMark.Words  -> HomeGrid.gap
         else               -> HomeGrid.mark + 2.dp
     }
-    val units = tile.units.map { " $it" }.ifEmpty { listOf("") }
+    val units = tile.units.map { if (it.isEmpty()) it else " $it" }.ifEmpty { listOf("") }
     fun looks(styles: List<TextStyle>, sizes: List<Float>) = units.flatMap { unit -> styles.flatMap { style -> sizes.map { Triple(style, label.smaller(it), unit) } } }
     // What follows a large value takes its short form before anything gets small.
     val looks = looks(if (tile.words) large + small else large, GOOD_SIZES) + looks(large + small, sizes)

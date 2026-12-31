@@ -99,12 +99,15 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
     val unknown = stringResource(R.string.home_unknown)
     val onBoard = carbs.onBoard?.let { "%.0f".format(Locale.getDefault(), it) }
     val spokenOnBoard = onBoard?.let { stringResource(R.string.home_a11y_carbs_on_board, it) } ?: stringResource(R.string.home_a11y_carbs_unknown)
+    val spokenLater = carbs.later?.let { stringResource(R.string.home_a11y_carbs_later, it) }
+    val unit = if (onBoard == null) null else stringResource(R.string.home_unit_carbs)
+    val later = carbs.later?.let { listOfNotNull(unit, stringResource(R.string.home_carbs_later, it)).joinToString(" · ", prefix = if (unit == null) "· " else "") }
     val tile = Tile(
         names = listOf(TileName(stringResource(R.string.home_lane_cob))),
         value = onBoard ?: unknown,
-        units = if (onBoard == null) emptyList() else listOf(stringResource(R.string.home_unit_carbs)),
+        units = listOfNotNull(later, unit.orEmpty()),
         mark = TileMark.Add,
-        spoken = spokenOnBoard,
+        spoken = listOfNotNull(spokenOnBoard, spokenLater).joinToString(", "),
         spokenButton = stringResource(R.string.home_carbs),
         action = R.string.home_a11y_enter_carbs,
         onClick = onClick
@@ -116,7 +119,7 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
         value = "%d".format(Locale.getDefault(), required),
         units = listOf(stringResource(R.string.home_unit_carbs_on_board, onBoard ?: unknown), stringResource(R.string.home_unit_carbs)),
         asks = TileAsks.ACTION,
-        spoken = stringResource(R.string.home_a11y_carbs_required, required) + ", " + spokenOnBoard
+        spoken = listOfNotNull(stringResource(R.string.home_a11y_carbs_required, required), spokenOnBoard, spokenLater).joinToString(", ")
     )
 }
 

@@ -200,6 +200,23 @@ internal class HomeViewModelTest : TestBase() {
     }
 
     @Test
+    fun `carbs entered for later show with the entry`() = runTest(dispatcher) {
+        val carbs = carbsOf(viewModel())
+        assertThat(carbs().later).isNull()
+        whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, 8.0, 50.0))
+        carbEntries.emit(emptyList())
+        assertThat(carbs()).isEqualTo(Carbs(onBoard = 8.0, required = null, later = 50))
+    }
+
+    @Test
+    fun `carbs required show together with those entered for later`() = runTest(dispatcher) {
+        loopRequires(grams = 12)
+        enterCarbs(decidedAt + T.mins(30).msecs())
+        whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, 8.0, 50.0))
+        assertThat(carbsOf(viewModel())()).isEqualTo(Carbs(onBoard = 8.0, required = 12, later = 50))
+    }
+
+    @Test
     fun `carbs on board that are not known are not zero`() = runTest(dispatcher) {
         whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, null, 0.0))
         assertThat(carbsOf(viewModel())().onBoard).isNull()

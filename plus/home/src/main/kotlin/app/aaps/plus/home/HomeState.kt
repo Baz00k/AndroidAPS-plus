@@ -86,9 +86,9 @@ enum class Trend(val degrees: Float, val fast: Boolean, @StringRes val descripti
     FALLING_FAST(90f, true, CoreUiR.string.a11y_arrow_double_down)
 }
 
-/** In grams. */
+/** In grams. [later] is what was entered for a time still to come, null when there is none. */
 @Immutable
-data class Carbs(val onBoard: Double?, val required: Int?)
+data class Carbs(val onBoard: Double?, val required: Int?, val later: Int? = null)
 
 /** [minutesLeft] is null for a scene without an end. Without [canChange], as with no profile, it can only be ended. */
 @Immutable
