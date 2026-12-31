@@ -58,7 +58,8 @@ class SafetySupervisor(
                     eventualBgMgdl = candidate.eventualBgMgdl?.takeIf { it.isFinite() },
                     targetBgMgdl = candidate.targetBgMgdl?.takeIf { it.isFinite() },
                     insulinReqUnits = candidate.insulinReqUnits?.takeIf { it.isFinite() },
-                    valid = false
+                    valid = false,
+                    smbAllowed = false
                 ),
                 violations = listOf(SafetyViolation.NON_FINITE_OR_INVALID_COMMAND),
                 overridden = false,
@@ -102,8 +103,18 @@ class SafetySupervisor(
         val targetBgMgdl = rawTargetBg?.takeIf { it.isFinite() }
         val insulinReqUnits = rawInsulinReq?.takeIf { it.isFinite() }
 
+        // Whether an SMB was allowed at all this run, whether or not one was asked for. Only shown, see
+        // ActuationCommand.smbAllowed: every branch below that blocks a bolus clears it too.
+        var smbAllowed = candidate.smbAllowed &&
+            constraints.smbAllowed &&
+            !constraints.tempBasalFallback &&
+            constraints.maxIobUnits > 0.0 &&
+            constraints.maxBolusUnits > 0.0 &&
+            !input.solverUsedFallback
+
         if (rateInvalid || durationInvalid || bolusInvalid || telemetryInvalid) {
             addViolation(SafetyViolation.NON_FINITE_OR_INVALID_COMMAND)
+            smbAllowed = false
             val availableGlucose = listOfNotNull(
                 glucose.estimatedPlasmaMmolL,
                 glucose.measuredCgmMmolL,
@@ -173,6 +184,7 @@ class SafetySupervisor(
                 capRate(effectiveBasalCap)
             }
             bolus = null
+            smbAllowed = false
             addViolation(SafetyViolation.STALE_OR_MISSING_CGM)
         }
 
@@ -191,10 +203,12 @@ class SafetySupervisor(
             rate = 0.0
             effectiveRateCap = 0.0
             bolus = null
+            smbAllowed = false
         } else if (safetyGlucoseMmolL != null && safetyGlucoseMmolL <= config.hypoFloorMmolL) {
             val rateReduced = capRate(effectiveBasalCap)
             val bolusSuppressed = bolus != null && bolus > 0.0
             bolus = null
+            smbAllowed = false
             if (rateReduced || bolusSuppressed) {
                 addViolation(SafetyViolation.HYPO_FLOOR_BASAL_CAP)
             }
@@ -223,6 +237,7 @@ class SafetySupervisor(
                 rate = 0.0
                 effectiveRateCap = 0.0
                 bolus = null
+                smbAllowed = false
             }
         }
 
@@ -232,6 +247,7 @@ class SafetySupervisor(
             val rateReduced = capRate(effectiveBasalCap)
             val bolusSuppressed = bolus != null && bolus > 0.0
             bolus = null
+            smbAllowed = false
             if (rateReduced || bolusSuppressed) {
                 addViolation(SafetyViolation.SET_FAILURE_CAP)
             }
@@ -241,6 +257,7 @@ class SafetySupervisor(
             val rateReduced = capRate(effectiveBasalCap)
             val bolusSuppressed = bolus != null && bolus > 0.0
             bolus = null
+            smbAllowed = false
             if (rateReduced || bolusSuppressed) {
                 addViolation(SafetyViolation.LGS_VIOLATION)
             }
@@ -261,11 +278,13 @@ class SafetySupervisor(
             addViolation(SafetyViolation.SOLVER_FALLBACK_SMB)
         }
 
-        if (bolus != null && bolus > 0.0 && constraints.lastBolusTimeMs > 0L) {
+        if (constraints.lastBolusTimeMs > 0L) {
             val elapsedMs = input.nowMs - constraints.lastBolusTimeMs
+            val askedForBolus = bolus != null && bolus > 0.0
             if (elapsedMs <= 0L || elapsedMs < config.minInterBolusLockoutMs) {
                 bolus = null
-                addViolation(SafetyViolation.MIN_INTER_BOLUS_LOCKOUT)
+                smbAllowed = false
+                if (askedForBolus) addViolation(SafetyViolation.MIN_INTER_BOLUS_LOCKOUT)
             } else if (constraints.smbIntervalMinutes > 0) {
                 val toleranceMs = if (constraints.smbIntervalMinutes >= 2) SMB_INTERVAL_TOLERANCE_MS else 0L
                 val gateMs = max(
@@ -274,7 +293,8 @@ class SafetySupervisor(
                 )
                 if (elapsedMs < gateMs) {
                     bolus = null
-                    addViolation(SafetyViolation.SMB_INTERVAL_GATE)
+                    smbAllowed = false
+                    if (askedForBolus) addViolation(SafetyViolation.SMB_INTERVAL_GATE)
                 }
             }
         }
@@ -303,7 +323,11 @@ class SafetySupervisor(
             rate = quantizeRateDown(allowedRate, constraints.basalStepUph, min(effectiveRateCap, maxSafeBasal))
             positiveTbrDeviation = max(0.0, (rate - scheduled) * durationHours)
             bolus = null
+            smbAllowed = false
             addViolation(SafetyViolation.JOINT_EXPOSURE_EXCEEDED)
+        }
+        if (constraints.maxIobUnits > 0.0 && positiveTbrDeviation >= exposureCapacity - 1e-9) {
+            smbAllowed = false
         }
 
         val currentBolus = bolus
@@ -356,7 +380,7 @@ class SafetySupervisor(
 
         if (violations.isEmpty()) {
             return SafetySupervisionResult(
-                command = candidate,
+                command = candidate.copy(smbAllowed = smbAllowed),
                 violations = emptyList(),
                 overridden = false,
                 reason = "OK"
@@ -384,7 +408,8 @@ class SafetySupervisor(
                 insulinReqUnits = 0.0,
                 limitingFactor = "SAFETY_POST_CHECK_SUSPEND",
                 reason = "Post-quantization safety invariant check failed; suspended delivery",
-                valid = true
+                valid = true,
+                smbAllowed = false
             )
             return SafetySupervisionResult(
                 command = safeFallback,
@@ -402,7 +427,8 @@ class SafetySupervisor(
             insulinReqUnits = insulinReqUnits,
             limitingFactor = limitingFactor,
             reason = reason,
-            valid = true
+            valid = true,
+            smbAllowed = smbAllowed
         )
         return SafetySupervisionResult(
             command = command,

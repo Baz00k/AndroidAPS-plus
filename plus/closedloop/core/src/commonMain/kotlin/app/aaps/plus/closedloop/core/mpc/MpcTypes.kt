@@ -68,5 +68,10 @@ data class ActuationCommand(
     val insulinReqUnits: Double? = null,
     val limitingFactor: String = "",
     val reason: String = "",
-    val valid: Boolean = true
+    val valid: Boolean = true,
+    /**
+     * Whether this run allowed an SMB at all, not whether it gave one: true also when none was needed, false
+     * when any gate blocked it. Only shown, see `RT.smbAllowed`; no dose depends on it.
+     */
+    val smbAllowed: Boolean = false
 )

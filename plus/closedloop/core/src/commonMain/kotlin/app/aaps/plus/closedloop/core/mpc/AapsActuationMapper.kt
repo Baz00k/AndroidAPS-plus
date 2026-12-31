@@ -257,6 +257,8 @@ object AapsActuationMapper {
             bolusUnits != null -> "SMB"
             else -> "TBR"
         }
+        // The same conditions the SMB itself passes, whether or not one was needed. See ActuationCommand.smbAllowed.
+        val smbAllowed = !hypoSuppress && !intervalGateActive && smbCap > 0.0
         val reason = when {
             solveResult.usedFallback -> solveResult.fallbackReason ?: "solver fallback"
             hypoSuppress -> "Current or predicted glucose below SMB threshold"
@@ -273,7 +275,8 @@ object AapsActuationMapper {
             insulinReqUnits = insulinReqUnits,
             limitingFactor = limiting,
             reason = reason,
-            valid = true
+            valid = true,
+            smbAllowed = smbAllowed
         )
     }
 

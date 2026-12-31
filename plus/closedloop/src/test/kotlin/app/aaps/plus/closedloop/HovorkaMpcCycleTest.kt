@@ -515,6 +515,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
 
         assertThat(smbOfThisRun()).isEqualTo(0.0)
         assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+        assertThat((plugin.lastAPSResult!!.rawData() as RT).smbAllowed).isFalse()
     }
 
     @Test
@@ -523,6 +524,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         sceneSets(isOn = true)
 
         assertThat(smbOfThisRun()).isGreaterThan(0.0)
+        assertThat((plugin.lastAPSResult!!.rawData() as RT).smbAllowed).isTrue()
     }
 
     @Test
@@ -552,6 +554,37 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
 
         assertThat(constraint.value()).isFalse()
         assertThat(constraint.getReasons()).contains("Sport")
+    }
+
+    private suspend fun runCycle(): APSResult {
+        plugin.invoke("test", false)
+        return checkNotNull(plugin.lastAPSResult)
+    }
+
+    private fun APSResult.smbWasAllowed(): Boolean = (rawData() as RT).smbAllowed == true
+
+    /** The supervisor and the mapper can still take the SMB away; the published flag has to follow them. */
+    @Test
+    fun `a run the smb gate blocked does not say smb was allowed`() = runTest {
+        whenever(persistenceLayer.getBolusesFromTime(any(), any())).thenReturn(
+            listOf(BS(timestamp = clockNow - 60_000L, utcOffset = 0L, amount = 0.3, type = BS.Type.SMB, iCfg = someICfg))
+        )
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+    }
+
+    @Test
+    fun `a run below the hypo floor does not say smb was allowed`() = runTest {
+        glucoseStatus = validGlucose(glucose = 78.0, delta = -3.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
     }
 
     @Test

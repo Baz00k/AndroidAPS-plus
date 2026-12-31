@@ -59,7 +59,9 @@ data class HovorkaCycleResult(
     val solveResult: MpcSolveResult? = null,
     val safetyResult: SafetySupervisionResult? = null,
     val setFailureStatus: SetFailureStatus? = null,
-    val uamStatus: UamStatus? = null
+    val uamStatus: UamStatus? = null,
+    /** The constraints the cycle really ran under, after the controller's own caps; null when none was reached. */
+    val effectiveConstraints: MpcConstraints? = null
 )
 
 class HovorkaMpcController(
@@ -374,7 +376,8 @@ class HovorkaMpcController(
             solveResult = solveResult,
             safetyResult = safetyResult,
             setFailureStatus = setFailureStatus,
-            uamStatus = uamStatus
+            uamStatus = uamStatus,
+            effectiveConstraints = effectiveConstraints
         )
     }
 

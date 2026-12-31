@@ -482,6 +482,7 @@ class HovorkaMpcTest {
         assertThat(equality.rateUph!!).isWithin(1e-9).of(1.0)
         assertThat(equality.bolusUnits).isNull()
         assertThat(0.9 + (equality.rateUph - scheduledBasalUph) * 0.5).isWithin(1e-9).of(1.0)
+        assertThat(equality.smbAllowed).isFalse()
 
         val aboveLimitConstraints = defaultConstraints().copy(maxIobUnits = 1.0, currentAppIobUnits = 1.2)
         val aboveLimit = AapsActuationMapper.map(
@@ -495,6 +496,7 @@ class HovorkaMpcTest {
         assertThat(aboveLimit.valid).isTrue()
         assertThat(aboveLimit.rateUph!!).isWithin(1e-9).of(scheduledBasalUph)
         assertThat(aboveLimit.bolusUnits).isNull()
+        assertThat(aboveLimit.smbAllowed).isFalse()
 
         val negativeDeviationConstraints = defaultConstraints().copy(
             scheduledBasalUph = 1.0,
@@ -513,6 +515,82 @@ class HovorkaMpcTest {
         assertThat(negativeDeviation.rateUph!!).isWithin(1e-9).of(0.0)
         assertThat(negativeDeviation.bolusUnits!!).isWithin(1e-9).of(0.2)
         assertThat(0.8 + 0.0 + negativeDeviation.bolusUnits).isAtMost(1.0 + 1e-9)
+        assertThat(negativeDeviation.smbAllowed).isTrue()
+    }
+
+    @Test
+    fun mapperReportsSmbAllowedFromTheGatesEvenWhenItNeedsNoBolus() {
+        val allowed = AapsActuationMapper.map(
+            solveResult = solverResult(1.0, 2.0, minPredicted = 6.0),
+            currentGlucoseMmolL = 8.0,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints(),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(allowed.bolusUnits).isNull()
+        assertThat(allowed.smbAllowed).isTrue()
+
+        val zeroMaxBolus = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 2.0, minPredicted = 5.0),
+            currentGlucoseMmolL = 12.0,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints().copy(maxBolusUnits = 0.0),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(zeroMaxBolus.bolusUnits).isNull()
+        assertThat(zeroMaxBolus.smbAllowed).isFalse()
+
+        val hypoSuppressed = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 1.0, minPredicted = 4.0),
+            currentGlucoseMmolL = 6.5,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints(),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(hypoSuppressed.smbAllowed).isFalse()
+
+        val intervalGated = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 1.0, minPredicted = 6.0),
+            currentGlucoseMmolL = 8.0,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints().copy(lastBolusTimeMs = 1_000_000L - 60_000L),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(intervalGated.smbAllowed).isFalse()
+
+        val lgs = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 2.0, minPredicted = 5.0),
+            currentGlucoseMmolL = 12.0,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints().copy(maxIobUnits = 0.0),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(lgs.smbAllowed).isFalse()
+
+        val hardLow = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 2.0, minPredicted = 5.5),
+            currentGlucoseMmolL = 4.2,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints(),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(hardLow.smbAllowed).isFalse()
+
+        val nearLow = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 2.0, minPredicted = 5.5),
+            currentGlucoseMmolL = 4.5,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints(),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+        assertThat(nearLow.smbAllowed).isFalse()
     }
 
     @Test
@@ -656,6 +734,7 @@ class HovorkaMpcTest {
         assertThat(suspend.limitingFactor).isEqualTo("FALLBACK_SUSPEND")
         assertThat(suspend.rateUph!!).isWithin(1e-9).of(0.0)
         assertThat(suspend.bolusUnits).isNull()
+        assertThat(suspend.smbAllowed).isFalse()
 
         val basal = AapsActuationMapper.map(
             solveResult = solverResult(scheduledBasalUph, scheduledBasalUph, minPredicted = 6.0, usedFallback = true, fallbackReason = "TIMEOUT"),
@@ -669,6 +748,7 @@ class HovorkaMpcTest {
         assertThat(basal.limitingFactor).isEqualTo("FALLBACK_BASAL")
         assertThat(basal.rateUph!!).isWithin(1e-9).of(scheduledBasalUph)
         assertThat(basal.bolusUnits).isNull()
+        assertThat(basal.smbAllowed).isFalse()
 
         // Even if a fallback solve result carries v0 > v1, SMB must remain strictly suppressed.
         val fallbackHighV0 = AapsActuationMapper.map(
@@ -681,6 +761,7 @@ class HovorkaMpcTest {
         )
         assertThat(fallbackHighV0.valid).isTrue()
         assertThat(fallbackHighV0.bolusUnits).isNull()
+        assertThat(fallbackHighV0.smbAllowed).isFalse()
     }
 
     @Test
@@ -697,6 +778,7 @@ class HovorkaMpcTest {
         assertThat(hardLow.rateUph!!).isWithin(1e-9).of(0.0)
         assertThat(hardLow.bolusUnits).isNull()
         assertThat(hardLow.limitingFactor).isEqualTo("HYPO_SUSPEND")
+        assertThat(hardLow.smbAllowed).isFalse()
 
         val nearLow = AapsActuationMapper.map(
             solveResult = solverResult(5.0, 2.0, minPredicted = 5.5),
@@ -709,6 +791,7 @@ class HovorkaMpcTest {
         assertThat(nearLow.valid).isTrue()
         assertThat(nearLow.rateUph!!).isAtMost(scheduledBasalUph + 1e-9)
         assertThat(nearLow.bolusUnits).isNull()
+        assertThat(nearLow.smbAllowed).isFalse()
     }
 
     @Test

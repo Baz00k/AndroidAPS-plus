@@ -246,6 +246,10 @@ class HovorkaMpcPlugin(
                 IOB = iobTotal.iob,
                 COB = mealData.mealCOB,
                 variable_sens = null,
+                // The decision this run really made, see ActuationCommand.smbAllowed. Only shown. An abort
+                // publishes no result, and then LoopPlugin keeps the previous run's: the overview goes by that
+                // one until it is older than its valid minutes, which is upstream's behaviour for every APS.
+                smbAllowed = cmd.smbAllowed,
                 predBGs = predictedBgs,
                 reason = StringBuilder(conciseReason),
                 consoleError = diagnostics
@@ -532,7 +536,8 @@ class HovorkaMpcPlugin(
                 violations = safety?.violations?.map { it.name } ?: emptyList(),
                 maxIobUnits = constraints.maxIobUnits,
                 lgsActive = constraints.maxIobUnits <= 0.0,
-                smbAllowed = constraints.smbAllowed,
+                // The same flag the result publishes, so the screen and the overview cannot disagree
+                smbAllowed = cmd.smbAllowed,
                 tempBasalFallback = constraints.tempBasalFallback
             ),
             setFailure = setStatus.toUiState()

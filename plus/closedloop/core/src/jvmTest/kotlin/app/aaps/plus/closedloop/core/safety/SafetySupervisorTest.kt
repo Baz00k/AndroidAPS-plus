@@ -4,6 +4,7 @@ import app.aaps.plus.closedloop.core.HovorkaUnits
 import app.aaps.plus.closedloop.core.mpc.ActuationCommand
 import app.aaps.plus.closedloop.core.mpc.MpcConstraints
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 
 class SafetySupervisorTest {
@@ -79,7 +80,8 @@ class SafetySupervisorTest {
         insulinReqUnits: Double? = 0.5,
         limitingFactor: String = "MPC",
         reason: String = "MPC TBR with SMB",
-        valid: Boolean = true
+        valid: Boolean = true,
+        smbAllowed: Boolean = true
     ) = ActuationCommand(
         rateUph = rateUph,
         durationMinutes = durationMinutes,
@@ -89,7 +91,8 @@ class SafetySupervisorTest {
         insulinReqUnits = insulinReqUnits,
         limitingFactor = limitingFactor,
         reason = reason,
-        valid = valid
+        valid = valid,
+        smbAllowed = smbAllowed
     )
 
     private fun input(
@@ -286,6 +289,7 @@ class SafetySupervisorTest {
         assertClose(result.command.rateUph, 0.8)
         assertThat(result.command.bolusUnits).isNull()
         assertThat(result.command.valid).isTrue()
+        assertThat(result.command.smbAllowed).isFalse()
     }
 
     @Test
@@ -1010,4 +1014,55 @@ class SafetySupervisorTest {
         assertThat(result.violations).contains(SafetyViolation.QUANTIZATION_NON_CONFORMANT)
         assertThat(result.command.bolusUnits).isNull()
     }
+    /**
+     * `smbAllowed` is only shown (see [ActuationCommand.smbAllowed]). It has to follow the decision this run
+     * really made, so a run whose SMB the supervisor took away does not claim one was allowed.
+     */
+    @Test
+    fun `smbAllowed follows what this run allowed, not what was asked for`() {
+        val supervisor = SafetySupervisor()
+        val plain = supervisor.supervise(input())
+        assertThat(plain.command.smbAllowed).isTrue()
+
+        val blocked = mapOf(
+            "stale CGM" to input(glucose = glucose(gapActive = true, lastKnown = 9.0)),
+            "future CGM" to input(glucose = glucose(estimated = 8.0, measured = 14.0, readingTimeMs = nowMs + 5 * 60_000L, lastKnown = 8.0, lastKnownDelta = 0.0)),
+            "hypo floor" to input(glucose = glucose(estimated = 4.6, measured = 4.6)),
+            "hard hypo" to input(glucose = glucose(estimated = 4.2, measured = 4.2)),
+            "predictive low" to input(glucose = glucose(estimated = 6.0, measured = 6.0, delta = -0.5, shortAvgDelta = -0.5)),
+            "set failure" to input(setFailureStatus = SetFailureStatus(state = SetFailureState.DETECTED, capsDeliveryAtScheduledBasal = true)),
+            "LGS" to input(constraints = constraints(maxIobUnits = 0.0)),
+            "SMB switched off" to input(constraints = constraints(smbAllowed = false)),
+            "max bolus zero" to input(constraints = constraints(maxBolusUnits = 0.0)),
+            "temp basal fallback" to input(constraints = constraints(tempBasalFallback = true)),
+            "solver fallback" to input(solverUsedFallback = true),
+            "interval gate" to input(constraints = constraints(lastBolusTimeMs = nowMs - 30_000L)),
+            "joint exposure" to input(
+                candidate = candidate(rateUph = 2.5, durationMinutes = 60, bolusUnits = 0.5),
+                constraints = constraints(maxIobUnits = 2.0, currentAppIobUnits = 1.0)
+            ),
+            "exposure fully used by the TBR" to input(
+                candidate = candidate(rateUph = 1.8, durationMinutes = 60, bolusUnits = null),
+                constraints = constraints(maxIobUnits = 1.0, currentAppIobUnits = 0.0)
+            )
+        )
+        blocked.forEach { (name, blockedInput) ->
+            assertWithMessage(name).that(supervisor.supervise(blockedInput).command.smbAllowed).isFalse()
+        }
+    }
+
+    /** Even when the run asked for no SMB at all, so nothing was taken away and no violation is recorded. */
+    @Test
+    fun `smbAllowed is false for a gate that no bolus ran into`() {
+        val noBolus = candidate(bolusUnits = null)
+        val gated = SafetySupervisor().supervise(
+            input(candidate = noBolus, constraints = constraints(lastBolusTimeMs = nowMs - 30_000L))
+        )
+        assertThat(gated.violations).isEmpty()
+        assertThat(gated.command.smbAllowed).isFalse()
+
+        val free = SafetySupervisor().supervise(input(candidate = noBolus))
+        assertThat(free.command.smbAllowed).isTrue()
+    }
+
 }
