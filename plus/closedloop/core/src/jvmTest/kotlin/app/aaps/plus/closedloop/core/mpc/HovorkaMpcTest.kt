@@ -518,6 +518,35 @@ class HovorkaMpcTest {
         assertThat(negativeDeviation.smbAllowed).isTrue()
     }
 
+    /**
+     * Max IOB 0 is not only the loop's low-glucose suspend: a CGM gap or a cold start holds delivery the same
+     * way. A log or a shadow report must not read as a hypo suspend at a high glucose.
+     */
+    @Test
+    fun mapperNamesWhyDeliveryIsHeldInsteadOfClaimingALowGlucoseSuspend() {
+        fun held(label: String?) = AapsActuationMapper.map(
+            solveResult = solverResult(5.0, 2.0, minPredicted = 5.0),
+            currentGlucoseMmolL = 12.0,
+            targetGlucoseMmolL = targetMmol,
+            constraints = defaultConstraints().copy(maxIobUnits = 0.0, basalHoldLabel = label),
+            config = MpcConfig(),
+            nowMs = 1_000_000L
+        )
+
+        val gap = held("CGM_GAP")
+        assertThat(gap.limitingFactor).isEqualTo("CGM_GAP")
+        assertThat(gap.reason).doesNotContain("Low-glucose")
+        assertThat(gap.rateUph!!).isAtMost(scheduledBasalUph + 1e-9)
+        assertThat(gap.bolusUnits).isNull()
+        assertThat(gap.smbAllowed).isFalse()
+
+        // The loop's own LGS mode keeps the wording it had
+        val lgs = held(null)
+        assertThat(lgs.limitingFactor).isEqualTo("LGS")
+        assertThat(lgs.reason).contains("Low-glucose suspend")
+        assertThat(lgs.smbAllowed).isFalse()
+    }
+
     @Test
     fun mapperReportsSmbAllowedFromTheGatesEvenWhenItNeedsNoBolus() {
         val allowed = AapsActuationMapper.map(

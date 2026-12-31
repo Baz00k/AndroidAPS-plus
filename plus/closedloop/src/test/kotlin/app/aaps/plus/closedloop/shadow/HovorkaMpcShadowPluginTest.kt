@@ -2,7 +2,10 @@ package app.aaps.plus.closedloop.shadow
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.aaps.core.data.model.BS
+import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.SourceSensor
+import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
 import app.aaps.core.data.plugin.PluginType
@@ -153,6 +156,17 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
         val anchorTime = clockNow - 8 * 3_600_000L
         val anchorTb = TB(timestamp = anchorTime, utcOffset = 0L, type = TB.Type.NORMAL, isAbsolute = true, rate = 1.0, duration = 5 * 60_000L)
         whenever(persistenceLayer.getBolusesFromTime(any(), any())).thenReturn(emptyList())
+        // An unbroken 5-minute stream of readings ending at the status timestamp, so the cycle is not the
+        // first one after a CGM gap
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenAnswer { invocation ->
+            val from = invocation.getArgument<Long>(0)
+            val to = invocation.getArgument<Long>(1)
+            generateSequence(clockNow - 60_000L) { it - 5 * 60_000L }
+                .takeWhile { it >= clockNow - 55 * 60_000L }
+                .filter { it in from..to }
+                .map { GV(timestamp = it, value = 120.0, raw = null, noise = null, trendArrow = TrendArrow.FLAT, sourceSensor = SourceSensor.UNKNOWN) }
+                .toList()
+        }
         whenever(persistenceLayer.getTemporaryBasalsActiveAt(any())).thenReturn(emptyList())
         whenever(persistenceLayer.getTemporaryBasalsStartingFromTime(any(), any())).thenReturn(emptyList())
         whenever(persistenceLayer.getExtendedBolusesActiveAt(any())).thenReturn(emptyList())
@@ -510,7 +524,7 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `shadow mode gates SMB on BooleanKey ApsUseSmb even when constraintsChecker permits SMB`() = runTest {
+    fun `shadow mode gates SMB on the SMB switch even when constraintsChecker permits SMB`() = runTest {
         enableAndStart()
         whenever(preferences.get(BooleanKey.ApsUseSmb)).thenReturn(false)
         var capturedRequest: HovorkaCycleRequest? = null

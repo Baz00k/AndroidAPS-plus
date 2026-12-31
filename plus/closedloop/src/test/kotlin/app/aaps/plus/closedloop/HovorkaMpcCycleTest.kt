@@ -95,15 +95,47 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         smbInForce = SmbSwitch.State(isOn, sceneName = name)
     }
 
-    /** A 5-minute stream of readings, the newest one [gapMinutes] before the reading the cycle runs on. */
-    private suspend fun readings(gapMinutes: Long = 5L) {
+    private fun readingAt(timestampMs: Long) =
+        GV(timestamp = timestampMs, value = 120.0, raw = null, noise = null, trendArrow = TrendArrow.FLAT, sourceSensor = SourceSensor.UNKNOWN)
+
+    /** The DB readings at these absolute timestamps, in any order; the query filters by range. */
+    private suspend fun stubReadingsAt(timestamps: List<Long>) {
         whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenAnswer { invocation ->
             val from = invocation.getArgument<Long>(0)
             val to = invocation.getArgument<Long>(1)
-            generateSequence(to + 1L - gapMinutes * 60_000L) { it - 5 * 60_000L }
-                .takeWhile { it >= from }
-                .map { GV(timestamp = it, value = 120.0, raw = null, noise = null, trendArrow = TrendArrow.FLAT, sourceSensor = SourceSensor.UNKNOWN) }
-                .toList()
+            timestamps.filter { it in from..to }.map(::readingAt)
+        }
+    }
+
+    /** Exactly these readings at offsets in minutes from [clockNow] (0 is the reading this cycle runs on). */
+    private suspend fun readingsAtOffsets(vararg minutesFromNow: Double) {
+        stubReadingsAt(minutesFromNow.map { clockNow + (it * 60_000.0).toLong() })
+    }
+
+    /**
+     * A stream of readings every [spacingMinutes], with the newest (the reading this cycle runs on) at the
+     * current [clockNow] and the one before it [gapBeforeCurrentMinutes] earlier. The default is an unbroken
+     * 5-minute stream with the current reading at the cycle's clock.
+     */
+    private suspend fun readings(
+        spacingMinutes: Double = 5.0,
+        gapBeforeCurrentMinutes: Double = spacingMinutes
+    ) {
+        val spacingMs = (spacingMinutes * 60_000.0).toLong()
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenAnswer { invocation ->
+            val from = invocation.getArgument<Long>(0)
+            val to = invocation.getArgument<Long>(1)
+            val currentMs = clockNow
+            val times = mutableListOf(currentMs)
+            if (spacingMs > 0) {
+                var t = currentMs - (gapBeforeCurrentMinutes * 60_000.0).toLong()
+                val oldest = currentMs - 55 * 60_000L
+                while (t >= oldest) {
+                    times.add(t)
+                    t -= spacingMs
+                }
+            }
+            times.filter { it in from..to }.map(::readingAt)
         }
     }
 
@@ -356,7 +388,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         for (value in listOf(0.0, -5.0, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN)) {
             glucoseStatus = validGlucose(glucose = value)
             whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer { glucoseStatus }
-        readings()
+            readings()
             assertWithMessage("getGlucoseStatusData($value)").that(plugin.getGlucoseStatusData(false)).isNull()
             invokeAndAssertCleared("invalid glucose $value")
         }
@@ -527,15 +559,6 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat((plugin.lastAPSResult!!.rawData() as RT).smbAllowed).isTrue()
     }
 
-    @Test
-    fun `with no scene the checkbox decides`() = runTest {
-        checkbox(isOn = false)
-        assertThat(smbOfThisRun()).isEqualTo(0.0)
-
-        checkbox(isOn = true)
-        assertThat(smbOfThisRun()).isGreaterThan(0.0)
-    }
-
     /** Once the scene has ended the switch is the checkbox again, with nothing to put back. */
     @Test
     fun `when the scene has ended the checkbox decides again`() = runTest {
@@ -556,12 +579,305 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat(constraint.getReasons()).contains("Sport")
     }
 
+    /**
+     * 4.0.2 runs the loop also when the last hour holds few readings. The first reading after a gap runs on the
+     * safe fallback: basal capped at the scheduled rate, no SMB.
+     */
+    @Test
+    fun `the first reading after a cgm gap caps the basal and gives no smb`() = runTest {
+        readings(gapBeforeCurrentMinutes = 35.0)
+
+        plugin.invoke("test", false)
+
+        val result = checkNotNull(plugin.lastAPSResult)
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat((result.rawData() as RT).smbAllowed).isFalse()
+        assertThat(result.reason).contains("CGM_GAP")
+        // The cycle counts as one in a gap, so the estimator does not assimilate this reading as one of a
+        // stream and the supervisor's stale branch holds the delivery
+        assertThat(plugin.uiState.value.safety!!.violations).contains("STALE_OR_MISSING_CGM")
+    }
+
+    @Test
+    fun `no readings at all before this one count as a gap`() = runTest {
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenReturn(emptyList())
+
+        plugin.invoke("test", false)
+
+        val result = checkNotNull(plugin.lastAPSResult)
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+    }
+
     private suspend fun runCycle(): APSResult {
         plugin.invoke("test", false)
         return checkNotNull(plugin.lastAPSResult)
     }
 
     private fun APSResult.smbWasAllowed(): Boolean = (rawData() as RT).smbAllowed == true
+
+    /**
+     * AAPS makes the readings in between up once the spacing passes 8 whole minutes (`createBucketedData5min`
+     * marks them `filledGap`) and `DeltaCalculator` reads them unfiltered, so above the approved 10-minute
+     * threshold no SMB goes out. The basal authority stays: that rule only takes the SMB away.
+     */
+    @Test
+    fun `readings more than ten minutes apart suppress the smb but leave the basal`() = runTest {
+        readings(gapBeforeCurrentMinutes = 12.0, spacingMinutes = 5.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        assertThat(result.reason).contains("made up")
+        // Not the basal hold: the rate may still go above the scheduled 1.00 U/h
+        assertThat(result.rate).isGreaterThan(1.0)
+    }
+
+    @Test
+    fun `exactly ten minutes is still a stream`() = runTest {
+        readings(gapBeforeCurrentMinutes = 10.0, spacingMinutes = 10.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isGreaterThan(0.0)
+        assertThat(result.smbWasAllowed()).isTrue()
+    }
+
+    /** Exactly 20 minutes is not yet the basal hold, which needs more than 20. */
+    @Test
+    fun `exactly twenty minutes suppresses the smb only`() = runTest {
+        readings(gapBeforeCurrentMinutes = 20.0, spacingMinutes = 5.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isGreaterThan(1.0)
+    }
+
+    @Test
+    fun `just over twenty minutes holds the delivery at the scheduled basal`() = runTest {
+        readings(gapBeforeCurrentMinutes = 20.5, spacingMinutes = 5.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+    }
+
+    @Test
+    fun `a one-minute sensor runs the normal cycle`() = runTest {
+        readings(gapBeforeCurrentMinutes = 1.0, spacingMinutes = 1.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isGreaterThan(0.0)
+        assertThat(result.smbWasAllowed()).isTrue()
+    }
+
+    /** The query answers newest first, but a backfill can arrive in any order and repeat a time. */
+    @Test
+    fun `backfilled and out-of-order readings are judged by their times`() = runTest {
+        readingsAtOffsets(-15.0, -5.0, -25.0, -10.0, 0.0, -5.0, -20.0, -30.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isGreaterThan(0.0)
+        assertThat(result.smbWasAllowed()).isTrue()
+    }
+
+    /** A backfill that left a hole inside the delta window is still a hole, whatever order it arrived in. */
+    @Test
+    fun `a hole inside the delta window suppresses the smb whatever the order`() = runTest {
+        readingsAtOffsets(0.0, -20.0, -5.0, -17.0, -25.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+    }
+
+    /**
+     * A hole whose newer reading is inside the delta window must measure the whole spacing to its predecessor.
+     * Clipping at the 20-minute window edge turned the 29.9-minute hole into 9.9 minutes and let the SMB out
+     * while AAPS had interpolated a bucket around T-15.1 that `shortAvgDelta` consumes.
+     */
+    @Test
+    fun `a hole starting inside the delta window measures the full spacing to its predecessor`() = runTest {
+        readingsAtOffsets(0.0, -5.0, -10.1, -40.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        // SMB only: the basal authority is untouched
+        assertThat(result.rate).isGreaterThan(1.0)
+    }
+
+    @Test
+    fun `a missing predecessor for a reading inside the delta window suppresses the smb`() = runTest {
+        readingsAtOffsets(0.0, -5.0, -10.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        assertThat(result.rate).isGreaterThan(1.0)
+    }
+
+    /**
+     * The bucketed `glucoseStatus.date` can be later than the current raw reading. Its own DB row must not be
+     * taken as a predecessor, or a >20-minute gap behind it is hidden and the basal hold is skipped.
+     */
+    @Test
+    fun `a bucket timestamp up to 90 seconds after the reading does not hide a gap`() = runTest {
+        // 5-minute path: bucket is 90 s after the newest raw reading, which is 35 minutes after its predecessor
+        readingsAtOffsets(-1.5, -36.5, -41.5, -46.5)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(result.reason).contains("CGM_GAP")
+    }
+
+    /** Same for the recalculated path, whose newest bucket can be up to 30 s after the reading it holds. */
+    @Test
+    fun `a recalculated bucket timestamp ahead of the reading does not hide a gap`() = runTest {
+        readingsAtOffsets(-0.5, -35.5, -40.5, -45.5)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(result.reason).contains("CGM_GAP")
+    }
+
+    /** A normal stream with the bucket timestamp shifted later must not be mistaken for a gap. */
+    @Test
+    fun `a shifted bucket timestamp on an unbroken stream keeps the normal cycle`() = runTest {
+        val times = mutableListOf(clockNow - 90_000L)
+        var t = clockNow - 90_000L - 60_000L
+        while (t >= clockNow - 50 * 60_000L) {
+            times.add(t)
+            t -= 60_000L
+        }
+        stubReadingsAt(times)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isGreaterThan(0.0)
+        assertThat(result.smbWasAllowed()).isTrue()
+    }
+
+    /**
+     * The recalculated path can also stamp the newest bucket up to 4.5 minutes before the raw reading. That
+     * shift must not make a 22-minute gap look like 17.5 minutes and skip the basal hold.
+     */
+    @Test
+    fun `a bucket timestamp behind the reading does not hide a gap`() = runTest {
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = clockNow - (4.5 * 60_000.0).toLong())
+        readingsAtOffsets(0.0, -22.0, -27.0, -32.0, -37.0, -42.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(result.reason).contains("CGM_GAP")
+    }
+
+    @Test
+    fun `a newer row written after bucketing does not mask a gap behind the current reading`() = runTest {
+        val bucketMs = clockNow
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = bucketMs)
+        clockNow = bucketMs + (4.5 * 60_000.0).toLong()
+        stubReadingsAt(listOf(bucketMs - 30 * 60_000L, bucketMs, bucketMs + 4 * 60_000L))
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(result.reason).contains("CGM_GAP")
+        assertThat(plugin.uiState.value.safety!!.violations).contains("STALE_OR_MISSING_CGM")
+    }
+
+    @Test
+    fun `a future dated row beyond the skew bound does not mask a gap`() = runTest {
+        val bucketMs = clockNow
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = bucketMs)
+        stubReadingsAt(listOf(bucketMs - 30 * 60_000L, bucketMs, bucketMs + 4 * 60_000L))
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isAtMost(1.0 + 1e-6)
+        assertThat(result.reason).contains("CGM_GAP")
+        assertThat(plugin.uiState.value.safety!!.violations).contains("STALE_OR_MISSING_CGM")
+    }
+
+    /**
+     * The cycles after a long gap: the basal authority comes back at once, the SMB only when the window the
+     * deltas are averaged over holds no made-up reading any more.
+     */
+    @Test
+    fun `the cycles after a gap keep the smb off until the delta window is clean`() = runTest {
+        // The gap ran from 40 to 5 minutes ago, so the cycle before this one was the first reading after it.
+        readingsAtOffsets(0.0, -5.0, -40.0)
+        val secondCycle = runCycle()
+        assertThat(secondCycle.smb).isEqualTo(0.0)
+        assertThat(secondCycle.smbWasAllowed()).isFalse()
+        // Basal authority is back: this is no longer the cycle in the gap
+        assertThat(secondCycle.rate).isGreaterThan(1.0)
+
+        // Later, with the window full of real readings again
+        clockNow += 10 * 60_000L
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = clockNow)
+        readings()
+        val laterCycle = runCycle()
+        assertThat(laterCycle.smbWasAllowed()).isTrue()
+    }
+
+    /**
+     * Walking through the cycles after a 35-minute gap with the raw stream growing by one reading each cycle:
+     * basal authority returns on the second cycle, SMB stays off while the gap boundary is inside the 20-minute
+     * window, and comes back once the window holds only post-gap readings.
+     */
+    @Test
+    fun `the smb returns only after the gap boundary leaves the delta window`() = runTest {
+        val gapEnd = clockNow
+        val preGap = listOf(-35.0, -40.0, -45.0).map { gapEnd + (it * 60_000.0).toLong() }
+        suspend fun cycleAt(offsetMinutes: Double) {
+            clockNow = gapEnd + (offsetMinutes * 60_000.0).toLong()
+            glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = clockNow)
+            val postGap = generateSequence(0.0) { it + 5.0 }.takeWhile { it <= offsetMinutes }
+                .map { gapEnd + (it * 60_000.0).toLong() }
+                .toList()
+            stubReadingsAt(postGap + preGap)
+            val result = runCycle()
+            assertThat(result.smbWasAllowed()).isFalse()
+            if (offsetMinutes >= 5.0) {
+                assertThat(result.rate).isGreaterThan(1.0)
+            }
+        }
+
+        cycleAt(0.0)   // first reading after the gap: basal hold
+        cycleAt(5.0)
+        cycleAt(10.0)
+        cycleAt(15.0)
+        cycleAt(20.0)
+
+        clockNow = gapEnd + 25 * 60_000L
+        glucoseStatus = validGlucose(glucose = 220.0, delta = 12.0, date = clockNow)
+        stubReadingsAt(
+            generateSequence(0.0) { it + 5.0 }.takeWhile { it <= 25.0 }
+                .map { gapEnd + (it * 60_000.0).toLong() }.toList() + preGap
+        )
+        val clean = runCycle()
+        assertThat(clean.smbWasAllowed()).isTrue()
+        assertThat(clean.smb).isGreaterThan(0.0)
+    }
 
     /** The supervisor and the mapper can still take the SMB away; the published flag has to follow them. */
     @Test
@@ -585,6 +901,53 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat(result.smb).isEqualTo(0.0)
         assertThat(result.smbWasAllowed()).isFalse()
         assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+    }
+
+    /** A hold at a high glucose must not be logged as a low-glucose suspend. */
+    @Test
+    fun `the gap hold does not claim a hypo suspend`() = runTest {
+        readings(gapBeforeCurrentMinutes = 35.0)
+
+        val result = runCycle()
+
+        assertThat(result.reason).contains("CGM_GAP")
+        assertThat(result.reason).doesNotContain("Low-glucose suspend")
+        assertThat(result.reason).doesNotContain("hypo")
+    }
+
+    /** A low reading right after a gap suspends; it must not merely be capped at the scheduled basal. */
+    @Test
+    fun `a low reading after a gap suspends`() = runTest {
+        readings(gapBeforeCurrentMinutes = 35.0)
+        glucoseStatus = validGlucose(glucose = 68.0, delta = -4.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.smbWasAllowed()).isFalse()
+        assertThat(result.rate).isWithin(1e-6).of(0.0)
+    }
+
+    @Test
+    fun `a reading at 4_5 mmol_l after a gap also suspends`() = runTest {
+        readings(gapBeforeCurrentMinutes = 35.0)
+        glucoseStatus = validGlucose(glucose = 81.0, delta = -2.0)
+
+        val result = runCycle()
+
+        assertThat(result.smb).isEqualTo(0.0)
+        assertThat(result.rate).isWithin(1e-6).of(0.0)
+    }
+
+    @Test
+    fun `an unbroken stream of readings runs the normal cycle`() = runTest {
+        readings()
+
+        plugin.invoke("test", false)
+
+        val result = checkNotNull(plugin.lastAPSResult)
+        assertThat(result.rate > 1.0 + 1e-6 || result.smb > 0.0).isTrue()
+        assertThat((result.rawData() as RT).smbAllowed).isTrue()
     }
 
     @Test

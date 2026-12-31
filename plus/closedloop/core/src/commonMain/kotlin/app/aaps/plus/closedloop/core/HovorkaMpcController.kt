@@ -234,18 +234,17 @@ class HovorkaMpcController(
         ) {
             request.constraints.copy(
                 maxIobUnits = 0.0,
-                smbAllowed = false
+                smbAllowed = false,
+                basalHoldLabel = request.constraints.basalHoldLabel ?: "COLD_START"
             )
         } else {
             request.constraints
         }
 
         val estimatedPlasmaMmol = snapshot.state.plasmaGlucoseMmol(snapshot.adaptedParameters)
-        val measuredMmol = if (!request.measurement.gapActive && request.measurement.glucoseMgdl != null) {
-            HovorkaUnits.mgdlToMmol(request.measurement.glucoseMgdl)
-        } else {
-            null
-        }
+        // A reading is kept for the safety evidence even while a gap is running: the estimator does not
+        // assimilate it then, but the hypo floor and the hard suspend must still see the newest measurement.
+        val measuredMmol = request.measurement.glucoseMgdl?.let { HovorkaUnits.mgdlToMmol(it) }
         val measuredReadingTimeMs = if (measuredMmol != null) {
             request.measurement.readingTimeMs ?: request.nowMs
         } else {

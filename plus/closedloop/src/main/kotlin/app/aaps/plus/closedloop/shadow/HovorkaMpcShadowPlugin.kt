@@ -400,6 +400,7 @@ class HovorkaMpcShadowPlugin(
                             buildShadowDecision(
                                 result = stepResult,
                                 constraints = prepared.constraints,
+                                safeFallbackReason = prepared.safeFallbackReason,
                                 wallClockMs = elapsedMs(wallStartNs)
                             )
                         }
@@ -525,6 +526,7 @@ class HovorkaMpcShadowPlugin(
     private fun buildShadowDecision(
         result: HovorkaCycleResult,
         constraints: MpcConstraints,
+        safeFallbackReason: String?,
         wallClockMs: Double
     ): ShadowLogDecision {
         val cmd = result.command
@@ -554,7 +556,7 @@ class HovorkaMpcShadowPlugin(
             bolusUnits = bolusUnits,
             eventualBgMgdl = finiteOrNull(cmd.eventualBgMgdl),
             targetBgMgdl = finiteOrNull(cmd.targetBgMgdl),
-            reason = validationFailure ?: cmd.reason,
+            reason = validationFailure ?: (cmd.reason + (safeFallbackReason?.let { ": $it" } ?: "")),
             valid = validationFailure == null && cmd.valid,
             limitingFactor = cmd.limitingFactor,
             estimatedPlasmaMgdl = estPlasma,

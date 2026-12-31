@@ -17,7 +17,13 @@ data class MpcConstraints(
     val lastBolusTimeMs: Long = 0L,
     val maxSmbBasalMinutes: Int = 30,
     val currentTempRateUph: Double = 0.0,
-    val currentTempRemainingMinutes: Int = 0
+    val currentTempRemainingMinutes: Int = 0,
+    /**
+     * Why delivery is held at the scheduled basal with [maxIobUnits] 0 although the loop is not in its
+     * low-glucose-suspend mode, for example a CGM gap or a cold start. Shown instead of the LGS wording, so a
+     * log or a shadow report does not claim a hypo suspend at a high glucose. Null when LGS itself holds it.
+     */
+    val basalHoldLabel: String? = null
 )
 
 data class MpcConfig(

@@ -166,13 +166,18 @@ class SafetySupervisor(
 
         var staleSuspend = false
         if (stale) {
-            val lastBg = glucose.lastKnownCgmMmolL
-                ?: (if (!futureSkewed) glucose.measuredCgmMmolL else null)
-                ?: glucose.estimatedPlasmaMmolL
-            val lastDelta = glucose.lastKnownCgmDeltaMmolLPer5Min
-                ?: (if (!futureSkewed) glucose.cgmShortAvgDeltaMmolLPer5Min else null)
-                ?: (if (!futureSkewed) glucose.cgmDeltaMmolLPer5Min else null)
-                ?: 0.0
+            // Any trustworthy low reading must be able to suspend, including a stale reading that the
+            // controller kept out of its lastKnown state. Future-dated readings stay excluded.
+            val lastBg = listOfNotNull(
+                glucose.lastKnownCgmMmolL,
+                if (!futureSkewed) glucose.measuredCgmMmolL else null,
+                glucose.estimatedPlasmaMmolL
+            ).minOrNull()
+            val lastDelta = listOfNotNull(
+                glucose.lastKnownCgmDeltaMmolLPer5Min,
+                if (!futureSkewed) glucose.cgmShortAvgDeltaMmolLPer5Min else null,
+                if (!futureSkewed) glucose.cgmDeltaMmolLPer5Min else null
+            ).minOrNull() ?: 0.0
             val fallingTowardHypo = lastBg != null &&
                 lastDelta < -0.15 &&
                 lastBg + 3.0 * lastDelta <= config.hardHypoSuspendMmolL

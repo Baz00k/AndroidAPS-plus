@@ -30,6 +30,12 @@ backup-and-delete rollback before installing stock AAPS in place (`adb install -
 | `app/src/androidTest/kotlin/app/aaps/plus/closedloop/HovorkaMpcShadowAndRollbackTest.kt` | Hard shadow isolation, timeout/exception containment, and real Room SQLite rollback/backup preserving SMB and therapy rows (2 tests) |
 | `app/src/androidTestPumps/dana/danars/kotlin/app/aaps/plus/closedloop/HovorkaMpcFaultScenarioTest.kt` | Composed Dana-i BLE emulator faults: TBR failure, SMB failure and one-shot `tempBasalFallback`, lost-answer/partial bolus reconciliation, restart and SMB interval gate (4 tests). Added to the `androidTestFull` and `androidTestPumpcontrol` source sets when `:pump:dana:danars` is in `settings.gradle` |
 
+A sensor whose readings are more than 10 minutes apart leaves the plugin without an SMB, and more than 20
+minutes apart leaves it on basal only, for as long as that sensor is used (see
+[stage5-plugin.md](stage5-plugin.md)). This raises no notification: the reason of every cycle and the status
+screen say it, AAPS already reports data quality through `BgQualityCheck`, and the plugin runs only in an
+engineering dev build. Whether the user should be alarmed about it is the maintainer's call.
+
 Run instrumented tests only on an emulator you started: the tests clear app settings. Build with
 `:app:assembleFullDebug :app:assembleFullDebugAndroidTest`, install on the emulator, then run a class with:
 

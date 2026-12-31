@@ -223,7 +223,8 @@ class HovorkaMpcPlugin(
             }
 
             val predictedBgs = buildPredictions(glucoseStatus.glucose, cycleResult)
-            val conciseReason = buildReason(cmd, cycleResult)
+            val conciseReason = buildReason(cmd, cycleResult) +
+                (prepared.safeFallbackReason?.let { ": $it" } ?: "")
             val diagnostics = if (preferences.get(ClosedLoopBooleanKey.Diagnostics)) {
                 buildDiagnostics(now, glucoseStatus, constraints, cycleResult)
             } else {

@@ -43,6 +43,8 @@ import app.aaps.plus.closedloop.core.model.InsulinFormulation
 import app.aaps.plus.closedloop.core.model.SubjectPersonalizationInput
 import app.aaps.plus.closedloop.core.mpc.ActuationCommand
 import app.aaps.plus.closedloop.core.mpc.MpcConstraints
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
@@ -64,7 +66,9 @@ internal data class PreparedHovorkaCycle(
     val inputConstraints: ConstraintObject<Double>,
     val constraints: MpcConstraints,
     val request: HovorkaCycleRequest,
-    val latestSiteChangeMs: Long?
+    val latestSiteChangeMs: Long?,
+    /** Why this cycle runs on the safe fallback (basal capped, no SMB), or null when it does not. */
+    val safeFallbackReason: String? = null
 )
 
 /**
@@ -282,6 +286,10 @@ internal class HovorkaCyclePreparer(
         val isNewReading = glucoseStatus.date != lastProcessedGlucoseDateMs
         val flatBGsDetected = bgQualityCheck.state == BgQualityCheck.State.FLAT
 
+        // What the readings behind this one allow. 4.0.2 runs the loop also when the last hour holds few
+        // readings, so a cycle can sit right after a CGM gap.
+        val stream = readingStreamState(glucoseStatus.date, now)
+        val effectiveMaxIob = if (stream.holdsBasal) 0.0 else maxIob
         val constraints = MpcConstraints(
             scheduledBasalUph = pumpBaseBasalUph,
             maxBasalUph = maxBasal,
@@ -289,17 +297,18 @@ internal class HovorkaCyclePreparer(
             maxDailySafetyMultiplier = maxDailyMultiplier,
             currentBasalSafetyMultiplier = maxCurrentBasalMultiplier,
             maxBolusUnits = maxBolus,
-            maxIobUnits = maxIob,
+            maxIobUnits = effectiveMaxIob,
             currentAppIobUnits = iobTotal.iob,
             basalStepUph = basalStepUph,
             bolusStepUnits = bolusStepUnits,
-            smbAllowed = smbAllowed && !tempBasalFallback,
+            smbAllowed = smbAllowed && !tempBasalFallback && !stream.holdsSmb,
             tempBasalFallback = tempBasalFallback,
             smbIntervalMinutes = smbIntervalMinutes,
             lastBolusTimeMs = lastBolusTimeMs,
             maxSmbBasalMinutes = maxSmbBasalMinutes,
             currentTempRateUph = currentTemp.rate,
-            currentTempRemainingMinutes = currentTemp.duration
+            currentTempRemainingMinutes = currentTemp.duration,
+            basalHoldLabel = if (stream.holdsBasal) CGM_GAP_LABEL else null
         )
 
         val request = HovorkaCycleRequest(
@@ -317,7 +326,9 @@ internal class HovorkaCyclePreparer(
                 timeMs = now,
                 glucoseMgdl = glucoseStatus.glucose,
                 isNewReading = isNewReading,
-                gapActive = false,
+                // A gap this long means the estimator must not assimilate this reading as one of a stream:
+                // it also tells the UAM tracker, the set-failure detector and the supervisor that one ran.
+                gapActive = stream.holdsBasal,
                 flatBGsDetected = flatBGsDetected,
                 readingTimeMs = glucoseStatus.date,
                 deltaMgdlPer5Min = glucoseStatus.delta,
@@ -344,9 +355,105 @@ internal class HovorkaCyclePreparer(
                 inputConstraints = inputConstraints,
                 constraints = constraints,
                 request = request,
-                latestSiteChangeMs = historySnapshot.latestSiteChangeMs
+                latestSiteChangeMs = historySnapshot.latestSiteChangeMs,
+                safeFallbackReason = stream.reason
             )
         )
+    }
+
+    /**
+     * What the readings behind the one this cycle runs on allow.
+     *
+     * @param holdsBasal delivery held at the scheduled basal, no SMB, and the cycle counts as one in a gap
+     * @param holdsSmb no SMB this cycle; the basal authority is untouched
+     * @param reason which rule holds it, for the result's reason text; null when nothing does
+     */
+    internal data class ReadingStreamState(
+        val holdsBasal: Boolean = false,
+        val holdsSmb: Boolean = false,
+        val reason: String? = null
+    )
+
+    /**
+     * Two rules, both of which only ever remove insulin.
+     *
+     * Above [BASAL_HOLD_GAP_MINUTES] with no reading, the readings the estimator and the deltas rest on are
+     * gone: that cycle runs on the fallback the cold start uses, basal only.
+     *
+     * Above [SMB_HOLD_GAP_MINUTES], AAPS can make the readings in between up. `createBucketedData5min`
+     * interpolates once the spacing passes 8 whole minutes and marks the points `filledGap`
+     * (`AutosensDataStoreObject.kt`), and `DeltaCalculator` reads them unfiltered, so `delta` and
+     * `shortAvgDelta` can be pure interpolation. Interpolation understates a fall, which is the direction that
+     * would let an SMB go out against a drop, so no SMB goes out while any such spacing is inside the window
+     * the deltas are averaged over ([SMB_HOLD_WINDOW_MINUTES], covering `shortAvgDelta`'s 17.5 minutes).
+     * This also covers the cycles that follow a long gap, whose delta windows still reach into it. The
+     * approved threshold is [SMB_HOLD_GAP_MINUTES] even though the 5-minute bucketing pass interpolates from
+     * 8 whole minutes on.
+     */
+    private suspend fun readingStreamState(readingTimeMs: Long, nowMs: Long): ReadingStreamState {
+        val queryFromMs = readingTimeMs - (GAP_LOOKBACK_MINUTES * 60_000L + BUCKET_AHEAD_MAX_MS)
+        val queryToMs = readingTimeMs + BUCKET_BEHIND_MAX_MS
+        val readings = try {
+            persistenceLayer.getBgReadingsDataFromTimeToTime(queryFromMs, queryToMs, ascending = false)
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Could not read the recent glucose values: ${e.message}")
+            return ReadingStreamState(holdsBasal = true, holdsSmb = true, reason = "Recent glucose values unreadable: $CGM_GAP_LABEL")
+        }
+        val futureCutoffMs = nowMs + controllerConfig.safety.maxFutureSkewMs
+        // Backfilled rows arrive in any order and a source can write the same time twice.
+        val times = readings
+            .filter {
+                it.isValid && it.value.isFinite() && it.value > 0.0 &&
+                    it.timestamp > 0L && it.timestamp <= futureCutoffMs
+            }
+            .map { it.timestamp }
+            .distinct()
+            .sortedDescending()
+
+        // AAPS' bucketed timestamp (glucoseStatus.date) can sit up to BUCKET_AHEAD_MAX_MS after the newest raw
+        // reading or BUCKET_BEHIND_MAX_MS before it. The row closest to it is the reading this cycle runs on;
+        // ties prefer the older reading, and counting the row as a predecessor would hide a gap behind it.
+        val currentMs = times
+            .filter { it >= readingTimeMs - BUCKET_AHEAD_MAX_MS && it <= readingTimeMs + BUCKET_BEHIND_MAX_MS }
+            .minWithOrNull(compareBy<Long> { abs(it - readingTimeMs) }.thenBy { it })
+            ?: readingTimeMs
+        val before = times.filter { it < currentMs }
+
+        val newestBefore = before.firstOrNull()
+            ?: return ReadingStreamState(holdsBasal = true, holdsSmb = true, reason = "No glucose reading before this one: $CGM_GAP_LABEL")
+        val ageMinutes = (currentMs - newestBefore) / 60_000.0
+        if (ageMinutes > BASAL_HOLD_GAP_MINUTES) {
+            return ReadingStreamState(
+                holdsBasal = true,
+                holdsSmb = true,
+                reason = "$CGM_GAP_LABEL of ${ceil(ageMinutes).toInt()} min: delivery held at or below scheduled basal, SMB suppressed"
+            )
+        }
+
+        // Every spacing whose newer reading is inside the delta window, measured to its full predecessor:
+        // clipping the last spacing at the window edge would undercount a hole starting inside the window.
+        // Anchoring the window at the earlier of bucket and raw timestamp widens it, never narrows it.
+        val windowEdgeMs = minOf(readingTimeMs, currentMs) - SMB_HOLD_WINDOW_MINUTES * 60_000L
+        var previousMs = currentMs
+        var widestGapMinutes = 0.0
+        for (timestamp in before) {
+            if (previousMs < windowEdgeMs) break
+            widestGapMinutes = max(widestGapMinutes, (previousMs - timestamp) / 60_000.0)
+            previousMs = timestamp
+        }
+        if (widestGapMinutes > SMB_HOLD_GAP_MINUTES) {
+            return ReadingStreamState(
+                holdsSmb = true,
+                reason = "Readings ${ceil(widestGapMinutes).toInt()} min apart, so the deltas are partly made up: SMB suppressed"
+            )
+        }
+        if (previousMs >= windowEdgeMs) {
+            return ReadingStreamState(
+                holdsSmb = true,
+                reason = "No glucose reading before the delta window: deltas may be partly made up, SMB suppressed"
+            )
+        }
+        return ReadingStreamState()
     }
 
     private fun checkLimit(
@@ -377,6 +484,32 @@ internal class HovorkaCyclePreparer(
         private const val DEFAULT_PEAK_MINUTES = 55
         private const val DEFAULT_DIA_HOURS = 5.0
         private const val DEFAULT_MAX_SMB_BASAL_MINUTES = 30
+        private const val GAP_LOOKBACK_MINUTES = 45L
+
+        /**
+         * How far the bucketed `GlucoseStatusSMB.date` can sit after the newest raw DB reading. The 5-minute
+         * pass moves the grid by up to 90 s and tolerates up to 90 s of spacing drift; the recalculated pass
+         * stamps the newest bucket at most 30 s after the reading it holds.
+         */
+        private const val BUCKET_AHEAD_MAX_MS = 4 * 60_000L
+
+        /**
+         * How far the bucketed timestamp can sit before the newest raw reading. The recalculated pass steps a
+         * whole grid point back when its grid point is more than 30 s after the newest reading, so the bucket
+         * can trail the reading by up to 4.5 minutes.
+         */
+        private const val BUCKET_BEHIND_MAX_MS = 5 * 60_000L
+
+        /** Above this, with no reading at all, delivery is held at the scheduled basal. */
+        internal const val BASAL_HOLD_GAP_MINUTES = 20.0
+
+        /** Above this, AAPS interpolates the readings in between, so no SMB goes out. */
+        internal const val SMB_HOLD_GAP_MINUTES = 10.0
+
+        /** How far back the SMB rule looks: `shortAvgDelta` averages over the last 17.5 minutes. */
+        internal const val SMB_HOLD_WINDOW_MINUTES = 20L
+
+        internal const val CGM_GAP_LABEL = "CGM_GAP"
         private const val TOLERANCE = 1e-6
 
         fun validateCommand(

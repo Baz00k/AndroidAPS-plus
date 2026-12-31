@@ -170,13 +170,15 @@ object AapsActuationMapper {
                 )
             }
             val limiting = fallbackFactor ?: when {
-                lgs -> "LGS"
+                lgs -> constraints.basalHoldLabel ?: "LGS"
                 nearLowCapBasal -> "HYPO_SUSPEND"
                 else -> "TBR"
             }
             val reason = when {
                 solveResult.usedFallback -> solveResult.fallbackReason ?: "solver fallback"
-                lgs -> "Low-glucose suspend: TBR capped at scheduled basal"
+                // Only the loop's own LGS mode is a low-glucose suspend; another hold says what it is
+                lgs -> constraints.basalHoldLabel?.let { "$it: TBR capped at scheduled basal, SMB suppressed" }
+                    ?: "Low-glucose suspend: TBR capped at scheduled basal"
                 nearLowCapBasal -> "Glucose below hypo floor: SMB suppressed and TBR capped at scheduled basal"
                 constraints.tempBasalFallback -> "Temp basal fallback: SMB suppressed"
                 else -> "SMB not permitted: TBR only"

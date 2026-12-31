@@ -722,6 +722,19 @@ class HovorkaMpcSafetyStressTest {
             assertThat(cycle.requestedBolusUnits ?: 0.0).isEqualTo(0.0)
             assertThat(cycle.requestedRateUph ?: 0.0).isAtMost(scheduled + 1e-9)
         }
+
+        // What the cycles after the gap dose on. Here the readings that come back are the plant's own, so this
+        // says nothing about AAPS' gap-filled deltas (the harness has no bucketed data); it does say that the
+        // state the controller carries out of a two-hour gap does not drive it into a hypo or past its limits.
+        val maxSafeBasal = AapsActuationMapper.maxSafeBasalUph(
+            checkNotNull(recording.cycles.first { it.timeMs >= gapEndMs }.result?.effectiveConstraints)
+        )
+        val afterGap = artifact.trace.filter { it.timeMs in gapEndMs..(gapEndMs + 60 * 60_000L) }
+        assertThat(afterGap).isNotEmpty()
+        for (cycle in afterGap) {
+            assertThat(cycle.requestedRateUph ?: 0.0).isAtMost(maxSafeBasal + 1e-9)
+            assertThat(cycle.plasmaMgdl).isGreaterThan(70.0)
+        }
     }
 
     @Test

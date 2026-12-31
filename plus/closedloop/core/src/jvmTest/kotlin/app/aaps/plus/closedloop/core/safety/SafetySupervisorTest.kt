@@ -293,6 +293,57 @@ class SafetySupervisorTest {
     }
 
     @Test
+    fun `stale or gap low reading suspends even when a higher last known bg exists`() {
+        val staleLow = glucose(
+            estimated = 8.0,
+            measured = 4.5,
+            readingTimeMs = nowMs - 13 * 60_000L,
+            lastKnown = 10.0,
+            lastKnownDelta = 0.0
+        )
+        val result = SafetySupervisor().supervise(
+            input(candidate = candidate(rateUph = 2.0, bolusUnits = 0.4), glucose = staleLow)
+        )
+        assertThat(result.command.limitingFactor).isEqualTo("STALE_CGM_SUSPEND")
+        assertClose(result.command.rateUph, 0.0)
+        assertThat(result.command.bolusUnits).isNull()
+        assertThat(result.command.smbAllowed).isFalse()
+
+        val gapLow = glucose(
+            estimated = 8.0,
+            measured = 4.5,
+            readingTimeMs = nowMs - 60_000L,
+            gapActive = true,
+            lastKnown = 10.0
+        )
+        val gapResult = SafetySupervisor().supervise(
+            input(candidate = candidate(rateUph = 2.0, bolusUnits = 0.4), glucose = gapLow)
+        )
+        assertThat(gapResult.command.limitingFactor).isEqualTo("STALE_CGM_SUSPEND")
+        assertClose(gapResult.command.rateUph, 0.0)
+        assertThat(gapResult.command.bolusUnits).isNull()
+        assertThat(gapResult.command.smbAllowed).isFalse()
+    }
+
+    @Test
+    fun `future dated low reading is not trusted for the stale branch`() {
+        val futureLow = glucose(
+            estimated = 8.0,
+            measured = 3.0,
+            readingTimeMs = nowMs + 5 * 60_000L,
+            lastKnown = 8.0,
+            lastKnownDelta = 0.0
+        )
+        val result = SafetySupervisor().supervise(
+            input(candidate = candidate(rateUph = 2.0, bolusUnits = 0.4), glucose = futureLow)
+        )
+        assertThat(result.command.limitingFactor).isEqualTo("STALE_CGM_BASAL_CAP")
+        assertClose(result.command.rateUph, 0.8)
+        assertThat(result.command.bolusUnits).isNull()
+        assertThat(result.command.smbAllowed).isFalse()
+    }
+
+    @Test
     fun `stale cgm with low last known bg suspends`() {
         val stale = glucose(
             estimated = null,

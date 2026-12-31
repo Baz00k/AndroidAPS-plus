@@ -377,6 +377,218 @@ class HovorkaMpcControllerTest {
     }
 
     @Test
+    fun gapCycleWithLowReadingSuspendsInsteadOfOnlyCappingBasal() {
+        val t0 = 70_000L * 60_000L
+        val pers = basePersonalization()
+        val hist = history()
+        val gapConstraints = baseConstraints(1.0).copy(maxIobUnits = 0.0, smbAllowed = false, basalHoldLabel = "CGM_GAP")
+
+        // 68 mg/dL (3.8 mmol/L) is a hard hypo; 81 mg/dL (4.5 mmol/L) is below the stale/gap suspend floor.
+        for (lowBg in listOf(68.0, 81.0)) {
+            val controller = HovorkaMpcController(nanoTimeProvider = { 0L })
+            for (step in 0..3) {
+                val now = t0 + step * 5 * 60_000L
+                controller.step(
+                    HovorkaCycleRequest(
+                        nowMs = now,
+                        personalization = pers,
+                        measurement = EstimatorMeasurement(now, 180.0, isNewReading = true, gapActive = false, readingTimeMs = now),
+                        insulinHistory = hist,
+                        announcedCarbs = emptyList(),
+                        targetMinMgdl = 100.0,
+                        targetMaxMgdl = 110.0,
+                        constraints = baseConstraints(1.0)
+                    )
+                )
+            }
+            val gapTime = t0 + 25 * 60_000L
+            val result = controller.step(
+                HovorkaCycleRequest(
+                    nowMs = gapTime,
+                    personalization = pers,
+                    measurement = EstimatorMeasurement(gapTime, lowBg, isNewReading = true, gapActive = true, readingTimeMs = gapTime),
+                    insulinHistory = hist,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = gapConstraints
+                )
+            )
+            assertThat(result.command.valid).isTrue()
+            assertThat(result.command.rateUph).isWithin(1e-9).of(0.0)
+            assertThat(result.command.bolusUnits).isNull()
+            assertThat(result.command.smbAllowed).isFalse()
+            assertThat(result.safetyResult!!.violations).contains(
+                app.aaps.plus.closedloop.core.safety.SafetyViolation.STALE_OR_MISSING_CGM
+            )
+        }
+    }
+
+    @Test
+    fun gapCycleWithHighReadingCapsAtScheduledBasalWithoutLowGlucoseReasonAndNextCyclesRecover() {
+        val controller = HovorkaMpcController(nanoTimeProvider = { 0L })
+        val t0 = 80_000L * 60_000L
+        val pers = basePersonalization()
+        val hist = history()
+        val gapConstraints = baseConstraints(1.0).copy(maxIobUnits = 0.0, smbAllowed = false, basalHoldLabel = "CGM_GAP")
+
+        for (step in 0..3) {
+            val now = t0 + step * 5 * 60_000L
+            controller.step(
+                HovorkaCycleRequest(
+                    nowMs = now,
+                    personalization = pers,
+                    measurement = EstimatorMeasurement(now, 180.0, isNewReading = true, gapActive = false, readingTimeMs = now),
+                    insulinHistory = hist,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = baseConstraints(1.0)
+                )
+            )
+        }
+        val gapTime = t0 + 25 * 60_000L
+        val gapResult = controller.step(
+            HovorkaCycleRequest(
+                nowMs = gapTime,
+                personalization = pers,
+                measurement = EstimatorMeasurement(gapTime, 216.0, isNewReading = true, gapActive = true, readingTimeMs = gapTime),
+                insulinHistory = hist,
+                announcedCarbs = emptyList(),
+                targetMinMgdl = 100.0,
+                targetMaxMgdl = 110.0,
+                constraints = gapConstraints
+            )
+        )
+        assertThat(gapResult.command.valid).isTrue()
+        assertThat(gapResult.command.rateUph!!).isAtMost(1.0 + 1e-9)
+        assertThat(gapResult.command.bolusUnits).isNull()
+        assertThat(gapResult.command.smbAllowed).isFalse()
+        assertThat(gapResult.command.reason).doesNotContain("Low-glucose")
+        assertThat(gapResult.command.reason).doesNotContain("hypo")
+        assertThat(gapResult.command.limitingFactor).isEqualTo("STALE_CGM_BASAL_CAP")
+
+        // The next two cycles are normal again: the gap did not poison last-known CGM state or the estimator.
+        for (step in 1..2) {
+            val now = gapTime + step * 5 * 60_000L
+            val result = controller.step(
+                HovorkaCycleRequest(
+                    nowMs = now,
+                    personalization = pers,
+                    measurement = EstimatorMeasurement(now, 218.0 + step, isNewReading = true, gapActive = false, readingTimeMs = now),
+                    insulinHistory = hist,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = baseConstraints(1.0)
+                )
+            )
+            assertThat(result.command.valid).isTrue()
+            assertThat(result.command.rateUph!!.isFinite()).isTrue()
+            assertThat(result.safetyResult!!.violations).doesNotContain(
+                app.aaps.plus.closedloop.core.safety.SafetyViolation.STALE_OR_MISSING_CGM
+            )
+            assertThat(result.estimatorSnapshot!!.state.allFinite()).isTrue()
+        }
+    }
+
+    @Test
+    fun gapCycleWithInvalidReadingsIsRejectedAndStaleOrFutureReadingsFailSafe() {
+        val t0 = 90_000L * 60_000L
+        val pers = basePersonalization()
+        val hist = history()
+        val gapConstraints = baseConstraints(1.0).copy(maxIobUnits = 0.0, smbAllowed = false, basalHoldLabel = "CGM_GAP")
+
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 0.0, -20.0)) {
+            val controller = HovorkaMpcController(nanoTimeProvider = { 0L })
+            val result = controller.step(
+                HovorkaCycleRequest(
+                    nowMs = t0,
+                    personalization = pers,
+                    measurement = EstimatorMeasurement(t0, bad, isNewReading = true, gapActive = true, readingTimeMs = t0),
+                    insulinHistory = hist,
+                    announcedCarbs = emptyList(),
+                    targetMinMgdl = 100.0,
+                    targetMaxMgdl = 110.0,
+                    constraints = gapConstraints
+                )
+            )
+            assertThat(result.command.valid).isFalse()
+            assertThat(result.command.limitingFactor).isEqualTo("NON_FINITE_INPUT")
+        }
+
+        val futureController = HovorkaMpcController(nanoTimeProvider = { 0L })
+        val future = futureController.step(
+            HovorkaCycleRequest(
+                nowMs = t0,
+                personalization = pers,
+                measurement = EstimatorMeasurement(
+                    t0,
+                    216.0,
+                    isNewReading = true,
+                    gapActive = true,
+                    readingTimeMs = t0 + 5 * 60_000L
+                ),
+                insulinHistory = hist,
+                announcedCarbs = emptyList(),
+                targetMinMgdl = 100.0,
+                targetMaxMgdl = 110.0,
+                constraints = gapConstraints
+            )
+        )
+        assertThat(future.command.valid).isTrue()
+        assertThat(future.command.rateUph!!).isAtMost(1.0 + 1e-9)
+        assertThat(future.command.bolusUnits).isNull()
+        assertThat(future.command.smbAllowed).isFalse()
+
+        val staleHighController = HovorkaMpcController(nanoTimeProvider = { 0L })
+        val staleHigh = staleHighController.step(
+            HovorkaCycleRequest(
+                nowMs = t0,
+                personalization = pers,
+                measurement = EstimatorMeasurement(
+                    t0,
+                    216.0,
+                    isNewReading = true,
+                    gapActive = true,
+                    readingTimeMs = t0 - 30 * 60_000L
+                ),
+                insulinHistory = hist,
+                announcedCarbs = emptyList(),
+                targetMinMgdl = 100.0,
+                targetMaxMgdl = 110.0,
+                constraints = gapConstraints
+            )
+        )
+        assertThat(staleHigh.command.valid).isTrue()
+        assertThat(staleHigh.command.rateUph!!).isAtMost(1.0 + 1e-9)
+        assertThat(staleHigh.command.bolusUnits).isNull()
+
+        val staleLowController = HovorkaMpcController(nanoTimeProvider = { 0L })
+        val staleLow = staleLowController.step(
+            HovorkaCycleRequest(
+                nowMs = t0,
+                personalization = pers,
+                measurement = EstimatorMeasurement(
+                    t0,
+                    68.0,
+                    isNewReading = true,
+                    gapActive = true,
+                    readingTimeMs = t0 - 30 * 60_000L
+                ),
+                insulinHistory = hist,
+                announcedCarbs = emptyList(),
+                targetMinMgdl = 100.0,
+                targetMaxMgdl = 110.0,
+                constraints = gapConstraints
+            )
+        )
+        assertThat(staleLow.command.valid).isTrue()
+        assertThat(staleLow.command.rateUph).isWithin(1e-9).of(0.0)
+        assertThat(staleLow.command.bolusUnits).isNull()
+    }
+
+    @Test
     fun occlusionDetectedDeactivatesPriorRisingUamStatusCleanly() {
         val controller = HovorkaMpcController(
             HovorkaControllerConfig(

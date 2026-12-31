@@ -205,6 +205,13 @@ OpenAPSAutoISF has the same shape (`plugins/aps/src/commonMain/kotlin/app/aaps/p
 | `ApsMaxSmbFrequency` (min) | Loop and queue, whichever APS runs | `core/keys/src/commonMain/kotlin/app/aaps/core/keys/IntKey.kt:312`; `plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/loop/LoopPlugin.kt:952`; `implementation/src/commonMain/kotlin/app/aaps/implementation/queue/commands/CommandSMBBolus.kt:41` |
 | `ApsLgsThreshold` | | `core/keys/src/commonMain/kotlin/app/aaps/core/keys/UnitDoubleKey.kt:25` |
 
+`GlucoseStatusSMB.delta` and `shortAvgDelta` are not only measured: `createBucketedData5min` interpolates the
+readings in between once the spacing passes 8 minutes and marks the points `filledGap`
+(`plugins/main/src/commonMain/kotlin/app/aaps/plugins/main/iob/iobCobCalculator/data/AutosensDataStoreObject.kt`),
+and `DeltaCalculator` averages them without looking at that flag
+(`plugins/aps/src/commonMain/kotlin/app/aaps/plugins/aps/openAPS/DeltaCalculator.kt`); only AutoISF's own
+calculator filters on it. An APS that doses on those deltas has to decide what it does with a gap of its own.
+
 A new APS has to read `SmbSwitch.inForce()`, as `OpenAPSSMBPlugin` does. Reading `ApsUseSmb` alone would miss the running scene's setting, so a scene that turns SMB off would not stop its SMB, and nothing later in the path would.
 
 ### 2.5 Strings and Compose UI
