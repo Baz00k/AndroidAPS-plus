@@ -200,7 +200,8 @@ internal class HovorkaMpcShadowPluginTest : TestBaseWithProfile() {
             bgQualityCheck = bgQualityCheck,
             rxBus = shadowRxBus,
             ch = ch,
-            historyReader = AapsHistoryReader(persistenceLayer)
+            historyReader = AapsHistoryReader(persistenceLayer),
+            smbSwitch = smbSwitch
         ).apply {
             logStoreOverride = logStore
             exportDirOverride = File(tempDir, "exports")

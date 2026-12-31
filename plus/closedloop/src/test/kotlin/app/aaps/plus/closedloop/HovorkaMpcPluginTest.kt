@@ -55,7 +55,8 @@ internal class HovorkaMpcPluginTest : TestBaseWithProfile() {
             rxBus = rxBus,
             apsResultProvider = apsResultProvider,
             ch = ch,
-            historyReader = AapsHistoryReader(persistenceLayer)
+            historyReader = AapsHistoryReader(persistenceLayer),
+            smbSwitch = smbSwitch
         )
     }
 

@@ -8,6 +8,7 @@ import app.aaps.core.data.pump.defs.PumpType
 import app.aaps.core.interfaces.aps.APSResult
 import app.aaps.core.interfaces.aps.Loop
 import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
@@ -107,7 +108,8 @@ class HovorkaMpcShadowPlugin(
     private val bgQualityCheck: BgQualityCheck,
     private val rxBus: RxBus,
     private val ch: ConcentrationHelper,
-    private val historyReader: AapsHistoryReader
+    private val historyReader: AapsHistoryReader,
+    private val smbSwitch: SmbSwitch
 ) : PluginBase(
     pluginDescription = PluginDescription()
         .mainType(PluginType.GENERAL)
@@ -145,7 +147,8 @@ class HovorkaMpcShadowPlugin(
         bgQualityCheck = bgQualityCheck,
         ch = ch,
         historyReader = historyReader,
-        controllerConfig = controllerConfig
+        controllerConfig = controllerConfig,
+        smbSwitch = smbSwitch
     )
     private val cycleMutex = Mutex()
     private val lastDedupeKey = AtomicReference<Pair<Long, Long>?>(null)

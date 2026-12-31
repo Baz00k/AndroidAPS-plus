@@ -2,6 +2,7 @@ package app.aaps.plus.closedloop
 
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
+import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.GlucoseUnit
 import app.aaps.core.data.model.TB
 import app.aaps.core.data.model.TE
@@ -14,6 +15,7 @@ import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -37,7 +39,11 @@ import app.aaps.plus.closedloop.core.safety.SetFailureState
 import app.aaps.shared.tests.TestBaseWithProfile
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import app.aaps.core.data.model.SourceSensor
+import app.aaps.core.data.model.TrendArrow
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -72,6 +78,34 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
     private lateinit var testProfile: EffectiveProfile
     private var clockNow: Long = 0L
     private var glucoseStatus: GlucoseStatusSMB? = null
+
+    /** The SMB switch in force: a scene sets it, or the "Enable SMB" checkbox does. See [SmbSwitch]. */
+    private var smbInForce: SmbSwitch.State = SmbSwitch.State(isOn = true, sceneName = null)
+    private val testSmbSwitch = object : SmbSwitch {
+        override fun inForce(): SmbSwitch.State = smbInForce
+        override fun observe(): Flow<SmbSwitch.State> = flowOf(smbInForce)
+    }
+
+    private fun checkbox(isOn: Boolean) {
+        whenever(preferences.get(BooleanKey.ApsUseSmb)).thenReturn(isOn)
+        smbInForce = SmbSwitch.State(isOn, sceneName = null)
+    }
+
+    private fun sceneSets(isOn: Boolean, name: String = "Sport") {
+        smbInForce = SmbSwitch.State(isOn, sceneName = name)
+    }
+
+    /** A 5-minute stream of readings, the newest one [gapMinutes] before the reading the cycle runs on. */
+    private suspend fun readings(gapMinutes: Long = 5L) {
+        whenever(persistenceLayer.getBgReadingsDataFromTimeToTime(any(), any(), any())).thenAnswer { invocation ->
+            val from = invocation.getArgument<Long>(0)
+            val to = invocation.getArgument<Long>(1)
+            generateSequence(to + 1L - gapMinutes * 60_000L) { it - 5 * 60_000L }
+                .takeWhile { it >= from }
+                .map { GV(timestamp = it, value = 120.0, raw = null, noise = null, trendArrow = TrendArrow.FLAT, sourceSensor = SourceSensor.UNKNOWN) }
+                .toList()
+        }
+    }
 
     @BeforeEach
     fun prepare() = runTest {
@@ -126,6 +160,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         whenever(preferences.get(IntKey.ApsMaxSmbFrequency)).thenReturn(3)
         whenever(preferences.get(IntKey.ApsMaxMinutesOfBasalToLimitSmb)).thenReturn(30)
         whenever(preferences.get(BooleanKey.ApsUseSmb)).thenReturn(true)
+        smbInForce = SmbSwitch.State(isOn = true, sceneName = null)
         whenever(preferences.get(ClosedLoopDoubleKey.BodyWeight)).thenReturn(75.0)
         whenever(preferences.get(ClosedLoopDoubleKey.TotalDailyDose)).thenReturn(30.0)
         whenever(preferences.get(ClosedLoopBooleanKey.UnannouncedMeals)).thenReturn(false)
@@ -160,6 +195,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         whenever(persistenceLayer.getOldestEffectiveProfileSwitch())
             .thenReturn(effectiveProfileSwitch.copy(timestamp = clockNow - 8 * 3_600_000L))
         whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer { glucoseStatus }
+        readings()
     }
 
     private fun newPlugin(): HovorkaMpcPlugin = HovorkaMpcPlugin(
@@ -181,7 +217,8 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         rxBus = hovorkaRxBus,
         apsResultProvider = apsResultProvider,
         ch = ch,
-        historyReader = AapsHistoryReader(persistenceLayer)
+        historyReader = AapsHistoryReader(persistenceLayer),
+        smbSwitch = testSmbSwitch
     )
 
     private suspend fun newEnabledPlugin(): HovorkaMpcPlugin = newPlugin().also {
@@ -319,6 +356,7 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         for (value in listOf(0.0, -5.0, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN)) {
             glucoseStatus = validGlucose(glucose = value)
             whenever(glucoseStatusCalculator.getGlucoseStatusData(any())).thenAnswer { glucoseStatus }
+        readings()
             assertWithMessage("getGlucoseStatusData($value)").that(plugin.getGlucoseStatusData(false)).isNull()
             invokeAndAssertCleared("invalid glucose $value")
         }
@@ -461,6 +499,59 @@ internal class HovorkaMpcCycleTest : TestBaseWithProfile() {
         assertThat(result.rate).isAtLeast(0.0)
         assertThat(result.duration).isGreaterThan(0)
         assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+    }
+
+    private suspend fun smbOfThisRun(): Double {
+        plugin.invoke("test", false)
+        val aps = checkNotNull(plugin.lastAPSResult)
+        return aps.smb
+    }
+
+    /** A scene that sets SMB decides while it runs; the checkbox is neither read nor written. See [SmbSwitch]. */
+    @Test
+    fun `a scene that turns smb off stops the smb although the checkbox is on`() = runTest {
+        checkbox(isOn = true)
+        sceneSets(isOn = false)
+
+        assertThat(smbOfThisRun()).isEqualTo(0.0)
+        assertThat(plugin.uiState.value.safety!!.smbAllowed).isFalse()
+    }
+
+    @Test
+    fun `a scene that turns smb on gives an smb although the checkbox is off`() = runTest {
+        checkbox(isOn = false)
+        sceneSets(isOn = true)
+
+        assertThat(smbOfThisRun()).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun `with no scene the checkbox decides`() = runTest {
+        checkbox(isOn = false)
+        assertThat(smbOfThisRun()).isEqualTo(0.0)
+
+        checkbox(isOn = true)
+        assertThat(smbOfThisRun()).isGreaterThan(0.0)
+    }
+
+    /** Once the scene has ended the switch is the checkbox again, with nothing to put back. */
+    @Test
+    fun `when the scene has ended the checkbox decides again`() = runTest {
+        checkbox(isOn = true)
+        sceneSets(isOn = false)
+        assertThat(smbOfThisRun()).isEqualTo(0.0)
+
+        checkbox(isOn = true)
+        assertThat(smbOfThisRun()).isGreaterThan(0.0)
+    }
+
+    @Test
+    fun `the smb constraint says which scene turned smb off`() = runTest {
+        sceneSets(isOn = false, name = "Sport")
+        val constraint = plugin.isSMBModeEnabled(ConstraintObject(true, aapsLogger))
+
+        assertThat(constraint.value()).isFalse()
+        assertThat(constraint.getReasons()).contains("Sport")
     }
 
     @Test

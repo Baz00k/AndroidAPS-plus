@@ -8,6 +8,7 @@ import app.aaps.core.interfaces.aps.CurrentTemp
 import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.MealData
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.constraints.ConstraintsChecker
 import app.aaps.core.interfaces.db.PersistenceLayer
@@ -23,7 +24,6 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.HardLimits
 import app.aaps.core.interfaces.utils.MidnightTime
 import app.aaps.core.interfaces.utils.Round
-import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.interfaces.Preferences
@@ -87,7 +87,8 @@ internal class HovorkaCyclePreparer(
     private val bgQualityCheck: BgQualityCheck,
     private val ch: ConcentrationHelper,
     private val historyReader: AapsHistoryReader,
-    private val controllerConfig: HovorkaControllerConfig
+    private val controllerConfig: HovorkaControllerConfig,
+    private val smbSwitch: SmbSwitch
 ) {
 
     fun getValidatedGlucoseStatus(allowOldData: Boolean): GlucoseStatusSMB? {
@@ -216,8 +217,9 @@ internal class HovorkaCyclePreparer(
         val inputConstraints = ConstraintObject(0.0, aapsLogger)
         val rawMaxIob = constraintsChecker.getMaxIOBAllowed().also { inputConstraints.copyReasons(it) }.value()
         val rawMaxBasal = constraintsChecker.getMaxBasalAllowed(profile).also { inputConstraints.copyReasons(it) }.value()
-        val prefSmbEnabled = preferences.get(BooleanKey.ApsUseSmb)
-        val smbAllowed = prefSmbEnabled && constraintsChecker.isSMBModeEnabled(ConstraintObject(!tempBasalFallback, aapsLogger))
+        // The switch in force, not the checkbox: a running scene can turn SMB off, and it never writes the checkbox.
+        val smbSwitchedOn = smbSwitch.inForce().isOn
+        val smbAllowed = smbSwitchedOn && constraintsChecker.isSMBModeEnabled(ConstraintObject(!tempBasalFallback, aapsLogger))
             .also { inputConstraints.copyReasons(it) }
             .value()
         val rawMaxBolus = constraintsChecker.applyBolusConstraints(ConstraintObject(prefMaxBolus, aapsLogger))

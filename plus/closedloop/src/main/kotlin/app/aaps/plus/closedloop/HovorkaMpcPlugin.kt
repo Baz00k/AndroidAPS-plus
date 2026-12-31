@@ -9,6 +9,7 @@ import app.aaps.core.interfaces.aps.GlucoseStatus
 import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.Predictions
 import app.aaps.core.interfaces.aps.RT
+import app.aaps.core.interfaces.aps.SmbSwitch
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.constraints.Constraint
@@ -37,6 +38,7 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.interfaces.withNote
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.ui.CoreUiStrings
 import app.aaps.core.ui.compose.icons.IcPluginOpenAPS
@@ -96,7 +98,8 @@ class HovorkaMpcPlugin(
     private val rxBus: RxBus,
     private val apsResultProvider: () -> APSResult,
     private val ch: ConcentrationHelper,
-    private val historyReader: AapsHistoryReader
+    private val historyReader: AapsHistoryReader,
+    private val smbSwitch: SmbSwitch
 ) : PluginBaseWithPreferences(
     pluginDescription = PluginDescription()
         .mainType(PluginType.APS)
@@ -135,7 +138,8 @@ class HovorkaMpcPlugin(
         bgQualityCheck = bgQualityCheck,
         ch = ch,
         historyReader = historyReader,
-        controllerConfig = controllerConfig
+        controllerConfig = controllerConfig,
+        smbSwitch = smbSwitch
     )
     private val cycleMutex = Mutex()
     private val siteChangeTracker = SiteChangeTracker()
@@ -298,7 +302,9 @@ class HovorkaMpcPlugin(
     }
 
     override suspend fun isSMBModeEnabled(value: Constraint<Boolean>): Constraint<Boolean> {
-        if (!preferences.get(BooleanKey.ApsUseSmb)) value.set(false, rh.gs(ApsStrings.smb_disabled_in_preferences), this)
+        // The switch in force, as OpenAPS SMB: a running scene can turn SMB off without writing the checkbox.
+        val smb = smbSwitch.inForce()
+        if (!smb.isOn) value.set(false, smbOffReason(smb, rh), this)
         return value
     }
 
@@ -359,7 +365,8 @@ class HovorkaMpcPlugin(
             ClosedLoopBooleanKey.UnannouncedMeals,
             DoubleKey.ApsMaxBasal,
             DoubleKey.ApsSmbMaxIob,
-            BooleanKey.ApsUseSmb,
+            // While a scene sets SMB, the setting says so: it applies again when the scene ends
+            BooleanKey.ApsUseSmb.withNote { smbSceneNote(smbSwitch.inForce(), rh) },
             IntKey.ApsMaxSmbFrequency,
             PreferenceSubScreenDef(
                 key = "closedloop_advanced",
