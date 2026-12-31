@@ -100,10 +100,12 @@ class HomeViewModel(
     private suspend fun readCarbs() = Carbs(onBoard = iobCobCalculator.getCobInfo("Home").displayCob, required = carbsRequired())
 
     private suspend fun carbsRequired(): Int? {
-        val lastRun = loop.currentRun(dateUtil.now()) ?: return null
+        val now = dateUtil.now()
+        val lastRun = loop.currentRun(now) ?: return null
         val required = lastRun.constraintsProcessed?.carbsReq?.takeIf { it > 0 } ?: return null
-        val lastCarbs = persistenceLayer.getNewestCarbs()?.timestamp ?: 0L
-        return required.takeIf { lastCarbs < lastRun.lastAPSRun }
+        // getNewestCarbs() is the entry made last, which can be for later and answers nothing yet.
+        val eatenSince = persistenceLayer.getCarbsFromTime(lastRun.lastAPSRun, ascending = true).any { it.timestamp <= now }
+        return required.takeUnless { eatenSince }
     }
 
     private fun readPump(): PumpFacts {

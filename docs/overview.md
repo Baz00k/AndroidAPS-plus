@@ -76,6 +76,8 @@
   gets stronger.
 - **The value goes by the name over it.** With carbs required the tile is called so, because the grams under "Carbs on
   board" would read as eaten already. What is on board stands beside the value while it fits, and is always read out.
+  Only carbs dated between the loop run and now answer the request. Upstream's overview and its loop notification go by
+  the entry made last, so carbs entered for later hide the request there.
 - **Page, tiles, text and buttons take the roles of the theme,** so that another color scheme needs no change here.
   `HomeColors` holds what must not follow it: low, high, warnings, and the solid red of what must be done now.
 - **All sheets are built from `SheetParts.kt`:** a title, groups, and items in them without outlines. They are one tone
