@@ -120,6 +120,8 @@
 - **The target is one line,** a range at its middle, which is what the loop aims at; the tile gives the range, and so
   does the panel for a held moment, from the same spans. It steps to a temporary target and back, and breaks only where
   no target is known. It is solid, the limits are dotted and the forecast is dashed, so that none is taken for another.
+- **An amount stands nearer to its own marker than to any other,** 3 dp against 6 dp, or it is left out: holding the graph
+  reads it out.
 - **A gap in the readings is a gap in the line.** Upstream's buckets fill gaps with made-up values, so the raw readings
   decide where the line breaks. Its forecast flow leaves out values below 40 mg/dL, so the forecast comes from the loop.
 - **A lane is one `LaneKind`.** The entry holds its name, meaning and scale; `HomeGraphViewModel.readLane` gives its

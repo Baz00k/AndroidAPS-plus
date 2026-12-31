@@ -13,7 +13,10 @@ data class GraphLayout(
     val basalTop: Float,
     val basalHeight: Float,
     val markerHalfWidth: Float,
-    val labelGap: Float
+    /** From the middle of a marker to its own label. */
+    val labelGap: Float,
+    /** Between a label and the edge of another marker: clearly more than to its own, or it would read as the amount of both. */
+    val otherMarkerGap: Float
 ) {
 
     val plotBottom: Float get() = plotTop + plotHeight
@@ -50,7 +53,7 @@ data class ZoneLine(val zone: GlucoseZone, val points: List<PlotPoint>)
 
 data class HourMark(val x: Float, val time: Long)
 
-/** [labelLeft] is null where the label would lie on another one: holding the graph reads the amount out. */
+/** [labelLeft] is null where the label would lie on another one or too near to another marker: holding the graph reads the amount out. */
 data class Marker(val x: Float, val label: String, val labelLeft: Float?)
 
 data class BasalShape(
@@ -160,17 +163,19 @@ private fun Steps.spans(): List<Triple<Long, Long, Double>> =
     points.mapIndexed { i, p -> Triple(p.time, points.getOrNull(i + 1)?.time ?: until, p.value) }.filter { (from, to, _) -> to > from }
 
 /**
- * Puts each label beside its marker, the largest amount first, where no other marker or label nor the line at [nowX] is in
- * the way. Of right and left it prefers the side that leaves room for more of the labels.
+ * Puts each label beside its marker, the largest amount first, where no other marker is near and no label nor the line at
+ * [nowX] is in the way. Of right and left it prefers the side that leaves room for more of the labels.
  */
 fun placeMarkers(entries: List<Triple<Long, Double, String>>, time: TimeScale, layout: GraphLayout, nowX: Float, width: (String) -> Float): List<Marker> {
     val sorted = entries.sortedByDescending { it.second }.map { (at, _, label) -> Triple(time.x(at), label, width(label)) }
     fun place(rightFirst: Boolean): List<Marker> {
-        val taken = sorted.map { (x, _, _) -> x - layout.markerHalfWidth to x + layout.markerHalfWidth }.toMutableList()
-        taken.add(nowX to nowX)
-        return sorted.map { (x, label, w) ->
+        val reach = layout.markerHalfWidth + layout.otherMarkerGap
+        val markers = sorted.map { (x, _, _) -> x - reach to x + reach }
+        val taken = mutableListOf(nowX to nowX)
+        return sorted.mapIndexed { i, (x, label, w) ->
+            val others = markers.filterIndexed { other, _ -> other != i }
             val sides = listOf(x + layout.labelGap, x - layout.labelGap - w)
-            val left = (if (rightFirst) sides else sides.reversed()).firstOrNull { l -> taken.none { (from, to) -> l < to && l + w > from } }
+            val left = (if (rightFirst) sides else sides.reversed()).firstOrNull { l -> (taken + others).none { (from, to) -> l < to && l + w > from } }
             if (left != null) taken.add(left - layout.labelGap to left + w + layout.labelGap)
             Marker(x, label, left)
         }
