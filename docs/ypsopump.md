@@ -38,8 +38,9 @@ pump's rate.
 
 **If the two differ,** AAPS sounds an alert that names the hours. The pump keeps its own rates, and a new profile does
 not take effect. AAPS starts no temporary basal above 100 %, but still sends lower ones and boluses. When the loop asks
-for more than 100 %, the pump goes back to its own basal. Correct the pump's rates, or switch AAPS to a matching
-profile.
+for more than 100 %, the pump goes back to its own basal. AAPS counts the profile's basal, not the pump's, so insulin on
+board is wrong until the two match, and AAPS does not correct it afterwards. Correct the pump's rates, or switch AAPS to
+a matching profile.
 
 **If AAPS cannot read the pump's rates,** it goes on with the ones it read last. After about 15 minutes AAPS sounds an
 alert, and repeats it until a read succeeds. If you changed the basal on the pump, tap **Read basal program**: until
