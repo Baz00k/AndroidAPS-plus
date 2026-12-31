@@ -3,7 +3,7 @@ package app.aaps.plus.home
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 
-internal enum class HomeSheet { MORE, CUSTOMIZE, INSULIN_ON_BOARD, LOOP, SUPPLIES, ALERTS }
+internal enum class HomeSheet { MORE, CUSTOMIZE, INSULIN_ON_BOARD, LOOP, SUPPLIES, ALERTS, SCENE }
 
 /** When the alerts sheet opens and closes by itself. */
 @Composable

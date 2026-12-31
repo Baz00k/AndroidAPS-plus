@@ -16,7 +16,10 @@ data class Therapy(
 
 /** [value] is in the user's unit, null when not known. */
 @Immutable
-data class Target(val value: String?, val source: TargetSource)
+data class Target(val value: String?, val source: TargetSource) {
+
+    val isHypo: Boolean get() = (source as? TargetSource.Temporary)?.reason == CoreUiR.string.hypo
+}
 
 @Immutable
 sealed interface TargetSource {
@@ -26,7 +29,7 @@ sealed interface TargetSource {
     /** The loop aims at another value than the profile. */
     data object Loop : TargetSource
 
-    /** [scene] is the name of the scene that set it, [minutesLeft] is null when it has no end. */
+    /** [scene] is the name of the running scene that set it, which then says more than the [reason]. [minutesLeft] is null when it has no end. */
     data class Temporary(@param:StringRes val reason: Int, val scene: String?, val minutesLeft: Int?) : TargetSource
 }
 

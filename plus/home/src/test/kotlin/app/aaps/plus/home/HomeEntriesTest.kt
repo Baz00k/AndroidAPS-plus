@@ -121,6 +121,33 @@ internal class HomeEntriesTest {
     }
 
     @Test
+    fun `an ongoing scene waits for a running loop, but a running one is changed with the loop off`() {
+        val suspended = ready.copy(runningMode = RM.Mode.SUSPENDED_BY_USER)
+        val known = catalog.copy(ongoingSceneMeaning = "Change the target for a while")
+        val start = actions(known).entry(ONGOING_SCENE_KEY)
+        assertThat(start.name).isEqualTo(EntryName.Fixed(R.string.home_entry_ongoing_scene))
+        assertThat(start.detail).isEqualTo("Change the target for a while")
+        assertThat(availability(start)).isEqualTo(Availability.On)
+        assertThat(availability(start, suspended)).isEqualTo(Availability.Off(OffReason.LOOP_SUSPENDED))
+        assertThat(availability(start, ready.copy(profileActive = false))).isEqualTo(Availability.Off(OffReason.NO_PROFILE))
+
+        val change = actions(known, quietMoment.copy(runningScene = RunningScene("Sport", startedAt = 0, minutesLeft = 30))).entry(ONGOING_SCENE_KEY)
+        assertThat(change.name).isEqualTo(EntryName.Fixed(R.string.home_entry_change_scene))
+        assertThat(change.detail).isEqualTo("Sport")
+        assertThat(availability(change, suspended)).isEqualTo(Availability.On)
+        assertThat(change.opens).isEqualTo(start.opens)
+
+        val end = actions(known, quietMoment.copy(runningScene = RunningScene("Sport", startedAt = 0, minutesLeft = 30, canChange = false))).entry(ONGOING_SCENE_KEY)
+        assertThat(end.name).isEqualTo(EntryName.Fixed(R.string.home_entry_end_scene))
+        assertThat(availability(end, ready.copy(profileActive = false))).isEqualTo(Availability.On)
+    }
+
+    @Test
+    fun `more leads to temporary targets and profiles while the cards open the scene`() {
+        assertThat(actions(moment = quietMoment.copy(runningScene = RunningScene("Sport", startedAt = 0, minutesLeft = null))).moreKeys()).containsAtLeast("temp_target_management", "profile_management")
+    }
+
+    @Test
     fun `a deleted entry leaves the bar and makes room`() {
         val stored = barFromJson(barToJson(listOf("scene:sport", "bolus_wizard", "note", "carbs")))
         assertThat(actions(catalog.copy(scenes = listOf(scene)), bar = stored).barIsFull).isTrue()

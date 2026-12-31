@@ -100,6 +100,7 @@ class HomeActionsViewModel(
             runnableAutomations = automations.filter { it.canRun() }.map { it.id }.toSet(),
             targetPresets = preferences.get(StringNonKey.TempTargetPresets).toTTPresets().map { resolver.resolveItem(QuickLaunchAction.TempTargetPreset(it.id)) },
             scenes = sceneStore.getScenes().filter { it.isEnabled }.map { resolver.resolveItem(QuickLaunchAction.SceneAction(it.id)).copy(description = sceneDetail(it)) },
+            ongoingSceneMeaning = rh.gs(CoreUiStrings.scene_ongoing_summary),
             pumpName = (activePlugin.activePumpInternal as? PluginBase)?.name,
             // It asks another process. The rest stays on the main thread, where upstream changes its lists of wizards and scenes.
             missingCgmApps = withContext(Dispatchers.IO) { cgmApps.missing() }

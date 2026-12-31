@@ -28,6 +28,14 @@ data class HomeState(
         val byConditions = entry.needs?.let(::availabilityOf) ?: Availability.On
         return if (byConditions == Availability.On) entry.refusal ?: byConditions else byConditions
     }
+
+    /** A running scene owns the target. Only a Hypo target goes beside it, and that is ended under Temporary targets. */
+    val targetOpens: HomeDestination
+        get() = if (scene?.canChange == true && !therapy.target.isHypo) HomeDestination.RUNNING_SCENE else HomeDestination.TEMP_TARGETS
+
+    /** A running scene owns the profile too, but without one the user has to choose one. */
+    val profileOpens: HomeDestination
+        get() = if (scene?.canChange == true && therapy.profile is ProfileState.Active) HomeDestination.RUNNING_SCENE else HomeDestination.PROFILES
 }
 
 @Immutable
@@ -82,13 +90,13 @@ enum class Trend(val degrees: Float, val fast: Boolean, @StringRes val descripti
 @Immutable
 data class Carbs(val onBoard: Double?, val required: Int?)
 
-/** [minutesLeft] is null for a scene without an end. */
+/** [minutesLeft] is null for a scene without an end. Without [canChange], as with no profile, it can only be ended. */
 @Immutable
-data class RunningScene(val name: String, val minutesLeft: Int?)
+data class RunningScene(val name: String, val startedAt: Long, val minutesLeft: Int?, val canChange: Boolean = true)
 
 /** A screen or app a button on home opens. */
 enum class HomeDestination {
 
     INSULIN, CARBS, CALCULATOR, TEMP_TARGETS, PROFILES, LOOP_MODE, LOOP_SUGGESTION, SUPPLIES, FILL, CANNULA_CHANGE, SENSOR_CHANGE, BATTERY_CHANGE,
-    PUMP, CGM_APP, GLUCOSE_SOURCE, QUICK_WIZARDS, SCENES, AUTOMATIONS
+    PUMP, CGM_APP, GLUCOSE_SOURCE, QUICK_WIZARDS, SCENES, RUNNING_SCENE, AUTOMATIONS
 }

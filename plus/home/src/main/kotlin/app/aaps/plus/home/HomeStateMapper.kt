@@ -28,8 +28,7 @@ fun homeState(
     pump: PumpFacts,
     actions: HomeActions,
     main: MainUiState,
-    activeScene: ActiveSceneState?,
-    sceneExpired: Boolean,
+    scene: RunningScene?,
     notifications: List<AapsNotification>,
     hasCgmApp: Boolean,
     hasSourceScreen: Boolean,
@@ -41,10 +40,7 @@ fun homeState(
     // Without a profile upstream leaves the temporary basals out of the sum, which would show too little.
     insulinOnBoard = insulin?.total?.takeIf { main.isProfileLoaded }?.withoutNegativeZero(),
     carbs = carbs,
-    scene = activeScene?.takeUnless { sceneExpired }?.let { scene ->
-        // The clock ticks every 30 s, so a scene can have started after now.
-        RunningScene(scene.scene.name, scene.remainingMs(maxOf(now, scene.activatedAt))?.let { T.msecs(it + T.mins(1).msecs() - 1).mins().toInt() })
-    },
+    scene = scene,
     alerts = alerts(notifications, toFix),
     therapy = therapy,
     conditions = ActionConditions(
@@ -56,6 +52,13 @@ fun homeState(
     actions = actions,
     automaticBolus = automaticBolus
 )
+
+/** [hasCard] is whether upstream has the values of a scene to change, which it has not without a profile. */
+fun runningScene(now: Long, activeScene: ActiveSceneState?, hasCard: Boolean): RunningScene? = activeScene?.takeIf { it.isRunning(now) }?.let { scene ->
+    // The clock ticks every 30 s, so a scene can have started after now.
+    val minutesLeft = scene.remainingMs(maxOf(now, scene.activatedAt))?.let { T.msecs(it + T.mins(1).msecs() - 1).mins().toInt() }
+    RunningScene(scene.scene.name, scene.activatedAt, minutesLeft, canChange = hasCard)
+}
 
 /**
  * After the user changed the unit, upstream's texts are in the old one until it has made them again. It writes mmol/L with

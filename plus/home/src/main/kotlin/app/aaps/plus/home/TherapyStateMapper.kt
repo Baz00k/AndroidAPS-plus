@@ -73,7 +73,9 @@ private fun target(now: Long, facts: TargetFacts?, activeScene: ActiveSceneState
                 value,
                 TargetSource.Temporary(
                     reason = reasonText(data.reason),
-                    scene = activeScene?.takeIf { facts.recordId != null && it.scopedRecords.ttId == facts.recordId }?.scene?.name,
+                    scene = activeScene
+                        ?.takeIf { data.reason != TT.Reason.HYPOGLYCEMIA && it.isRunning(now) && facts.recordId != null && it.scopedRecords.ttId == facts.recordId }
+                        ?.scene?.name,
                     minutesLeft = (end as? End.In)?.minutes
                 )
             )

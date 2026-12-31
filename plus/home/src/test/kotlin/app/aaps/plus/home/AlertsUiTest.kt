@@ -59,7 +59,7 @@ class AlertsUiTest {
 
     @Test
     fun `a long urgent alert at 200 percent text beside a scene leaves all three usable and moves nothing`() {
-        val scene = RunningScene("A scene with a long name", minutesLeft = 105)
+        val scene = RunningScene("A scene with a long name", startedAt = 0, minutesLeft = 105)
         var state by mutableStateOf(exampleHome.copy(scene = scene))
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
@@ -72,7 +72,7 @@ class AlertsUiTest {
         compose.waitForIdle()
         assertThat(places.map { node(it).getUnclippedBoundsInRoot() }).isEqualTo(before)
 
-        for (name in listOf("Open navigation", "End scene", "12 alerts")) {
+        for (name in listOf("Open navigation", "Change or end scene", "12 alerts")) {
             val button = node(name).assertIsDisplayed().getUnclippedBoundsInRoot()
             assertThat((button.right - button.left).value).isAtLeast(40f)
             assertThat(button.right).isAtMost(360.dp)

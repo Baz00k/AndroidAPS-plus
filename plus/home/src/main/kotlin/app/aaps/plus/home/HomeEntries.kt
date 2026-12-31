@@ -24,6 +24,8 @@ data class ActionCatalog(
     val targetPresets: List<ResolvedQuickLaunchItem> = emptyList(),
     val scenes: List<ResolvedQuickLaunchItem> = emptyList(),
     val pumpName: String? = null,
+    /** Upstream's words for what the Ongoing scene is. */
+    val ongoingSceneMeaning: String? = null,
     /** Apps of the glucose sources in use that are not on this phone. */
     val missingCgmApps: Set<ElementType> = emptySet()
 ) {
@@ -37,6 +39,7 @@ data class ActionMoment(
     val simpleMode: Boolean,
     val quickWizards: List<QuickWizardItem>,
     val scenes: List<SceneSheetItem>,
+    val runningScene: RunningScene?,
     val tempBasalRuns: Boolean,
     val extendedBolusRuns: Boolean,
     val glucoseIsCurrent: Boolean,
@@ -102,11 +105,13 @@ private enum class Screen(
 internal val homeElements: List<ElementType> = Screen.entries.map { it.element }
 
 internal const val INSULIN_ON_BOARD_KEY = "insulin_on_board"
+internal const val ONGOING_SCENE_KEY = "ongoing_scene"
 
 /** What the pump cannot do and what upstream's simple mode hides is absent. What cannot be used now is off, with its reason. */
 fun homeEntries(catalog: ActionCatalog, moment: ActionMoment): List<HomeEntry> = buildList {
     for (item in catalog.quickWizards) add(quickWizard(item, moment.quickWizards.find { it.guid == item.action.dynamicId }))
     for (item in catalog.scenes) add(scene(item, moment.scenes.find { it.id == item.action.dynamicId }))
+    if (ElementType.SCENE_MANAGEMENT in catalog.supported) add(ongoingScene(catalog, moment.runningScene))
     for (item in catalog.automations) add(automation(item, canRun = item.action.dynamicId in catalog.runnableAutomations))
     for (item in catalog.targetPresets) add(launch(item, HomeIcons.Target, HomeAction.TEMP_TARGET))
 
@@ -146,6 +151,8 @@ private fun entry(screen: Screen, catalog: ActionCatalog, moment: ActionMoment):
         screen == Screen.CALIBRATION && !moment.glucoseIsCurrent    -> start.copy(refusal = Availability.Off(OffReason.NO_GLUCOSE))
         screen.element in catalog.missingCgmApps                    -> start.copy(refusal = Availability.Off(OffReason.CGM_APP_MISSING))
         screen == Screen.PUMP                                       -> start.copy(detail = catalog.pumpName)
+        // Their cards open the running scene, which leaves a Hypo target and the choice of a profile to these.
+        screen.element in OWNED_BY_SCENE                             -> start.copy(onCard = moment.runningScene == null)
         else                                                        -> start
     }
 }
@@ -166,9 +173,17 @@ private fun scene(item: ResolvedQuickLaunchItem, now: SceneSheetItem?) = launch(
     refusal = now?.activationReason?.let { Availability.Refused(it, R.string.home_scenes, HomeDestination.SCENES) }
 )
 
+/** The running scene can be changed and ended also while the loop is held. Only the start of one needs the loop. */
+private fun ongoingScene(catalog: ActionCatalog, running: RunningScene?): HomeEntry {
+    val start = HomeEntry(ONGOING_SCENE_KEY, EntryGroup.QUICK, EntryName.Fixed(R.string.home_entry_ongoing_scene), HomeIcons.OngoingScene, EntryTarget.Scene, catalog.ongoingSceneMeaning, HomeAction.SCENE)
+    if (running == null) return start
+    return start.copy(name = EntryName.Fixed(if (running.canChange) R.string.home_entry_change_scene else R.string.home_entry_end_scene), detail = running.name, needs = null)
+}
+
 private fun automation(item: ResolvedQuickLaunchItem, canRun: Boolean) = launch(item, HomeIcons.Automation, HomeAction.AUTOMATION).copy(
     refusal = if (canRun) null else Availability.Off(OffReason.CONDITIONS_NOT_MET),
     offeredNow = canRun
 )
 
+private val OWNED_BY_SCENE = setOf(ElementType.TEMP_TARGET_MANAGEMENT, ElementType.PROFILE_MANAGEMENT)
 private const val QUICK_WIZARD_CARBS = 2

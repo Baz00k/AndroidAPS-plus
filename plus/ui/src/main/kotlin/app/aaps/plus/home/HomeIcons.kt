@@ -24,6 +24,7 @@ object HomeIcons {
     val QuickWizard by lazy { lines("QuickWizard", 2f, "M13 3 5 13.500h6L10 21l8-10.500h-6z") }
     val Automation by lazy { lines("Automation", 2f, "M4 4h6v6H4zM14 14h6v6h-6zM7 10v7h7") }
     val Scenes by lazy { lines("Scenes", 2f, "M4 10.500h16V20H4zM4 10.500 3.300 7 18.800 3.500 19.600 7zM9 5.700l2.500 3M14 4.600l2.500 3") }
+    val OngoingScene by lazy { lines("OngoingScene", 2f, "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", filled = "M9.500 8v8l6.500-4z") }
     val InsulinAndCarbs by lazy { lines("InsulinAndCarbs", 2f, "M12 5v14M5 12h14") }
 
     /** Insulin that wears off. Not the syringe, which gives insulin. */

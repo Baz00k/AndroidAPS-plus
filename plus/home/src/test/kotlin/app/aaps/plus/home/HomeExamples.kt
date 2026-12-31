@@ -3,7 +3,7 @@ package app.aaps.plus.home
 import app.aaps.core.data.model.RM
 
 internal val quietMoment = ActionMoment(
-    simpleMode = false, quickWizards = emptyList(), scenes = emptyList(), tempBasalRuns = false, extendedBolusRuns = false, glucoseIsCurrent = true,
+    simpleMode = false, quickWizards = emptyList(), scenes = emptyList(), runningScene = null, tempBasalRuns = false, extendedBolusRuns = false, glucoseIsCurrent = true,
     pumpActions = emptyList()
 )
 

@@ -50,6 +50,7 @@
     <string name="home_target">Target</string>
     <string name="home_target_by_loop">Target, by loop</string>
     <string name="home_target_temporary">%1$s target</string>
+    <string name="home_target_scene">Scene</string>
     <string name="home_loop_closed">Closed loop</string>
     <string name="home_loop_low_suspend">Low glucose suspend</string>
     <string name="home_loop_open">Open loop</string>
@@ -154,6 +155,9 @@
     <string name="home_group_set_up">Set up</string>
     <string name="home_entry_temp_target">Temporary target</string>
     <string name="home_short_temp_target">Target</string>
+    <string name="home_entry_ongoing_scene">Ongoing scene</string>
+    <string name="home_entry_change_scene">Change scene</string>
+    <string name="home_entry_end_scene">End scene</string>
     <string name="home_entry_treatment">Insulin and carbs</string>
     <string name="home_entry_temp_basal">Temporary basal</string>
     <string name="home_short_temp_basal">Temp. basal</string>
@@ -287,6 +291,8 @@
     <string name="home_a11y_review_suggestion">review the suggestion</string>
     <string name="home_a11y_change_profile">change the profile</string>
     <string name="home_a11y_see_supplies">see the supplies</string>
+    <string name="home_a11y_change_scene">change the scene</string>
+    <string name="home_a11y_change_or_end_scene">Change or end scene %1$s</string>
     <string name="home_a11y_end_scene">End scene %1$s</string>
 
     <string name="home_a11y_temp_target">Temporary target %1$s, %2$s</string>

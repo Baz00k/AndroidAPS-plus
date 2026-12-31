@@ -33,9 +33,9 @@ internal fun HomeTiles(
     val tiles = listOf(
         insulinTile(state, short, { onAction(HomeAction.INSULIN) }, onInsulinOnBoard),
         carbsTile(state.carbs) { onAction(HomeAction.CARBS) },
-        targetTile(state.therapy.target, short) { onOpen(HomeDestination.TEMP_TARGETS) },
+        targetTile(state.therapy.target, short, state.targetOpens, onOpen),
         loopTile(state.therapy.loop, state.therapy.basal, onOpen),
-        profileTile(state.therapy.profile) { onOpen(HomeDestination.PROFILES) },
+        profileTile(state.therapy.profile, state.profileOpens, onOpen),
         suppliesTile(state.therapy.supplies) { onOpen(HomeDestination.SUPPLIES) }
     )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(HomeGrid.gap)) {
@@ -121,12 +121,12 @@ private fun carbsTile(carbs: Carbs, onClick: () -> Unit): Tile {
 }
 
 @Composable
-private fun targetTile(target: Target, short: Boolean, onClick: () -> Unit): Tile {
+private fun targetTile(target: Target, short: Boolean, opens: HomeDestination, onOpen: (HomeDestination) -> Unit): Tile {
     val source = target.source
     val names = when (source) {
         TargetSource.Profile      -> listOf(stringResource(R.string.home_target))
         TargetSource.Loop         -> listOf(stringResource(R.string.home_target_by_loop))
-        is TargetSource.Temporary -> stringResource(source.reason).let { listOf(stringResource(R.string.home_target_temporary, it), it) }
+        is TargetSource.Temporary -> stringResource(if (source.scene == null) source.reason else R.string.home_target_scene).let { listOf(stringResource(R.string.home_target_temporary, it), it) }
     }
     val duration = (source as? TargetSource.Temporary)?.minutesLeft?.let { shortDuration(it) }
     return Tile(
@@ -134,8 +134,8 @@ private fun targetTile(target: Target, short: Boolean, onClick: () -> Unit): Til
         value = target.value ?: stringResource(R.string.home_unknown),
         strong = source is TargetSource.Temporary,
         spoken = spokenTarget(target),
-        action = R.string.home_a11y_change_target,
-        onClick = onClick
+        action = if (opens == HomeDestination.RUNNING_SCENE) R.string.home_a11y_change_scene else R.string.home_a11y_change_target,
+        onClick = { onOpen(opens) }
     )
 }
 
@@ -196,15 +196,15 @@ private fun suggestionTile(tile: Tile, suggestion: Suggestion, onClick: () -> Un
 
 /** A long name of a profile is cut, the percentage never. */
 @Composable
-private fun profileTile(profile: ProfileState, onClick: () -> Unit): Tile {
+private fun profileTile(profile: ProfileState, opens: HomeDestination, onOpen: (HomeDestination) -> Unit): Tile {
     val tile = Tile(
         names = listOf(TileName(stringResource(R.string.home_profile), (profile as? ProfileState.Active)?.minutesLeft?.let { shortDuration(it) })),
         value = stringResource(R.string.home_unknown),
         words = true,
         card = HomeCard.PROFILE,
         spoken = spokenProfile(profile),
-        action = R.string.home_a11y_change_profile,
-        onClick = onClick
+        action = if (opens == HomeDestination.RUNNING_SCENE) R.string.home_a11y_change_scene else R.string.home_a11y_change_profile,
+        onClick = { onOpen(opens) }
     )
     return when (profile) {
         ProfileState.Unknown   -> tile
@@ -314,8 +314,7 @@ private fun spokenTarget(target: Target): String {
         TargetSource.Loop         -> listOf(stringResource(R.string.home_a11y_target, value), stringResource(R.string.home_a11y_by_loop)).joinToString(", ")
 
         is TargetSource.Temporary -> listOfNotNull(
-            stringResource(R.string.home_a11y_temp_target, value, stringResource(source.reason)),
-            source.scene?.let { stringResource(R.string.home_a11y_by_scene, it) },
+            stringResource(R.string.home_a11y_temp_target, value, source.scene?.let { stringResource(R.string.home_a11y_by_scene, it) } ?: stringResource(source.reason)),
             source.minutesLeft?.let { spokenLeft(it) }
         ).joinToString(", ")
     }
