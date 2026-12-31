@@ -63,6 +63,9 @@ object HomeIcons {
     /** The bar runs against the circle, which cuts it out. */
     val LoopDisabled by lazy { shape("LoopDisabled", "M12 1.500a10.500 10.500 0 1 0 0 21a10.500 10.500 0 1 0 0-21zM15.500 6.500l2 2l-9 9l-2-2z") }
     val TriangleUp by lazy { shape("TriangleUp", "M12 4 22 20H2z") }
+    /** The triangle of an automatic bolus in the graph, and the same without its fill. */
+    val SmbAllowed by lazy { lines("SmbAllowed", 3f, "M12 4 22 20H2z", filled = "M12 4 22 20H2z") }
+    val SmbNotAllowed by lazy { lines("SmbNotAllowed", 3f, "M12 4 22 20H2z") }
     val TriangleDown by lazy { shape("TriangleDown", "M12 20 2 4h20z") }
 
     private fun builder(name: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)

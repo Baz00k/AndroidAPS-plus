@@ -35,10 +35,10 @@ sealed interface TargetSource {
 
 /**
  * [minutesLeft] is null for a mode without an end, [lastRun] when there is nothing to say about it. Without [pumpReady]
- * nothing the loop decides reaches the pump, and what the pump gives is not known.
+ * nothing the loop decides reaches the pump, and what the pump gives is not known. [smb] is null where there is none.
  */
 @Immutable
-data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: LastRun?, val suggestion: Suggestion?, val pumpReady: Boolean = true) {
+data class LoopState(val mode: LoopMode, val minutesLeft: Int?, val lastRun: LastRun?, val suggestion: Suggestion?, val pumpReady: Boolean = true, val smb: Smb? = null) {
 
     val needsAttention: Boolean get() = mode.stopped || !pumpReady || lastRun is LastRun.Late
 
@@ -59,6 +59,13 @@ enum class LoopMode(@param:StringRes val label: Int, @param:StringRes val spoken
     SUSPENDED_BY_PUMP(R.string.home_loop_pump_suspended, R.string.home_loop_pump_suspended, true),
     SUSPENDED_BY_CLOCK_CHANGE(R.string.home_loop_clock_change, R.string.home_a11y_loop_clock_change, true),
     UNKNOWN(R.string.home_loop_unknown, R.string.home_a11y_loop_unknown, true)
+}
+
+/** Whether the last run of the loop could give an automatic bolus. */
+enum class Smb(@param:StringRes val spoken: Int) {
+
+    ALLOWED(R.string.home_a11y_smb_allowed),
+    NOT_ALLOWED(R.string.home_a11y_smb_not_allowed)
 }
 
 @Immutable

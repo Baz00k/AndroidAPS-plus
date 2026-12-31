@@ -7,6 +7,7 @@ import app.aaps.core.data.model.Scene
 import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
+import app.aaps.core.interfaces.overview.SmbState
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
 import app.aaps.core.interfaces.overview.graph.TempTargetDisplayData
 import app.aaps.core.interfaces.overview.graph.TempTargetState
@@ -30,9 +31,10 @@ internal class TherapyStateMapperTest {
         facts: TherapyFacts = TherapyFacts(),
         pump: PumpFacts = PumpFacts(initialized = true, suspended = false),
         suggestionWaits: Boolean = false,
+        smb: SmbState = SmbState.OFF,
         scene: ActiveSceneState? = null,
         supplies: StatusUiState = StatusUiState()
-    ) = therapy(now, facts, pump, suggestionWaits, scene, supplies)
+    ) = therapy(now, facts, pump, suggestionWaits, smb, scene, supplies)
 
     private fun mode(mode: RM.Mode, startedAgo: Long = 0, duration: Long = 0) = RunningModeDisplayData(mode, now - startedAgo, duration)
     private fun loop(mode: RunningModeDisplayData?, ranAgo: Long? = 0, waits: Boolean = false) =
@@ -83,6 +85,21 @@ internal class TherapyStateMapperTest {
         assertThat(loop(mode(RM.Mode.CLOSED_LOOP), ranAgo = 9 * minute + 1).lastRun).isEqualTo(LastRun.Late(9))
         assertThat(loop(mode(RM.Mode.CLOSED_LOOP), ranAgo = null).lastRun).isEqualTo(LastRun.NotYet)
         assertThat(loop(mode(RM.Mode.SUSPENDED_BY_USER), ranAgo = 60 * minute).lastRun).isNull()
+    }
+
+    @Test
+    fun `only a closed loop that ran on time on a ready pump says whether SMB is allowed`() {
+        fun smb(mode: RM.Mode?, state: SmbState, ready: Boolean = true, ranAgo: Long? = 0) = therapy(
+            TherapyFacts(runningMode = mode?.let { mode(it) }, loopRun = ranAgo?.let { LoopRunFacts(now - it, request) }), PumpFacts(initialized = ready, suspended = false), smb = state
+        ).loop.smb
+        assertThat(smb(RM.Mode.CLOSED_LOOP, SmbState.ON)).isEqualTo(Smb.ALLOWED)
+        assertThat(smb(RM.Mode.CLOSED_LOOP, SmbState.BLOCKED)).isEqualTo(Smb.NOT_ALLOWED)
+        assertThat(smb(RM.Mode.CLOSED_LOOP, SmbState.OFF)).isNull()
+        for (state in SmbState.entries) {
+            for (mode in RM.Mode.entries - RM.Mode.CLOSED_LOOP + null) assertWithMessage("$mode, $state").that(smb(mode, state)).isNull()
+            assertThat(smb(RM.Mode.CLOSED_LOOP, state, ready = false)).isNull()
+            for (ranAgo in listOf(20 * minute, null)) assertWithMessage("$state, $ranAgo").that(smb(RM.Mode.CLOSED_LOOP, state, ranAgo = ranAgo)).isNull()
+        }
     }
 
     @Test
