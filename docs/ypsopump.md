@@ -51,6 +51,11 @@ that works, insulin on board can be wrong. If AAPS sees that the rates changed, 
 program, A or B, and switch both the pump and AAPS. Cancel a temporary basal first: the pump does not switch programs
 during one.
 
+**Scenes** that set a profile or a percentage follow the same rule. If the resulting rates are not on the pump, AAPS
+sounds the alert above and keeps the profile from before. The scene still shows its percentage, and the home screen
+shows the profile from before with the time the scene has left. While a scene runs, AAPS takes no other profile
+switch: change the scene or end it first. A scene that leaves the profile out works as usual.
+
 ## When the key gets old
 
 The pump is expected to accept a key for about 28 days. The **Key** row shows when that ends, and AAPS reminds you from
