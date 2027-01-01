@@ -68,6 +68,7 @@ internal class HomeViewModelTest : TestBase() {
     private val temporaryBasals = MutableSharedFlow<List<TB>>()
     private val extendedBoluses = MutableSharedFlow<List<EB>>()
     private val decidedAt = 1_800_000_000_000L
+    private val entered = mutableListOf<CA>()
 
     @BeforeEach
     fun setUp() = runTest {
@@ -80,6 +81,9 @@ internal class HomeViewModelTest : TestBase() {
         whenever(persistenceLayer.observeChanges(BS::class)).thenReturn(boluses)
         whenever(persistenceLayer.observeChanges(TB::class)).thenReturn(temporaryBasals)
         whenever(persistenceLayer.observeChanges(EB::class)).thenReturn(extendedBoluses)
+        // As the database has them: the entry made last is the newest, whatever time it is for.
+        whenever(persistenceLayer.getNewestCarbs()).thenAnswer { entered.lastOrNull() }
+        whenever(persistenceLayer.getCarbsFromTime(any(), any())).thenAnswer { call -> entered.filter { it.timestamp >= call.getArgument<Long>(0) } }
         whenever(dateUtil.now()).thenReturn(decidedAt)
         whenever(iobCobCalculator.getCobInfo(any())).thenReturn(CobInfo(0, 8.0, 0.0))
         whenever(activePlugin.activePump).thenReturn(pump)
@@ -99,8 +103,9 @@ internal class HomeViewModelTest : TestBase() {
         whenever(loop.lastRun).thenReturn(Loop.LastRun().apply { constraintsProcessed = result; lastAPSRun = decidedAt })
     }
 
-    private suspend fun lastCarbsAt(time: Long) {
-        whenever(persistenceLayer.getNewestCarbs()).thenReturn(CA(timestamp = time, amount = 12.0, duration = 0))
+    private fun enterCarbs(vararg times: Long) {
+        entered.clear()
+        times.mapTo(entered) { CA(timestamp = it, amount = 12.0, duration = 0) }
     }
 
     private fun TestScope.carbsOf(viewModel: HomeViewModel): () -> Carbs {
@@ -111,7 +116,7 @@ internal class HomeViewModelTest : TestBase() {
 
     @Test
     fun `carbs required show as soon as the loop has decided`() = runTest(dispatcher) {
-        lastCarbsAt(decidedAt - 1)
+        enterCarbs(decidedAt - 1)
         val carbs = carbsOf(viewModel())
         assertThat(carbs()).isEqualTo(Carbs(onBoard = 8.0, required = null))
 
@@ -127,9 +132,36 @@ internal class HomeViewModelTest : TestBase() {
         val carbs = carbsOf(viewModel())
         assertThat(carbs().required).isEqualTo(12)
 
-        lastCarbsAt(decidedAt + 1)
+        whenever(dateUtil.now()).thenReturn(decidedAt + 1)
+        enterCarbs(decidedAt + 1)
         carbEntries.emit(emptyList())
 
+        assertThat(carbs().required).isNull()
+    }
+
+    @Test
+    fun `carbs entered for later do not answer the decision until they are due`() = runTest(dispatcher) {
+        val now = decidedAt + T.mins(2).msecs()
+        val later = decidedAt + T.mins(5).msecs()
+        loopRequires(grams = 12)
+        whenever(dateUtil.now()).thenReturn(now)
+        val carbs = carbsOf(viewModel())
+
+        suspend fun requiredAfter(vararg times: Long): Int? {
+            enterCarbs(*times)
+            carbEntries.emit(emptyList())
+            return carbs().required
+        }
+        assertThat(requiredAfter()).isEqualTo(12)
+        assertThat(requiredAfter(later)).isEqualTo(12)
+        assertThat(requiredAfter(decidedAt - 1, later)).isEqualTo(12)
+        assertThat(requiredAfter(later, now)).isNull()
+        assertThat(requiredAfter(now, later)).isNull()
+        assertThat(requiredAfter(now, decidedAt - 1)).isNull()
+
+        assertThat(requiredAfter(later)).isEqualTo(12)
+        whenever(dateUtil.now()).thenReturn(later)
+        advanceTimeBy(T.secs(31).msecs())
         assertThat(carbs().required).isNull()
     }
 
