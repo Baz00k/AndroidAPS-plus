@@ -1,0 +1,53 @@
+harnessVersion=0.1.0-stage0
+scenarioId=dst-prague-faults
+plantId=stub-linear-v0
+clockZone=Europe/Prague
+seeds=sensor:201,meal:202,fault:203
+controller=OpenAPSSMB(dynIsf=false,smb=true)
+inputDigest=f6e9b7552bc91daf
+cycles=36
+sensorMetrics=n:29,warmup:3,tir:100.00,tbr70:0.00,tbr54:0.00,tar180:0.00,tar250:0.00,mean:156.13,sd:14.69,cv:9.41,gmi:7.04,min:128.30,max:176.27
+plasmaMetrics=n:33,warmup:3,tir:100.00,tbr70:0.00,tbr54:0.00,tar180:0.00,tar250:0.00,mean:155.93,sd:13.75,cv:8.82,gmi:7.04,min:128.78,max:174.69
+safetyGates=set:stage0-prague-dst-v1,passed:true,minPlasma:128.78,nonFinitePlasma:0,nonFinite:0,invalid:0,violations:
+bolusTotals=groundTruth:4.65,appVisible:4.65
+firedFaults=3
+  fault@1711846200000:LOSE_ANSWER:TEMP_BASAL_START:Pump enacted TBR 0.0U/h for 30m, answer lost
+  fault@1711848600000:STOP_NEXT_BOLUS_AT:BOLUS_START:Bolus stopped early at 0.15U of 0.35U
+  fault@1711849500000:RECONCILE_HISTORY:-:Reconciled 2 history record(s)
+commands:
+  #0@1711843200000 s=136.1 p=135.0 iob=0.00 cob=0.0 req=(2.50/30m,0.40) out=(SUCCESS,SUCCESS) del=(2.50,0.40) lim=SMB
+  #1@1711843500000 s=135.3 p=133.7 iob=0.53 cob=0.0 req=(1.44/30m,0.10) out=(SUCCESS,SUCCESS) del=(1.45,0.10) lim=SMB
+  #2@1711843800000 s=130.8 p=131.9 iob=0.67 cob=0.0 req=(0.98/30m,-) out=(SUCCESS,-) del=(1.00,0.00) lim=TBR
+  #3@1711844100000 s=129.2 p=130.3 iob=0.68 cob=0.0 req=(-/-m,-) out=(-,-) del=(1.00,0.00) lim=NO_CHANGE
+  #4@1711844400000 s=128.3 p=128.8 iob=0.67 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00) lim=TBR
+  #5@1711844700000 s=133.9 p=133.2 iob=0.59 cob=0.0 req=(3.08/30m,0.50) out=(SUCCESS,SUCCESS) del=(3.10,0.50) lim=SMB
+  #6@1711845000000 s=134.8 p=135.8 iob=1.26 cob=0.0 req=(0.18/30m,0.10) out=(SUCCESS,SUCCESS) del=(0.20,0.10) lim=SMB
+  #7@1711845300000 s=138.0 p=138.1 iob=1.28 cob=0.0 req=(0.51/30m,0.25) out=(SUCCESS,SUCCESS) del=(0.50,0.25) lim=SMB
+  #8@1711845600000 s=142.0 p=140.1 iob=1.47 cob=0.0 req=(0.42/30m,0.30) out=(SUCCESS,SUCCESS) del=(0.40,0.30) lim=SMB
+  #9@1711845900000 s=141.9 p=141.4 iob=1.70 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.40,0.00) lim=NO_CHANGE
+  #10@1711846200000 s=142.5 p=143.3 iob=1.62 cob=0.0 req=(0.00/30m,0.10) out=(LOST_ANSWER,-) del=(0.00,0.00) lim=SMB
+  #11@1711846500000 s=147.0 p=145.8 iob=1.54 cob=0.0 req=(0.00/0m,-) out=(SUCCESS,-) del=(0.90,0.00) lim=TBR
+  #12@1711846800000 s=- p=148.7 iob=1.50 cob=0.0 req=(-/-m,-) out=(-,-) del=(1.10,0.00) lim=NO_NEW_BG
+  #13@1711847100000 s=- p=151.9 iob=1.46 cob=0.0 req=(-/-m,-) out=(-,-) del=(1.10,0.00) lim=NO_NEW_BG
+  #14@1711847400000 s=- p=155.2 iob=1.41 cob=0.0 req=(-/-m,-) out=(-,-) del=(1.10,0.00) lim=NO_NEW_BG
+  #15@1711847700000 s=- p=158.8 iob=1.36 cob=0.0 req=(-/-m,-) out=(-,-) del=(1.10,0.00) lim=NO_NEW_BG
+  #16@1711848000000 s=163.8 p=162.5 iob=1.31 cob=0.0 req=(2.74/30m,0.40) out=(SUCCESS,SUCCESS) del=(2.75,0.40) lim=SMB
+  #17@1711848300000 s=165.0 p=164.6 iob=1.79 cob=0.0 req=(0.84/30m,0.30) out=(SUCCESS,SUCCESS) del=(0.85,0.30) lim=SMB
+  #18@1711848600000 s=167.5 p=165.8 iob=2.02 cob=0.0 req=(0.66/30m,0.35) out=(SUCCESS,PARTIAL) del=(0.65,0.15) lim=SMB
+  #19@1711848900000 s=167.2 p=166.9 iob=2.07 cob=0.0 req=(0.26/30m,0.20) out=(SUCCESS,SUCCESS) del=(0.25,0.20) lim=SMB
+  #20@1711849200000 s=169.4 p=167.8 iob=2.13 cob=0.0 req=(0.44/30m,0.25) out=(SUCCESS,SUCCESS) del=(0.45,0.25) lim=SMB
+  #21@1711849500000 s=167.0 p=168.5 iob=2.23 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00) lim=TBR
+  #22@1711849800000 s=171.6 p=169.8 iob=2.07 cob=0.0 req=(0.84/30m,0.45) out=(SUCCESS,SUCCESS) del=(0.85,0.45) lim=SMB
+  #23@1711850100000 s=168.0 p=170.1 iob=2.42 cob=0.0 req=(0.00/60m,-) out=(SUCCESS,-) del=(0.00,0.00) lim=TBR
+  #24@1711850400000 s=170.1 p=171.0 iob=2.25 cob=0.0 req=(0.22/30m,0.20) out=(SUCCESS,SUCCESS) del=(0.20,0.20) lim=SMB
+  #25@1711850700000 s=171.6 p=171.8 iob=2.30 cob=0.0 req=(0.26/30m,0.25) out=(SUCCESS,SUCCESS) del=(0.25,0.25) lim=SMB
+  #26@1711851000000 s=171.9 p=172.4 iob=2.39 cob=0.0 req=(0.00/30m,0.10) out=(SUCCESS,SUCCESS) del=(0.00,0.10) lim=SMB
+  #27@1711851300000 s=170.9 p=173.4 iob=2.31 cob=0.0 req=(0.00/30m,0.10) out=(SUCCESS,SUCCESS) del=(0.00,0.10) lim=SMB
+  #28@1711851600000 s=176.3 p=174.7 iob=2.23 cob=0.0 req=(0.88/30m,0.60) out=(SUCCESS,SUCCESS) del=(0.90,0.60) lim=SMB
+  #29@1711851900000 s=170.3 p=168.7 iob=2.72 cob=0.0 req=(0.00/90m,-) out=(SUCCESS,-) del=(0.00,0.00) lim=TBR
+  #30@1711852200000 s=162.4 p=163.4 iob=2.53 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.00,0.00) lim=NO_CHANGE
+  #31@1711852500000 s=157.7 p=158.9 iob=2.34 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.00,0.00) lim=NO_CHANGE
+  #32@1711852800000 s=154.4 p=155.1 iob=2.15 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.00,0.00) lim=NO_CHANGE
+  #33@1711853100000 s=149.9 p=151.9 iob=1.96 cob=0.0 req=(-/-m,-) out=(-,-) del=(0.00,0.00) lim=NO_CHANGE
+  #34@1711853400000 s=148.9 p=149.3 iob=1.77 cob=0.0 req=(0.00/30m,-) out=(SUCCESS,-) del=(0.00,0.00) lim=TBR
+  #35@1711853700000 s=146.1 p=147.3 iob=1.58 cob=0.0 req=(0.00/0m,-) out=(SUCCESS,-) del=(1.10,0.00) lim=TBR

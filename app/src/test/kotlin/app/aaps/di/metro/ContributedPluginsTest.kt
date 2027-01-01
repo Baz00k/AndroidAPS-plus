@@ -36,7 +36,7 @@ class ContributedPluginsTest {
             10,
             // sensitivity
             100, 110, 120,
-            200, 210, 220, 230, 240,
+            200, 210, 220, 230, 235 /* AAPS+ Hovorka MPC */, 240,
             400, 410, 420, 430, 440, 450, 460, 470, 480, 490, 500, 510, 520, 530, 540, 550,
             // sync - the every-build part of the 300 block. SmsCommunicator 300 and Tidepool 320 are
             // @NotNSClient; 340 (OpenHumans) comes from its own graph extension.
@@ -46,7 +46,7 @@ class ContributedPluginsTest {
             // calibration
             700, 710,
             // constraints, every-build bucket only
-            800, 850, 860, 900 /* AAPS+ home */,
+            800, 850, 860, 900 /* AAPS+ home */, 905 /* AAPS+ Hovorka MPC shadow */,
             1000
         )
     }

@@ -122,6 +122,10 @@ carelevo_patch_info|CarelevoStringNonKey|false
 carelevo_temp_basal_infusion_info|CarelevoStringNonKey|false
 carelevo_user_setting_info|CarelevoStringNonKey|false
 categorize_uam_as_basal|BooleanKey|true
+closedloop_body_weight|ClosedLoopDoubleKey|true
+closedloop_diagnostics|ClosedLoopBooleanKey|true
+closedloop_total_daily_dose|ClosedLoopDoubleKey|true
+closedloop_unannounced_meals|ClosedLoopBooleanKey|true
 combov2-bt-address-key|ComboStringNonKey|true
 combov2-cp-cipher-key|ComboStringNonKey|true
 combov2-key-response-address-key|ComboIntNonKey|true
