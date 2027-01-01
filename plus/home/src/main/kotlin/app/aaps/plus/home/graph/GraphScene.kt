@@ -81,7 +81,8 @@ class GraphScene(val spec: SceneSpec, words: GraphWords, private val measurer: T
             basalTop = top + spec.plotHeight + 7.dp.toPx() + lineHeight * 2,
             basalHeight = 26.dp.toPx(),
             markerHalfWidth = 6.dp.toPx(),
-            labelGap = 9.dp.toPx()
+            labelGap = 9.dp.toPx(),
+            otherMarkerGap = 6.dp.toPx()
         )
     }
     val time = TimeScale(data.earliest, spec.range, layout.plotWidth)

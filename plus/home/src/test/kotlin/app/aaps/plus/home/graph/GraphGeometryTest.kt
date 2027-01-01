@@ -14,7 +14,7 @@ import java.time.ZonedDateTime
 internal class GraphGeometryTest {
 
     private val now = 1_800_000_000_000L
-    private val layout = GraphLayout(plotWidth = 900f, plotTop = 10f, plotHeight = 210f, basalTop = 250f, basalHeight = 22f, markerHalfWidth = 6f, labelGap = 8f)
+    private val layout = GraphLayout(plotWidth = 900f, plotTop = 10f, plotHeight = 210f, basalTop = 250f, basalHeight = 22f, markerHalfWidth = 6f, labelGap = 8f, otherMarkerGap = 6f)
     private val time = TimeScale(now - T.hours(24).msecs(), GraphRange.H6, layout.plotWidth)
     private val scale = GlucoseScale(250.0, layout)
 
@@ -196,6 +196,19 @@ internal class GraphGeometryTest {
         assertThat(left(-72 to 5.0, -24 to 2.0)).containsExactly("5.0", 2232f, "2.0", 2312f)
         // Between markers 100 px apart two labels of 40 px would read as one number, with 4 px between them.
         assertThat(left(-120 to 5.0, -60 to 2.0, nowX = 2320f)).containsExactly("5.0", 2152f, "2.0", 2252f)
+    }
+
+    @Test
+    fun `an amount stands clearly nearer to its own marker than to another`() {
+        fun left(apart: Float, vararg amounts: Double) = placeMarkers(amounts.mapIndexed { i, amount -> Triple(time.time(2000f + i * apart), amount, "$amount") }, time, layout, nowX = 2400f) { 28f }
+            .associate { it.label to it.labelLeft?.let { left -> Math.round(left - 2000f) } }
+        // 43 px apart, on the right of the first a label of 28 px would touch the second marker.
+        assertThat(left(43f, 5.0, 2.0)).containsExactly("5.0", -36, "2.0", 51)
+        assertThat(left(43f, 2.0, 5.0)).containsExactly("2.0", -36, "5.0", 51)
+        // 8 + 28 px of label, 6 of air and 6 of the marker: just enough.
+        assertThat(left(48.1f, 5.0, 2.0)).containsExactly("5.0", 8, "2.0", 56)
+        // The middle one has no side left.
+        assertThat(left(43f, 5.0, 1.0, 2.0)).containsExactly("5.0", -36, "1.0", null, "2.0", 94)
     }
 
     @Test
