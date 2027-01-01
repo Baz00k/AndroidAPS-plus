@@ -97,7 +97,7 @@ class HomeViewModel(
         basal = iobCobCalculator.calculateIobFromTempBasalsIncludingConvertedExtended().round().basaliob
     )
 
-    private suspend fun readCarbs() = Carbs(onBoard = iobCobCalculator.getCobInfo("Home").displayCob, required = carbsRequired())
+    private suspend fun readCarbs() = carbs(iobCobCalculator.getCobInfo("Home"), carbsRequired())
 
     private suspend fun carbsRequired(): Int? {
         val now = dateUtil.now()
