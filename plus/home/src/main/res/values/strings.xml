@@ -308,8 +308,6 @@
     <string name="home_a11y_loop_suspended">Loop suspended</string>
     <string name="home_a11y_loop_clock_change">Loop suspended for the clock change</string>
     <string name="home_a11y_loop_unknown">Loop mode not known</string>
-    <string name="home_a11y_smb_allowed">SMB allowed</string>
-    <string name="home_a11y_smb_not_allowed">SMB not allowed</string>
     <string name="home_a11y_last_run">last run %1$s</string>
     <string name="home_a11y_basal">Basal %1$s units per hour</string>
     <string name="home_a11y_basal_increased">increased for a time</string>

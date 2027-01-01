@@ -83,10 +83,6 @@
 - **An icon before a name means that something is not as usual.** A closed loop that runs on time with the pump ready has
   none. Every other mode has one, an unknown one too. A temporary target has the user's own cause, so only its name
   gets stronger.
-- **The triangle after the loop's name is upstream's SMB sign.** Filled, the last loop run allowed SMB; an outline, it did
-  not. `MainUiState.smbState` decides, not home. Only a closed loop with nothing unusual has it: upstream's outline also
-  stands for a loop that did not run lately, where the icon before the name and the words already say what matters. So
-  the name never has an icon on both sides. It may shorten "Closed loop" to "Closed".
 - **The value goes by the name over it.** With carbs required the tile is called so, because the grams under "Carbs on
   board" would read as eaten already. What is on board stands beside the value while it fits, and is always read out.
   Only carbs dated between the loop run and now answer the request. Upstream's overview and its loop notification go by

@@ -4,7 +4,6 @@ import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
-import app.aaps.core.interfaces.overview.SmbState
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
 import app.aaps.core.interfaces.overview.graph.TempTargetDisplayData
 import app.aaps.core.interfaces.overview.graph.TempTargetState
@@ -45,13 +44,12 @@ fun therapy(
     facts: TherapyFacts,
     pump: PumpFacts,
     suggestionWaits: Boolean,
-    smbState: SmbState,
     activeScene: ActiveSceneState?,
     supplies: StatusUiState
 ): Therapy {
     val running = facts.runningMode?.takeUnless { end(now, it.timestamp, it.duration) is End.Passed }
     val stopped = pump.suspended || running?.mode == BASAL_STOPS_IN
-    val loop = loop(now, running, facts.loopRun, suggestionWaits, smbState, pumpReady = pump.initialized || stopped)
+    val loop = loop(now, running, facts.loopRun, suggestionWaits, pumpReady = pump.initialized || stopped)
     return Therapy(
         target = target(now, facts.target, activeScene),
         loop = loop,
@@ -97,7 +95,7 @@ private fun reasonText(reason: TT.Reason?): Int = when (reason) {
     TT.Reason.CUSTOM, null    -> CoreUiR.string.custom
 }
 
-private fun loop(now: Long, running: RunningModeDisplayData?, run: LoopRunFacts?, suggestionWaits: Boolean, smbState: SmbState, pumpReady: Boolean): LoopState {
+private fun loop(now: Long, running: RunningModeDisplayData?, run: LoopRunFacts?, suggestionWaits: Boolean, pumpReady: Boolean): LoopState {
     val mode = running?.let { loopMode(it.mode) } ?: LoopMode.UNKNOWN
     val lastRun = when {
         mode != LoopMode.CLOSED && mode != LoopMode.LOW_SUSPEND && mode != LoopMode.OPEN -> null
@@ -111,15 +109,8 @@ private fun loop(now: Long, running: RunningModeDisplayData?, run: LoopRunFacts?
         lastRun = lastRun,
         // Upstream refuses to accept a suggestion that is older than an old reading, or while the pump is not ready.
         suggestion = run?.request?.takeIf { suggestionWaits && pumpReady && mode == LoopMode.OPEN && lastRun == null },
-        pumpReady = pumpReady,
-        smb = if (mode == LoopMode.CLOSED && pumpReady && lastRun == null) smb(smbState) else null
+        pumpReady = pumpReady
     )
-}
-
-private fun smb(state: SmbState): Smb? = when (state) {
-    SmbState.ON      -> Smb.ALLOWED
-    SmbState.BLOCKED -> Smb.NOT_ALLOWED
-    SmbState.OFF     -> null
 }
 
 private fun loopMode(mode: RM.Mode): LoopMode = when (mode) {

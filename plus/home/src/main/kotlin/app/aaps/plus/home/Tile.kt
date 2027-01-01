@@ -48,7 +48,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * What every tile is made of. The upper line says what it is and, after a dot, how long it lasts or lasted. The lower line
- * is the value with its unit. An icon before the name is a state, one after it a detail of what the name says, a [mark] at the end of the lower line is something to do
+ * is the value with its unit. An icon before the name is a state, a [mark] at the end of the lower line is something to do
  * or something that runs.
  */
 @Immutable
@@ -63,8 +63,6 @@ internal data class Tile(
     /** Which way the value was changed. */
     val change: ImageVector? = null,
     val state: ImageVector? = null,
-    /** Follows the name. It can lead to a shorter name, and goes where even that leaves no room. */
-    val nameMark: ImageVector? = null,
     val alert: SupplyLevel? = null,
     /** The name has the ink of the value, as with an [alert]: something is not as usual. */
     val strong: Boolean = false,
@@ -168,14 +166,11 @@ private fun NameLine(tile: Tile, room: Dp, quiet: Color, ink: Color) {
     val strong = tile.strong || tile.alert != null
     val base = if (!strong) labelStyle else labelStyle.copy(fontWeight = FontWeight.Medium)
     val color = if (strong) ink else quiet
-    val markSize = 11.dp * HomeGrid.iconScale
-    fun looks(names: List<TileName>, mark: ImageVector?) = names.flatMap { name -> sizes.map { Triple(name, base.smaller(it), mark) } }
-    val withMark = if (tile.nameMark == null) emptyList() else looks(tile.names, tile.nameMark)
-    val (name, style, mark) = fitting(withMark + looks(tile.names, null), room - icon, aside = { if (it.third == null) 0.dp else markSize + ICON_GAP }) { (name, its) -> listOf(name.name + name.end to its) }
+    val looks = tile.names.flatMap { name -> sizes.map { name to base.smaller(it) } }
+    val (name, style) = fitting(looks, room - icon) { (name, its) -> listOf(name.name + name.end to its) }
     Row(Modifier.height(labelStyle.lineDp), verticalAlignment = Alignment.CenterVertically) {
         if (tile.state != null) Icon(tile.state, contentDescription = null, tint = tile.alert?.color ?: color, modifier = Modifier.padding(end = ICON_GAP).size(iconSize))
         Text(name.name, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (mark != null) Icon(mark, contentDescription = null, tint = color, modifier = Modifier.padding(start = ICON_GAP).size(markSize))
         if (name.detail != null) Text(name.end, style = style, color = color, maxLines = 1, softWrap = false)
     }
 }

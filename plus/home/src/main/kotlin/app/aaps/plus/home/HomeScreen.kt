@@ -242,7 +242,6 @@ fun HomeScreen(
             facts = therapyFacts,
             pump = pump,
             suggestionWaits = loopAction.actionAvailable,
-            smbState = main.smbState,
             activeScene = activeScene,
             supplies = supplies
         ),
