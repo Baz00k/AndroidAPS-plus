@@ -20,7 +20,6 @@
    - `OverviewScreen` and `MainScreen` host nothing that `HomeScreen` lacks: a dialog, a sheet, an effect, a request.
    - `MasterActionExecutorImpl.prepareBatch` still refuses the target and the profile while a scene runs, except a Hypo
      target, and `ScenesViewModel` still makes the card of the running scene also while the loop is held.
-   - `SmbState` still means what `RunningModeRing` draws: `ON` filled, `BLOCKED` an outline, `OFF` nothing.
    - `CancelQuestion` still does what `ManageSheetHost` does with each side effect of `ManageViewModel`.
    - The insulin dialog and the calculator force "record only" in exactly the cases of `manualDose()` in
      `HomeAvailability.kt`. A wrong "Log insulin" can double a dose. The reasons in `runningLoop()` and `refusal()` still
