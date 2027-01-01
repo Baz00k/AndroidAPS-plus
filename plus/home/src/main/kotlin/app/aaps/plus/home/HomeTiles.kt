@@ -144,10 +144,10 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
     val name = stringResource(loop.mode.label)
     val shortName = stringResource(loop.mode.short)
     // The time of the last run never gives way. At last the icon alone tells the mode.
-    val withRun = listOf(name, shortName, stringResource(R.string.home_loop))
+    val withRun = listOf(TileName(name), TileName(shortName), TileName(stringResource(R.string.home_loop)))
     val names = when (loop.lastRun) {
-        is LastRun.Late -> ageText(loop.lastRun.minutesAgo).let { run -> withRun.map { TileName(it, run) } }
-        LastRun.NotYet  -> stringResource(R.string.home_loop_not_run_yet).let { run -> withRun.map { TileName(it, run) } }
+        is LastRun.Late -> ageText(loop.lastRun.minutesAgo).let { run -> withRun.map { it.copy(detail = run) } }
+        LastRun.NotYet  -> stringResource(R.string.home_loop_not_run_yet).let { run -> withRun.map { it.copy(detail = run) } }
         null            -> {
             val left = loop.minutesLeft?.let { shortDuration(it) }
             // Where even the smallest text is too long, the minutes beside the hours go.
@@ -160,6 +160,11 @@ private fun loopTile(loop: LoopState, basal: Basal, onOpen: (HomeDestination) ->
         value = stringResource(R.string.home_unknown),
         units = listOf(stringResource(R.string.home_unit_basal)),
         state = if (loop.isUsual) null else if (loop.pumpReady || loop.mode.stopped) loop.mode.icon else Icons.Filled.Error,
+        nameMark = when (loop.smb) {
+            Smb.ALLOWED     -> HomeIcons.SmbAllowed
+            Smb.NOT_ALLOWED -> HomeIcons.SmbNotAllowed
+            null            -> null
+        },
         alert = SupplyLevel.WARNING.takeIf { loop.needsAttention },
         card = HomeCard.LOOP,
         spoken = spokenLoop(loop, basal),
@@ -323,6 +328,7 @@ private fun spokenTarget(target: Target): String {
 @Composable
 internal fun spokenLoop(loop: LoopState, basal: Basal): String = listOfNotNull(
     stringResource(loop.mode.spoken),
+    loop.smb?.let { stringResource(it.spoken) },
     loop.minutesLeft?.let { spokenLeft(it) },
     when (loop.lastRun) {
         is LastRun.Late -> stringResource(R.string.home_a11y_last_run, ageText(loop.lastRun.minutesAgo))

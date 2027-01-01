@@ -11,17 +11,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +64,7 @@ class HomeTilesTest {
         val loops = LoopMode.entries.map { LoopState(it, minutesLeft = 9 * 60 + 59, lastRun = null, suggestion = null) to Basal.Zero } +
             running.map { LoopState(it, null, LastRun.Late(59), null) to Basal.Rate(10.55, BasalChange.INCREASED) } +
             running.map { LoopState(it, null, LastRun.NotYet, null, pumpReady = false) to Basal.Unknown } +
+            listOf(LoopState(LoopMode.CLOSED, null, null, null, smb = Smb.NOT_ALLOWED) to Basal.Rate(10.55, BasalChange.INCREASED)) +
             listOf(Suggestion.Rate(10.45, 90), Suggestion.EndTemporaryBasal, Suggestion.Other).map { LoopState(LoopMode.OPEN, null, null, it) to Basal.Rate(1.0, change = null) }
         val normal = exampleHome.copy(insulinOnBoard = 12.42)
         val temporary = Target("5.5–6.1", TargetSource.Temporary(CoreUiR.string.eatingsoon, scene = null, minutesLeft = 105))
@@ -241,6 +247,68 @@ class HomeTilesTest {
         assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, LastRun.Late(20), null))).isTrue()
         assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, LastRun.NotYet, null))).isTrue()
         assertThat(hasIcon(LoopState(LoopMode.CLOSED, null, null, null, pumpReady = false))).isTrue()
+    }
+
+    @Test
+    fun `SMB is heard after the mode`() {
+        var loop by mutableStateOf(LoopState(LoopMode.CLOSED, null, null, null, smb = Smb.ALLOWED))
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(loop = loop)), {}, {}, {}) } }
+        card("Closed loop, SMB allowed, Basal").assertIsDisplayed()
+        loop = loop.copy(smb = Smb.NOT_ALLOWED)
+        card("Closed loop, SMB not allowed, Basal").assertIsDisplayed()
+    }
+
+    private fun loopName() = listOf("Closed loop", "Closed").first { compose.onAllNodesWithText(it, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+
+    /** How much is inked of the place behind the loop's name, and of its middle. */
+    private fun markInk(): Pair<Float, Float> {
+        compose.waitForIdle()
+        val name = compose.onNodeWithText(loopName(), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val (gap, size) = with(compose.density) { 4.dp.toPx() to 11.dp.toPx() }
+        val corner = Offset(name.right + gap, name.center.y - size / 2)
+        val background = pixels[(name.right + gap / 2).toInt(), corner.y.toInt()]
+        fun ink(places: ClosedFloatingPointRange<Float>): Float {
+            val steps = List(20) { places.start + (places.endInclusive - places.start) * it / 20 }
+            return steps.sumOf { x -> steps.count { y -> pixels[(corner.x + size * x).toInt(), (corner.y + size * y).toInt()] != background } } / 400f
+        }
+        return ink(0f..1f) to ink(0.47f..0.53f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun `the triangle after the loop's name is filled only when SMB is allowed`() {
+        var smb by mutableStateOf<Smb?>(null)
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(loop = LoopState(LoopMode.CLOSED, null, null, null, smb = smb))), {}, {}, {}) } }
+        assertThat(markInk()).isEqualTo(0f to 0f)
+        smb = Smb.ALLOWED
+        assertThat(markInk().second).isEqualTo(1f)
+        smb = Smb.NOT_ALLOWED
+        val (all, middle) = markInk()
+        assertThat(all).isGreaterThan(0.2f)
+        assertThat(middle).isEqualTo(0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun `in a narrow window the triangle shortens the loop's name before it goes`() {
+        var width by mutableStateOf(264.dp)
+        var fontScale by mutableStateOf(1f)
+        var loop by mutableStateOf(LoopState(LoopMode.CLOSED, minutesLeft = 45, lastRun = null, suggestion = null))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                MaterialTheme { Box(Modifier.width(width)) { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(loop = loop)), {}, {}, {}, columns = 2) } }
+            }
+        }
+        assertThat(loopName()).isEqualTo("Closed loop")
+        loop = loop.copy(smb = Smb.ALLOWED)
+        assertThat(markInk().second).isEqualTo(1f)
+        assertThat(loopName()).isEqualTo("Closed")
+
+        width = 200.dp
+        fontScale = 2f
+        assertThat(markInk().second).isLessThan(1f)
+        assertThat(loopName()).isEqualTo("Closed")
     }
 
     @Test
