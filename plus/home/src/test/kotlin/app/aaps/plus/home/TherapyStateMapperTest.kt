@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
+import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TT
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.overview.graph.RunningModeDisplayData
@@ -179,6 +180,18 @@ internal class TherapyStateMapperTest {
         assertThat(sceneOf(7)).isEqualTo("Sport")
         assertThat(sceneOf(6)).isNull()
         assertThat(sceneOf(null)).isNull()
+    }
+
+    @Test
+    fun `a scene that is over no longer names its target`() {
+        fun sceneOf(scene: ActiveSceneState) = (tempTarget(0, 60 * minute, scene).source as TargetSource.Temporary).scene
+        assertThat(sceneOf(scene(7).copy(activatedAt = now - 30 * minute, durationMs = 30 * minute))).isNull()
+        assertThat(sceneOf(scene(7).copy(lifecycle = SceneLifecycle.EXPIRED))).isNull()
+    }
+
+    @Test
+    fun `a hypo target keeps its reason whoever set it`() {
+        assertThat(tempTarget(0, 60 * minute, scene(targetId = 7), TT.Reason.HYPOGLYCEMIA).source).isEqualTo(TargetSource.Temporary(CoreUiR.string.hypo, scene = null, minutesLeft = 60))
     }
 
     @Test

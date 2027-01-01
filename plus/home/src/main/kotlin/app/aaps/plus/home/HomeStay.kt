@@ -42,6 +42,18 @@ class HomeStayViewModel(context: Context, private val uiInteraction: UiInteracti
 
     internal var sheet by mutableStateOf<HomeSheet?>(null)
 
+    /** When the scene started for which its sheet was opened, null for the Ongoing scene to start. */
+    var sceneOnSheet: Long? = null
+        private set
+
+    /** The sheet of the running scene, or of the Ongoing one to start. A scene without a card can only be ended. */
+    fun openScene(scene: RunningScene?, refreshCard: () -> Unit, askToEnd: () -> Unit) {
+        if (scene?.canChange == false) return askToEnd()
+        refreshCard()
+        sceneOnSheet = scene?.startedAt
+        sheet = HomeSheet.SCENE
+    }
+
     /** Upstream asks to open the alerts whenever its screen resumes, which it also does after a turn. */
     var cameBack = true
         private set

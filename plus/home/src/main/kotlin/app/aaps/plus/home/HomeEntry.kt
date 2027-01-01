@@ -63,6 +63,9 @@ sealed interface EntryTarget {
     data object CancelTempBasal : EntryTarget
     data object CancelExtendedBolus : EntryTarget
     data object InsulinOnBoard : EntryTarget
+
+    /** Upstream's card of the running scene, or of the Ongoing one to start. */
+    data object Scene : EntryTarget
     data object Search : EntryTarget
     data class PumpAction(val type: CustomActionType) : EntryTarget
 }

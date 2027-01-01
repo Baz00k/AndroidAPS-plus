@@ -2,7 +2,9 @@ package app.aaps.plus.home
 
 import app.aaps.core.data.model.ActiveSceneState
 import app.aaps.core.data.model.GlucoseUnit
+import app.aaps.core.data.model.RM
 import app.aaps.core.data.model.Scene
+import app.aaps.core.data.model.SceneLifecycle
 import app.aaps.core.data.model.TrendArrow
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.overview.graph.BgInfoData
@@ -14,6 +16,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 import java.util.Locale
+import app.aaps.core.ui.R as CoreUiR
 
 internal class HomeStateMapperTest {
 
@@ -31,23 +34,53 @@ internal class HomeStateMapperTest {
         forecast: List<GraphPoint> = emptyList(),
         lowMark: Double = 72.0,
         insulin: InsulinParts? = InsulinParts(1.62, -0.2),
-        scene: ActiveSceneState? = null,
         main: MainUiState = MainUiState(isProfileLoaded = true)
     ) = homeState(
         now = now, units = units, bgInfo = bgInfo, graph = GraphData(now, lowMark, highMark = 180.0, forecast = forecast), clock = { "+${T.msecs(it - now).mins()} min" }, fromMgdl = { if (units == GlucoseUnit.MMOL) "%.1f".format(Locale.US, it / 18) else "%.0f".format(it) }, insulin = insulin, carbs = Carbs(null, null), therapy = unknownTherapy, pump = PumpFacts(initialized = true, suspended = false), actions = exampleActions, main = main,
-        activeScene = scene, sceneExpired = false, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
+        scene = null, notifications = emptyList(), hasCgmApp = true, hasSourceScreen = true, toFix = 0
     )
 
     @Test
     fun `a scene started after the clock last ticked has its whole duration left`() {
         val scene = ActiveSceneState(Scene(id = "s", name = "Sport"), activatedAt = now + T.secs(20).msecs(), durationMs = T.mins(60).msecs())
-        assertThat(state(scene = scene).scene).isEqualTo(RunningScene("Sport", minutesLeft = 60))
+        assertThat(runningScene(now, scene, hasCard = true)).isEqualTo(RunningScene("Sport", startedAt = scene.activatedAt, minutesLeft = 60))
     }
 
     @Test
     fun `the last minute of a scene counts as one`() {
         val scene = ActiveSceneState(Scene(id = "s", name = "Sport"), activatedAt = now - T.mins(59).msecs() - 1, durationMs = T.mins(60).msecs())
-        assertThat(state(scene = scene).scene).isEqualTo(RunningScene("Sport", minutesLeft = 1))
+        assertThat(runningScene(now, scene, hasCard = true)).isEqualTo(RunningScene("Sport", startedAt = scene.activatedAt, minutesLeft = 1))
+    }
+
+    @Test
+    fun `a scene runs until its time is over or upstream has ended it, whichever is first`() {
+        val scene = ActiveSceneState(Scene(id = "s", name = "Sport"), activatedAt = now - T.mins(60).msecs(), durationMs = T.mins(60).msecs())
+        assertThat(runningScene(now - 1, scene, hasCard = true)).isNotNull()
+        assertThat(runningScene(now, scene, hasCard = true)).isNull()
+        val noEnd = scene.copy(durationMs = 0)
+        assertThat(runningScene(now, noEnd, hasCard = false)).isEqualTo(RunningScene("Sport", startedAt = scene.activatedAt, minutesLeft = null, canChange = false))
+        assertThat(runningScene(now, noEnd.copy(lifecycle = SceneLifecycle.EXPIRED), hasCard = true)).isNull()
+        assertThat(runningScene(now, null, hasCard = true)).isNull()
+    }
+
+    @Test
+    fun `while a scene runs the target and the profile open it, but not a hypo target or a profile to choose`() {
+        fun home(target: TargetSource = TargetSource.Profile, profile: ProfileState = normalTherapy.profile, scene: RunningScene? = RunningScene("Sport", startedAt = now, minutesLeft = 30)) =
+            exampleHome.copy(scene = scene, therapy = normalTherapy.copy(target = Target("140", target), profile = profile), conditions = exampleHome.conditions.copy(runningMode = RM.Mode.SUSPENDED_BY_USER))
+        val hypo = TargetSource.Temporary(CoreUiR.string.hypo, scene = null, minutesLeft = 20)
+        val ownTarget = TargetSource.Temporary(CoreUiR.string.custom, scene = "Sport", minutesLeft = 30)
+
+        for (target in listOf(TargetSource.Profile, TargetSource.Loop, ownTarget)) assertThat(home(target).targetOpens).isEqualTo(HomeDestination.RUNNING_SCENE)
+        assertThat(home(hypo).targetOpens).isEqualTo(HomeDestination.TEMP_TARGETS)
+        assertThat(home(ownTarget, scene = null).targetOpens).isEqualTo(HomeDestination.TEMP_TARGETS)
+
+        assertThat(home(hypo).profileOpens).isEqualTo(HomeDestination.RUNNING_SCENE)
+        for (profile in listOf(ProfileState.None, ProfileState.Unknown)) assertThat(home(profile = profile).profileOpens).isEqualTo(HomeDestination.PROFILES)
+        assertThat(home(scene = null).profileOpens).isEqualTo(HomeDestination.PROFILES)
+
+        val noCard = home(scene = RunningScene("Sport", startedAt = now, minutesLeft = 30, canChange = false))
+        assertThat(noCard.targetOpens).isEqualTo(HomeDestination.TEMP_TARGETS)
+        assertThat(noCard.profileOpens).isEqualTo(HomeDestination.PROFILES)
     }
 
     @Test

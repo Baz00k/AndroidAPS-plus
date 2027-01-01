@@ -149,7 +149,6 @@ fun HomeScreen(
     val main by mainViewModel.uiState.collectAsStateWithLifecycle()
     val notifications by notificationManager.notifications.collectAsStateWithLifecycle()
     val activeScene by mainViewModel.activeSceneState.collectAsStateWithLifecycle()
-    val sceneExpired by mainViewModel.sceneExpired.collectAsStateWithLifecycle()
     val bgInfo by graphViewModel.bgInfoState.collectAsStateWithLifecycle()
     val tick by graphViewModel.nowTimestamp.collectAsStateWithLifecycle()
     val insulin by homeViewModel.insulin.collectAsStateWithLifecycle()
@@ -211,14 +210,17 @@ fun HomeScreen(
 
     val dateUtil = LocalDateUtil.current
     val profileUtil = LocalProfileUtil.current
-    val now = remember(tick, bgInfo, therapyFacts, graph) { dateUtil.now() }
-    val entries = remember(catalog, treatments, scenes, manage, main.isSimpleMode, bgInfo, now) {
+    val sceneIsOver = isOver(activeScene?.endsAt, dateUtil::now)
+    val now = remember(tick, bgInfo, therapyFacts, graph, activeScene, sceneIsOver) { dateUtil.now() }
+    val scene = runningScene(now, activeScene, hasCard = scenes.sceneCard != null)
+    val entries = remember(catalog, treatments, scenes, scene, manage, main.isSimpleMode, bgInfo, now) {
         homeEntries(
             catalog,
             ActionMoment(
                 simpleMode = main.isSimpleMode,
                 quickWizards = treatments.quickWizardItems,
                 scenes = scenes.sceneItems,
+                runningScene = scene,
                 tempBasalRuns = manage.showCancelTempBasal,
                 extendedBolusRuns = manage.showCancelExtendedBolus,
                 glucoseIsCurrent = bgInfo.bgInfo?.isOld(now) == false,
@@ -246,14 +248,15 @@ fun HomeScreen(
         pump = pump,
         actions = remember(entries, bar) { HomeActions(entries, bar) },
         main = main,
-        activeScene = activeScene,
-        sceneExpired = sceneExpired,
+        scene = scene,
         notifications = notifications,
         hasCgmApp = catalog.cgmApp != null,
         hasSourceScreen = sourcePlugin != null,
         toFix = toFix.size,
         automaticBolus = automaticBolus
     )
+
+    fun openScene() = stay.openScene(scene, refreshCard = scenesViewModel::refreshState, askToEnd = mainViewModel::requestSceneDeactivation)
 
     fun open(destination: HomeDestination) = when (destination) {
         HomeDestination.INSULIN         -> open(ElementType.INSULIN)
@@ -273,6 +276,7 @@ fun HomeScreen(
         HomeDestination.GLUCOSE_SOURCE  -> sourcePlugin?.let { open(it) } ?: open(ElementType.CONFIGURATION)
         HomeDestination.QUICK_WIZARDS   -> open(ElementType.QUICK_WIZARD_MANAGEMENT)
         HomeDestination.SCENES          -> open(ElementType.SCENE_MANAGEMENT)
+        HomeDestination.RUNNING_SCENE   -> openScene()
         HomeDestination.AUTOMATIONS     -> open(ElementType.AUTOMATION_MANAGEMENT)
     }
 
@@ -282,6 +286,7 @@ fun HomeScreen(
         EntryTarget.CancelTempBasal     -> manageViewModel.cancelTempBasal()
         EntryTarget.CancelExtendedBolus -> manageViewModel.cancelExtendedBolus()
         EntryTarget.InsulinOnBoard      -> sheet = HomeSheet.INSULIN_ON_BOARD
+        EntryTarget.Scene               -> openScene()
         EntryTarget.Search              -> searchViewModel.onSearchModeActivated()
     }
 
@@ -325,7 +330,7 @@ fun HomeScreen(
                         mainViewModel.openDrawer()
                     }
                 },
-                onScene = mainViewModel::requestSceneDeactivation,
+                onScene = { openScene() },
                 onAlerts = { sheet = HomeSheet.ALERTS },
                 onMore = { sheet = HomeSheet.MORE },
                 onOpen = { open(it) },
@@ -353,6 +358,16 @@ fun HomeScreen(
     }
     SearchConfirmations(search, searchViewModel)
 
+    SceneSheet(
+        stay = stay,
+        card = scenes.sceneCard,
+        startedAt = scene?.startedAt,
+        scenesViewModel = scenesViewModel,
+        onApply = mainViewModel::requestSceneChange,
+        onEnd = mainViewModel::requestSceneDeactivation,
+        onEditScenes = { open(ElementType.SCENE_MANAGEMENT) }
+    )
+
     when (sheet) {
         HomeSheet.LOOP       -> LoopActionBottomSheet(
             state = loopAction,
@@ -379,6 +394,7 @@ fun HomeScreen(
         HomeSheet.MORE,
         HomeSheet.CUSTOMIZE,
         HomeSheet.INSULIN_ON_BOARD,
+        HomeSheet.SCENE,
         null                 -> Unit
     }
 

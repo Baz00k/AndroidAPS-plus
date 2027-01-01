@@ -118,7 +118,7 @@ class TwoColumnsTest {
     }
 
     private val stopped = exampleHome.copy(
-        scene = RunningScene("Sport", minutesLeft = 30),
+        scene = RunningScene("Sport", startedAt = 0, minutesLeft = 30),
         therapy = normalTherapy.copy(loop = LoopState(LoopMode.DISCONNECTED, minutesLeft = 150, lastRun = null, suggestion = null), basal = Basal.Zero)
     )
 
@@ -133,14 +133,14 @@ class TwoColumnsTest {
     fun `a stopped loop is said at the top while its tile is out of sight, before a scene`() {
         show(stopped, fontScale = 2f)
         assertThat(inTopRow("Pump disconnected, 2 h 30 min left")).isTrue()
-        assertThat(inTopRow("End scene Sport")).isFalse()
+        assertThat(inTopRow("Change or end scene Sport")).isFalse()
         compose.onAllNodes(hasContentDescription("Pump disconnected", substring = true))[0].performClick()
         assertThat(opened).containsExactly(HomeDestination.LOOP_MODE)
 
         compose.onNodeWithContentDescription("Supplies", substring = true).performScrollTo()
         compose.waitForIdle()
         assertThat(inTopRow("Pump disconnected")).isFalse()
-        assertThat(inTopRow("End scene Sport")).isTrue()
+        assertThat(inTopRow("Change or end scene Sport")).isTrue()
     }
 
     @Test

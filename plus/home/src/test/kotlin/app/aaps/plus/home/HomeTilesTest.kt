@@ -69,6 +69,7 @@ class HomeTilesTest {
             normal.copy(automaticBolus = AutomaticBolus.ProgressUnknown(null)),
             normal.copy(carbs = Carbs(onBoard = 108.0, required = 112)),
             normal.copy(therapy = normalTherapy.copy(target = temporary, profile = ProfileState.None)),
+            normal.copy(therapy = normalTherapy.copy(target = temporary.copy(source = TargetSource.Temporary(CoreUiR.string.custom, scene = "Sport", minutesLeft = 105)))),
             normal.copy(therapy = normalTherapy.copy(target = Target("99–110", TargetSource.Loop), supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, "64%", SupplyLevel.CRITICAL, age = "13d4h"), Supply(SupplyKind.SENSOR_BATTERY, "4%", SupplyLevel.WARNING)))),
             normal.copy(therapy = normalTherapy.copy(supplies = listOf(Supply(SupplyKind.PUMP_BATTERY, level = SupplyLevel.CRITICAL, age = "13d4h"), Supply(SupplyKind.CANNULA, level = SupplyLevel.WARNING, age = "3d4h"))))
         )
@@ -141,8 +142,27 @@ class HomeTilesTest {
 
     @Test
     fun `a target set by a scene says which, why and how long`() {
-        show(normalTherapy.copy(target = Target("140", TargetSource.Temporary(CoreUiR.string.activity, "Sport", minutesLeft = 45))))
-        card("Temporary target 140, Activity, set by scene Sport, 45 min left").assertIsDisplayed()
+        var scene by mutableStateOf<String?>("Sport")
+        compose.setContent {
+            val target = Target("140", TargetSource.Temporary(CoreUiR.string.custom, scene, minutesLeft = 45))
+            MaterialTheme { HomeTiles(exampleHome.copy(therapy = normalTherapy.copy(target = target)), {}, {}, {}) }
+        }
+        card("Temporary target 140, set by scene Sport, 45 min left").assertIsDisplayed()
+        shows("Scene target")
+        hides("Custom")
+        scene = null
+        card("Temporary target 140, Custom, 45 min left").assertIsDisplayed()
+        shows("Custom target")
+    }
+
+    @Test
+    fun `while a scene runs the target and the profile say and open the scene`() {
+        compose.setContent { MaterialTheme { HomeTiles(exampleHome.copy(scene = RunningScene("Sport", startedAt = 0, minutesLeft = 30)), {}, {}, opened::add) } }
+        for (tile in listOf("Target 105", "Profile Everyday")) {
+            assertThat(card(tile).fetchSemanticsNode().config[SemanticsActions.OnClick].label).isEqualTo("change the scene")
+            card(tile).performClick()
+        }
+        assertThat(opened).containsExactly(HomeDestination.RUNNING_SCENE, HomeDestination.RUNNING_SCENE)
     }
 
     @Test

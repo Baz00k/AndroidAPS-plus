@@ -288,7 +288,7 @@ private fun TopRow(state: HomeState, callbacks: HomeCallbacks, inSight: CardsInS
 
 @Composable
 private fun SceneChip(scene: RunningScene, onClick: () -> Unit) {
-    val end = stringResource(R.string.home_a11y_end_scene, scene.name)
+    val action = stringResource(if (scene.canChange) R.string.home_a11y_change_or_end_scene else R.string.home_a11y_end_scene, scene.name)
     val left = scene.minutesLeft?.let { shortDuration(it) }
     Surface(
         onClick = onClick,
@@ -300,7 +300,7 @@ private fun SceneChip(scene: RunningScene, onClick: () -> Unit) {
             modifier = Modifier
                 .height(chipHeight)
                 .padding(horizontal = HomeGrid.tilePadding)
-                .clearAndSetSemantics { contentDescription = listOfNotNull(end, left).joinToString(", ") },
+                .clearAndSetSemantics { contentDescription = listOfNotNull(action, left).joinToString(", ") },
             verticalArrangement = Arrangement.Center
         ) {
             Text(scene.name, style = chipStyle.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)

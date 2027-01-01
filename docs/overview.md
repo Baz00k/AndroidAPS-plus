@@ -20,6 +20,15 @@
 - **Home asks its own question to cancel a temporary basal or an extended bolus.** Upstream's `ManageSheetHost` forgets
   it on a turn, with the alarm of a cancel that fails meanwhile. Questions from upstream's `GlobalDialogHost`, such as
   the start of a scene, still close on a turn, without doing anything.
+- **While a scene runs, home leads to the scene.** Upstream refuses every other change of the target and the profile then,
+  except a Hypo target, so their tiles and the chip open upstream's `ScenesBottomSheet` with only its card, and More
+  lists Temporary target and Profile. A tile that shows a Hypo target, or no profile, keeps its own screen. Without a
+  profile upstream has no card, and the chip asks whether to end the scene.
+- **The scene sheet is for the scene it was opened for.** `SceneSheet` closes when that scene ends or another one follows:
+  upstream's card would turn into the next scene, or into the start of an Ongoing one, under the user's finger. After a
+  turn it is open again without the steps that were not applied.
+  Upstream's question whether to end a scene is not tied to one: it names the scene that ran when it was asked, and a yes
+  ends whichever runs by then.
 - **An unknown value is "--", never 0.** Upstream's COB chip gives 0 for an unknown COB, so the home reads COB itself.
 - **A reading is old from 9 minutes,** or when upstream calls it outdated, or more than 5 minutes ahead of the clock:
   then it says "Wrong time". `Glucose.Old` cannot carry a range, a trend or a change, so an old reading cannot look
